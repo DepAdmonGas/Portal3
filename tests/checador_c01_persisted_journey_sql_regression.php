@@ -23,6 +23,7 @@ $accessSource = file_get_contents($base . '/app/Services/ChecadorAccessService.p
 $viewCoreSource = file_get_contents($base . '/app/Core/View.php') ?: '';
 $moduleStationServiceSource = file_get_contents($base . '/app/Services/ModuleStationService.php') ?: '';
 $moduleStationJsSource = file_get_contents($base . '/public/assets/js/departamento-operativo/2-recursos-humanos/checador.module-station.init.js') ?: '';
+$portalTablesCssSource = file_get_contents($base . '/public/assets/css/portal-tables.css') ?: '';
 $viewSource = file_get_contents($base . '/app/Views/departamento-operativo/2-recursos-humanos/checador/workspace-journeys.php') ?: '';
 $m06ViewSource = file_get_contents($base . '/app/Views/departamento-operativo/2-recursos-humanos/checador/workspace-incidences.php') ?: '';
 $jsSource = file_get_contents($base . '/public/assets/js/departamento-operativo/2-recursos-humanos/checador.journeys.datatable.init.js') ?: '';
@@ -140,10 +141,13 @@ $assert(str_contains($rendered, 'Trabajadora C01') && str_contains($rendered, 'E
     && str_contains($rendered, 'Selección') && str_contains($rendered, 'Vigente') && str_contains($rendered, 'Histórica')
     && str_contains($rendered, 'journey-search-toggle') && str_contains($rendered, 'journey-filter-workplace')
     && str_contains($rendered, 'Buscar jornadas laborales') && str_contains($rendered, 'Selecciona un periodo de hasta 31 días para consultar las jornadas laborales.')
-    && str_contains($rendered, 'Información técnica') && str_contains($rendered, 'Posiciones de marcación')
+    && str_contains($rendered, 'Información técnica') && str_contains($rendered, 'Resumen de la jornada')
+    && str_contains($rendered, 'Marcaciones de la jornada') && str_contains($rendered, 'Recepción')
+    && str_contains($rendered, 'Entrada 1') && str_contains($rendered, 'Salida 1')
     && str_contains($rendered, 'Historial de revisiones P1/P2') && str_contains($rendered, 'INCOMPLETE')
     && str_contains($rendered, 'Segmentos P1 persistidos') && str_contains($rendered, 'segmentos adicionales persistidos')
-    && str_contains($rendered, 'Segmentos P2 persistidos') && str_contains($rendered, 'No disponible')
+    && str_contains($rendered, 'Segmentos P2 persistidos') && str_contains($rendered, 'Tiempo trabajado original (segundos)')
+    && str_contains($rendered, 'Candidatos fuera de horario (segundos)')
     && $tableEnd !== false && $detailModal !== false && $detailModal > $tableEnd,
     'fixture rendering exposes the persisted detail/history modals after the DataTables table');
 $crossDayJourney = $fixture;
@@ -162,12 +166,64 @@ $missingZoneJourney['context']['timezone'] = null;
 $missingZoneHtml = $render(array_replace($viewVars, ['journeys' => [701 => $missingZoneJourney]]));
 $assert(str_contains($missingZoneHtml, 'Horario local no disponible'), 'missing schedule timezone does not fall back to the server timezone');
 $knownPendingJourney = $fixture;
-$knownPendingJourney['journey_status'] = 'PENDING_SYNC';
-$knownPendingJourney['p1_status'] = 'PARTIAL_MISSING_OUT';
+$knownPendingJourney['journey_status'] = 'PENDING_SYNC_COMPLETION';
+$knownPendingJourney['p1_status'] = 'PENDING_SYNC_COMPLETION';
 $knownPendingJourney['p2_status'] = 'PENDING_SYNC';
+$knownPendingJourney['pairing']['estado_pareo'] = 'PENDING_SYNC_COMPLETION';
+$knownPendingJourney['pairing']['segments'][0]['status'] = 'PARTIAL_MISSING_OUT';
+$knownPendingJourney['calculation']['estado_calculo'] = 'PENDING_SYNC';
+$knownPendingJourney['persisted_pairing_events'][] = [
+    'pairing_role' => 'EXIT', 'event_uuid' => 'event-c01-out-unassigned', 'ocurrido_at_utc' => '2026-11-19 22:00:12',
+    'local_time' => ['date' => '2026-11-19', 'time' => '16:00', 'time_seconds' => '16:00:12', 'utc' => '2026-11-19 22:00:12'],
+    'processing_status' => 'RECEIVED',
+];
 $knownPendingHtml = $render(array_replace($viewVars, ['journeys' => [701 => $knownPendingJourney]]));
-$assert(str_contains($knownPendingHtml, 'Información insuficiente') && !str_contains($knownPendingHtml, 'Estado no reconocido'),
-    'known persisted P1/P2 pending statuses reuse the M01 operational presentation');
+$knownPendingSummary = explode('<details id="journey-audit-detail-', $knownPendingHtml, 2)[0];
+$assert(str_contains($knownPendingSummary, 'Salida pendiente') && str_contains($knownPendingSummary, 'Evaluación provisional')
+    && !str_contains($knownPendingSummary, 'PENDING_SYNC') && !str_contains($knownPendingSummary, 'PARTIAL_MISSING_OUT'),
+    'the exact persisted missing-exit case matches M01 wording and keeps technical codes out of the operational summary');
+$assert(preg_match('/\b(?:P1|P2|J1|J2|Persistido|Asociaciones|Completitud|PENDING_SYNC_COMPLETION|PENDING_SYNC|PARTIAL_DATA|PARTIAL_MISSING_OUT)\b/i', $knownPendingSummary) !== 1,
+    'operational summary avoids internal identifiers, raw states and database terminology');
+$partialJourney = $knownPendingJourney;
+$partialJourney['pairing']['segments'][0]['status'] = 'PARTIAL_DATA';
+$partialHtml = $render(array_replace($viewVars, ['journeys' => [701 => $partialJourney]]));
+$partialSummary = explode('<details id="journey-audit-detail-', $partialHtml, 2)[0];
+$assert(str_contains($partialSummary, 'Evaluación pendiente') && !str_contains($partialSummary, 'Salida pendiente')
+    && str_contains($partialSummary, 'Evaluación provisional'), 'partial data without missing-exit evidence stays neutral and provisional');
+$insufficientJourney = $knownPendingJourney;
+$insufficientJourney['pairing']['segments'] = [];
+$insufficientJourney['persisted_pairing_events'] = [];
+$insufficientHtml = $render(array_replace($viewVars, ['journeys' => [701 => $insufficientJourney]]));
+$insufficientSummary = explode('<details id="journey-audit-detail-', $insufficientHtml, 2)[0];
+$assert(str_contains($insufficientSummary, 'Evaluación pendiente') && !str_contains($insufficientSummary, 'Salida pendiente'),
+    'pending statuses without sufficient persisted classification remain neutral');
+$unclassifiedJourney = $knownPendingJourney;
+$unclassifiedJourney['persisted_pairing_events'][] = [
+    'event_uuid' => 'event-c01-unclassified', 'ocurrido_at_utc' => '2026-11-19 22:05:12',
+    'local_time' => ['date' => '2026-11-19', 'time' => '16:05', 'time_seconds' => '16:05:12', 'utc' => '2026-11-19 22:05:12'],
+    'processing_status' => 'RECEIVED',
+];
+$unclassifiedHtml = $render(array_replace($viewVars, ['journeys' => [701 => $unclassifiedJourney]]));
+$unclassifiedSummary = explode('<details id="journey-audit-detail-', $unclassifiedHtml, 2)[0];
+$assert(str_contains($unclassifiedSummary, 'Evaluación pendiente') && !str_contains($unclassifiedSummary, 'Salida pendiente'),
+    'a fully unclassified persisted event prevents the specific pending-exit label');
+$incompleteWithBothSlots = $fixture;
+$incompleteWithBothSlots['p1_status'] = 'EXACT_PAIR';
+$incompleteWithBothSlots['p2_status'] = 'PENDING_SYNC';
+$incompleteWithBothSlots['calculation']['estado_calculo'] = 'PENDING_SYNC';
+$incompleteWithBothSlots['pairing']['segments'][0]['status'] = 'EXACT_PAIR';
+$incompleteWithBothSlots['persisted_pairing_events'][] = [
+    'pairing_role' => 'EXIT', 'segment_ordinal' => 1, 'event_uuid' => 'event-c01-out',
+    'ocurrido_at_utc' => '2026-11-19 22:00:12',
+    'local_time' => ['date' => '2026-11-19', 'time' => '16:00', 'time_seconds' => '16:00:12', 'utc' => '2026-11-19 22:00:12'],
+    'processing_status' => 'RECEIVED',
+];
+$incompleteBothHtml = $render(array_replace($viewVars, ['journeys' => [701 => $incompleteWithBothSlots]]));
+$incompleteBothSummary = explode('<details id="journey-audit-detail-', $incompleteBothHtml, 2)[0];
+$assert(str_contains($incompleteBothSummary, 'Evaluación pendiente') && !str_contains($incompleteBothSummary, 'Salida pendiente')
+    && str_contains($incompleteBothSummary, 'Evaluación provisional'), 'both classified slots do not make a pending evaluation definitive');
+$assert(str_contains($rendered, 'Evaluación disponible') && !str_contains(explode('<details id="journey-audit-detail-', $rendered, 2)[0], 'Evaluación provisional'),
+    'calculated result is definitive and has no provisional indicator');
 $unknownStatusJourney = $fixture;
 $unknownStatusJourney['journey_status'] = 'FUTURE_P2_STATE';
 $unknownStatusJourney['p1_status'] = 'FUTURE_P1_STATE';
@@ -175,8 +231,29 @@ $unknownStatusJourney['p2_status'] = 'FUTURE_P2_STATE';
 $unknownStatusJourney['pairing']['estado_pareo'] = 'FUTURE_P1_STATE';
 $unknownStatusJourney['calculation']['estado_calculo'] = 'FUTURE_P2_STATE';
 $unknownStatusHtml = $render(array_replace($viewVars, ['journeys' => [701 => $unknownStatusJourney]]));
-$assert(str_contains($unknownStatusHtml, 'No determinado') && str_contains($unknownStatusHtml, 'FUTURE_P1_STATE')
-    && str_contains($unknownStatusHtml, 'FUTURE_P2_STATE'), 'unknown status stays neutral and raw persisted values remain available technically');
+$unknownStatusSummary = explode('<details id="journey-audit-detail-', $unknownStatusHtml, 2)[0];
+$assert(str_contains($unknownStatusSummary, 'Evaluación pendiente') && !str_contains($unknownStatusSummary, 'FUTURE_P1_STATE')
+    && str_contains($unknownStatusHtml, 'FUTURE_P1_STATE') && str_contains($unknownStatusHtml, 'FUTURE_P2_STATE'),
+    'unknown status stays neutral while raw persisted values remain available technically');
+$durationCases = [22200 => '6 h 10 min', 28800 => '8 h', 3600 => '1 h', 1800 => '30 min', 0 => '0 min'];
+foreach ($durationCases as $seconds => $expectedDuration) {
+    $durationJourney = $fixture;
+    $durationJourney['calculation']['segundos_trabajados_totales'] = $seconds;
+    $durationJourney['calculation']['segundos_programados_totales'] = $seconds;
+    $durationHtml = $render(array_replace($viewVars, ['journeys' => [701 => $durationJourney]]));
+    $durationSummary = explode('<details id="journey-audit-detail-', $durationHtml, 2)[0];
+    $assert(str_contains($durationSummary, $expectedDuration), 'persisted duration ' . $seconds . ' seconds displays as ' . $expectedDuration);
+}
+$nullDurationJourney = $fixture;
+$nullDurationJourney['calculation']['segundos_trabajados_totales'] = null;
+$nullDurationJourney['calculation']['segundos_programados_totales'] = null;
+$nullDurationHtml = $render(array_replace($viewVars, ['journeys' => [701 => $nullDurationJourney]]));
+$nullDurationSummary = explode('<details id="journey-audit-detail-', $nullDurationHtml, 2)[0];
+$assert(str_contains($nullDurationSummary, 'No disponible') && !str_contains($nullDurationSummary, '0 min'),
+    'null persisted durations remain unavailable and are not converted to zero');
+$assert(str_contains($viewSource, 'checador-attendance-status-badge')
+    && str_contains($portalTablesCssSource, 'table#journey-results-table > tbody > tr.selected .journey-status-badge'),
+    'journey badge reuses the M01 status style and keeps readable contrast on selected rows');
 $emptyRendered = $render([
     'state' => 'success', 'stateMessage' => '', 'journeys' => [], 'journeyErrors' => [],
     'journeyPagination' => ['page' => 1, 'total_records' => 0, 'total_pages' => 1], 'excludedUnverifiedCount' => 0,
