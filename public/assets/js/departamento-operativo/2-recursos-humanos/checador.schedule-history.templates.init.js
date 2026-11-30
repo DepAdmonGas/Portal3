@@ -531,7 +531,7 @@
                     if (body.ok !== true || !body.template) throw { response: { status: response.status, data: body } };
                     this.clearIdempotencyKey('edit');
                     if (!this.updateTemplateRow(body.template, this.editRowNode)) {
-                        this.refreshWarning = 'La versión quedó guardada y confirmada, pero no se pudo refrescar la fila. Se actualizará el catálogo seleccionado; no vuelvas a guardar.';
+                        this.refreshWarning = 'Los cambios quedaron guardados y confirmados, pero no se pudo actualizar la fila. Se actualizará la lista; no vuelvas a guardar.';
                         this.editModal?.hide();
                         window.location.reload();
                         return;
@@ -551,7 +551,7 @@
                         : status === 403 ? 'No tienes permiso para editar turnos en esta estación.'
                             : status === 409 ? 'El turno cambió desde que abriste el formulario. Actualiza el catálogo antes de reintentar.'
                                 : status === 419 ? 'La protección de sesión venció. Actualiza la página antes de guardar.'
-                                    : status >= 500 ? 'No se pudo confirmar la nueva versión. Consulta el catálogo antes de reintentar.'
+                                    : status >= 500 ? 'No se pudo confirmar el cambio. Actualiza la lista de horarios antes de volver a intentarlo.'
                                         : failure?.message || 'No fue posible guardar los cambios.');
                 } finally {
                     this.editLoading = false;
@@ -629,12 +629,12 @@
                     if (!confirmed.clave || Number(confirmed.id) < 1 || Number(confirmed.version) < 1
                         || String(confirmed.scope || '').toUpperCase() !== 'STATION'
                         || Number(confirmed.id_estacion || 0) !== workplaceId) {
-                        this.error = 'El servidor no confirmó que el turno pertenece al catálogo de esta localidad. Consulta M04 antes de volver a guardar.';
+                        this.error = 'No se confirmó que el turno pertenezca al centro seleccionado. Actualiza la lista antes de volver a guardarlo.';
                         return;
                     }
                     const confirmedSegments = Array.isArray(confirmed.segmentos) ? [...confirmed.segmentos] : null;
                     if (!confirmedSegments || confirmedSegments.length === 0) {
-                        this.error = 'El servidor no confirmó horas persistidas para el turno. No vuelvas a guardar; actualiza el catálogo para verificarlo.';
+                        this.error = 'No se confirmaron las horas del horario. No vuelvas a guardarlo; actualiza la lista para verificarlo.';
                         return;
                     }
 
@@ -646,12 +646,12 @@
                         !validTime(segment.hora_inicio_local) || !validTime(segment.hora_fin_local)
                         || ![0, 1].includes(Number(segment.dia_offset_inicio))
                         || ![0, 1].includes(Number(segment.dia_offset_fin)))) {
-                        this.error = 'El servidor no confirmó una entrada y salida persistidas válidas. No vuelvas a guardar; actualiza el catálogo para verificarlo.';
+                        this.error = 'No se confirmaron horas válidas de entrada y salida. No vuelvas a guardar; actualiza la lista para verificarlo.';
                         return;
                     }
 
                     if (this.customizationSource) {
-                        this.refreshWarning = 'La personalización se guardó y confirmó. Se actualizará el catálogo; no la guardes nuevamente.';
+                        this.refreshWarning = 'La personalización se guardó y confirmó. Se actualizará la lista; no la guardes nuevamente.';
                         this.modal?.hide();
                         window.location.reload();
                         return;
@@ -662,15 +662,15 @@
                     }
                     const confirmedTemplate = { ...confirmed, segmentos: confirmedSegments };
                     if (!this.updateTemplateRow(confirmedTemplate) && !this.addTemplateRow(confirmedTemplate)) {
-                        const workplaceName = String(this.rootElement?.dataset.workplaceName || 'la localidad seleccionada');
+                        const workplaceName = String(this.rootElement?.dataset.workplaceName || 'el centro seleccionado');
                         this.refreshWarning = `El turno quedó guardado y confirmado en ${workplaceName}. Se recargará el catálogo; no lo guardes de nuevo.`;
                         this.modal?.hide();
                         window.location.reload();
                         return;
                     }
                     this.success = this.customizationSource
-                        ? `La personalización local de «${confirmed.nombre || name}» fue confirmada en ${String(this.rootElement?.dataset.workplaceName || 'la localidad seleccionada')}.`
-                        : `El turno «${confirmed.nombre || name}» fue registrado y confirmado en ${String(this.rootElement?.dataset.workplaceName || 'la localidad seleccionada')}.`;
+                        ? `El horario personalizado «${confirmed.nombre || name}» fue confirmado en ${String(this.rootElement?.dataset.workplaceName || 'el centro seleccionado')}.`
+                        : `El horario «${confirmed.nombre || name}» fue registrado y confirmado en ${String(this.rootElement?.dataset.workplaceName || 'el centro seleccionado')}.`;
                     this.modal?.hide();
                 } catch (failure) {
                     const status = Number(failure?.response?.status || 0);
@@ -684,7 +684,7 @@
                                 : status === 419
                                     ? 'La protección de sesión venció. Actualiza la página antes de guardar.'
                                     : status >= 500
-                                        ? 'El servidor o la API no pudieron confirmar el registro del turno. Consulta el catálogo antes de reintentar.'
+                                        ? 'No se pudo confirmar el guardado. Actualiza la lista de horarios antes de volver a intentarlo.'
                                         : (failure?.message || 'No fue posible guardar el turno. Revisa los datos e inténtalo de nuevo.'));
                 } finally {
                     this.loading = false;

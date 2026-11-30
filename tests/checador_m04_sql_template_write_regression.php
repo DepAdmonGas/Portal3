@@ -276,7 +276,7 @@ $assert(str_contains($controllerM04, 'ChecadorShiftTemplateSqlWriteService')
     && str_contains($controllerM04, 'requestM04TemplateWorkplaceId($input)')
     && str_contains($controllerM04, '$rawWorkplace !== $workplaceId')
     && str_contains($controllerM04, "\$writtenTemplate['id_estacion'] ?? 0) !== \$workplaceId")
-    && str_contains($controllerSource, 'checador.schedule-history.templates.init.js?v=20261119-1')
+    && str_contains($controllerSource, 'checador.schedule-history.templates.init.js?v=20261130-1')
     && !str_contains($controllerM04, 'createStationShiftTemplate(')
     && !str_contains($controllerM04, 'customizeGlobalShiftTemplate(')
     && !str_contains($controllerM04, 'createStationShiftTemplateVersion(')
@@ -319,5 +319,14 @@ $assert(str_contains($writeServiceSource, 'Capsule::connection(self::CONNECTION_
     && !str_contains($writeServiceSource, 'mariadbSchemaReady')
     && !str_contains($writeServiceSource, 'hasRequiredM04Grants'),
     'M04 uses default SQL transactions, durable idempotency and readback; real SQL failures are handled without manual gates');
+$assert(str_contains($writeServiceSource, "'database_sqlstate' =>")
+    && str_contains($writeServiceSource, "'database_driver_code' =>")
+    && !str_contains($writeServiceSource, "'database_exception_message' =>"),
+    'M04 diagnostic logs include database error codes without recording raw exception messages');
+$assert(str_contains($controllerSource, 'No se confirmó el guardado.')
+    && str_contains($jsSource, 'No se pudo confirmar el guardado.')
+    && !str_contains($jsSource, 'servidor o la API')
+    && !str_contains($jsSource, 'Consulta M04 antes de volver a guardar'),
+    'M04 save feedback uses clear actions and keeps internal transport and module labels out of user messages');
 echo "\n{$passes} PASS, {$fails} FAIL\n";
 exit($fails === 0 ? 0 : 1);

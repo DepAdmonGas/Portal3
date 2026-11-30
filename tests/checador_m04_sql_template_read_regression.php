@@ -226,9 +226,9 @@ $templatesJs = file_get_contents(__DIR__ . '/../public/assets/js/departamento-op
 $assert(str_contains($controllerSource, 'new ChecadorShiftTemplateSqlReadService(null, ChecadorShiftTemplateSqlWriteService::CONNECTION_NAME)')
     && str_contains($controllerSource, 'getShiftTemplates($currentUser, $workplaceId, 1, 200)'),
     'M04 catalog route reads from its authorized SQL connection');
-$assert($renderSource !== '' && !str_contains($renderSource, "'GLOBAL'")
-    && !str_contains($renderSource, 'globalTemplates'),
-    'M04 page render does not request or pass GLOBAL catalog rows');
+$assert($renderSource !== '' && str_contains($renderSource, "\$templateCatalogAccess['include_global_templates'] ?? false")
+    && str_contains($renderSource, "getShiftTemplates(\$currentUser, \$workplaceId, 1, 200, 'GLOBAL')"),
+    'M04 loads global source schedules only when the authorized catalog scope permits customization');
 $assert(str_contains($controllerSource, "\$detailError === 'database_unavailable' ? 'database_error'")
     && str_contains($controllerSource, "\$catalog['error']['kind'] ?? '') === 'permission_denied'")
     && str_contains($viewSource, "\$catalogStatus === 'permission_denied'")
@@ -237,16 +237,22 @@ $assert(str_contains($controllerSource, "\$detailError === 'database_unavailable
     && str_contains($viewSource, "\$catalogStatus === 'received'")
     && str_contains($viewSource, 'No fue posible consultar los horarios. Intenta actualizar la página.') === false,
     'M04 distinguishes SQL failure, authorization denial, and a real empty local catalog');
-$assert(!str_contains($viewSource, 'm04-global-template-sources')
-    && !str_contains($viewSource, 'Plantillas GLOBAL para personalizar')
-    && !str_contains($viewSource, 'data-m04-customize-template')
-    && !str_contains($viewSource, 'Editar personalización')
+$assert(str_contains($viewSource, 'id="m04-template-table"')
+    && str_contains($viewSource, 'id="m04-global-template-table"')
+    && str_contains($viewSource, 'Horarios configurados para el centro seleccionado')
+    && str_contains($viewSource, 'Horarios globales')
+    && str_contains($viewSource, 'data-m04-customize-template')
+    && str_contains($viewSource, 'Editar personalización')
     && str_contains($viewSource, 'id="m04-btn-new-template"')
     && str_contains($viewSource, 'data-m04-edit-template')
     && str_contains($viewSource, 'data-workplace-name=')
-    && str_contains($viewSource, 'Plantillas locales de la localidad seleccionada')
-    && str_contains($viewSource, 'No hay horarios propios de esta localidad.'),
-    'M04 view exposes only the local table with Nuevo and Editar actions');
+    && str_contains($viewSource, 'Aún no hay horarios configurados para este centro de trabajo.'),
+    'M04 view presents authorized local and global schedules with business labels and create/edit/customize actions');
+$assert(str_contains($renderSource, 'No se pudieron consultar los horarios.')
+    && str_contains($renderSource, 'No tienes autorización para consultar los horarios de este centro.')
+    && !str_contains($renderSource, 'Ocurrió un error SQL al leer el catálogo de horarios')
+    && !str_contains($renderSource, 'catálogo GLOBAL autorizado'),
+    'M04 read errors are actionable and do not expose SQL or internal scope labels');
 $accessSource = file_get_contents(__DIR__ . '/../app/Services/ChecadorAccessService.php') ?: '';
 $moduleStationSource = file_get_contents(__DIR__ . '/../app/Services/ModuleStationService.php') ?: '';
 $moduleContextSource = file_get_contents(__DIR__ . '/../app/Controllers/ModuleContextController.php') ?: '';

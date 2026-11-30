@@ -90,7 +90,7 @@
             <span class="rounded-circle bg-white text-primary d-inline-flex align-items-center justify-content-center p-2" aria-hidden="true"><i class="ti ti-clock fs-5"></i></span>
             <div>
                 <h2 class="h5 mb-0 text-white" id="m04-template-catalog-heading">Turnos disponibles</h2>
-                <span class="small text-white-50">Plantillas locales de la localidad seleccionada</span>
+                <span class="small text-white-50">Horarios configurados para el centro seleccionado</span>
             </div>
             <?php if (!empty($canManageStationTemplates)): ?>
                 <button type="button" class="btn bg-white text-primary ms-auto" @click="openCreate()" id="m04-btn-new-template">
@@ -110,28 +110,28 @@
             <div class="alert alert-success py-2 mb-3" role="status" x-show="success" x-cloak x-text="success"></div>
 
             <?php if ($catalogStatus === 'not_requested'): ?>
-                <p class="mb-0 text-muted" role="status">Selecciona una localidad autorizada para consultar los horarios.</p>
+                <p class="mb-0 text-muted" role="status">Selecciona una estación o departamento autorizado para consultar sus horarios.</p>
             <?php elseif ($catalogStatus === 'database_error'): ?>
-                <p class="mb-0 text-warning-emphasis" role="alert"><?= htmlspecialchars((string) ($templateCatalogMessage ?? 'Ocurrió un error SQL al leer el catálogo de horarios. Revisa el registro técnico.'), ENT_QUOTES, 'UTF-8') ?></p>
+                <p class="mb-0 text-warning-emphasis" role="alert"><?= htmlspecialchars((string) ($templateCatalogMessage ?? 'No se pudieron consultar los horarios. Actualiza la página; si el problema continúa, contacta a soporte.'), ENT_QUOTES, 'UTF-8') ?></p>
             <?php elseif ($catalogStatus === 'render_error'): ?>
-                <p class="mb-0 text-warning-emphasis" role="alert"><?= htmlspecialchars((string) ($templateCatalogMessage ?? 'Ocurrió un error al procesar la lectura del catálogo de horarios.'), ENT_QUOTES, 'UTF-8') ?></p>
+                <p class="mb-0 text-warning-emphasis" role="alert"><?= htmlspecialchars((string) ($templateCatalogMessage ?? 'No se pudieron procesar los horarios. Actualiza la página para intentarlo de nuevo.'), ENT_QUOTES, 'UTF-8') ?></p>
             <?php elseif ($catalogStatus === 'unavailable'): ?>
-                <p class="mb-0 text-warning-emphasis" role="status"><?= htmlspecialchars((string) ($templateCatalogMessage ?? 'El catálogo operativo no está disponible en esta consulta.'), ENT_QUOTES, 'UTF-8') ?></p>
+                <p class="mb-0 text-warning-emphasis" role="status"><?= htmlspecialchars((string) ($templateCatalogMessage ?? 'No se pudieron confirmar los horarios disponibles. Actualiza la página para intentarlo de nuevo.'), ENT_QUOTES, 'UTF-8') ?></p>
             <?php elseif ($catalogStatus === 'permission_denied'): ?>
-                <p class="mb-0 text-warning-emphasis" role="status">No tienes autorización para consultar los horarios de esta localidad.</p>
+                <p class="mb-0 text-warning-emphasis" role="status">No tienes autorización para consultar los horarios de este centro.</p>
             <?php elseif (($catalogStatus === 'partial') && ($scheduleTemplates ?? []) === []): ?>
                 <p class="mb-0 text-warning-emphasis" role="status">La consulta no pudo confirmar los horarios disponibles.</p>
             <?php elseif (($scheduleTemplates ?? []) === [] && $catalogStatus === 'received'): ?>
-                <p class="mb-0 text-muted" role="status">No hay horarios propios de esta localidad.</p>
+                <p class="mb-0 text-muted" role="status">Aún no hay horarios configurados para este centro de trabajo.</p>
             <?php else: ?>
                 <?php if ($catalogStatus === 'partial'): ?>
                     <p class="small text-warning-emphasis" role="status">La información de horarios puede estar incompleta.</p>
                 <?php elseif ($catalogStatus === 'database_error'): ?>
-                    <p class="small text-warning-emphasis" role="alert"><?= htmlspecialchars((string) ($templateCatalogMessage ?? 'Ocurrió un error SQL al leer parte del catálogo de horarios.'), ENT_QUOTES, 'UTF-8') ?></p>
+                    <p class="small text-warning-emphasis" role="alert"><?= htmlspecialchars((string) ($templateCatalogMessage ?? 'No se pudieron consultar todos los horarios. Actualiza la página; si el problema continúa, contacta a soporte.'), ENT_QUOTES, 'UTF-8') ?></p>
                 <?php endif; ?>
                 <div class="table-responsive">
                     <table class="table table-sm table-striped table-bordered align-middle mb-0 w-100" id="m04-template-table">
-                        <caption class="visually-hidden">Horarios disponibles para la localidad seleccionada</caption>
+                        <caption class="visually-hidden">Horarios disponibles para el centro de trabajo seleccionado</caption>
                         <thead><tr>
                             <th scope="col">Turno</th>
                             <th scope="col">Entrada</th>
@@ -206,11 +206,11 @@
 
         <?php if (!empty($globalScheduleTemplates) || !empty($globalTemplateError)): ?>
             <div class="card-body border-top">
-                <h3 class="h6">Plantillas globales</h3>
+                <h3 class="h6">Horarios globales</h3>
                 <?php if (!empty($globalTemplateError)): ?><p class="text-warning-emphasis" role="alert"><?= htmlspecialchars((string) $globalTemplateError, ENT_QUOTES, 'UTF-8') ?></p><?php endif; ?>
                 <?php if (!empty($globalScheduleTemplates)): ?>
                     <div class="table-responsive"><table id="m04-global-template-table" class="table table-sm table-striped table-bordered align-middle mb-0 w-100">
-                        <thead><tr><th>Turno global</th><th>Estado</th><?php if (!empty($canManageStationTemplates)): ?><th>Acciones</th><?php endif; ?></tr></thead>
+                        <thead><tr><th>Horario</th><th>Disponibilidad</th><?php if (!empty($canManageStationTemplates)): ?><th>Acciones</th><?php endif; ?></tr></thead>
                         <tbody><?php foreach ($globalScheduleTemplates as $global): ?>
                             <?php
                                 $copy = $global['station_customization']['template'] ?? null;
@@ -227,7 +227,7 @@
                                 }
                                 $json = $payload === null ? '' : json_encode($payload, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE);
                             ?>
-                            <tr><td><?= htmlspecialchars((string) ($global['nombre'] ?? ''), ENT_QUOTES, 'UTF-8') ?></td><td><?= !empty($global['station_customization']) ? 'Personalizada para esta estación' : 'Global' ?></td>
+                            <tr><td><?= htmlspecialchars((string) ($global['nombre'] ?? ''), ENT_QUOTES, 'UTF-8') ?></td><td><?= !empty($global['station_customization']) ? 'Personalizada para este centro' : 'Disponible para personalizar' ?></td>
                                 <?php if (!empty($canManageStationTemplates)): ?><td>
                                     <?php if ($action === 'customize'): ?><a class="dropdown-item pointer" href="#" data-m04-customize-template="<?= htmlspecialchars((string) $json, ENT_QUOTES, 'UTF-8') ?>">Personalizar</a>
                                     <?php elseif ($action === 'edit'): ?><a class="dropdown-item pointer" href="#" data-m04-edit-template="<?= htmlspecialchars((string) $json, ENT_QUOTES, 'UTF-8') ?>">Editar personalización</a><?php endif; ?>

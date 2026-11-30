@@ -168,9 +168,21 @@ final class ChecadorShiftTemplateSqlWriteService
                 'version_conflict', 'source_not_found', 'customization_exists', 'duplicate_template_name', 'readback_mismatch', 'audit_readback_failed'];
             if (!in_array($error, $known, true)) $error = 'database_write_failed';
             try {
+                $databaseException = $exception;
+                while ($databaseException->getPrevious() instanceof Throwable) {
+                    $databaseException = $databaseException->getPrevious();
+                }
+                $sqlState = strtoupper(trim((string) $databaseException->getCode()));
+                if (preg_match('/\A[A-Z0-9]{5}\z/D', $sqlState) !== 1) $sqlState = '';
+                $driverCode = $databaseException instanceof \PDOException && is_array($databaseException->errorInfo ?? null)
+                    ? filter_var($databaseException->errorInfo[1] ?? null, FILTER_VALIDATE_INT)
+                    : false;
                 Logger::warning('Checador M04 SQL template write failed', [
                     'operation' => 'm04_template_' . $operation, 'workplace_id' => $workplaceId,
                     'actor_id' => (int) $actor->id, 'error_code' => $error, 'exception_class' => $exception::class,
+                    'database_exception_class' => $databaseException::class,
+                    'database_sqlstate' => $sqlState !== '' ? $sqlState : null,
+                    'database_driver_code' => $driverCode === false ? null : $driverCode,
                 ]);
             } catch (Throwable) {
                 // Logging is best-effort; a failed write remains a failed response.

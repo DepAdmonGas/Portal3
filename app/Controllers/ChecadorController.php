@@ -2945,8 +2945,8 @@ final class ChecadorController extends BaseController
         }
         self::scheduleTemplateFeedback(($result['ok'] ?? false) ? 'success' : 'error',
             ($result['ok'] ?? false)
-                ? 'La plantilla y sus segmentos persistidos se confirmaron mediante lectura SQL.'
-                : 'No se confirmó el guardado y la lectura SQL posterior. Consulta el catálogo antes de reintentar.',
+                ? 'El horario y sus periodos quedaron guardados y confirmados.'
+                : 'No se confirmó el guardado. Actualiza la lista de horarios antes de volver a intentarlo.',
             $workplaceId);
         self::redirect($redirect);
     }
@@ -3023,7 +3023,8 @@ final class ChecadorController extends BaseController
                 if (!($globalCatalog['ok'] ?? false)) {
                     $globalError = (string) ($globalCatalog['error']['kind'] ?? 'database_unavailable');
                     $fail($globalError === 'permission_denied' ? 'forbidden' : 'catalog_unavailable',
-                        'No se pudo verificar el catálogo GLOBAL autorizado.', $globalError === 'permission_denied' ? 403 : 502);
+                        'No se pudieron consultar los horarios globales para personalizar. Actualiza la página e inténtalo de nuevo.',
+                        $globalError === 'permission_denied' ? 403 : 502);
                 }
                 $globalItems = $globalCatalog['data']['items'] ?? [];
                 foreach ($globalItems as $item) {
@@ -3461,19 +3462,19 @@ final class ChecadorController extends BaseController
                     if (($templateCatalogAccess['include_global_templates'] ?? false) === true) {
                         $globalCatalog = $templateReader->getShiftTemplates($currentUser, $workplaceId, 1, 200, 'GLOBAL');
                         if (($globalCatalog['ok'] ?? false) !== true) {
-                            $globalTemplateError = 'No se pudo consultar el catálogo global autorizado.';
+                            $globalTemplateError = 'No se pudieron consultar los horarios globales para personalizar.';
                         } else {
                             $globalItems = $globalCatalog['data']['items'] ?? [];
-                            if (count($globalItems) > 50) $globalTemplateError = 'El catálogo global puede estar incompleto.';
+                            if (count($globalItems) > 50) $globalTemplateError = 'La lista de horarios globales puede estar incompleta.';
                             $localByKey = array_column($scheduleTemplates, null, 'clave');
                             foreach (array_slice($globalItems, 0, 50) as $globalItem) {
                                 if (($globalItem['scope'] ?? '') !== 'GLOBAL' || ($globalItem['id_estacion'] ?? null) !== null) {
-                                    $globalTemplateError = 'No se pudo verificar una plantilla global.';
+                                    $globalTemplateError = 'No se pudo confirmar uno de los horarios globales.';
                                     continue;
                                 }
                                 $detail = $templateReader->getShiftTemplateVersion($currentUser, (string) $globalItem['clave'], (int) $globalItem['version'], $workplaceId, (int) $globalItem['id'], 'GLOBAL', null);
                                 if (($detail['ok'] ?? false) !== true) {
-                                    $globalTemplateError = 'No se pudo consultar el detalle de todas las plantillas globales.';
+                                    $globalTemplateError = 'No fue posible cargar todos los horarios globales.';
                                     continue;
                                 }
                                 $global = array_merge($globalItem, $detail['data']);
@@ -3485,24 +3486,24 @@ final class ChecadorController extends BaseController
                         }
                     }
                     if ($templateCatalogStatus === 'database_error') {
-                        $templateCatalogMessage = 'Ocurrió un error SQL al leer el detalle de los horarios. Revisa el registro técnico.';
+                        $templateCatalogMessage = 'No se pudieron consultar los horarios. Actualiza la página; si el problema continúa, contacta a soporte.';
                     } elseif ($templateCatalogStatus === 'permission_denied') {
-                        $templateCatalogMessage = 'No tienes autorización para consultar los horarios de esta localidad.';
+                        $templateCatalogMessage = 'No tienes autorización para consultar los horarios de este centro.';
                     } elseif (count($catalogItems) > 50) {
                         $templateCatalogStatus = 'partial';
-                        $templateCatalogMessage = 'Se alcanzó el límite seguro de detalle de 50 plantillas. La lista puede estar incompleta.';
+                        $templateCatalogMessage = 'La lista de horarios podría estar incompleta. Actualiza la página o contacta a soporte.';
                     } elseif ($templateCatalogStatus === 'partial') {
-                        $templateCatalogMessage = 'No se pudo leer el detalle de todas las plantillas recibidas.';
+                        $templateCatalogMessage = 'No se pudieron cargar todos los horarios. Actualiza la página o contacta a soporte.';
                     } else {
-                        $templateCatalogMessage = count($scheduleTemplates) . ' horarios recibidos. El catálogo local no publica un total; la consulta no confirma por sí sola que no existan más.';
+                        $templateCatalogMessage = count($scheduleTemplates) . ' horarios disponibles para este centro.';
                     }
                 } else {
                     if (($catalog['error']['kind'] ?? '') === 'permission_denied') {
                         $templateCatalogStatus = 'permission_denied';
-                        $templateCatalogMessage = 'No tienes autorización para consultar los horarios de esta localidad.';
+                        $templateCatalogMessage = 'No tienes autorización para consultar los horarios de este centro.';
                     } else {
                         $templateCatalogStatus = 'database_error';
-                        $templateCatalogMessage = 'Ocurrió un error SQL al leer el catálogo de horarios. Revisa el registro técnico.';
+                        $templateCatalogMessage = 'No se pudieron consultar los horarios. Actualiza la página; si el problema continúa, contacta a soporte.';
                     }
                 }
             } catch (\Throwable $exception) {
@@ -3584,7 +3585,7 @@ final class ChecadorController extends BaseController
                     '/assets/libs/datatables.net/js/jquery.dataTables.min.js',
                     '/assets/js/core/module-station-selector.js',
                     '/assets/js/departamento-operativo/2-recursos-humanos/checador.module-station.init.js?v=20261021-1',
-                    '/assets/js/departamento-operativo/2-recursos-humanos/checador.schedule-history.templates.init.js?v=20261127-1',
+                    '/assets/js/departamento-operativo/2-recursos-humanos/checador.schedule-history.templates.init.js?v=20261130-1',
                 ],
                 'help' => false,
                 'moduleStationKey' => ChecadorAccessService::MODULE_KEY,
