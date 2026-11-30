@@ -6773,6 +6773,11 @@ final class ChecadorController extends BaseController
             $code = strtoupper(trim((string) ($journey[$field] ?? '')));
             if ($code !== '') $parts[] = $prefix . ': ' . ($labels[$code] ?? 'estado persistido ' . $code);
         }
+        if (($journey['pairing_current_status'] ?? '') === 'ready'
+            && trim((string) ($journey['p1_status'] ?? '')) !== ''
+            && trim((string) ($journey['p2_status'] ?? '')) === '') {
+            $parts[] = 'P2: pendiente para el pareo vigente';
+        }
         if ($parts === []) {
             return ($journey['pairing_current_status'] ?? '') === 'missing'
                 ? 'Jornada materializada; todavía no hay una revisión P1/P2 persistida.'

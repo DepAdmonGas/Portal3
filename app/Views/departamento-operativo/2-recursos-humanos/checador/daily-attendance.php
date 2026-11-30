@@ -96,6 +96,7 @@ $statusPresentation = static fn(string $status): array => match ($status) {
     'punches_unavailable' => ['Marcaciones no disponibles', 'bg-danger-subtle border border-danger-subtle text-body-emphasis', 'ti-alert-triangle'],
     'journey_unavailable' => ['Resultado de Jornada no disponible', 'bg-danger-subtle border border-danger-subtle text-body-emphasis', 'ti-alert-triangle'],
     'journey_not_evaluated' => ['Jornada pendiente de evaluación', 'bg-info-subtle border border-info-subtle text-body-emphasis', 'ti-clock'],
+    'calculation_pending' => ['Cálculo pendiente para la clasificación vigente', 'bg-info-subtle border border-info-subtle text-body-emphasis', 'ti-clock'],
     'calculation_unavailable' => ['Cálculo P2 no disponible', 'bg-danger-subtle border border-danger-subtle text-body-emphasis', 'ti-alert-triangle'],
     'day_off_recorded' => ['Descanso persistido', 'bg-primary-subtle border border-primary-subtle text-body-emphasis', 'ti-info-circle'],
     default => ['No determinado', 'bg-body-secondary border text-body-emphasis', 'ti-info-circle'],

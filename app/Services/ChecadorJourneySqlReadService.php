@@ -171,43 +171,28 @@ final class ChecadorJourneySqlReadService
     /** @return array{status:string,revision:?array,reason:?string} */
     public static function selectCurrentPairing(array $revisions): array
     {
-        $byId = [];
-        $current = [];
-        $maxRevision = 0;
+        $journeyId = null;
+        $latest = null;
+        $ids = [];
         $numbers = [];
         foreach ($revisions as $revision) {
             if (!is_array($revision)) return ['status' => 'invalid', 'revision' => null, 'reason' => 'invalid_revision_row'];
             $id = (int) ($revision['id'] ?? 0);
             $number = (int) ($revision['revision_numero'] ?? 0);
-            $journeyId = (int) ($revision['id_jornada_programada'] ?? 0);
-            if ($id < 1 || $number < 1 || $journeyId < 1 || isset($byId[$id]) || isset($numbers[$number])) {
+            $revisionJourneyId = (int) ($revision['id_jornada_programada'] ?? 0);
+            if ($id < 1 || $number < 1 || $revisionJourneyId < 1 || isset($ids[$id]) || isset($numbers[$number])
+                || ($journeyId !== null && $journeyId !== $revisionJourneyId)) {
                 return ['status' => 'invalid', 'revision' => null, 'reason' => 'invalid_revision_identity'];
             }
-            $byId[$id] = $revision;
+            $journeyId = $revisionJourneyId;
+            $ids[$id] = true;
             $numbers[$number] = true;
-            $maxRevision = max($maxRevision, $number);
-            if (($revision['supercedido_por_id'] ?? null) === null) $current[] = $revision;
+            if ($latest === null || $number > (int) $latest['revision_numero']) $latest = $revision;
         }
         if ($revisions === []) return ['status' => 'missing', 'revision' => null, 'reason' => null];
-        $successorTargets = [];
-        foreach ($revisions as $revision) {
-            $successorId = $revision['supercedido_por_id'] ?? null;
-            if ($successorId === null) continue;
-            if (isset($successorTargets[(int) $successorId])) {
-                return ['status' => 'invalid', 'revision' => null, 'reason' => 'forked_supersession_chain'];
-            }
-            $successorTargets[(int) $successorId] = true;
-            $successor = $byId[(int) $successorId] ?? null;
-            if (!is_array($successor)
-                || (int) ($successor['id_jornada_programada'] ?? 0) !== (int) $revision['id_jornada_programada']
-                || (int) ($successor['revision_numero'] ?? 0) <= (int) $revision['revision_numero']) {
-                return ['status' => 'invalid', 'revision' => null, 'reason' => 'broken_supersession_chain'];
-            }
-        }
-        if (count($current) !== 1 || (int) $current[0]['revision_numero'] !== $maxRevision) {
-            return ['status' => 'invalid', 'revision' => null, 'reason' => 'current_revision_ambiguous'];
-        }
-        return ['status' => 'ready', 'revision' => $current[0], 'reason' => null];
+        // J1 is append-only. supercedido_por_id is optional metadata and is not
+        // the authority for current revision selection; revision_numero is.
+        return ['status' => 'ready', 'revision' => $latest, 'reason' => null];
     }
 
     /** @return array{status:string,revision:?array,reason:?string} */
@@ -457,6 +442,8 @@ final class ChecadorJourneySqlReadService
             'worker_name' => $item['worker_name'],
             'journey_status' => is_string($persistedStatus) ? $persistedStatus : 'RESULT_NOT_AVAILABLE',
             'pairing_current_status' => (string) ($detail['pairing_status'] ?? 'missing'),
+            'p1_status' => $pairing['estado_pareo'] ?? null,
+            'p2_status' => $calculation['estado_calculo'] ?? null,
             'evaluated' => $calculation !== null,
             'evaluated_raw_event_count' => null,
             'context' => [

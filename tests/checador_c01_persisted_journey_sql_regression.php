@@ -149,26 +149,44 @@ $errorRendered = $render([
 $assert(str_contains($errorRendered, 'La lectura falló.') && str_contains($errorRendered, 'id="journey-search-modal"'),
     'filter modal remains available after a query error so the user can correct or retry filters');
 
-$currentPairing = ChecadorJourneySqlReadService::selectCurrentPairing([
-    ['id' => 11, 'id_jornada_programada' => 4, 'revision_numero' => 1, 'supercedido_por_id' => 12],
-    ['id' => 12, 'id_jornada_programada' => 4, 'revision_numero' => 2, 'supercedido_por_id' => null],
+$pairingRevisions = [
+    ['id' => 10, 'id_jornada_programada' => 9, 'revision_numero' => 1, 'supercedido_por_id' => null],
+    ['id' => 14, 'id_jornada_programada' => 9, 'revision_numero' => 2, 'supercedido_por_id' => null],
+    ['id' => 15, 'id_jornada_programada' => 9, 'revision_numero' => 3, 'supercedido_por_id' => null],
+];
+$currentPairing = ChecadorJourneySqlReadService::selectCurrentPairing($pairingRevisions);
+$assert(($currentPairing['status'] ?? '') === 'ready' && (int) ($currentPairing['revision']['id'] ?? 0) === 15,
+    'append-only P1 selects MAX(revision_numero) when all superseded pointers are NULL');
+$currentPairingWithPointers = ChecadorJourneySqlReadService::selectCurrentPairing([
+    ['id' => 10, 'id_jornada_programada' => 9, 'revision_numero' => 1, 'supercedido_por_id' => null],
+    ['id' => 14, 'id_jornada_programada' => 9, 'revision_numero' => 2, 'supercedido_por_id' => 10],
+    ['id' => 15, 'id_jornada_programada' => 9, 'revision_numero' => 3, 'supercedido_por_id' => 14],
 ]);
-$assert(($currentPairing['status'] ?? '') === 'ready' && (int) ($currentPairing['revision']['id'] ?? 0) === 12,
-    'P1 selects the unique latest non-superseded revision');
-$brokenPairing = ChecadorJourneySqlReadService::selectCurrentPairing([
-    ['id' => 11, 'id_jornada_programada' => 4, 'revision_numero' => 1, 'supercedido_por_id' => 99],
-]);
-$assert(($brokenPairing['status'] ?? '') === 'invalid', 'P1 rejects a broken supersession reference');
+$assert(($currentPairingWithPointers['status'] ?? '') === 'ready'
+    && (int) ($currentPairingWithPointers['revision']['id'] ?? 0) === 15,
+    'P1 effective selection remains MAX(revision_numero) when optional supersession pointers exist');
 $currentCalculation = ChecadorJourneySqlReadService::selectCurrentCalculation([
-    ['id' => 21, 'id_jornada_programada' => 4, 'id_pareo_jornada' => 11, 'revision_numero' => 1],
-    ['id' => 22, 'id_jornada_programada' => 4, 'id_pareo_jornada' => 12, 'revision_numero' => 2],
-], 12, 4);
-$assert(($currentCalculation['status'] ?? '') === 'ready' && (int) ($currentCalculation['revision']['id'] ?? 0) === 22,
-    'P2 selects the latest calculation linked to the selected current P1 only');
-$missingCalculation = ChecadorJourneySqlReadService::selectCurrentCalculation([
-    ['id' => 21, 'id_jornada_programada' => 4, 'id_pareo_jornada' => 11, 'revision_numero' => 1],
-], 12, 4);
-$assert(($missingCalculation['status'] ?? '') === 'missing', 'P2 history from a superseded P1 is not combined with current P1');
+    ['id' => 10, 'id_jornada_programada' => 9, 'id_pareo_jornada' => 10, 'revision_numero' => 1],
+    ['id' => 14, 'id_jornada_programada' => 9, 'id_pareo_jornada' => 14, 'revision_numero' => 2],
+    ['id' => 15, 'id_jornada_programada' => 9, 'id_pareo_jornada' => 15, 'revision_numero' => 3],
+], 15, 9);
+$assert(($currentCalculation['status'] ?? '') === 'ready' && (int) ($currentCalculation['revision']['id'] ?? 0) === 15
+    && (int) ($currentCalculation['revision']['id_pareo_jornada'] ?? 0) === 15,
+    'P2 selection requires the exact effective P1 reference');
+$staleCalculation = ChecadorJourneySqlReadService::selectCurrentCalculation([
+    ['id' => 10, 'id_jornada_programada' => 9, 'id_pareo_jornada' => 10, 'revision_numero' => 1],
+    ['id' => 14, 'id_jornada_programada' => 9, 'id_pareo_jornada' => 14, 'revision_numero' => 2],
+], 15, 9);
+$assert(($staleCalculation['status'] ?? '') === 'missing' && ($staleCalculation['revision'] ?? null) === null,
+    'a latest J2 linked to an older P1 is not reused as current');
+$assert(App\Services\ChecadorAttendanceProjection::persistedJourneyStatus([
+    'p1_status' => 'EXACT_PAIR', 'p2_status' => null, 'pairing_current_status' => 'ready',
+]) === 'calculation_pending', 'missing J2 for the effective P1 is presented as pending calculation');
+$statusMessageMethod = new ReflectionMethod(ChecadorController::class, 'persistedJourneyStatusMessage');
+$statusMessageMethod->setAccessible(true);
+$assert(str_contains((string) $statusMessageMethod->invoke(null, [
+    'p1_status' => 'EXACT_PAIR', 'p2_status' => null, 'pairing_current_status' => 'ready',
+]), 'P2: pendiente para el pareo vigente'), 'M01 detail identifies that the effective P1 has no matching current P2');
 
 $assert(ChecadorJourneySqlReadService::membershipConfirmsWorkplace([
     'status' => 'RESOLVED_SINGLE', 'assignments' => [['workplace_id' => 1]],
@@ -187,6 +205,15 @@ $assert(($invalidRange['error'] ?? '') === 'invalid_date_range', 'invalid and re
 
 $projectMethod = new ReflectionMethod(ChecadorJourneySqlReadService::class, 'projectJourney');
 $projectMethod->setAccessible(true);
+$selectedPairingFixture = [
+    'id' => (int) $currentPairing['revision']['id'], 'revision_numero' => 3,
+    'estado_pareo' => 'PARTIAL_MISSING_OUT',
+    'segments' => [['id' => 3001, 'ordinal' => 1, 'status' => 'PARTIAL_MISSING_OUT']],
+    'associated_events' => [
+        ['id_pareo_segmento' => 3001, 'rol_marcacion' => 'ENTRY', 'event' => ['event_uuid' => 'c01-entry-current', 'ocurrido_at_utc' => '2026-11-25 12:05:00']],
+        ['id_pareo_segmento' => null, 'rol_marcacion' => 'SURPLUS', 'event' => ['event_uuid' => 'c01-extra-current', 'ocurrido_at_utc' => '2026-11-25 20:30:00']],
+    ],
+];
 $projectedFixture = $projectMethod->invoke(new ChecadorJourneySqlReadService(static fn(int $id): bool => true), [
     'journey_id' => 701, 'worker_id' => 558, 'worker_name' => 'Fixture C01/M01', 'workplace_id' => 1,
     'work_date' => '2026-11-25',
@@ -197,30 +224,37 @@ $projectedFixture = $projectMethod->invoke(new ChecadorJourneySqlReadService(sta
     ],
 ], [
     'pairing_status' => 'ready',
-    'pairing' => [
-        'id' => 801, 'revision_numero' => 1, 'estado_pareo' => 'PARTIAL_MISSING_OUT',
-        'segments' => [['id' => 3001, 'ordinal' => 1, 'status' => 'PARTIAL_MISSING_OUT']],
-        'associated_events' => [
-            ['id_pareo_segmento' => 3001, 'rol_marcacion' => 'ENTRY', 'event' => ['event_uuid' => 'c01-entry', 'ocurrido_at_utc' => '2026-11-25 12:05:00']],
-            ['id_pareo_segmento' => null, 'rol_marcacion' => 'SURPLUS', 'event' => ['event_uuid' => 'c01-extra', 'ocurrido_at_utc' => '2026-11-25 20:30:00']],
-        ],
-    ],
-    'calculation' => ['id' => 901, 'revision_numero' => 1, 'estado_calculo' => 'PARTIAL_DATA', 'segundos_trabajados_totales' => null],
+    'pairing' => $selectedPairingFixture,
+    'calculation' => null,
     'pairing_history' => [], 'calculation_history' => [],
 ]);
 $assert(is_array($projectedFixture)
+    && (int) ($projectedFixture['pairing']['id'] ?? 0) === 15
     && ($projectedFixture['persisted_pairing_events'][0]['pairing_role'] ?? '') === 'ENTRY'
     && ($projectedFixture['persisted_pairing_events'][0]['segment_ordinal'] ?? 0) === 1
     && !array_key_exists('segment_ordinal', $projectedFixture['persisted_pairing_events'][1] ?? [])
-    && ($projectedFixture['calculation']['estado_calculo'] ?? '') === 'PARTIAL_DATA',
-    'isolated C01 projection maps persisted segment identity to ordinal and leaves unsegmented surplus unclassified');
+    && ($projectedFixture['p2_status'] ?? null) === null
+    && ($projectedFixture['p1_status'] ?? '') === 'PARTIAL_MISSING_OUT',
+    'M01 current projection contains only the MAX P1 associations and preserves SURPLUS without slot metadata');
 $projectedM01Fixture = App\Services\ChecadorAttendanceProjection::workerRow(
     ['worker_id' => 558, 'full_name' => 'Fixture C01/M01'], [], $projectedFixture, 'America/Mexico_City'
 );
-$assert(($projectedM01Fixture['slots']['ENTRY:1']['event']['event_uuid'] ?? '') === 'c01-entry'
+$assert(($projectedM01Fixture['slots']['ENTRY:1']['event']['event_uuid'] ?? '') === 'c01-entry-current'
     && $projectedM01Fixture['slots']['EXIT:1']['event'] === null
-    && ($projectedM01Fixture['additional_events'][0]['event_uuid'] ?? '') === 'c01-extra',
-    'M01 consumes C01 persisted P1 role/ordinal only and retains additional association events');
+    && ($projectedM01Fixture['additional_events'][0]['event_uuid'] ?? '') === 'c01-extra-current'
+    && ($projectedM01Fixture['status'] ?? '') === 'calculation_pending',
+    'M01 consumes current persisted P1 slots, keeps SURPLUS additional, and marks missing current P2 pending');
+$duplicateProjection = App\Services\ChecadorAttendanceProjection::workerRow(
+    ['worker_id' => 558, 'full_name' => 'Fixture C01/M01'],
+    [['event_uuid' => 'raw-entry'], ['event_uuid' => 'raw-entry']],
+    ['pairing_current_status' => 'missing'], 'America/Mexico_City'
+);
+$assert(count($duplicateProjection['additional_events'] ?? []) === 1
+    && count(array_unique(array_column($duplicateProjection['additional_events'], 'event_uuid'))) === 1,
+    'M01 deduplicates repeated event associations in the current worker projection');
+$assert(str_contains($controllerSource, '$rosterById[$profileId] = $rosterById[$profileId] ?? $profile;')
+    && str_contains($controllerSource, '$attendanceRows[$workerId] = $row;'),
+    'M01 roster and attendance projections key rows by canonical worker ID to prevent duplicate collaborators');
 
 Dotenv::createImmutable($base)->safeLoad();
 Database::initialize();

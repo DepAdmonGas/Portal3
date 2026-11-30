@@ -157,6 +157,16 @@ $notEvaluatedVars['attendanceRows'][0]['status'] = 'journey_not_evaluated';
 $notEvaluatedHtml = $render($notEvaluatedVars);
 $assert(str_contains($notEvaluatedHtml, 'bg-info-subtle border border-info-subtle text-body-emphasis') && str_contains($notEvaluatedHtml, 'Jornada pendiente de evaluación'),
     'persisted journey-not-evaluated status uses the requested neutral label');
+$pendingCalculationVars = $vars;
+$pendingCalculationVars['attendanceRows'][0] = \App\Services\ChecadorAttendanceProjection::workerRow(
+    ['worker_id' => 900001, 'full_name' => 'Ana García', 'employee_number' => 'EMP-009'], [],
+    ['pairing_current_status' => 'ready', 'p1_status' => 'EXACT_PAIR', 'p2_status' => null],
+    'America/Mexico_City'
+);
+$pendingCalculationHtml = $render($pendingCalculationVars);
+$assert(str_contains($pendingCalculationHtml, 'Cálculo pendiente para la clasificación vigente')
+    && str_contains($pendingCalculationHtml, 'bg-info-subtle border border-info-subtle text-body-emphasis'),
+    'effective P1 without a matching P2 uses the existing neutral pending badge');
 $detailFooter = '';
 if (preg_match('/<div class="modal-footer">([\s\S]*?)<\/div>\s*<\/div>\s*<\/div>\s*<\/div>/', $html, $footerMatches) === 1) {
     $detailFooter = $footerMatches[1];

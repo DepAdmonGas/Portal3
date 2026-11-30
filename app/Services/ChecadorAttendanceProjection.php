@@ -30,6 +30,7 @@ final class ChecadorAttendanceProjection
             || in_array($calculation, ['WORKPLACE_MISMATCH', 'REVIEW_REQUIRED'], true)) {
             return 'review';
         }
+        if ($pairingCurrent === 'ready' && $pairing !== '' && $calculation === '') return 'calculation_pending';
         if (in_array($pairing, [
             'PARTIAL_MISSING_IN', 'PARTIAL_MISSING_OUT', 'UNMATCHED_NO_PUNCHES', 'PENDING_SYNC_COMPLETION',
         ], true) || in_array($calculation, [
