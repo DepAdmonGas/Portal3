@@ -129,7 +129,7 @@ $assert(str_contains($viewSource, "'journey_href' => \$journeyHref")
     && str_contains($auditDetailSource, 'Marcaciones asociadas al pareo')
     && str_contains($auditDetailSource, 'foreach ($auditEvents as $auditEvent)')
     && str_contains($auditDetailSource, 'Este conjunto no acredita por sí solo la completitud L2.'), 'P3HP14A journey-specific detail lists persisted associations without claiming full evaluation evidence');
-$assert(isset($data['evaluated_raw_events'][5]['segment_ordinal']) && $data['evaluated_raw_events'][5]['segment_ordinal'] === 3 && str_contains($journeyViewSource, 'segmentos adicionales'), 'P3HP15 segment ordinal 3 and disclosure preserved');
+$assert(isset($data['evaluated_raw_events'][5]['segment_ordinal']) && $data['evaluated_raw_events'][5]['segment_ordinal'] === 3 && str_contains($journeyViewSource, 'Periodos adicionales registrados'), 'P3HP15 segment ordinal 3 and disclosure preserved');
 $assert(count($projection['slots']) === 4 && ($projection['slots']['ENTRY:1']['event']['event_uuid'] ?? '') === 'p3h-1' && str_contains($journeyViewSource, '$additionalSegments'), 'P3HP16 additional segments do not alter primary meanings');
 $assert(!str_contains($projectionSource, "'AMBIGUOUS' =>") && str_contains($journeyViewSource, 'AMBIGUOUS_PAIRING'), 'P3HP17 AMBIGUOUS is not a pairing role');
 $assert(($projection['journey_status'] ?? '') === 'AMBIGUOUS_PAIRING' && str_contains($journeyViewSource, 'ambigüedad'), 'P3HP18 ambiguity remains segment/Journey scoped');
@@ -147,7 +147,7 @@ $assert(($projection['slots']['ENTRY:1']['time_local']['time'] ?? '') === '08:00
 $assert(str_contains($contractSource, 'COMPACT_TIMEZONE_ABBREVIATION: NO'), 'P3HP25 timezone abbreviation is absent');
 $assert(str_contains($viewSource, 'Fecha local:') && str_contains($contractSource, 'CROSS_CALENDAR_DATE_DISCLOSURE: YES'), 'P3HP26 cross-calendar date disclosed');
 $assert(str_contains($projectionSource, 'setTimezone') && !str_contains($projectionSource, 'modify('), 'P3HP27 timezone/workday ownership is not recalculated');
-$assert(str_contains($viewSource, 'journey_href') && str_contains($journeyViewSource, 'Información técnica') && str_contains($journeyViewSource, 'evaluated_raw_events'), 'P3HP28 provenance/detail access preserved');
+$assert(str_contains($viewSource, 'journey_href') && str_contains($journeyViewSource, 'Diagnóstico técnico') && str_contains($journeyViewSource, 'evaluated_raw_events'), 'P3HP28 provenance/detail access preserved');
 $assert(str_contains($controllerSource, '$journeys = []'), 'P3HP29 employee context clears projection');
 $assert(str_contains($controllerSource, '$journeyErrors = []') && str_contains($controllerSource, 'requestedWorkplace'), 'P3HP30 workplace context clears projection');
 $assert(str_contains($controllerSource, "'date' => \$date") && str_contains($controllerSource, 'newSnapshotRef'), 'P3HP31 date context is isolated');

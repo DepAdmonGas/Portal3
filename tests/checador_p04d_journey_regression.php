@@ -105,7 +105,7 @@ $assert(!preg_match('/fetch\(|axios\.|XMLHttpRequest|api\/v2\/journeys/i', $view
 $assert($request instanceof RequestInterface && str_contains((string) $request->getUri(), '/api/v2/journeys/evaluate'), 'P4D10 exact contract endpoint is used');
 $assert(($body['id_estacion'] ?? 0) === 1 && ($body['fecha_local'] ?? '') === '2026-10-12' && ($body['snapshot_audit_ref'] ?? '') === 'audit-1', 'P4D11 exact request payload is used');
 $assert(($result['data']['calculation']['segundos_trabajados_totales'] ?? null) === 28800 && !str_contains($serviceSource, 'segundos_trabajados_totales'), 'P4D12 response is parsed without local recalculation');
-$assert(str_contains($viewSource, "'UNSCHEDULED' => 'Sin asignación informada'")
+$assert(str_contains($viewSource, "'UNSCHEDULED' => 'Sin horario asignado'")
     && str_contains($viewSource, 'UNSCHEDULED'), 'P4D13 UNSCHEDULED is rendered distinctly in its Journey workspace');
 $assert(!str_contains($viewSource, "'UNSCHEDULED' => 'Descanso programado'"), 'P4D14 UNSCHEDULED does not become DAY_OFF');
 $assert(!str_contains($viewSource, 'SIN MARCACIÓN'), 'P4D15 UNSCHEDULED does not become SIN MARCACIÓN');

@@ -150,7 +150,7 @@ $assert(($failed['error']['kind'] ?? '') === 'api_unavailable' && str_contains($
 $assert(!preg_match('/op_rh_v2_|INSERT\s+INTO|UPDATE\s+op_rh/i', $serviceSource . $controllerSource), 'P3F33 no Portal3 provenance DB writes');
 $assert(str_contains($viewSource, 'Nunca se activa automáticamente') && !preg_match('/RecibosNomina|payroll|aprobar|rechazar/', $viewSource), 'P3F34 no automatic FALTA/incidence/payroll behavior introduced');
 $assert(str_contains($viewSource, '<details id="journey-audit-detail-')
-    && str_contains($viewSource, '<summary class="fw-semibold">Información técnica</summary>')
+    && str_contains($viewSource, '<summary class="fw-semibold">Diagnóstico técnico</summary>')
     && !preg_match('/<details[^>]*\bopen\b/', $viewSource), 'P3F35 technical evidence is collapsed initially and keyboard accessible');
 
 printf("CHECADOR_P3F_JOURNEY_AUDIT_RESULT: %d PASS / %d FAIL / 0 SKIPPED\n", $passes, $fails);

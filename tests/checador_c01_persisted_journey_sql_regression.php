@@ -92,11 +92,11 @@ $fixture = [
     'p1_status' => 'EXACT_PAIR',
     'p2_status' => 'CALCULATED',
     'context' => ['id_personal' => 558, 'id_estacion' => 1, 'fecha_local' => '2026-11-19', 'timezone' => 'America/Mexico_City'],
-    'schedule' => ['estado_jornada' => 'SCHEDULED', 'scheduled_start_utc' => '2026-11-19 13:50:00', 'scheduled_end_utc' => '2026-11-19 20:00:00', 'payload_segmentos_json' => '[{"ordinal":1}]'],
+    'schedule' => ['estado_jornada' => 'SCHEDULED', 'scheduled_start_utc' => '2026-11-19 13:50:00', 'scheduled_end_utc' => '2026-11-19 20:00:00', 'payload_segmentos_json' => '[{"ordinal":1,"tipo_segmento":"WORK","hora_inicio_local":"07:50:00","hora_fin_local":"14:00:00","dia_offset_fin":0}]'],
     'pairing' => ['id' => 801, 'revision_numero' => 2, 'version_algoritmo' => 'p1-test', 'estado_completitud_l2' => 'INCOMPLETE', 'estado_pareo' => 'PAIRED', 'segments' => [['ordinal' => 1, 'status' => 'EXACT_PAIR', 'entry_event_uuid' => 'event-c01-in', 'exit_event_uuid' => 'event-c01-out'], ['ordinal' => 3, 'status' => 'UNMATCHED', 'created_at_utc' => '2026-11-19 23:30:00']], 'associated_events' => []],
     'calculation' => ['id' => 901, 'revision_numero' => 3, 'version_algoritmo_calculo' => 'p2-test', 'estado_calculo' => 'CALCULATED', 'segundos_trabajados_totales' => 28800, 'segments' => [['ordinal_segmento' => 1, 'tipo_segmento' => 'WORK', 'estado_segmento' => 'CALCULATED', 'segundos_programados' => 28800, 'segundos_trabajados' => null, 'delta_llegada_segundos' => null, 'delta_salida_segundos' => null, 'segundos_candidatos_fuera_horario' => null]]],
     'pairing_history' => [['id' => 800, 'revision_numero' => 1, 'estado_pareo' => 'REVIEW_REQUIRED', 'version_algoritmo' => 'p1-old', 'creado_at_utc' => '2026-11-19 23:00:00', 'fingerprint_ejecucion' => 'p1-old-fp'], ['id' => 801, 'revision_numero' => 2, 'estado_pareo' => 'EXACT_PAIR', 'version_algoritmo' => 'p1-test', 'creado_at_utc' => '2026-11-19 23:05:00', 'fingerprint_ejecucion' => 'p1-current-fp']],
-    'calculation_history' => [['id' => 900, 'revision_numero' => 2, 'estado_calculo' => 'REVIEW_REQUIRED', 'version_algoritmo_calculo' => 'p2-old', 'creado_at_utc' => '2026-11-19 23:10:00', 'fingerprint_ejecucion' => 'p2-old-fp'], ['id' => 901, 'revision_numero' => 3, 'id_pareo_jornada' => 801, 'estado_calculo' => 'CALCULATED', 'version_algoritmo_calculo' => 'p2-test', 'creado_at_utc' => '2026-11-19 23:20:00', 'fingerprint_ejecucion' => 'p2-current-fp']],
+    'calculation_history' => [['id' => 900, 'revision_numero' => 2, 'id_pareo_jornada' => 800, 'estado_calculo' => 'REVIEW_REQUIRED', 'version_algoritmo_calculo' => 'p2-old', 'creado_at_utc' => '2026-11-19 23:10:00', 'fingerprint_ejecucion' => 'p2-old-fp'], ['id' => 901, 'revision_numero' => 3, 'id_pareo_jornada' => 801, 'estado_calculo' => 'CALCULATED', 'version_algoritmo_calculo' => 'p2-test', 'creado_at_utc' => '2026-11-19 23:20:00', 'fingerprint_ejecucion' => 'p2-current-fp']],
     'provenance' => ['journey_created_at_utc' => '2026-11-19 22:00:00', 'l2_status_persisted' => 'INCOMPLETE'],
     'source_evidence' => ['level2_verification' => 'not_independently_verifiable'],
     'persisted_pairing_events' => [
@@ -138,24 +138,80 @@ $assert(str_contains($rendered, 'Trabajadora C01') && str_contains($rendered, 'E
     && str_contains($rendered, 'Estación Centro') && str_contains($rendered, 'Marcación adicional')
     && str_contains($rendered, '07:50–14:00') && str_contains($rendered, 'Horario asignado')
     && str_contains($rendered, '08:00:12') && str_contains($rendered, '2026-11-19 14:00:12')
-    && str_contains($rendered, 'Selección') && str_contains($rendered, 'Vigente') && str_contains($rendered, 'Histórica')
+    && str_contains($rendered, 'Vigente') && str_contains($rendered, 'Histórica')
     && str_contains($rendered, 'journey-search-toggle') && str_contains($rendered, 'journey-filter-workplace')
     && str_contains($rendered, 'Buscar jornadas laborales') && str_contains($rendered, 'Selecciona un periodo de hasta 31 días para consultar las jornadas laborales.')
-    && str_contains($rendered, 'Información técnica') && str_contains($rendered, 'Resumen de la jornada')
+    && str_contains($rendered, 'Diagnóstico técnico') && str_contains($rendered, 'Resumen de la jornada')
     && str_contains($rendered, 'Marcaciones de la jornada') && str_contains($rendered, 'Recepción')
     && str_contains($rendered, 'Entrada 1') && str_contains($rendered, 'Salida 1')
-    && str_contains($rendered, 'Historial de revisiones P1/P2') && str_contains($rendered, 'INCOMPLETE')
-    && str_contains($rendered, 'Segmentos P1 persistidos') && str_contains($rendered, 'segmentos adicionales persistidos')
-    && str_contains($rendered, 'Segmentos P2 persistidos') && str_contains($rendered, 'Tiempo trabajado original (segundos)')
-    && str_contains($rendered, 'Candidatos fuera de horario (segundos)')
+    && str_contains($rendered, 'Periodo de trabajo') && str_contains($rendered, 'Duración programada')
+    && str_contains($rendered, 'Historial de evaluaciones') && str_contains($rendered, 'Evaluación de marcaciones')
+    && str_contains($rendered, 'Evaluación de tiempo') && str_contains($rendered, 'Evaluación de marcaciones #2')
+    && str_contains($rendered, '17:05:00')
     && $tableEnd !== false && $detailModal !== false && $detailModal > $tableEnd,
     'fixture rendering exposes the persisted detail/history modals after the DataTables table');
+$assert(str_contains($rendered, 'Historial original de evaluaciones') && str_contains($rendered, 'Periodos de asistencia registrados')
+    && str_contains($rendered, 'Periodos adicionales registrados') && str_contains($rendered, 'Resultados por periodo de trabajo'),
+    'technical history and segment tables keep their complete, understandable headings');
+$assert(str_contains($rendered, 'Tiempo trabajado original (segundos)') && str_contains($rendered, 'Candidatos fuera de horario (segundos)'),
+    'original duration values and outside-schedule candidates remain available in technical diagnosis');
+$assert(str_contains($rendered, 'Estado original de recepción') && str_contains($rendered, 'RECEIVED'),
+    'the original punch reception code remains available in technical diagnosis');
+$businessDetail = explode('<details id="journey-audit-detail-', $rendered, 2)[0];
+$technicalDetailsStart = strpos($rendered, '<details id="journey-audit-detail-');
+$assert($technicalDetailsStart !== false && preg_match('/<details id="journey-audit-detail-[^"]*"[^>]*open/', $rendered) !== 1
+    && str_contains($rendered, '&quot;tipo_segmento&quot;') && !str_contains($businessDetail, '&quot;tipo_segmento&quot;')
+    && !str_contains($businessDetail, 'PENDING_SYNC') && !str_contains($businessDetail, 'RECEIVED')
+    && !str_contains($businessDetail, 'segmentos P1 persistidos'),
+    'the schedule snapshot and raw processing codes are confined to the initially collapsed technical section');
+$markingSection = explode('<h4 class="h6">Marcaciones de la jornada', $rendered, 2)[1] ?? '';
+$markingSection = explode('<details class="mb-4" id="journey-evaluation-history-', $markingSection, 2)[0];
+$assert(!str_contains($markingSection, '2026-11-19'), 'the workday date is not repeated for punches recorded on the same date');
+$assert(str_contains($businessDetail, 'Evaluación de marcaciones #1') && str_contains($businessDetail, 'Evaluación de marcaciones #2')
+    && str_contains($businessDetail, 'Marcaciones emparejadas') && str_contains($businessDetail, 'Evaluación disponible'),
+    'the business history explains current and historical evaluations while preserving exact P2-to-P1 links');
+$translatedHistory = $fixture;
+$translatedHistory['pairing_history'][0]['estado_pareo'] = 'PENDING_SYNC_COMPLETION';
+$translatedHistory['calculation_history'][0]['estado_calculo'] = 'PARTIAL_DATA';
+$translatedHistoryHtml = $render(array_replace($viewVars, ['journeys' => [701 => $translatedHistory]]));
+$translatedHistorySummary = explode('<details id="journey-audit-detail-', $translatedHistoryHtml, 2)[0];
+$assert(str_contains($translatedHistorySummary, 'Pendiente de confirmar las marcaciones')
+    && str_contains($translatedHistorySummary, 'Evaluación incompleta')
+    && !str_contains($translatedHistorySummary, 'PENDING_SYNC_COMPLETION') && !str_contains($translatedHistorySummary, 'PARTIAL_DATA'),
+    'known persisted results use administrative Spanish while their raw codes stay in technical diagnosis');
+$pendingCalculationHistory = $fixture;
+$pendingCalculationHistory['calculation_history'][0]['estado_calculo'] = 'PENDING_SYNC';
+$pendingCalculationHtml = $render(array_replace($viewVars, ['journeys' => [701 => $pendingCalculationHistory]]));
+$assert(str_contains(explode('<details id="journey-audit-detail-', $pendingCalculationHtml, 2)[0], 'Evaluación pendiente'),
+    'PENDING_SYNC is translated to a neutral pending evaluation in the history');
+$missingOutHistory = $fixture;
+$missingOutHistory['pairing_history'][0]['estado_pareo'] = 'PARTIAL_MISSING_OUT';
+$missingOutHistoryHtml = $render(array_replace($viewVars, ['journeys' => [701 => $missingOutHistory]]));
+$assert(str_contains(explode('<details id="journey-audit-detail-', $missingOutHistoryHtml, 2)[0], 'Salida pendiente'),
+    'PARTIAL_MISSING_OUT is translated without exposing the internal code');
+$unlinkedHistory = $fixture;
+$unlinkedHistory['calculation_history'][1]['id_pareo_jornada'] = 899;
+$unlinkedHistoryHtml = $render(array_replace($viewVars, ['journeys' => [701 => $unlinkedHistory]]));
+$assert(str_contains(explode('<details id="journey-audit-detail-', $unlinkedHistoryHtml, 2)[0], 'Vinculación no disponible'),
+    'a P2 history row with no exact P1 reference is not paired with another evaluation');
 $crossDayJourney = $fixture;
 $crossDayJourney['schedule']['scheduled_start_utc'] = '2026-11-20 03:00:00';
 $crossDayJourney['schedule']['scheduled_end_utc'] = '2026-11-20 10:00:00';
+$crossDayJourney['schedule']['payload_segmentos_json'] = '[{"ordinal":1,"tipo_segmento":"WORK","hora_inicio_local":"21:00:00","hora_fin_local":"04:00:00","dia_offset_fin":1}]';
 $crossDayHtml = $render(array_replace($viewVars, ['journeys' => [701 => $crossDayJourney]]));
-$assert(str_contains($crossDayHtml, '2026-11-19 21:00–2026-11-20 04:00'),
-    'assigned schedule displays both local dates when its UTC interval crosses the workday boundary');
+$assert(str_contains($crossDayHtml, '2026-11-19 21:00–2026-11-20 04:00') && str_contains($crossDayHtml, '2026-11-20 04:00'),
+    'assigned schedule presents the snapshot period end date when it crosses the workday boundary');
+$crossDatePunchJourney = $fixture;
+$crossDatePunchJourney['persisted_pairing_events'][] = [
+    'pairing_role' => 'EXIT', 'segment_ordinal' => 1, 'event_uuid' => 'event-c01-next-day',
+    'ocurrido_at_utc' => '2026-11-20 06:00:12',
+    'local_time' => ['date' => '2026-11-20', 'time' => '00:00', 'time_seconds' => '00:00:12', 'utc' => '2026-11-20 06:00:12'],
+    'processing_status' => 'RECEIVED',
+];
+$crossDatePunchHtml = $render(array_replace($viewVars, ['journeys' => [701 => $crossDatePunchJourney]]));
+$crossDatePunchSection = explode('<h4 class="h6">Marcaciones de la jornada', $crossDatePunchHtml, 2)[1] ?? '';
+$crossDatePunchSection = explode('<details class="mb-4" id="journey-evaluation-history-', $crossDatePunchSection, 2)[0];
+$assert(str_contains($crossDatePunchSection, '2026-11-20'), 'a punch recorded on another local date displays its explicit date');
 $invalidZoneJourney = $fixture;
 $invalidZoneJourney['context']['timezone'] = 'America/Mexico_City/Invalid';
 $invalidZoneHtml = $render(array_replace($viewVars, ['journeys' => [701 => $invalidZoneJourney]]));
