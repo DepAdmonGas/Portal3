@@ -112,7 +112,7 @@ class SasisopaController extends BaseController
             'modulo' => $this->modulo,
             'fechaInicio' => $fechainicio,
             'fechaTermino' => $fechatermino,
-            'organigrama' => asset('/images/organigramas/' . $estacion->organigrama),
+            'organigrama' => self::urlOrganigramaEstacion((string)($estacion->organigrama ?? '')),
             'links' => [
                 '/css/sasisopa/reporte-secciones.css?v=' . (@filemtime(PUBLIC_PATH . '/assets/css/sasisopa/reporte-secciones.css') ?: 1),
                 '/libs/datatables.net-bs5/css/dataTables.bootstrap5.min.css',
@@ -2375,25 +2375,7 @@ class SasisopaController extends BaseController
         $moduleCtx = ModuleStationService::getContext('sasisopa');
         $idEstacion = $moduleCtx['id_estacion'];
         $estacion = $idEstacion ? Estacion::find($idEstacion) : null;
-        $organigrama = null;
-
-        if ($estacion) {
-            $nombreOrganigrama = basename(str_replace('\\', '/', (string)($estacion->organigrama ?? '')));
-            $directoriosOrganigrama = [
-                PUBLIC_PATH . '/uploads/archivos/organigrama/',
-                PUBLIC_PATH . '/uploads/archivos/organigrama/organigramas/',
-                PUBLIC_PATH . '/assets/images/organigramas/',
-            ];
-
-            foreach ($directoriosOrganigrama as $directorioOrganigrama) {
-                $rutaOrganigrama = $directorioOrganigrama . $nombreOrganigrama;
-
-                if ($nombreOrganigrama !== '' && is_file($rutaOrganigrama) && is_readable($rutaOrganigrama)) {
-                    $organigrama = '/download?tipo=organigrama&file=' . rawurlencode($nombreOrganigrama) . '&view=1';
-                    break;
-                }
-            }
-        }
+        $organigrama = self::urlOrganigramaEstacion((string)($estacion->organigrama ?? ''));
 
         $data = [
             'title' => $title,
@@ -2423,6 +2405,26 @@ class SasisopaController extends BaseController
         ];
 
         View::render('sasisopa/funciones-responsabilidades-autoridad', $data, 'sasisopa');
+    }
+
+    private static function urlOrganigramaEstacion(string $archivo): ?string
+    {
+        $nombre = basename(str_replace('\\', '/', trim($archivo)));
+        if ($nombre === '' || $nombre === '.' || $nombre === '..') return null;
+
+        foreach (['/uploads/archivos/organigrama/', '/uploads/archivos/organigrama/organigramas/'] as $directorio) {
+            $ruta = PUBLIC_PATH . $directorio . $nombre;
+            if (is_file($ruta) && is_readable($ruta)) {
+                return '/download?tipo=organigrama&file=' . rawurlencode($nombre) . '&view=1';
+            }
+        }
+
+        $ruta = PUBLIC_PATH . '/assets/images/organigramas/' . $nombre;
+        if (is_file($ruta) && is_readable($ruta)) {
+            return asset('images/organigramas/' . rawurlencode($nombre));
+        }
+
+        return null;
     }
 
     public function datatableListaRepresentanteTecnico()

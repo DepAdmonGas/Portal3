@@ -65,7 +65,7 @@ class CursosController extends BaseController
                 '/js/vendor.min.js',
                 '/libs/datatables.net/js/jquery.dataTables.min.js',
                 '/js/core/module-station-selector.js?v=' . time(),
-                '/js/cursos/index.action.init.js?v=1.7',
+                '/js/cursos/index.action.init.js?v=' . (@filemtime(PUBLIC_PATH . '/assets/js/cursos/index.action.init.js') ?: 1),
             ]
         ];
 
@@ -110,12 +110,13 @@ class CursosController extends BaseController
             'filtro_usuario' => $this->filtro_usuario,
             'estacionId' => $estacionSgm,
             'moduleStationKey' => 'sgm',
-            'multiestacion' => (bool) $estacionSgm,
+            'multiestacion' => MultiestacionService::isEnabled(),
             'links' => [],
             'scripts' => [
                 '/js/vendor.min.js',
+                '/libs/datatables.net/js/jquery.dataTables.min.js',
                 '/js/core/module-station-selector.js?v=' . time(),
-                '/js/cursos/index.action.init.js?v=1.5',
+                '/js/cursos/index.action.init.js?v=' . (@filemtime(PUBLIC_PATH . '/assets/js/cursos/index.action.init.js') ?: 1),
             ]
         ];
 
@@ -188,20 +189,10 @@ class CursosController extends BaseController
                 ->where('estado', 0)
                 ->whereDate('fecha_programada', '<=', date('Y-m-d'));
 
-            if ($categoria === 'SGM') {
+            if (MultiestacionService::isEnabled() && in_array($categoria, ['SGM', 'SASISOPA'], true)) {
 
-                $idEstacion = ModuleStationService::getContext('sgm')['id_estacion'] ?? null;
-
-                if ($idEstacion) {
-
-                    $query->where('id_estacion', $idEstacion);
-                } else {
-
-                    $query->where('id_personal', $this->userId());
-                }
-            } elseif (MultiestacionService::isEnabled() && $categoria === 'SASISOPA') {
-
-                $query->where('id_estacion', ModuleStationService::getContext('sasisopa')['id_estacion'] ?? null);
+                $modulo = $categoria === 'SGM' ? 'sgm' : 'sasisopa';
+                $query->where('id_estacion', ModuleStationService::getContext($modulo)['id_estacion'] ?? null);
             } else {
 
                 $query->where('id_personal', $this->userId());
@@ -657,8 +648,7 @@ class CursosController extends BaseController
                 ModuleStationService::getContext('sgm')['id_estacion']
                 ?? null;
 
-            $multiestacion =
-                (bool) $idEstacion;
+            $multiestacion = MultiestacionService::isEnabled();
         } else {
 
             $multiestacion =
@@ -802,7 +792,7 @@ class CursosController extends BaseController
             if ($tema->categoria === 'SGM') {
 
                 $idEstacion = ModuleStationService::getContext('sgm')['id_estacion'] ?? null;
-                $multiestacion = (bool) $idEstacion;
+                $multiestacion = MultiestacionService::isEnabled();
             } else {
 
                 $multiestacion = ($tema->categoria === 'SASISOPA')

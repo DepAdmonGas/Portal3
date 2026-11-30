@@ -335,7 +335,7 @@ document.addEventListener('alpine:init', () => {
             name:'Orden'
         });
 
-        if(res.success){
+        if(res?.success){
             await this.cargarOrdenes();
         }
 

@@ -1,4 +1,10 @@
 <?php
+$fechaNacimientoFicha = trim((string) ($usuario->fecha_nacimiento ?? ''));
+if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $fechaNacimientoFicha, $partesFechaFicha)
+    || (int) $partesFechaFicha[1] === 0
+    || !checkdate((int) $partesFechaFicha[2], (int) $partesFechaFicha[3], (int) $partesFechaFicha[1])) {
+    $fechaNacimientoFicha = '';
+}
 $firmaArchivoFicha = basename((string) ($usuario->firma ?? ''));
 $firmaUrlFicha = $firmaArchivoFicha !== ''
     && is_file(PUBLIC_PATH . '/uploads/firma-personal/' . $firmaArchivoFicha)
@@ -13,7 +19,7 @@ $firmaUrlFicha = $firmaArchivoFicha !== ''
     x-init='Object.assign($data, <?= htmlspecialchars(json_encode([
         "nombre" => $usuario->nombre ?? "",
         "domicilio" => $usuario->domicilio ?? "",
-        "fechaNacimiento" => $usuario->fecha_nacimiento ?? "",
+        "fechaNacimiento" => $fechaNacimientoFicha,
         "estadoCivil" => $usuario->estado_civil ?? "",
         "seguroSocial" => $usuario->seguro_social ?? "",
         "telefono" => $usuario->telefono ?? "",

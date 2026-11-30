@@ -177,9 +177,6 @@ table.firma tbody th { background-color: #ffffff; font-weight: bold; }
 <tr>
 <th class="firma-detalle">
 <?php $imagenFirma = $f['firma_img_data'] ?? ''; ?>
-<?php if ($imagenFirma === '' && !empty($f['firma_img_url'])): ?>
-<?php $imagenFirma = base_url() . $f['firma_img_url']; ?>
-<?php endif; ?>
 <?php if ($imagenFirma !== ''): ?>
 <img src="<?= htmlspecialchars($imagenFirma, ENT_QUOTES, 'UTF-8') ?>">
 <?php elseif (in_array($f['tipo_firma'], ['B', 'C'], true)): ?>
@@ -193,7 +190,11 @@ table.firma tbody th { background-color: #ffffff; font-weight: bold; }
 <div><b>Fecha: <?= htmlspecialchars($f['fecha_pdf'] ?? 'Fecha no disponible') ?></b></div>
 <?php endif; ?>
 <?php elseif (in_array($f['tipo_firma'], ['A', 'D'], true)): ?>
+<?php if (trim((string)($f['firma'] ?? '')) === ''): ?>
+<div class="firma-estado" style="color: #6c757d;">Sin firma registrada.</div>
+<?php else: ?>
 <div class="firma-estado">La firma está registrada, pero su imagen no está disponible.</div>
+<?php endif; ?>
 <?php endif; ?>
 </th>
 </tr>
