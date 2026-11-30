@@ -647,7 +647,8 @@ x-data="reporte('<?= $fechaInicio ?>', '<?= $fechaTermino ?>')">
 
     <div class="row g-3 mb-3">
         <div class="col-12 d-flex">
-            <a class="card w-100 border-0 overflow-hidden position-relative card-hover text-decoration-none" href="<?= $organigrama ?? '' ?>" download>
+            <?php if (!empty($organigrama)): ?>
+            <a class="card w-100 border-0 overflow-hidden position-relative card-hover text-decoration-none" href="<?= htmlspecialchars($organigrama, ENT_QUOTES, 'UTF-8') ?>" download>
     <div class="card-body p-4 pb-0 mb-0 d-flex flex-column justify-content-between">
         <div class="d-flex align-items-center gap-3">
             <div class="rounded-circle bg-primary text-white fw-bold d-flex align-items-center justify-content-center flex-shrink-0" style="width: 60px; height: 60px; font-size: 1.1rem;">
@@ -663,6 +664,9 @@ x-data="reporte('<?= $fechaInicio ?>', '<?= $fechaTermino ?>')">
         <div class="icon-transition"><i class="ti ti-download fs-5"></i></div>
     </div>
 </a>
+            <?php else: ?>
+            <div class="card w-100 border-0"><div class="card-body text-center text-muted"><i class="ti ti-file-off fs-6 me-2"></i>Organigrama no disponible</div></div>
+            <?php endif; ?>
         </div>
     </div>
 

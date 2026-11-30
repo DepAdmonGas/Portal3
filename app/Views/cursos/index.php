@@ -79,7 +79,7 @@ class="alert alert-secondary border-0 text-center text-muted py-4 mt-4">
 
 <!----------------------- Pendientes ----------------------->
 <div class="col-12 p-0">
-<template x-if="!loadingPendientes && cursos.length">
+<template x-if="!loadingPendientes">
 
 <div class="card border-primary cursos-pendientes-card">
 
@@ -95,6 +95,10 @@ x-text="total">
 </div>
 
 <div class="card-body">
+<template x-if="errorPendientes">
+<div class="alert alert-danger mb-0" role="alert">No se pudieron cargar los cursos pendientes. Intenta nuevamente.</div>
+</template>
+<template x-if="!errorPendientes">
 <div class="datatables">
 <div class="table-responsive">
 <table id="table-cursos-pendientes" class="table table-striped table-bordered mb-0 align-middle w-100" style="table-layout: fixed;">
@@ -115,6 +119,7 @@ x-text="total">
 </table>
 </div>
 </div>
+</template>
 </div>
 
 

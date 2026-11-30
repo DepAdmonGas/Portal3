@@ -22,7 +22,7 @@
     <link
         rel="shortcut icon"
         type="image/png"
-        href="/assets/images/logos/favicon.png">
+        href="/assets/images/logos/icono-web.png">
 
     <!-- Modernize -->
     <link
@@ -39,7 +39,7 @@
     <div class="preloader">
 
         <img
-            src="/assets/images/logos/favicon.png"
+            src="/assets/images/logos/icono-web.png"
             alt="Cargando"
             class="lds-ripple img-fluid">
 

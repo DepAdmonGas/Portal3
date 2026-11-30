@@ -6,6 +6,7 @@ document.addEventListener('alpine:init', () => {
 
         loadingModulos: true,
         loadingPendientes: true,
+        errorPendientes: false,
         modulos: [],
 
         total: 0,
@@ -54,6 +55,7 @@ document.addEventListener('alpine:init', () => {
         async pendientes() {
 
             this.loadingPendientes = true;
+            this.errorPendientes = false;
 
             try {
 
@@ -67,13 +69,18 @@ document.addEventListener('alpine:init', () => {
 
                     this.total = data.total;
 
+                } else {
+                    throw new Error('No se pudieron consultar los cursos pendientes.');
                 }
 
+            } catch (error) {
+                console.error('Error al consultar cursos pendientes:', error);
+                this.errorPendientes = true;
             } finally {
 
                 this.loadingPendientes = false;
                 await new Promise(resolve => this.$nextTick(resolve));
-                this.inicializarTablaPendientes();
+                if (!this.errorPendientes) this.inicializarTablaPendientes();
 
             }
 

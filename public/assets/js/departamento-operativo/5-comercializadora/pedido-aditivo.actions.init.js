@@ -13,6 +13,7 @@ esMultiestacion: false,
 idEstacion: 0,
 idUsuario: 0,
 hayContexto: false,
+guardandoProducto: false,
 
 solicitudActual: { id: 0, tambos: [], status: 0, total_tambos: 0 },
 

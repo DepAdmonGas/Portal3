@@ -23,6 +23,11 @@ document.addEventListener('alpine:init', () => {
         },
         renderChart(chartData) {
 
+            if (this.chart) {
+                this.chart.updateOptions({ labels: chartData.labels, series: chartData.series });
+                return;
+            }
+
             const options = {
                 chart: {
                     type: 'pie',

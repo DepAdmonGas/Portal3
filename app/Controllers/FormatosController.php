@@ -509,11 +509,7 @@ if ($firma['fecha_pdf'] === '') {
 $firma['fecha_pdf'] = 'Fecha no disponible';
 }
 if (in_array($tipo, ['A', 'D'], true)) {
-$rutaImagen = FormatosService::obtenerFirmaImagen((string)($firma['firma'] ?? ''));
-if ($rutaImagen !== null) {
-$mime = mime_content_type($rutaImagen) ?: 'image/png';
-$firma['firma_img_data'] = 'data:' . $mime . ';base64,' . base64_encode((string)file_get_contents($rutaImagen));
-}
+$firma['firma_img_data'] = FormatosService::obtenerFirmaImagenPdf((string)($firma['firma'] ?? ''));
 }
 $firmasPdf[] = $firma;
 }
@@ -543,11 +539,7 @@ $titulos = [
 $titulo = ($titulos[$detalle['formato']] ?? $detalle['formato_nombre']) . ' ' . $detalle['nombre_localidad'];
 
 ob_start();
-extract([
-'detalle' => $detalle,
-'firmas'  => $firmasPdf,
-'titulo'  => $titulo,
-], EXTR_SKIP);
+$firmas = $firmasPdf;
 require __DIR__ . '/../Views/departamento-operativo/2-recursos-humanos/formatos/pdf.php';
 $html = ob_get_clean();
 

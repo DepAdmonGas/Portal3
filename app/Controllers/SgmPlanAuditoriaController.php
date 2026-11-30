@@ -264,7 +264,7 @@ class SgmPlanAuditoriaController extends BaseController
                     $auditoria->estacion?->permisocre,
 
                     'fecha' =>
-                    $plan->fecha?->format('Y-m-d'),
+                    self::fechaParaInput($plan->getRawOriginal('fecha')),
 
                     'nom_director' =>
                     $plan->nom_director,
@@ -279,7 +279,7 @@ class SgmPlanAuditoriaController extends BaseController
                     $plan->alcance_auditoria,
 
                     'fecha_programada' =>
-                    $plan->fecha_programada?->format('Y-m-d'),
+                    self::fechaParaInput($plan->getRawOriginal('fecha_programada')),
 
                     'sitio' => $plan->sitio,
 
@@ -381,6 +381,18 @@ class SgmPlanAuditoriaController extends BaseController
         JsonResponse::success(
             'Responsable eliminado correctamente.'
         );
+    }
+
+    private static function fechaParaInput(mixed $valor): string
+    {
+        $fecha = trim((string)($valor ?? ''));
+        if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})(?: \d{2}:\d{2}:\d{2})?$/', $fecha, $partes)
+            || (int)$partes[1] === 0
+            || !checkdate((int)$partes[2], (int)$partes[3], (int)$partes[1])) {
+            return '';
+        }
+
+        return substr($fecha, 0, 10);
     }
 
     public function editar(): void

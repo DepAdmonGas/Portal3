@@ -196,7 +196,7 @@ document.addEventListener('alpine:init', () => {
 
         async eliminarResponsable(id) {
 
-            await this.deleteAction({
+            const resultado = await this.deleteAction({
 
                 url: '/sgm/auditorias-internas-externas-atencion-hallazgos/plan-auditoria/responsable/delete',
                 id,
@@ -204,6 +204,7 @@ document.addEventListener('alpine:init', () => {
 
             });
 
+            if (!resultado?.success) return;
             this.responsables = this.responsables.filter(
                 responsable => Number(responsable.id) !== Number(id)
             );
@@ -373,7 +374,7 @@ document.addEventListener('alpine:init', () => {
 
         async eliminarAuditor(id) {
 
-            await this.deleteAction({
+            const resultado = await this.deleteAction({
 
                 url: '/sgm/auditorias-internas-externas-atencion-hallazgos/plan-auditoria/auditor/delete',
                 id,
@@ -381,6 +382,7 @@ document.addEventListener('alpine:init', () => {
 
             });
 
+             if (!resultado?.success) return;
              this.auditores = this.auditores.filter(
             auditor => Number(auditor.id) !== Number(id)
         );
@@ -497,7 +499,7 @@ document.addEventListener('alpine:init', () => {
 
             try {
 
-                await this.deleteAction({
+                const resultado = await this.deleteAction({
 
                     url:
                         '/sgm/auditorias-internas-externas-atencion-hallazgos/plan-auditoria/auxiliar/delete',
@@ -508,6 +510,7 @@ document.addEventListener('alpine:init', () => {
 
                 });
 
+                if (!resultado?.success) return;
                 // Actualizar tabla inmediatamente
                 this.auxiliares = this.auxiliares.filter(
                     auxiliar =>
@@ -660,7 +663,7 @@ document.addEventListener('alpine:init', () => {
 
             try {
 
-                await this.deleteAction({
+                const resultado = await this.deleteAction({
 
                     url:
                         '/sgm/auditorias-internas-externas-atencion-hallazgos/plan-auditoria/agenda/delete',
@@ -672,6 +675,7 @@ document.addEventListener('alpine:init', () => {
                 });
 
 
+                if (!resultado?.success) return;
                 this.agenda = this.agenda.filter(
                     agenda =>
                         Number(agenda.id) !== Number(id)

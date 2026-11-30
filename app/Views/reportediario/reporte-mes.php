@@ -490,7 +490,7 @@ x-data="{ ...actions(), ...reporteMes(<?= $mes ?>, <?= $year ?>) }">
             <!-- Body -->
 
             <div class="d-flex flex-column flex-grow-1 overflow-hidden bg-light" style="min-height:0;">
-            <?php \App\Core\View::renderPartial('partials/_chat-request-summary.php', ['contextoComentarioExpression' => 'mensajeRow']); ?>
+            <?php \App\Core\View::renderPartial('partials/_chat-request-summary', ['contextoComentarioExpression' => 'mensajeRow']); ?>
             <div class="chat-box w-100 flex-grow-1 d-flex flex-column" style="min-height:0;">
             <div class="chat-box-inner p-3 flex-grow-1 overflow-auto" style="min-height:0;overscroll-behavior:contain;" x-ref="chatContainer">
 
