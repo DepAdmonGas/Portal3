@@ -147,7 +147,7 @@ $assert(($projection['slots']['ENTRY:1']['time_local']['time'] ?? '') === '08:00
 $assert(str_contains($contractSource, 'COMPACT_TIMEZONE_ABBREVIATION: NO'), 'P3HP25 timezone abbreviation is absent');
 $assert(str_contains($viewSource, 'Fecha local:') && str_contains($contractSource, 'CROSS_CALENDAR_DATE_DISCLOSURE: YES'), 'P3HP26 cross-calendar date disclosed');
 $assert(str_contains($projectionSource, 'setTimezone') && !str_contains($projectionSource, 'modify('), 'P3HP27 timezone/workday ownership is not recalculated');
-$assert(str_contains($viewSource, 'journey_href') && str_contains($journeyViewSource, 'Detalle de auditoría') && str_contains($journeyViewSource, 'evaluated_raw_events'), 'P3HP28 provenance/detail access preserved');
+$assert(str_contains($viewSource, 'journey_href') && str_contains($journeyViewSource, 'Información técnica') && str_contains($journeyViewSource, 'evaluated_raw_events'), 'P3HP28 provenance/detail access preserved');
 $assert(str_contains($controllerSource, '$journeys = []'), 'P3HP29 employee context clears projection');
 $assert(str_contains($controllerSource, '$journeyErrors = []') && str_contains($controllerSource, 'requestedWorkplace'), 'P3HP30 workplace context clears projection');
 $assert(str_contains($controllerSource, "'date' => \$date") && str_contains($controllerSource, 'newSnapshotRef'), 'P3HP31 date context is isolated');

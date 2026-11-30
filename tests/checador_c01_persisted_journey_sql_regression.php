@@ -88,12 +88,14 @@ $fixture = [
     'worker_name' => 'Trabajadora C01',
     'journey_status' => 'CALCULATED',
     'pairing_current_status' => 'ready',
+    'p1_status' => 'EXACT_PAIR',
+    'p2_status' => 'CALCULATED',
     'context' => ['id_personal' => 558, 'id_estacion' => 1, 'fecha_local' => '2026-11-19', 'timezone' => 'America/Mexico_City'],
-    'schedule' => ['estado_jornada' => 'SCHEDULED', 'scheduled_start_utc' => '2026-11-19 14:00:00', 'scheduled_end_utc' => '2026-11-19 23:00:00', 'payload_segmentos_json' => '[{"ordinal":1}]'],
+    'schedule' => ['estado_jornada' => 'SCHEDULED', 'scheduled_start_utc' => '2026-11-19 13:50:00', 'scheduled_end_utc' => '2026-11-19 20:00:00', 'payload_segmentos_json' => '[{"ordinal":1}]'],
     'pairing' => ['id' => 801, 'revision_numero' => 2, 'version_algoritmo' => 'p1-test', 'estado_completitud_l2' => 'INCOMPLETE', 'estado_pareo' => 'PAIRED', 'segments' => [['ordinal' => 1, 'status' => 'EXACT_PAIR', 'entry_event_uuid' => 'event-c01-in', 'exit_event_uuid' => 'event-c01-out'], ['ordinal' => 3, 'status' => 'UNMATCHED', 'created_at_utc' => '2026-11-19 23:30:00']], 'associated_events' => []],
     'calculation' => ['id' => 901, 'revision_numero' => 3, 'version_algoritmo_calculo' => 'p2-test', 'estado_calculo' => 'CALCULATED', 'segundos_trabajados_totales' => 28800, 'segments' => [['ordinal_segmento' => 1, 'tipo_segmento' => 'WORK', 'estado_segmento' => 'CALCULATED', 'segundos_programados' => 28800, 'segundos_trabajados' => null, 'delta_llegada_segundos' => null, 'delta_salida_segundos' => null, 'segundos_candidatos_fuera_horario' => null]]],
-    'pairing_history' => [['id' => 800, 'revision_numero' => 1, 'estado_pareo' => 'REVIEW_REQUIRED', 'version_algoritmo' => 'p1-old', 'creado_at_utc' => '2026-11-19 23:00:00', 'fingerprint_ejecucion' => 'p1-old-fp']],
-    'calculation_history' => [['id' => 900, 'revision_numero' => 2, 'estado_calculo' => 'REVIEW_REQUIRED', 'version_algoritmo_calculo' => 'p2-old', 'creado_at_utc' => '2026-11-19 23:10:00', 'fingerprint_ejecucion' => 'p2-old-fp']],
+    'pairing_history' => [['id' => 800, 'revision_numero' => 1, 'estado_pareo' => 'REVIEW_REQUIRED', 'version_algoritmo' => 'p1-old', 'creado_at_utc' => '2026-11-19 23:00:00', 'fingerprint_ejecucion' => 'p1-old-fp'], ['id' => 801, 'revision_numero' => 2, 'estado_pareo' => 'EXACT_PAIR', 'version_algoritmo' => 'p1-test', 'creado_at_utc' => '2026-11-19 23:05:00', 'fingerprint_ejecucion' => 'p1-current-fp']],
+    'calculation_history' => [['id' => 900, 'revision_numero' => 2, 'estado_calculo' => 'REVIEW_REQUIRED', 'version_algoritmo_calculo' => 'p2-old', 'creado_at_utc' => '2026-11-19 23:10:00', 'fingerprint_ejecucion' => 'p2-old-fp'], ['id' => 901, 'revision_numero' => 3, 'id_pareo_jornada' => 801, 'estado_calculo' => 'CALCULATED', 'version_algoritmo_calculo' => 'p2-test', 'creado_at_utc' => '2026-11-19 23:20:00', 'fingerprint_ejecucion' => 'p2-current-fp']],
     'provenance' => ['journey_created_at_utc' => '2026-11-19 22:00:00', 'l2_status_persisted' => 'INCOMPLETE'],
     'source_evidence' => ['level2_verification' => 'not_independently_verifiable'],
     'persisted_pairing_events' => [
@@ -115,28 +117,66 @@ $selectionRequiredRendered = $render([
     'startDate' => '', 'endDate' => '', 'workerSelectOptions' => [],
 ]);
 $assert(str_contains($selectionRequiredRendered, 'Selecciona una estación o departamento autorizado.')
-    && preg_match('/id="journey-options"[\s\S]*?<button[^>]*disabled[^>]*>/', $selectionRequiredRendered) === 1,
+    && preg_match('/id="journey-search-toggle"[^>]*disabled/', $selectionRequiredRendered) === 1,
     'selection-required state is clear and search stays unavailable without an authorized selected locality');
 
-$rendered = $render([
+$viewVars = [
     'state' => 'success', 'stateMessage' => '', 'journeys' => [701 => $fixture], 'journeyErrors' => [],
     'journeyPagination' => ['page' => 1, 'total_records' => 1, 'total_pages' => 1], 'excludedUnverifiedCount' => 0,
     'selectedWorkplaceId' => 1, 'selectedWorkplaceName' => 'Estación Centro', 'selectedWorkerId' => null, 'selectedDate' => '2026-11-19',
     'startDate' => '2026-11-19', 'endDate' => '2026-11-19',
+    'workplaces' => [['id' => 1, 'nombre' => 'Estación Centro'], ['id' => 2, 'nombre' => 'Estación Norte']],
     'workerSelectOptions' => [['worker_id' => 558, 'full_name' => 'Trabajadora C01', 'employee_number' => 'C01-558']],
-]);
+];
+$rendered = $render($viewVars);
 $tableEnd = strpos($rendered, '</table>');
 $detailModal = strpos($rendered, 'id="journey-detail-701"');
-$assert(str_contains($rendered, 'Trabajadora C01') && str_contains($rendered, 'Resultado disponible')
+$assert(str_contains($rendered, 'Trabajadora C01') && str_contains($rendered, 'Evaluación disponible')
     && str_contains($rendered, 'Trabajadora C01 · C01-558')
     && str_contains($rendered, 'Entrada 1') && str_contains($rendered, 'Salida 2')
     && str_contains($rendered, 'Estación Centro') && str_contains($rendered, 'Marcación adicional')
+    && str_contains($rendered, '07:50–14:00') && str_contains($rendered, 'Horario asignado')
     && str_contains($rendered, '08:00:12') && str_contains($rendered, '2026-11-19 14:00:12')
+    && str_contains($rendered, 'Selección') && str_contains($rendered, 'Vigente') && str_contains($rendered, 'Histórica')
+    && str_contains($rendered, 'journey-search-toggle') && str_contains($rendered, 'journey-filter-workplace')
+    && str_contains($rendered, 'Buscar jornadas laborales') && str_contains($rendered, 'Selecciona un periodo de hasta 31 días para consultar las jornadas laborales.')
+    && str_contains($rendered, 'Información técnica') && str_contains($rendered, 'Posiciones de marcación')
     && str_contains($rendered, 'Historial de revisiones P1/P2') && str_contains($rendered, 'INCOMPLETE')
     && str_contains($rendered, 'Segmentos P1 persistidos') && str_contains($rendered, 'segmentos adicionales persistidos')
     && str_contains($rendered, 'Segmentos P2 persistidos') && str_contains($rendered, 'No disponible')
     && $tableEnd !== false && $detailModal !== false && $detailModal > $tableEnd,
     'fixture rendering exposes the persisted detail/history modals after the DataTables table');
+$crossDayJourney = $fixture;
+$crossDayJourney['schedule']['scheduled_start_utc'] = '2026-11-20 03:00:00';
+$crossDayJourney['schedule']['scheduled_end_utc'] = '2026-11-20 10:00:00';
+$crossDayHtml = $render(array_replace($viewVars, ['journeys' => [701 => $crossDayJourney]]));
+$assert(str_contains($crossDayHtml, '2026-11-19 21:00–2026-11-20 04:00'),
+    'assigned schedule displays both local dates when its UTC interval crosses the workday boundary');
+$invalidZoneJourney = $fixture;
+$invalidZoneJourney['context']['timezone'] = 'America/Mexico_City/Invalid';
+$invalidZoneHtml = $render(array_replace($viewVars, ['journeys' => [701 => $invalidZoneJourney]]));
+$assert(str_contains($invalidZoneHtml, 'Horario local no disponible') && str_contains($invalidZoneHtml, '2026-11-19 13:50:00'),
+    'invalid schedule timezone fails closed while the persisted UTC values remain in technical detail');
+$missingZoneJourney = $fixture;
+$missingZoneJourney['context']['timezone'] = null;
+$missingZoneHtml = $render(array_replace($viewVars, ['journeys' => [701 => $missingZoneJourney]]));
+$assert(str_contains($missingZoneHtml, 'Horario local no disponible'), 'missing schedule timezone does not fall back to the server timezone');
+$knownPendingJourney = $fixture;
+$knownPendingJourney['journey_status'] = 'PENDING_SYNC';
+$knownPendingJourney['p1_status'] = 'PARTIAL_MISSING_OUT';
+$knownPendingJourney['p2_status'] = 'PENDING_SYNC';
+$knownPendingHtml = $render(array_replace($viewVars, ['journeys' => [701 => $knownPendingJourney]]));
+$assert(str_contains($knownPendingHtml, 'Información insuficiente') && !str_contains($knownPendingHtml, 'Estado no reconocido'),
+    'known persisted P1/P2 pending statuses reuse the M01 operational presentation');
+$unknownStatusJourney = $fixture;
+$unknownStatusJourney['journey_status'] = 'FUTURE_P2_STATE';
+$unknownStatusJourney['p1_status'] = 'FUTURE_P1_STATE';
+$unknownStatusJourney['p2_status'] = 'FUTURE_P2_STATE';
+$unknownStatusJourney['pairing']['estado_pareo'] = 'FUTURE_P1_STATE';
+$unknownStatusJourney['calculation']['estado_calculo'] = 'FUTURE_P2_STATE';
+$unknownStatusHtml = $render(array_replace($viewVars, ['journeys' => [701 => $unknownStatusJourney]]));
+$assert(str_contains($unknownStatusHtml, 'No determinado') && str_contains($unknownStatusHtml, 'FUTURE_P1_STATE')
+    && str_contains($unknownStatusHtml, 'FUTURE_P2_STATE'), 'unknown status stays neutral and raw persisted values remain available technically');
 $emptyRendered = $render([
     'state' => 'success', 'stateMessage' => '', 'journeys' => [], 'journeyErrors' => [],
     'journeyPagination' => ['page' => 1, 'total_records' => 0, 'total_pages' => 1], 'excludedUnverifiedCount' => 0,
