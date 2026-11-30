@@ -286,7 +286,7 @@ $assert(str_contains($mainTable, 'Ver detalle')
     && str_contains($html, 'id="daily-attendance-detail-900001-0"')
     && str_contains($html, 'Marcaciones originales y trazabilidad')
     && str_contains($html, '2026-10-23T14:00:00Z')
-    && str_contains($html, 'Registro adicional') && str_contains($html, 'Registro sin emparejar')
+    && str_contains($html, 'Marcación adicional') && str_contains($html, 'Registro sin emparejar')
     && str_contains($html, '2026-10-23 19:06') && str_contains($html, '2026-10-23 20:11')
     && str_contains($html, 'Integridad no verificada por Portal3'), 'detail modal preserves local/UTC event provenance and additional/unmatched events');
 $temporaryScriptsStart = strpos($dashboardWorkspaceSource, "...(\$workspace === 'temporary-access' ? [");

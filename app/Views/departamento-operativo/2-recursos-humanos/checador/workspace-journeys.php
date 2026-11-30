@@ -81,7 +81,9 @@ $journeyDetails = [];
                             $pairing = is_array($journey['pairing'] ?? null) ? $journey['pairing'] : [];
                             $provenance = is_array($journey['provenance'] ?? null) ? $journey['provenance'] : [];
                             $source = is_array($journey['source_evidence'] ?? null) ? $journey['source_evidence'] : [];
-                            $auditEvents = is_array($journey['evaluated_raw_events'] ?? null) ? $journey['evaluated_raw_events'] : [];
+                            $auditEvents = is_array($journey['persisted_pairing_events'] ?? null)
+                                ? $journey['persisted_pairing_events']
+                                : (is_array($journey['evaluated_raw_events'] ?? null) ? $journey['evaluated_raw_events'] : []);
                             $eventCount = $journey['evaluated_raw_event_count'] ?? null;
                             $eventsComplete = false;
                             $segments = is_array($pairing['segments'] ?? null) ? $pairing['segments'] : [];

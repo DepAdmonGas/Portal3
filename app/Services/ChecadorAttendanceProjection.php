@@ -78,7 +78,15 @@ final class ChecadorAttendanceProjection
         }
         foreach ($slotEvents as $index => $event) {
             if (!is_array($event)) continue;
-            $sourceEvents[self::eventKey($event, 'pairing-' . $index)] ??= $event;
+            $eventKey = self::eventKey($event, 'pairing-' . $index);
+            if (!isset($sourceEvents[$eventKey])) {
+                $sourceEvents[$eventKey] = $event;
+            } else {
+                // Keep raw provenance while taking classification only from P1.
+                unset($sourceEvents[$eventKey]['pairing_role'], $sourceEvents[$eventKey]['segment_ordinal']);
+                if (array_key_exists('pairing_role', $event)) $sourceEvents[$eventKey]['pairing_role'] = $event['pairing_role'];
+                if (array_key_exists('segment_ordinal', $event)) $sourceEvents[$eventKey]['segment_ordinal'] = $event['segment_ordinal'];
+            }
         }
 
         foreach ($slotEvents as $event) {
@@ -91,7 +99,7 @@ final class ChecadorAttendanceProjection
             $eventKey = self::eventKey($event, 'pairing-' . count($classifiedIds));
             if ($key !== null && array_key_exists($key, $slots)) {
                 if ($slots[$key] === null) {
-                    $slots[$key] = $event;
+                    $slots[$key] = $sourceEvents[$eventKey] ?? $event;
                     $classifiedIds[$eventKey] = true;
                 } else {
                     $duplicates[$key] = true;
@@ -151,6 +159,7 @@ final class ChecadorAttendanceProjection
                 ? $journey['evaluated_raw_event_count'] : null,
             'evaluated_raw_events' => is_array($journey) && is_array($journey['evaluated_raw_events'] ?? null)
                 ? $journey['evaluated_raw_events'] : null,
+            'persisted_pairing_subset' => is_array($journey) && ($journey['persisted_pairing_subset'] ?? false) === true,
             'slots' => $renderedSlots,
             'additional_events' => $extra,
             'status' => $status,

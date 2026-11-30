@@ -479,7 +479,8 @@ final class ChecadorJourneySqlReadService
             ],
             // Associations are a persisted P1 subset, not a complete evaluated-event snapshot.
             'persisted_pairing_events' => $associatedEvents,
-            'evaluated_raw_events' => $associatedEvents,
+            'persisted_pairing_subset' => true,
+            'evaluated_raw_events' => null,
         ];
     }
 

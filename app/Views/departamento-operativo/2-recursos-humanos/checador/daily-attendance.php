@@ -194,7 +194,7 @@ foreach ($attendanceRows as $rowIndex => $attendanceRow) {
         $roleKey = in_array($role, ['ENTRY', 'EXIT'], true) && $ordinal !== null ? $role . ':' . $ordinal : '';
         $evidence[] = [
             'label' => isset($ambiguousSlots[$roleKey]) ? 'Registro con posición repetida' : match ($role) {
-                'SURPLUS' => 'Registro adicional',
+                'SURPLUS' => 'Marcación adicional',
                 'UNMATCHED' => 'Registro sin emparejar',
                 'ENTRY', 'EXIT' => 'Evento adicional de jornada',
                 default => 'Registro pendiente de clasificación',
@@ -275,6 +275,7 @@ foreach ($attendanceRows as $rowIndex => $attendanceRow) {
         'evaluated_raw_event_count' => $evaluatedRawEventCount,
         'evaluated_raw_events' => $evaluatedRawEvents,
         'evaluated_raw_events_complete' => $evaluatedRawEventsComplete,
+        'persisted_pairing_subset' => ($attendanceRow['persisted_pairing_subset'] ?? false) === true,
         'status' => $status,
         'journey_message' => trim((string) ($attendanceRow['journey_message'] ?? '')),
         'incidence_count' => is_int($attendanceRow['incidence_count'] ?? null) ? $attendanceRow['incidence_count'] : null,
@@ -503,6 +504,8 @@ if ($rosterFallbackDisplayed) {
                                     </div>
                                 <?php endif; ?>
                             </details>
+                        <?php elseif ($viewRow['persisted_pairing_subset']): ?>
+                            <p class="alert alert-warning py-2" role="status">Las asociaciones persistidas no permiten confirmar el conjunto completo de marcaciones evaluadas; consulta la trazabilidad de la Jornada.</p>
                         <?php elseif ($viewRow['evaluated_raw_event_count'] !== null || $viewRow['evaluated_raw_events'] !== null): ?>
                             <p class="alert alert-warning py-2" role="status">El conjunto de marcaciones evaluadas no pudo confirmarse; consulta la trazabilidad de la Jornada.</p>
                         <?php endif; ?>
