@@ -6574,6 +6574,13 @@ final class ChecadorController extends BaseController
                 $row['schedule_error'] = $row['schedule'] === null ? 'persisted_schedule_details_unavailable' : null;
                 $row['p1_status'] = $journey['p1_status'] ?? null;
                 $row['p2_status'] = $journey['p2_status'] ?? null;
+                $row['journey_trace'] = [
+                    'journey_id' => $journey['id'] ?? null,
+                    'pairing_id' => $journey['pairing']['id'] ?? null,
+                    'calculation_id' => $journey['calculation']['id'] ?? null,
+                    'p1_revision' => $journey['provenance']['p1_revision'] ?? null,
+                    'p2_revision' => $journey['provenance']['p2_revision'] ?? null,
+                ];
                 $row['journey_message'] = self::persistedJourneyStatusMessage($journey);
                 $row['status'] = \App\Services\ChecadorAttendanceProjection::persistedJourneyStatus($journey);
             }

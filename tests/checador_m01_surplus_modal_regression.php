@@ -58,7 +58,9 @@ $assert(($journey['p1_status']??'')==='PENDING_SYNC_COMPLETION' && ($journey['p2
 $assert(($row['slots']['ENTRY:1']['event']['event_uuid']??'')==='fixture-punch-1' && ($row['slots']['EXIT:1']['event']??null)===null && ($row['slots']['ENTRY:2']['event']??null)===null && ($row['slots']['EXIT:2']['event']??null)===null, 'only persisted ENTRY fills a position');
 $assert(count($row['additional_events'])===7 && count(array_filter($row['additional_events'],static fn($e)=>($e['pairing_role']??'')==='SURPLUS'))===6 && count(array_unique(array_column($row['additional_events'],'event_uuid')))===7, 'raw events merge with six P1 SURPLUS associations without duplicates');
 $assert(count(array_filter($row['additional_events'],static fn($e)=>($e['event_uuid']??'')==='fixture-punch-8' && !isset($e['pairing_role'])))===1, 'unassociated raw event remains pending');
-$assert(substr_count($html,'>Marcación adicional</th>')===6 && substr_count($html,'>Registro pendiente de clasificación</th>')===1, 'actual modal HTML renders six surplus and one pending event');
+preg_match('/<section[^>]*-punches-title[\s\S]*?<\/section>/', $html, $operationalSection);
+$punchHtml=$operationalSection[0]??'';
+$assert(substr_count($punchHtml,'>Marcación adicional</th>')===6 && substr_count($punchHtml,'>Registro pendiente de clasificación</th>')===1, 'operational modal table renders six surplus and one pending event');
 $assert(str_contains($html,'fixture-punch-8') && str_contains($html,'Sello almacenado') && str_contains($html,'sincronización pendiente') && str_contains($html,'Las asociaciones persistidas no permiten confirmar el conjunto completo') && str_contains($html,'Permiso'), 'modal retains provenance, incidence and incomplete-evidence warnings');
 $assert(($journey['evaluated_raw_events']??null)===null && ($row['persisted_pairing_subset']??false)===true, 'P1 subset is not represented as a complete evaluated-event snapshot');
 $journeys=[$journey]; $journeyPagination=['page'=>1,'total_records'=>1,'total_pages'=>1];

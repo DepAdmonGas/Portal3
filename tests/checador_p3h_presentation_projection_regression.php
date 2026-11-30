@@ -142,7 +142,8 @@ $assert(!str_contains($viewSource, 'authorize_falta')
     && !str_contains($adjustmentViewSource, 'authorize_falta')
     && str_contains($controllerSource, "'authorize_falta'"), 'P3HP22 attendance and M07 views expose no FALTA action; the explicit P3-G handler remains separate');
 $assert(str_contains($projectionSource, "format('H:i')") && str_contains($contractSource, 'COMPACT_TIME_FORMAT: HH:mm'), 'P3HP23 compact time is HH:mm');
-$assert(!preg_match("/->format\\(['\"]H:i:s['\"]\\)/", $projectionSource), 'P3HP24 compact seconds are absent');
+$assert(($projection['slots']['ENTRY:1']['time_local']['time'] ?? '') === '08:00'
+    && ($projection['slots']['ENTRY:1']['time_local']['time_seconds'] ?? '') === '08:00:00', 'P3HP24 compact slots remain HH:mm while detail may show seconds');
 $assert(str_contains($contractSource, 'COMPACT_TIMEZONE_ABBREVIATION: NO'), 'P3HP25 timezone abbreviation is absent');
 $assert(str_contains($viewSource, 'Fecha local:') && str_contains($contractSource, 'CROSS_CALENDAR_DATE_DISCLOSURE: YES'), 'P3HP26 cross-calendar date disclosed');
 $assert(str_contains($projectionSource, 'setTimezone') && !str_contains($projectionSource, 'modify('), 'P3HP27 timezone/workday ownership is not recalculated');

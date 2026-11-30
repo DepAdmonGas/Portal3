@@ -109,7 +109,10 @@ final class ChecadorAttendanceProjection
         }
 
         foreach ($sourceEvents as $eventKey => $event) {
-            if (!isset($classifiedIds[$eventKey])) $extra[] = $event;
+            if (!isset($classifiedIds[$eventKey])) {
+                if (!is_array($event['local_time'] ?? null)) $event['local_time'] = self::localTime($event, $timezone);
+                $extra[] = $event;
+            }
         }
 
         $observedCount = count($sourceEvents);
@@ -187,7 +190,7 @@ final class ChecadorAttendanceProjection
         }
         try {
             $local = (new DateTimeImmutable($utcValue, new DateTimeZone('UTC')))->setTimezone(new DateTimeZone($timezone));
-            return ['time' => $local->format('H:i'), 'date' => $local->format('Y-m-d'), 'utc' => $utcValue];
+            return ['time' => $local->format('H:i'), 'time_seconds' => $local->format('H:i:s'), 'date' => $local->format('Y-m-d'), 'utc' => $utcValue];
         } catch (Throwable) {
             return null;
         }

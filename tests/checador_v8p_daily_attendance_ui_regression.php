@@ -199,6 +199,7 @@ $partialVars['attendanceRows'][0] = \App\Services\ChecadorAttendanceProjection::
         'persisted_pairing_events' => [['event_uuid' => 'fixture-entry-22', 'pairing_role' => 'ENTRY', 'segment_ordinal' => 1,
             'ocurrido_at_utc' => '2026-11-27 16:57:04']]], 'America/Mexico_City');
 $partialVars['attendanceRows'][0]['p2_status'] = 'PENDING_SYNC';
+$partialVars['attendanceRows'][0]['p1_status'] = 'PENDING_SYNC_COMPLETION';
 $partialVars['attendanceRows'][0]['journey_message'] = 'P1: completitud de sincronización pendiente';
 $partialHtml = $render($partialVars);
 preg_match('/<table[^>]*id="checador-daily-attendance-table"[^>]*>([\s\S]*?)<\/table>/', $partialHtml, $partialTable);
@@ -206,6 +207,16 @@ $assert(str_contains($partialTable[0] ?? '', '10:57') && str_contains($partialTa
     && !str_contains($partialTable[0] ?? '', 'Jornada pendiente de evaluación')
     && !str_contains($partialTable[0] ?? '', 'Marcación observada:'),
     'persisted partial ENTRY renders local time with a single provisional status');
+$assert(str_contains($partialHtml, '10:57:04') && str_contains($partialHtml, 'Resultado provisional · sincronización pendiente')
+    && !str_contains($partialTable[0] ?? '', '10:57:04'), 'modal shows recorded seconds and provisional status while compact slots keep HH:mm');
+$crossDateVars = $vars;
+$crossDateVars['attendanceRows'][0]['additional_events'][0]['local_time'] = ['date' => '2026-10-24', 'time' => '00:06', 'time_seconds' => '00:06:42'];
+$crossDateHtml = $render($crossDateVars);
+preg_match('/<section[^>]*-punches-title[\s\S]*?<\/section>/', $crossDateHtml, $crossDateSection);
+$assert(str_contains($crossDateSection[0] ?? '', '00:06:42') && str_contains($crossDateSection[0] ?? '', '2026-10-24')
+    && !str_contains($crossDateSection[0] ?? '', '2026-10-23'), 'operational punches show seconds and disclose only a different local date');
+$assert(!str_contains($mainTable, 'Horario histórico:') && str_contains($html, 'Horario histórico: 08:00–17:00')
+    && str_contains($html, 'Trazabilidad técnica'), 'table uses compact schedule and detail retains its historical source and technical disclosure');
 $scheduleStateVars = $vars;
 $scheduleStateVars['attendanceRows'][0]['schedule']['estado_jornada'] = 'UNSCHEDULED_DAY';
 $scheduleStateHtml = $render($scheduleStateVars);

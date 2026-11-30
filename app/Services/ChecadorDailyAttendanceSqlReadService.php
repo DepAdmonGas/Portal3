@@ -748,7 +748,7 @@ final class ChecadorDailyAttendanceSqlReadService
         try {
             $local = (new \DateTimeImmutable($utcValue, new \DateTimeZone('UTC')))
                 ->setTimezone(new \DateTimeZone($timezone));
-            return ['date' => $local->format('Y-m-d'), 'time' => $local->format('H:i'), 'utc' => $utcValue];
+            return ['date' => $local->format('Y-m-d'), 'time' => $local->format('H:i'), 'time_seconds' => $local->format('H:i:s'), 'utc' => $utcValue];
         } catch (Throwable) {
             return null;
         }
