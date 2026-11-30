@@ -6,7 +6,6 @@ use App\Core\View;
 use App\Core\Breadcrumb;
 use App\Core\Request;
 use App\Core\JsonResponse;
-use App\Helpers\ImageHelper;
 use App\Services\ModuloService;
 use App\Services\ModuleStationService;
 
@@ -155,14 +154,9 @@ class SgmGestionRecursosController extends BaseController
             ->where('sgm_autorizado.estado', 1)
             ->value('nombre');
 
-        $firmaResponsable =
-            ImageHelper::firmaPath($registro->usuarioResponsable?->firma);
-
-        $firmaAuxiliar =
-            ImageHelper::firmaPath($registro->usuarioAuxiliar?->firma);
-
-        $firmaRepresentante =
-            ImageHelper::firmaPath($registro->estacion->firma);
+        $firmaResponsable = self::firmaPdf($registro->usuarioResponsable?->firma);
+        $firmaAuxiliar = self::firmaPdf($registro->usuarioAuxiliar?->firma);
+        $firmaRepresentante = self::firmaPdf($registro->estacion->firma);
 
         $fecha = formatearFecha($registro->fecha);
 
@@ -302,11 +296,11 @@ Nombre y firma de conformidad del responsable de implementación del Sistema de 
 
 <br><br>
 
-<img src="' . $firmaResponsable . '" width="120">
+' . $firmaResponsable . '
 
 <br>
 
-' . $registro->usuarioAuxiliar->nombre . '
+' . htmlspecialchars((string)($registro->usuarioResponsable?->nombre ?? ''), ENT_QUOTES, 'UTF-8') . '
 
 </td>
 
@@ -318,7 +312,7 @@ Personal especializado que auxiliará en las tareas de implementación del Siste
 
 <br><br>
 
-<img src="' . $firmaAuxiliar . '" width="120">
+' . $firmaAuxiliar . '
 
 <br>
 
@@ -344,7 +338,7 @@ Representante legal
 
 <br><br>
 
-<img src="' . $firmaRepresentante . '" width="120">
+' . $firmaRepresentante . '
 
 <br>
 
@@ -375,5 +369,25 @@ Representante legal
             'Designación de responsable SGM.pdf',
             ['Attachment' => false]
         );
+    }
+
+    private static function firmaPdf(?string $archivo): string
+    {
+        $nombre = basename(str_replace('\\', '/', trim((string)$archivo)));
+        $directorio = realpath(PUBLIC_PATH . '/uploads/firma-personal');
+        $ruta = $nombre !== '' && $directorio !== false
+            ? realpath($directorio . DIRECTORY_SEPARATOR . $nombre) : false;
+
+        if ($ruta === false || !str_starts_with($ruta, $directorio . DIRECTORY_SEPARATOR) || !is_file($ruta)) {
+            return '<span style="color:#6c757d;">Sin firma registrada.</span>';
+        }
+
+        $contenido = is_readable($ruta) ? @file_get_contents($ruta) : false;
+        $imagen = $contenido !== false ? @getimagesizefromstring($contenido) : false;
+        if ($imagen === false || !in_array($imagen['mime'] ?? '', ['image/png', 'image/jpeg', 'image/gif'], true)) {
+            return '<span style="color:#6c757d;">La imagen de la firma no está disponible.</span>';
+        }
+
+        return '<img src="data:' . $imagen['mime'] . ';base64,' . base64_encode($contenido) . '" width="120" alt="Firma">';
     }
 }

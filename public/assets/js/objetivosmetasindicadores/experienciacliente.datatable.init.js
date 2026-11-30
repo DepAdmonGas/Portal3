@@ -137,7 +137,7 @@ document.addEventListener('DOMContentLoaded', () => {
                                     });
                                     
                                         if (res && res.success) {
-                                            await this.getExperienciaCliente();
+                                            await getExperienciaCliente();
                                         }
 
                                     }'

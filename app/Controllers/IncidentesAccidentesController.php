@@ -1148,7 +1148,7 @@ $html .= '
         $usuario = $registro->usuario;
         $estacion = $registro->estacion;
 
-        $firma = $_ENV['APP_URL'] . '/uploads/firma-personal/' . $usuario->firma;
+        $firmaHtml = self::firmaPersonalPdf((string)($usuario->firma ?? ''));
 
         $html = '
         <!DOCTYPE html>
@@ -1235,16 +1235,14 @@ $html .= '
 
     </p>
 
-    <p style="margin-top:60px;">
+    <div style="text-align:center; margin-top:60px;">
+    <p>
         <b>Atentamente</b>
     </p>
 
     <div>
 
-        <img
-            src="'.$firma.'"
-            width="100"
-        >
+        '.$firmaHtml.'
 
     </div>
 
@@ -1254,6 +1252,7 @@ $html .= '
 
     <div>
         '.$usuario->puesto?->tipo_puesto.'
+    </div>
     </div>
 
     </body>
@@ -1276,6 +1275,29 @@ $html .= '
     );
 
     exit;
+    }
+
+    private static function firmaPersonalPdf(string $archivo): string
+    {
+        $archivo = basename(str_replace('\\', '/', trim($archivo)));
+        if ($archivo === '' || $archivo === '.' || $archivo === '..') {
+            return '<span style="color: #6c757d;">Sin firma registrada.</span>';
+        }
+
+        $directorio = realpath(PUBLIC_PATH . '/uploads/firma-personal');
+        $ruta = $directorio !== false ? realpath($directorio . DIRECTORY_SEPARATOR . $archivo) : false;
+        if ($ruta === false || !str_starts_with($ruta, $directorio . DIRECTORY_SEPARATOR) || !is_file($ruta)) {
+            return '<span style="color: #6c757d;">Sin firma registrada.</span>';
+        }
+        if (is_readable($ruta)) {
+            $contenido = @file_get_contents($ruta);
+            $imagen = $contenido !== false ? @getimagesizefromstring($contenido) : false;
+            if ($imagen !== false && in_array($imagen['mime'] ?? '', ['image/png', 'image/jpeg', 'image/gif'], true)) {
+                return '<img src="data:' . $imagen['mime'] . ';base64,' . base64_encode($contenido) . '" width="100" alt="Firma">';
+            }
+        }
+
+        return '<span style="color: #6c757d;">La firma está registrada, pero su imagen no está disponible.</span>';
     }
 
     public function deleteNoAccidentes(){

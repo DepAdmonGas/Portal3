@@ -301,6 +301,7 @@ class AlmacenTerminalesPuntoVentaService
                 $usuario = Usuario::find((int)$r->id_usuario);
 
                 return [
+                    'id'           => (int)$r->id,
                     'no_serie'     => (string)$r->serie,
                     'falla'        => (string)$r->falla,
                     'dia_solucion' => formatearFecha($r->dia_solucion ? $r->dia_solucion->format('Y-m-d') : ''),

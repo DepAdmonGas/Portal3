@@ -495,6 +495,36 @@ public static function obtenerFirmaImagen(string $archivo): ?string
     return null;
 }
 
+/** Inserta en el PDF los mismos bytes que se sirven al modal de detalle. */
+public static function obtenerFirmaImagenPdf(string $archivo): string
+{
+    $ruta = self::obtenerFirmaImagen($archivo);
+    if ($ruta === null || !is_readable($ruta)) return '';
+
+    $contenido = @file_get_contents($ruta);
+    $imagen = $contenido !== false ? @getimagesizefromstring($contenido) : false;
+    if ($imagen === false) return '';
+
+    // El navegador admite WebP, pero Dompdf necesita convertirlo antes de
+    // incorporarlo. La firma se conserva en memoria, sin modificar el archivo.
+    if (($imagen['mime'] ?? '') === 'image/webp') {
+        if (!function_exists('imagecreatefromstring') || !function_exists('imagepng')) {
+            error_log('Formatos PDF: GD no puede convertir una firma WebP.');
+            return '';
+        }
+        $recurso = @imagecreatefromstring($contenido);
+        if ($recurso === false) return '';
+        ob_start();
+        $convertida = imagepng($recurso);
+        $png = ob_get_clean();
+        imagedestroy($recurso);
+        return $convertida && $png !== false && $png !== '' ? 'data:image/png;base64,' . base64_encode($png) : '';
+    }
+    if (!in_array($imagen['mime'] ?? '', ['image/png', 'image/jpeg', 'image/gif'], true)) return '';
+
+    return 'data:' . $imagen['mime'] . ';base64,' . base64_encode($contenido);
+}
+
 private static function tipoDescargaArchivoAlta(string $campo, string $ruta): string
 {
     $tipos = [
