@@ -213,6 +213,11 @@ $crossDateVars = $vars;
 $crossDateVars['attendanceRows'][0]['additional_events'][0]['local_time'] = ['date' => '2026-10-24', 'time' => '00:06', 'time_seconds' => '00:06:42'];
 $crossDateHtml = $render($crossDateVars);
 preg_match('/<section[^>]*-punches-title[\s\S]*?<\/section>/', $crossDateHtml, $crossDateSection);
+$operationalPunchTable = $crossDateSection[0] ?? '';
+$assert(str_contains($operationalPunchTable, 'w-100 text-wrap')
+    && str_contains($operationalPunchTable, 'class="text-break"')
+    && !str_contains($operationalPunchTable, 'table-responsive'),
+    'operational punch table wraps content without horizontal scrolling');
 $assert(str_contains($crossDateSection[0] ?? '', '00:06:42') && str_contains($crossDateSection[0] ?? '', '2026-10-24')
     && !str_contains($crossDateSection[0] ?? '', '2026-10-23'), 'operational punches show seconds and disclose only a different local date');
 $assert(!str_contains($mainTable, 'Horario histórico:') && str_contains($html, 'Horario histórico: 08:00–17:00')

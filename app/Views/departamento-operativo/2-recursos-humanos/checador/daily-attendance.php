@@ -494,7 +494,7 @@ if ($rosterFallbackDisplayed) {
                             <?php if ($viewRow['evidence'] === []): ?>
                                 <p class="text-muted">No hay marcaciones atribuibles que mostrar en esta consulta.</p>
                             <?php else: ?>
-                                <div class="table-responsive"><table class="table table-sm table-striped table-bordered align-middle mb-0">
+                                <table class="table table-sm table-striped table-bordered align-middle mb-0 w-100 text-wrap">
                                     <thead><tr><th scope="col">Hora local</th><th scope="col">Tipo de marcación</th><th scope="col">Estado de recepción</th></tr></thead>
                                     <tbody><?php foreach ($viewRow['evidence'] as $item):
                                         $event = $item['event'];
@@ -502,11 +502,11 @@ if ($rosterFallbackDisplayed) {
                                         $localDate = (string) ($local['date'] ?? '');
                                         $localClock = (string) ($local['time_seconds'] ?? $item['local']['time_seconds'] ?? $local['time'] ?? '');
                                     ?>
-                                        <tr><td><span class="fw-semibold"><?= $localClock !== '' ? $esc($localClock) : 'No disponible' ?></span><?php if ($localDate !== '' && $localDate !== $selectedDate): ?><span class="d-block small text-muted"><?= $esc($localDate) ?></span><?php endif; ?></td>
-                                            <th scope="row"><?= $esc($item['label']) ?></th>
-                                            <td><?= $esc(\App\Services\ChecadorPresentationFormatter::processingStatusLabel($event['estado_procesamiento'] ?? $event['processing_status'] ?? null)) ?></td></tr>
+                                        <tr><td class="text-break"><span class="fw-semibold"><?= $localClock !== '' ? $esc($localClock) : 'No disponible' ?></span><?php if ($localDate !== '' && $localDate !== $selectedDate): ?><span class="d-block small text-muted"><?= $esc($localDate) ?></span><?php endif; ?></td>
+                                            <th class="text-break" scope="row"><?= $esc($item['label']) ?></th>
+                                            <td class="text-break"><?= $esc(\App\Services\ChecadorPresentationFormatter::processingStatusLabel($event['estado_procesamiento'] ?? $event['processing_status'] ?? null)) ?></td></tr>
                                     <?php endforeach; ?></tbody>
-                                </table></div>
+                                </table>
                             <?php endif; ?>
                         </section>
 
