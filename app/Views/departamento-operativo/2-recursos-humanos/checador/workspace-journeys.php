@@ -14,16 +14,45 @@ foreach (is_array($workerSelectOptions ?? null) ? $workerSelectOptions : [] as $
     }
 }
 $statusLabel = static fn(string $status): string => match ($status) {
-    'CALCULATED' => 'Cálculo persistido',
+    'CALCULATED' => 'Resultado disponible',
     'REVIEW_REQUIRED', 'AMBIGUOUS_PAIRING', 'AMBIGUOUS' => 'Requiere revisión',
     'INCOMPLETE', 'DATA_INCOMPLETE' => 'Resultado incompleto',
     'UNKNOWN' => 'Resultado no concluyente',
     'UNSCHEDULED_DAY' => 'Sin horario asignado',
-    'RESULT_NOT_AVAILABLE' => 'Pareo y cálculo no disponibles',
-    'SCHEDULED' => 'Pareo persistido',
+    'RESULT_NOT_AVAILABLE' => 'Resultado no disponible',
+    'SCHEDULED' => 'Estado registrado',
     'DAY_OFF' => 'Descanso programado',
     'UNSCHEDULED' => 'Sin asignación informada',
-    default => 'Estado persistido no reconocido',
+    default => 'Estado no reconocido',
+};
+$persistedSlotTime = static function (array $events, string $role, int $ordinal, string $workDate): string {
+    $matches = [];
+    foreach ($events as $event) {
+        if (!is_array($event) || strtoupper((string) ($event['pairing_role'] ?? '')) !== $role
+            || (int) ($event['segment_ordinal'] ?? 0) !== $ordinal) continue;
+        $local = is_array($event['local_time'] ?? null) ? $event['local_time'] : [];
+        $date = trim((string) ($local['date'] ?? ''));
+        $time = trim((string) ($local['time'] ?? ''));
+        if (preg_match('/\A\d{4}-\d{2}-\d{2}\z/', $date) === 1 && preg_match('/\A\d{2}:\d{2}\z/', $time) === 1) {
+            $matches[$date . ' ' . $time] = true;
+        } else {
+            $matches['unavailable'] = true;
+        }
+    }
+    if (count($matches) > 1) return 'Por revisar';
+    if ($matches === []) return '—';
+    $match = (string) array_key_first($matches);
+    if ($match === 'unavailable') return 'Hora local no disponible';
+    [$date, $time] = explode(' ', $match, 2);
+    return $date !== $workDate ? $date . ' ' . $time : $time;
+};
+$pairingRoleLabel = static fn(string $role): string => match (strtoupper($role)) {
+    'ENTRY' => 'Entrada', 'EXIT' => 'Salida', 'SURPLUS' => 'Marcación adicional',
+    'UNMATCHED' => 'Pendiente de clasificación', default => 'Marcación registrada',
+};
+$processingStatusLabel = static fn(string $status): string => match (strtoupper($status)) {
+    'RECEIVED' => 'Recibida', 'PENDING_MATCH' => 'Identificación pendiente',
+    'REJECTED' => 'Rechazada', default => 'Estado de recepción no disponible',
 };
 $segmentStatusLabel = static fn(string $status): string => match ($status) {
     'EXACT_PAIR' => 'Emparejamiento exacto',
@@ -68,7 +97,7 @@ $journeyDetails = [];
                 <div class="table-responsive">
                     <table id="journey-results-table" class="table table-striped table-bordered align-middle w-100" data-checador-journeys>
                         <caption class="visually-hidden">Resultados de Jornada por trabajador</caption>
-                        <thead><tr><th scope="col">Trabajador</th><th scope="col">Fecha laboral</th><th scope="col">Horario efectivo</th><th scope="col">Resultado</th><th scope="col">Tiempo trabajado</th><th scope="col">Acciones</th></tr></thead>
+                        <thead><tr><th scope="col">Fecha laboral</th><th scope="col">Colaborador</th><th scope="col">Estación</th><th scope="col">Horario registrado (UTC)</th><th scope="col">Entrada 1</th><th scope="col">Salida 1</th><th scope="col">Entrada 2</th><th scope="col">Salida 2</th><th scope="col">Estado</th><th scope="col">Tiempo informado</th><th scope="col">Acciones</th></tr></thead>
                         <tbody>
                         <?php foreach ($journeyRows as $journeyKey => $journey): ?>
                             <?php
@@ -102,16 +131,24 @@ $journeyDetails = [];
                                 ? $startUtc . ' UTC – ' . $endUtc . ' UTC'
                                 : $scheduleLabel;
                             $workDate = (string) ($context['fecha_local'] ?? $selectedDate ?? '');
+                            $slotTimes = [
+                                'entry1' => $persistedSlotTime($auditEvents, 'ENTRY', 1, $workDate),
+                                'exit1' => $persistedSlotTime($auditEvents, 'EXIT', 1, $workDate),
+                                'entry2' => $persistedSlotTime($auditEvents, 'ENTRY', 2, $workDate),
+                                'exit2' => $persistedSlotTime($auditEvents, 'EXIT', 2, $workDate),
+                            ];
                             $workerName = $workerNames[$workerId] ?? (trim((string) ($journey['worker_name'] ?? '')) ?: 'Nombre no disponible');
                             $calculationSegments = is_array($calculation['segments'] ?? null) ? $calculation['segments'] : [];
                             $journeyDetails[$journeyId] = compact('journeyId', 'workerId', 'workerName', 'journey', 'context', 'schedule', 'calculation', 'pairing', 'provenance', 'source', 'auditEvents', 'eventCount', 'eventsComplete', 'segments', 'additionalSegments', 'calculationSegments', 'seconds', 'duration', 'scheduleLabel', 'scheduleSummary', 'workDate');
                             ?>
                             <tr data-journey-row data-worker-id="<?= $workerId ?>" data-work-date="<?= $esc($workDate) ?>">
-                                <th scope="row"><?= $esc($workerName) ?></th>
                                 <td><?= $esc($workDate !== '' ? $workDate : 'No disponible') ?></td>
+                                <th scope="row"><?= $esc($workerName) ?></th>
+                                <td><?= $esc(($selectedWorkplaceName ?? '') !== '' ? $selectedWorkplaceName : 'No disponible') ?></td>
                                 <td><?= $esc($scheduleSummary) ?></td>
+                                <?php foreach (['entry1', 'exit1', 'entry2', 'exit2'] as $slotKey): ?><td class="text-nowrap fw-semibold"><?= $esc($slotTimes[$slotKey]) ?></td><?php endforeach; ?>
                                 <td><span class="badge rounded-pill fw-semibold d-inline-flex align-items-center gap-1 bg-info-subtle border border-info-subtle text-body-emphasis"><i class="ti ti-info-circle" aria-hidden="true"></i><?= $esc($statusLabel((string) ($journey['journey_status'] ?? ''))) ?></span></td>
-                                <td><?= $esc($duration) ?><?php if ($seconds !== null): ?><span class="d-block small text-muted">Total persistido por API V2</span><?php endif; ?></td>
+                                <td><?= $esc($duration) ?></td>
                                 <td><div class="dropdown">
                                     <button type="button" class="btn btn-light btn-sm dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Acciones para <?= $esc($workerName) ?>"><i class="ti ti-dots-vertical" aria-hidden="true"></i></button>
                                     <ul class="dropdown-menu dropdown-menu-end"><li><button type="button" class="dropdown-item" data-bs-toggle="modal" data-bs-target="#journey-detail-<?= $journeyId ?>"><i class="ti ti-eye me-1" aria-hidden="true"></i>Ver detalle y trazabilidad</button></li></ul>
@@ -154,7 +191,15 @@ $journeyDetails = [];
     <div class="modal-dialog modal-dialog-scrollable modal-xl"><div class="modal-content">
         <div class="modal-header bg-primary text-white"><h3 class="modal-title h5 text-white" id="journey-detail-title-<?= (int) $journeyId ?>"><i class="ti ti-clock-hour-4 me-1" aria-hidden="true"></i><?= $esc($workerName) ?> · Jornada</h3><button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Cerrar"></button></div>
         <div class="modal-body">
-            <div class="row g-3 mb-4"><div class="col-sm-6 col-lg-3"><strong>Fecha laboral</strong><div><?= $esc($workDate ?: 'No disponible') ?></div></div><div class="col-sm-6 col-lg-3"><strong>Horario efectivo informado</strong><div><?= $esc($scheduleSummary) ?></div><div class="small text-muted"><?= $esc($scheduleLabel) ?></div></div><div class="col-sm-6 col-lg-3"><strong>Resultado</strong><div><span class="badge rounded-pill fw-semibold d-inline-flex align-items-center gap-1 bg-info-subtle border border-info-subtle text-body-emphasis"><i class="ti ti-info-circle" aria-hidden="true"></i><?= $esc($statusLabel((string) ($journey['journey_status'] ?? ''))) ?></span></div></div><div class="col-sm-6 col-lg-3"><strong>Tiempo trabajado informado</strong><div><?= $esc($duration) ?></div></div></div>
+            <div class="row g-3 mb-4"><div class="col-sm-6 col-lg-3"><strong>Estación</strong><div><?= $esc(($selectedWorkplaceName ?? '') !== '' ? $selectedWorkplaceName : 'No disponible') ?></div></div><div class="col-sm-6 col-lg-3"><strong>Fecha laboral</strong><div><?= $esc($workDate ?: 'No disponible') ?></div></div><div class="col-sm-6 col-lg-3"><strong>Horario registrado (UTC)</strong><div><?= $esc($scheduleSummary) ?></div><div class="small text-muted"><?= $esc($scheduleLabel) ?></div></div><div class="col-sm-6 col-lg-3"><strong>Estado</strong><div><span class="badge rounded-pill fw-semibold d-inline-flex align-items-center gap-1 bg-info-subtle border border-info-subtle text-body-emphasis"><i class="ti ti-info-circle" aria-hidden="true"></i><?= $esc($statusLabel((string) ($journey['journey_status'] ?? ''))) ?></span></div></div></div>
+            <h4 class="h6">Marcaciones relacionadas (<?= count($auditEvents) ?>)</h4>
+            <p class="small text-muted">Se muestran las asociaciones disponibles de la revisión consultada; la lista puede no incluir todas las marcaciones del día. Las posiciones se asignan sólo cuando esa revisión las relaciona explícitamente.</p>
+            <?php if ($auditEvents === []): ?><p class="text-muted">No hay marcaciones asociadas disponibles en la revisión seleccionada.</p><?php else: ?>
+                <?php usort($auditEvents, static fn(array $left, array $right): int => strcmp((string) ($left['ocurrido_at_utc'] ?? ''), (string) ($right['ocurrido_at_utc'] ?? ''))); ?>
+                <div class="table-responsive mb-4"><table class="table table-sm table-striped align-middle"><thead><tr><th>Hora local</th><th>Tipo de marcación</th><th>Estado de recepción</th></tr></thead><tbody>
+                    <?php foreach ($auditEvents as $event): if (!is_array($event)) continue; $local = is_array($event['local_time'] ?? null) ? $event['local_time'] : []; $localDate = trim((string) ($local['date'] ?? '')); $localClock = trim((string) ($local['time_seconds'] ?? $local['time'] ?? '')); ?><tr><td class="text-nowrap fw-semibold"><?= $esc($localClock !== '' ? $localClock : 'Hora local no disponible') ?><?php if ($localDate !== '' && $localDate !== $workDate): ?><span class="d-block small text-muted"><?= $esc($localDate) ?></span><?php endif; ?></td><td><?= $esc($pairingRoleLabel((string) ($event['pairing_role'] ?? ''))) ?></td><td><?= $esc($processingStatusLabel((string) ($event['processing_status'] ?? ''))) ?></td></tr><?php endforeach; ?>
+                </tbody></table></div>
+            <?php endif; ?>
             <details id="journey-audit-detail-<?= (int) $journeyId ?>">
                 <summary>Detalle de auditoría</summary>
                 <p class="small text-muted mt-2">La información y las conclusiones se presentan tal como fueron recibidas; Portal3 no recalcula pareos ni horas. Nunca se activa automáticamente una FALTA en esta pantalla.</p>

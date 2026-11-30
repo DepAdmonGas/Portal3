@@ -182,7 +182,8 @@ final class ChecadorAttendanceProjection
         return $encoded === false ? 'fallback:' . $fallback : 'payload:' . hash('sha256', $encoded);
     }
 
-    private static function localTime(array $event, ?string $timezone): ?array
+    /** Format an already-resolved event timezone; callers must resolve it from an authorized source. */
+    public static function localTime(array $event, ?string $timezone): ?array
     {
         $utcValue = $event['ocurrido_at_utc'] ?? $event['captured_at_utc'] ?? null;
         if (!is_string($utcValue) || !ChecadorOperationalPeriod::isIanaTimezone($timezone)) {

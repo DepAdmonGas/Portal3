@@ -96,6 +96,10 @@ $fixture = [
     'calculation_history' => [['id' => 900, 'revision_numero' => 2, 'estado_calculo' => 'REVIEW_REQUIRED', 'version_algoritmo_calculo' => 'p2-old', 'creado_at_utc' => '2026-11-19 23:10:00', 'fingerprint_ejecucion' => 'p2-old-fp']],
     'provenance' => ['journey_created_at_utc' => '2026-11-19 22:00:00', 'l2_status_persisted' => 'INCOMPLETE'],
     'source_evidence' => ['level2_verification' => 'not_independently_verifiable'],
+    'persisted_pairing_events' => [
+        ['pairing_role' => 'ENTRY', 'segment_ordinal' => 1, 'event_uuid' => 'event-c01-in', 'ocurrido_at_utc' => '2026-11-19 14:00:12', 'local_time' => ['date' => '2026-11-19', 'time' => '08:00', 'time_seconds' => '08:00:12', 'utc' => '2026-11-19 14:00:12'], 'processing_status' => 'RECEIVED'],
+        ['pairing_role' => 'SURPLUS', 'event_uuid' => 'event-c01-extra', 'ocurrido_at_utc' => '2026-11-19 22:30:09', 'local_time' => ['date' => '2026-11-19', 'time' => '16:30', 'time_seconds' => '16:30:09', 'utc' => '2026-11-19 22:30:09'], 'processing_status' => 'PENDING_MATCH'],
+    ],
     'evaluated_raw_events' => [['pairing_role' => 'ENTRY', 'event_uuid' => 'event-c01-in', 'ocurrido_at_utc' => '2026-11-19 14:00:00', 'id_dispositivo' => 2, 'metodo_captura' => 'FINGERPRINT']],
 ];
 $render = static function (array $vars) use ($base): string {
@@ -117,14 +121,17 @@ $assert(str_contains($selectionRequiredRendered, 'Selecciona una estación o dep
 $rendered = $render([
     'state' => 'success', 'stateMessage' => '', 'journeys' => [701 => $fixture], 'journeyErrors' => [],
     'journeyPagination' => ['page' => 1, 'total_records' => 1, 'total_pages' => 1], 'excludedUnverifiedCount' => 0,
-    'selectedWorkplaceId' => 1, 'selectedWorkerId' => null, 'selectedDate' => '2026-11-19',
+    'selectedWorkplaceId' => 1, 'selectedWorkplaceName' => 'Estación Centro', 'selectedWorkerId' => null, 'selectedDate' => '2026-11-19',
     'startDate' => '2026-11-19', 'endDate' => '2026-11-19',
     'workerSelectOptions' => [['worker_id' => 558, 'full_name' => 'Trabajadora C01', 'employee_number' => 'C01-558']],
 ]);
 $tableEnd = strpos($rendered, '</table>');
 $detailModal = strpos($rendered, 'id="journey-detail-701"');
-$assert(str_contains($rendered, 'Trabajadora C01') && str_contains($rendered, 'Cálculo persistido')
+$assert(str_contains($rendered, 'Trabajadora C01') && str_contains($rendered, 'Resultado disponible')
     && str_contains($rendered, 'Trabajadora C01 · C01-558')
+    && str_contains($rendered, 'Entrada 1') && str_contains($rendered, 'Salida 2')
+    && str_contains($rendered, 'Estación Centro') && str_contains($rendered, 'Marcación adicional')
+    && str_contains($rendered, '08:00:12') && str_contains($rendered, '2026-11-19 14:00:12')
     && str_contains($rendered, 'Historial de revisiones P1/P2') && str_contains($rendered, 'INCOMPLETE')
     && str_contains($rendered, 'Segmentos P1 persistidos') && str_contains($rendered, 'segmentos adicionales persistidos')
     && str_contains($rendered, 'Segmentos P2 persistidos') && str_contains($rendered, 'No disponible')
@@ -153,18 +160,55 @@ $pairingRevisions = [
     ['id' => 10, 'id_jornada_programada' => 9, 'revision_numero' => 1, 'supercedido_por_id' => null],
     ['id' => 14, 'id_jornada_programada' => 9, 'revision_numero' => 2, 'supercedido_por_id' => null],
     ['id' => 15, 'id_jornada_programada' => 9, 'revision_numero' => 3, 'supercedido_por_id' => null],
+    ['id' => 16, 'id_jornada_programada' => 9, 'revision_numero' => 4, 'supercedido_por_id' => null],
 ];
 $currentPairing = ChecadorJourneySqlReadService::selectCurrentPairing($pairingRevisions);
-$assert(($currentPairing['status'] ?? '') === 'ready' && (int) ($currentPairing['revision']['id'] ?? 0) === 15,
-    'append-only P1 selects MAX(revision_numero) when all superseded pointers are NULL');
+$assert(($currentPairing['status'] ?? '') === 'ready' && (int) ($currentPairing['revision']['id'] ?? 0) === 16
+    && (int) ($currentPairing['revision']['revision_numero'] ?? 0) === 4,
+    'Jornada 9 selects pairing 16/revision 4 when all four append-only rows have NULL supersession pointers');
 $currentPairingWithPointers = ChecadorJourneySqlReadService::selectCurrentPairing([
-    ['id' => 10, 'id_jornada_programada' => 9, 'revision_numero' => 1, 'supercedido_por_id' => null],
-    ['id' => 14, 'id_jornada_programada' => 9, 'revision_numero' => 2, 'supercedido_por_id' => 10],
-    ['id' => 15, 'id_jornada_programada' => 9, 'revision_numero' => 3, 'supercedido_por_id' => 14],
+    ['id' => 10, 'id_jornada_programada' => 9, 'revision_numero' => 1, 'supercedido_por_id' => 999],
+    ['id' => 16, 'id_jornada_programada' => 9, 'revision_numero' => 4, 'supercedido_por_id' => null],
 ]);
 $assert(($currentPairingWithPointers['status'] ?? '') === 'ready'
-    && (int) ($currentPairingWithPointers['revision']['id'] ?? 0) === 15,
-    'P1 effective selection remains MAX(revision_numero) when optional supersession pointers exist');
+    && (int) ($currentPairingWithPointers['revision']['id'] ?? 0) === 16,
+    'optional supersession pointers do not change maximum-revision selection or require a chain');
+$ambiguousCurrentPairing = ChecadorJourneySqlReadService::selectCurrentPairing([
+    ['id' => 16, 'id_jornada_programada' => 9, 'revision_numero' => 4, 'supercedido_por_id' => null],
+    ['id' => 17, 'id_jornada_programada' => 9, 'revision_numero' => 4, 'supercedido_por_id' => null],
+]);
+$assert(($ambiguousCurrentPairing['status'] ?? '') === 'invalid' && ($ambiguousCurrentPairing['revision'] ?? null) === null,
+    'duplicate maximum P1 revisions are rejected without arbitrary selection');
+$duplicateNonMaximum = ChecadorJourneySqlReadService::selectCurrentPairing([
+    ['id' => 10, 'id_jornada_programada' => 9, 'revision_numero' => 1, 'supercedido_por_id' => null],
+    ['id' => 11, 'id_jornada_programada' => 9, 'revision_numero' => 1, 'supercedido_por_id' => null],
+    ['id' => 16, 'id_jornada_programada' => 9, 'revision_numero' => 4, 'supercedido_por_id' => null],
+]);
+$assert(($duplicateNonMaximum['status'] ?? '') === 'invalid', 'duplicate P1 revision identity is rejected even below the maximum');
+$assert((ChecadorJourneySqlReadService::selectCurrentPairing([])['status'] ?? '') === 'missing', 'a journey without P1 remains a neutral missing result');
+$singlePairing = ChecadorJourneySqlReadService::selectCurrentPairing([
+    ['id' => 16, 'id_jornada_programada' => 9, 'revision_numero' => 4, 'supercedido_por_id' => null],
+]);
+$assert(($singlePairing['status'] ?? '') === 'ready' && (int) ($singlePairing['revision']['id'] ?? 0) === 16,
+    'one available P1 revision is selected without requiring supersession metadata');
+$localTimeResolver = new ReflectionMethod(ChecadorJourneySqlReadService::class, 'localTimeFromHistoricalVersions');
+$localTimeResolver->setAccessible(true);
+$localAtCapture = $localTimeResolver->invoke(null, ['ocurrido_at_utc' => '2026-11-30 06:00:12'], [
+    ['timezone_iana' => 'America/Mexico_City', 'valido_desde' => '2026-01-01 00:00:00', 'valido_hasta' => null],
+]);
+$assert(($localAtCapture['date'] ?? '') === '2026-11-30' && ($localAtCapture['time_seconds'] ?? '') === '00:00:12'
+    && ($localAtCapture['utc'] ?? '') === '2026-11-30 06:00:12',
+    'capture time uses the unique historical IANA zone and preserves UTC seconds');
+$crossDateLocalTime = $localTimeResolver->invoke(null, ['ocurrido_at_utc' => '2026-11-30 04:00:09'], [
+    ['timezone_iana' => 'America/Mexico_City', 'valido_desde' => '2026-01-01 00:00:00', 'valido_hasta' => null],
+]);
+$assert(($crossDateLocalTime['date'] ?? '') === '2026-11-29' && ($crossDateLocalTime['time_seconds'] ?? '') === '22:00:09',
+    'capture conversion reports the local calendar date when it differs from UTC');
+$ambiguousLocalTime = $localTimeResolver->invoke(null, ['ocurrido_at_utc' => '2026-11-30 06:00:12'], [
+    ['timezone_iana' => 'America/Mexico_City', 'valido_desde' => '2026-01-01 00:00:00', 'valido_hasta' => null],
+    ['timezone_iana' => 'America/Cancun', 'valido_desde' => '2026-11-01 00:00:00', 'valido_hasta' => null],
+]);
+$assert($ambiguousLocalTime === null, 'overlapping historical timezone versions fail closed');
 $currentCalculation = ChecadorJourneySqlReadService::selectCurrentCalculation([
     ['id' => 10, 'id_jornada_programada' => 9, 'id_pareo_jornada' => 10, 'revision_numero' => 1],
     ['id' => 14, 'id_jornada_programada' => 9, 'id_pareo_jornada' => 14, 'revision_numero' => 2],
@@ -206,7 +250,7 @@ $assert(($invalidRange['error'] ?? '') === 'invalid_date_range', 'invalid and re
 $projectMethod = new ReflectionMethod(ChecadorJourneySqlReadService::class, 'projectJourney');
 $projectMethod->setAccessible(true);
 $selectedPairingFixture = [
-    'id' => (int) $currentPairing['revision']['id'], 'revision_numero' => 3,
+    'id' => (int) $currentPairing['revision']['id'], 'revision_numero' => 4,
     'estado_pareo' => 'PARTIAL_MISSING_OUT',
     'segments' => [['id' => 3001, 'ordinal' => 1, 'status' => 'PARTIAL_MISSING_OUT']],
     'associated_events' => [
@@ -229,7 +273,7 @@ $projectedFixture = $projectMethod->invoke(new ChecadorJourneySqlReadService(sta
     'pairing_history' => [], 'calculation_history' => [],
 ]);
 $assert(is_array($projectedFixture)
-    && (int) ($projectedFixture['pairing']['id'] ?? 0) === 15
+    && (int) ($projectedFixture['pairing']['id'] ?? 0) === 16
     && ($projectedFixture['persisted_pairing_events'][0]['pairing_role'] ?? '') === 'ENTRY'
     && ($projectedFixture['persisted_pairing_events'][0]['segment_ordinal'] ?? 0) === 1
     && !array_key_exists('segment_ordinal', $projectedFixture['persisted_pairing_events'][1] ?? [])

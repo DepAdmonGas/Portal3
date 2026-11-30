@@ -19,7 +19,8 @@ $persistedStatusCases = [
     [['p1_status'=>'AMBIGUOUS_PAIRING','p2_status'=>'CALCULATED','pairing_current_status'=>'ready'],'ambiguous'],
     [['p1_status'=>'PENDING_REVIEW','p2_status'=>'CALCULATED','pairing_current_status'=>'ready'],'pending_review'],
     [['p1_status'=>'WORKPLACE_MISMATCH','p2_status'=>'CALCULATED','pairing_current_status'=>'ready'],'review'],
-    [['p1_status'=>'EXACT_PAIR','p2_status'=>null,'pairing_current_status'=>'ready'],'calculation_unavailable'],
+    // Approved C01 V1.1 keeps missing P2 for the selected P1 in a neutral pending state.
+    [['p1_status'=>'EXACT_PAIR','p2_status'=>null,'pairing_current_status'=>'ready'],'calculation_pending'],
     [['p1_status'=>null,'p2_status'=>null,'pairing_current_status'=>'missing'],'journey_not_evaluated'],
     [['p1_status'=>'EXACT_PAIR','p2_status'=>'DAY_OFF_RECORDED','pairing_current_status'=>'ready'],'day_off_recorded'],
 ];

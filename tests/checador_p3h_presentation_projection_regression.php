@@ -133,7 +133,7 @@ $assert(isset($data['evaluated_raw_events'][5]['segment_ordinal']) && $data['eva
 $assert(count($projection['slots']) === 4 && ($projection['slots']['ENTRY:1']['event']['event_uuid'] ?? '') === 'p3h-1' && str_contains($journeyViewSource, '$additionalSegments'), 'P3HP16 additional segments do not alter primary meanings');
 $assert(!str_contains($projectionSource, "'AMBIGUOUS' =>") && str_contains($journeyViewSource, 'AMBIGUOUS_PAIRING'), 'P3HP17 AMBIGUOUS is not a pairing role');
 $assert(($projection['journey_status'] ?? '') === 'AMBIGUOUS_PAIRING' && str_contains($journeyViewSource, 'ambigüedad'), 'P3HP18 ambiguity remains segment/Journey scoped');
-$assert(str_contains($viewSource, 'Sin dato en esta consulta') && str_contains($viewSource, 'Sin clasificación de ausencia') && str_contains($contractSource, 'EMPTY_SLOT_MEANS_SIN_MARCACION: NO'), 'P3HP19 empty slot is neutral');
+$assert(str_contains($viewSource, 'No se infieren posiciones') && str_contains($viewSource, 'no confirma una ausencia') && str_contains($contractSource, 'EMPTY_SLOT_MEANS_SIN_MARCACION: NO'), 'P3HP19 empty slot is neutral');
 $assert(str_contains($controllerSource, 'authorizeFalta($workplaceId)')
     && str_contains($contractSource, 'FINAL_FALTA_SOURCE: P3G_ADMINISTRATIVE_EVALUATION')
     && !str_contains($adjustmentViewSource, 'authorize_falta'), 'P3HP20 FALTA remains a separate P3-G operation and is absent from read-only M07');
@@ -164,7 +164,7 @@ $assert(!preg_match('/INSERT\\s+INTO|UPDATE\\s+op_rh_v2_/i', $serviceSource . $c
 $assert(str_contains($viewSource, 'review') || str_contains($viewSource, 'Requiere revisión'), 'P3HP37 review status remains visible');
 $assert(str_contains($viewSource, 'visible') || str_contains($viewSource, 'role="status"'), 'P3HP38 status text/accessibility is present');
 $assert(str_contains($viewSource, 'row-cols-2') && str_contains($viewSource, 'row-cols-lg-4'), 'P3HP39 responsive semantic layout');
-$assert(str_contains($viewSource, 'no se infieren posiciones'), 'P3HP40 fail-closed user-facing message');
+$assert(str_contains($viewSource, 'No se infieren posiciones') && str_contains($viewSource, 'no confirma una ausencia'), 'P3HP40 fail-closed user-facing message');
 $assert(str_contains($contractSource, 'Every presentation') && str_contains($contractSource, 'No Portal3 runtime behavior'), 'P3HP41 presentation-only authority preserved');
 
 $missingRole = $events;

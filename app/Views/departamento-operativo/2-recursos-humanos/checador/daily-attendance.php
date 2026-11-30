@@ -471,19 +471,18 @@ if ($rosterFallbackDisplayed) {
                     <div class="modal-body">
                         <div class="row g-2 mb-3">
                             <div class="col-12 col-md-6"><div class="border rounded p-2 h-100"><span class="d-block small text-muted">Horario asignado</span><strong><?= $esc($viewRow['schedule']) ?></strong><span class="d-block small text-muted"><?= $esc($viewRow['schedule_detail']) ?></span></div></div>
-                            <div class="col-12 col-md-6"><div class="border rounded p-2 h-100"><span class="d-block small text-muted">Estado operativo</span><span class="badge rounded-pill fw-semibold d-inline-flex align-items-center gap-1 <?= $esc($viewRow['status'][1]) ?>"><i class="ti <?= $esc($viewRow['status'][2]) ?>" aria-hidden="true"></i><?= $esc($viewRow['status'][0]) ?></span><?php if ($viewRow['provisional']): ?><span class="d-block small text-body-secondary">Resultado provisional · sincronización pendiente</span><?php endif; ?><?php if ($viewRow['journey_message'] !== ''): ?><span class="d-block small text-body-secondary mt-1"><?= $esc($viewRow['journey_message']) ?></span><?php endif; ?></div></div>
+                            <div class="col-12 col-md-6"><div class="border rounded p-2 h-100"><span class="d-block small text-muted">Estado de asistencia</span><span class="badge rounded-pill fw-semibold d-inline-flex align-items-center gap-1 <?= $esc($viewRow['status'][1]) ?>"><i class="ti <?= $esc($viewRow['status'][2]) ?>" aria-hidden="true"></i><?= $esc($viewRow['status'][0]) ?></span><?php if ($viewRow['provisional']): ?><span class="d-block small text-body-secondary">Evaluación provisional</span><?php endif; ?></div></div>
                         </div>
 
                         <section class="mb-3" aria-labelledby="<?= $esc($viewRow['modal_id']) ?>-slots-title">
-                        <h3 class="h6 mb-1" id="<?= $esc($viewRow['modal_id']) ?>-slots-title">Posiciones de marcación</h3>
-                        <p class="small text-muted mb-2">Las posiciones Entrada 1, Salida 1, Entrada 2 y Salida 2 conservan la clasificación recibida; no se infieren posiciones ni ausencias a partir del orden de captura. Un espacio sin dato no representa una ausencia.</p>
+                        <h3 class="h6 mb-1" id="<?= $esc($viewRow['modal_id']) ?>-slots-title">Entradas y salidas registradas</h3>
+                        <p class="small text-muted mb-2">No se infieren posiciones: se muestran sólo con una clasificación registrada. Un guion indica que no hay un dato disponible y no confirma una ausencia.</p>
                         <div class="row row-cols-2 row-cols-lg-4 g-2" aria-label="Cuatro posiciones de marcación en orden contractual">
                             <?php foreach ($viewRow['slots'] as $slot): ?>
                                 <?php $slotValue = $slot['value']; $local = $slot['time_local']; $event = $slot['event']; ?>
                                 <div class="col"><div class="border rounded p-2 h-100">
                                     <strong class="d-block"><?= $esc($slot['label']) ?></strong>
-                                    <span class="d-block"><?php if (($slotValue['ambiguous'] ?? false) === true): ?>Requiere revisión<?php elseif ($local !== null): ?><?= $esc((string) ($local['date'] ?? '')) ?> <?= $esc((string) ($local['time'] ?? '')) ?><?php elseif ($event !== null): ?>Hora local no disponible<?php else: ?>Sin dato en esta consulta<?php endif; ?></span>
-                                    <span class="small text-muted"><?= ($slotValue['ambiguous'] ?? false) === true ? 'Clasificación ambigua informada por la Jornada' : ($event !== null ? 'Registro observado' : 'Sin clasificación de ausencia') ?></span>
+                                    <span class="d-block"><?php if ($local !== null): ?><?= $esc((string) ($local['time'] ?? '—')) ?><?php else: ?>—<?php endif; ?></span>
                                 </div></div>
                             <?php endforeach; ?>
                         </div>
@@ -541,14 +540,18 @@ if ($rosterFallbackDisplayed) {
                             </div>
                         <?php endif; ?>
                         </section>
-                        <?php if ($viewRow['persisted_pairing_subset']): ?>
-                            <p class="alert alert-warning py-2 mt-3" role="status">Las asociaciones persistidas no permiten confirmar el conjunto completo de marcaciones evaluadas; consulta la trazabilidad de la Jornada.</p>
-                        <?php elseif (!$viewRow['evaluated_raw_events_complete'] && ($viewRow['evaluated_raw_event_count'] !== null || $viewRow['evaluated_raw_events'] !== null)): ?>
-                            <p class="alert alert-warning py-2 mt-3" role="status">El conjunto de marcaciones evaluadas no pudo confirmarse; consulta la trazabilidad de la Jornada.</p>
+                        <?php if ($viewRow['persisted_pairing_subset'] || (!$viewRow['evaluated_raw_events_complete'] && ($viewRow['evaluated_raw_event_count'] !== null || $viewRow['evaluated_raw_events'] !== null))): ?>
+                            <p class="alert alert-warning py-2 mt-3" role="status">La evaluación de las marcaciones aún no está confirmada por completo.</p>
                         <?php endif; ?>
                         <details class="mt-3" id="attendance-technical-<?= (int) $viewRow['worker_id'] ?>-<?= $esc($viewRow['modal_id']) ?>">
-                            <summary class="fw-semibold">Trazabilidad técnica</summary>
+                            <summary class="fw-semibold">Información técnica</summary>
                             <div class="mt-2">
+                                <?php if ($viewRow['journey_message'] !== ''): ?><p class="small text-body-secondary"><?= $esc($viewRow['journey_message']) ?></p><?php endif; ?>
+                                <?php if ($viewRow['persisted_pairing_subset']): ?>
+                                    <p class="small text-body-secondary">Las asociaciones persistidas no permiten confirmar el conjunto completo de marcaciones evaluadas; consulta la información de la Jornada.</p>
+                                <?php elseif (!$viewRow['evaluated_raw_events_complete'] && ($viewRow['evaluated_raw_event_count'] !== null || $viewRow['evaluated_raw_events'] !== null)): ?>
+                                    <p class="small text-body-secondary">El conjunto de marcaciones evaluadas no pudo confirmarse.</p>
+                                <?php endif; ?>
                                 <?php $trace = $viewRow['journey_trace']; ?>
                                 <?php if ($trace !== []): ?>
                                     <dl class="row small mb-3">

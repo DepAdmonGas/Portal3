@@ -172,9 +172,9 @@ final class ChecadorJourneySqlReadService
     public static function selectCurrentPairing(array $revisions): array
     {
         $journeyId = null;
-        $latest = null;
         $ids = [];
         $numbers = [];
+        $latest = null;
         foreach ($revisions as $revision) {
             if (!is_array($revision)) return ['status' => 'invalid', 'revision' => null, 'reason' => 'invalid_revision_row'];
             $id = (int) ($revision['id'] ?? 0);
@@ -190,8 +190,8 @@ final class ChecadorJourneySqlReadService
             if ($latest === null || $number > (int) $latest['revision_numero']) $latest = $revision;
         }
         if ($revisions === []) return ['status' => 'missing', 'revision' => null, 'reason' => null];
-        // J1 is append-only. supercedido_por_id is optional metadata and is not
-        // the authority for current revision selection; revision_numero is.
+        // The canonical physical model selects by the maximum revision number.
+        // superseded pointers are optional metadata and never define the head.
         return ['status' => 'ready', 'revision' => $latest, 'reason' => null];
     }
 
@@ -199,14 +199,21 @@ final class ChecadorJourneySqlReadService
     public static function selectCurrentCalculation(array $calculations, int $currentPairingId, int $journeyId): array
     {
         $matching = [];
+        $calculationIds = [];
         $revisionNumbers = [];
         foreach ($calculations as $calculation) {
             if (!is_array($calculation)
+                || (int) ($calculation['id'] ?? 0) < 1
                 || (int) ($calculation['id_jornada_programada'] ?? 0) !== $journeyId
                 || (int) ($calculation['id_pareo_jornada'] ?? 0) < 1
                 || (int) ($calculation['revision_numero'] ?? 0) < 1) {
                 return ['status' => 'invalid', 'revision' => null, 'reason' => 'invalid_calculation_identity'];
             }
+            $calculationId = (int) $calculation['id'];
+            if (isset($calculationIds[$calculationId])) {
+                return ['status' => 'invalid', 'revision' => null, 'reason' => 'duplicate_calculation_id'];
+            }
+            $calculationIds[$calculationId] = true;
             $revisionNumber = (int) $calculation['revision_numero'];
             if (isset($revisionNumbers[$revisionNumber])) {
                 return ['status' => 'invalid', 'revision' => null, 'reason' => 'duplicate_calculation_revision'];
@@ -301,6 +308,7 @@ final class ChecadorJourneySqlReadService
             ->get(['id', 'event_uuid', 'id_dispositivo', 'id_estacion_resuelta', 'id_personal_resuelto', 'ocurrido_at_utc', 'recibido_at_utc', 'metodo_captura', 'processing_status']);
         $rawById = [];
         foreach ($rawRows as $row) $rawById[(int) $row->id] = self::normalizeObject($row);
+        $localTimeByRawId = $this->resolveLocalTimesAtCapture($connection, $workplaceId, $rawById);
 
         $pairingSegments = [];
         foreach ($pairingSegmentRows as $row) {
@@ -335,6 +343,7 @@ final class ChecadorJourneySqlReadService
                 'event' => [
                     'event_uuid' => (string) ($raw['event_uuid'] ?? ''),
                     'ocurrido_at_utc' => $raw['ocurrido_at_utc'] ?? null,
+                    'local_time' => $localTimeByRawId[(int) $row->id_marcacion_cruda] ?? null,
                     'recibido_at_utc' => $raw['recibido_at_utc'] ?? null,
                     'id_dispositivo' => $raw['id_dispositivo'] === null ? null : (int) $raw['id_dispositivo'],
                     'metodo_captura' => $raw['metodo_captura'] ?? null,
@@ -395,6 +404,58 @@ final class ChecadorJourneySqlReadService
             ];
         }
         return $result;
+    }
+
+    /** Resolve capture-time zones from the institutional, historically versioned locality table. */
+    private function resolveLocalTimesAtCapture(object $connection, int $workplaceId, array $rawById): array
+    {
+        $timestamps = [];
+        foreach ($rawById as $rawId => $raw) {
+            $timestamp = trim((string) ($raw['ocurrido_at_utc'] ?? ''));
+            if ($rawId > 0 && preg_match('/\A\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?\z/', $timestamp) === 1) {
+                $timestamps[$rawId] = str_replace('T', ' ', $timestamp);
+            }
+        }
+        if ($workplaceId < 1 || $timestamps === []) return [];
+
+        try {
+            $zoneRows = $connection->table('op_rh_v2_localidades_zonas_horarias')
+                ->where('id_localidad', $workplaceId)
+                ->where('valido_desde', '<=', max($timestamps))
+                ->where(static function ($query) use ($timestamps): void {
+                    $query->whereNull('valido_hasta')->orWhere('valido_hasta', '>', min($timestamps));
+                })
+                ->orderBy('valido_desde')->get(['timezone_iana', 'valido_desde', 'valido_hasta']);
+        } catch (Throwable) {
+            // Local rendering is optional to the C01 result. Keep UTC available in technical detail.
+            return [];
+        }
+
+        $localTimes = [];
+        foreach ($timestamps as $rawId => $_timestamp) {
+            $local = self::localTimeFromHistoricalVersions($rawById[$rawId] ?? [], $zoneRows->all());
+            if ($local !== null) $localTimes[$rawId] = $local;
+        }
+        return $localTimes;
+    }
+
+    /** @param list<object|array<string,mixed>> $zoneVersions */
+    private static function localTimeFromHistoricalVersions(array $rawEvent, array $zoneVersions): ?array
+    {
+        $timestamp = trim((string) ($rawEvent['ocurrido_at_utc'] ?? ''));
+        if (preg_match('/\A\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?\z/', $timestamp) !== 1) return null;
+        $timestamp = str_replace('T', ' ', $timestamp);
+        $applicable = [];
+        foreach ($zoneVersions as $zoneVersion) {
+            $value = is_array($zoneVersion) ? $zoneVersion : get_object_vars($zoneVersion);
+            $from = trim((string) ($value['valido_desde'] ?? ''));
+            $until = ($value['valido_hasta'] ?? null) === null ? null : trim((string) $value['valido_hasta']);
+            if ($from !== '' && $from <= $timestamp && ($until === null || ($until !== '' && $until > $timestamp))) {
+                $applicable[] = trim((string) ($value['timezone_iana'] ?? ''));
+            }
+        }
+        if (count($applicable) !== 1 || !ChecadorOperationalPeriod::isIanaTimezone($applicable[0])) return null;
+        return ChecadorAttendanceProjection::localTime(['ocurrido_at_utc' => $timestamp], $applicable[0]);
     }
 
     private function projectJourney(array $item, ?array $detail): ?array

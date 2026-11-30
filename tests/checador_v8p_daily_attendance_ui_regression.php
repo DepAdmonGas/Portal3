@@ -207,7 +207,7 @@ $assert(str_contains($partialTable[0] ?? '', '10:57') && str_contains($partialTa
     && !str_contains($partialTable[0] ?? '', 'Jornada pendiente de evaluación')
     && !str_contains($partialTable[0] ?? '', 'Marcación observada:'),
     'persisted partial ENTRY renders local time with a single provisional status');
-$assert(str_contains($partialHtml, '10:57:04') && str_contains($partialHtml, 'Resultado provisional · sincronización pendiente')
+$assert(str_contains($partialHtml, '10:57:04') && str_contains($partialHtml, 'Evaluación provisional')
     && !str_contains($partialTable[0] ?? '', '10:57:04'), 'modal shows recorded seconds and provisional status while compact slots keep HH:mm');
 $crossDateVars = $vars;
 $crossDateVars['attendanceRows'][0]['additional_events'][0]['local_time'] = ['date' => '2026-10-24', 'time' => '00:06', 'time_seconds' => '00:06:42'];
@@ -221,7 +221,7 @@ $assert(str_contains($operationalPunchTable, 'w-100 text-wrap')
 $assert(str_contains($crossDateSection[0] ?? '', '00:06:42') && str_contains($crossDateSection[0] ?? '', '2026-10-24')
     && !str_contains($crossDateSection[0] ?? '', '2026-10-23'), 'operational punches show seconds and disclose only a different local date');
 $assert(!str_contains($mainTable, 'Horario histórico:') && str_contains($html, 'Horario histórico: 08:00–17:00')
-    && str_contains($html, 'Trazabilidad técnica'), 'table uses compact schedule and detail retains its historical source and technical disclosure');
+    && str_contains($html, 'Información técnica'), 'table uses compact schedule and detail retains its historical source and technical disclosure');
 $scheduleStateVars = $vars;
 $scheduleStateVars['attendanceRows'][0]['schedule']['estado_jornada'] = 'UNSCHEDULED_DAY';
 $scheduleStateHtml = $render($scheduleStateVars);

@@ -75,8 +75,8 @@
                 dataTable = $(table).DataTable({
                     pageLength: 25,
                     lengthMenu: [10, 25, 50],
-                    order: [[1, 'desc']],
-                    columnDefs: [{ targets: 5, orderable: false, searchable: false }],
+                    order: [[0, 'desc']],
+                    columnDefs: [{ targets: 10, orderable: false, searchable: false }],
                     language: {
                         emptyTable: 'No hay resultados de Jornada en esta consulta.',
                         info: 'Mostrando _START_ a _END_ de _TOTAL_ jornadas',
