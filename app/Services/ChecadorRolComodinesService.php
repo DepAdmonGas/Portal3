@@ -256,12 +256,12 @@ class ChecadorRolComodinesService
      *
      * @return array{ok:bool,eligible?:bool,reason?:string,worker_id?:int}
      */
-    public static function resolveCoverageCandidateSource(int $workerId, bool $lock = false, ?\Illuminate\Database\Connection $connection = null): array
+    public static function resolveCoverageCandidateSource(int $workerId, bool $lock = false): array
     {
         if ($workerId < 1) return ['ok' => false, 'reason' => 'candidate_source_mismatch'];
 
         try {
-            $personQuery = ($connection ?? Capsule::connection())->table('op_rh_personal')
+            $personQuery = Capsule::table('op_rh_personal')
                 ->where('id', $workerId)
                 ->whereIn('estado', self::COVERAGE_WORKER_ALLOWED_STATES)
                 ->where('puesto', self::COVERAGE_WORKER_POSITION_ID);
@@ -504,27 +504,26 @@ class ChecadorRolComodinesService
      *
      * @return array{id:int,nombre:string,numlista:int,station_id:int}|null
      */
-    public static function resolveCoverageDestination(int $workplaceId, bool $forUpdate = false, ?\Illuminate\Database\Connection $connection = null): ?array
+    public static function resolveCoverageDestination(int $workplaceId, bool $forUpdate = false): ?array
     {
         if (!self::isAllowedCoverageDestination($workplaceId)) return null;
         $expected = self::COVERAGE_DESTINATION_STATION_MAP[$workplaceId] ?? null;
         if ($expected === null) return null;
 
         try {
-            $db = $connection ?? Capsule::connection();
-            $localityQuery = $db->table('op_rh_localidades')->where('id', $workplaceId);
+            $localityQuery = Capsule::table('op_rh_localidades')->where('id', $workplaceId);
             if ($forUpdate) $localityQuery->lockForUpdate();
             $locality = $localityQuery->first(['id', 'numlista', 'localidad']);
             if ($locality === null || (int) $locality->numlista !== $expected['numlista']) return null;
 
-            $canonicalMappingsQuery = $db->table('op_rh_localidades')
+            $canonicalMappingsQuery = Capsule::table('op_rh_localidades')
                 ->where('numlista', $expected['numlista'])
                 ->orderBy('id');
             if ($forUpdate) $canonicalMappingsQuery->lockForUpdate();
             $canonicalMappings = $canonicalMappingsQuery->get(['id']);
             if ($canonicalMappings->count() !== 1 || (int) $canonicalMappings[0]->id !== $workplaceId) return null;
 
-            $stationMappingsQuery = $db->table('tb_estaciones')
+            $stationMappingsQuery = Capsule::table('tb_estaciones')
                 ->where('numlista', $expected['numlista'])
                 ->orderBy('id');
             if ($forUpdate) $stationMappingsQuery->lockForUpdate();

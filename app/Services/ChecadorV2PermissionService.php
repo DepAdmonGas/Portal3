@@ -41,15 +41,14 @@ final class ChecadorV2PermissionService
         self::COMODINES_READ, self::COMODINES_REQUEST, self::COMODINES_APPROVE, self::COMODINES_CANCEL,
     ];
 
-    public static function allows(int $userId, int $positionId, string $permission, ?\Illuminate\Database\Connection $connection = null): bool
+    public static function allows(int $userId, int $positionId, string $permission): bool
     {
         if ($userId < 1 || $positionId < 1 || !in_array($permission, self::PERMISSIONS, true)) {
             return false;
         }
 
         try {
-            $db = $connection ?? Capsule::connection();
-            $userGrant = $db->table('op_rh_v2_permission_grants')
+            $userGrant = Capsule::table('op_rh_v2_permission_grants')
                 ->where('permission_key', $permission)
                 ->where('principal_type', 'USER')
                 ->where('principal_id', $userId)
@@ -61,7 +60,7 @@ final class ChecadorV2PermissionService
                 ], null);
             }
 
-            $positionGrant = $db->table('op_rh_v2_permission_grants')
+            $positionGrant = Capsule::table('op_rh_v2_permission_grants')
                 ->where('permission_key', $permission)
                 ->where('principal_type', 'POSITION')
                 ->where('principal_id', $positionId)
@@ -75,8 +74,8 @@ final class ChecadorV2PermissionService
         }
     }
 
-    /** Comodines is direction-only; the separate API authorization remains authoritative. */
-    public static function allowsComodines(int $userId, int $positionId, string $permission, ?\Illuminate\Database\Connection $connection = null): bool
+    /** Comodines is Dirección-only and uses Portal3's institutional grants. */
+    public static function allowsComodines(int $userId, int $positionId, string $permission): bool
     {
         if ($positionId !== 13 || !in_array($permission, [
             self::COMODINES_READ,
@@ -87,7 +86,7 @@ final class ChecadorV2PermissionService
             return false;
         }
 
-        return self::allows($userId, $positionId, $permission, $connection);
+        return self::allows($userId, $positionId, $permission);
     }
 
     /** A direct user row, including a revocation, takes precedence over the position grant. */

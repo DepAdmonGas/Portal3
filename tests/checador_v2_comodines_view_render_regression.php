@@ -44,7 +44,6 @@ $base = [
     'stateMessage' => '',
     'coverageReadState' => 'ready',
     'coverageReadMessage' => '',
-    'coverageWritesEnabled' => false,
     'canRequestCoverage' => false,
     'canReviewCoverage' => false,
     'canCancelCoverage' => false,
@@ -116,7 +115,6 @@ $assert($xpath->query('//*[@id="checador-comodines-search-modal"]//div[contains(
     'search modal uses Portal3 blue header, close, neutral clear, soft-red cancel, and primary search controls');
 
 $requestHtml = $render([
-    'coverageWritesEnabled' => true,
     'canRequestCoverage' => true,
     'coverageTemplates' => [['id' => 4, 'version' => 2, 'nombre' => 'Turno Local Matutino']],
 ]);
@@ -152,16 +150,16 @@ $assert($toolbar instanceof DOMElement
 $assert($requestXPath->query('//*[@data-bs-target="#checador-comodines-create-modal"]')->length === 1,
     'the create dropdown action appears only when server-side capability permits it');
 
-$closedGateHtml = $render([
-    'coverageWritesEnabled' => false,
+$authorizedActionsHtml = $render([
     'canRequestCoverage' => true,
     'canReviewCoverage' => true,
     'canCancelCoverage' => true,
+    'coverageTemplates' => [['id' => 4, 'version' => 2, 'nombre' => 'Turno Local Matutino']],
 ]);
-$assert(str_contains($closedGateHtml, 'Las solicitudes y cambios de cobertura estarán disponibles cuando se complete su habilitación operativa.')
-    && !str_contains($closedGateHtml, 'data-coverage-transition=')
-    && !str_contains($closedGateHtml, 'checador-comodines-create-modal'),
-    'closed operational writer gate explains pending activation and hides all mutation controls');
+$assert(!str_contains($authorizedActionsHtml, 'Las solicitudes y cambios de cobertura estarán disponibles cuando se complete su habilitación operativa.')
+    && str_contains($authorizedActionsHtml, 'data-coverage-transition="authorize"')
+    && str_contains($authorizedActionsHtml, 'checador-comodines-create-modal'),
+    'server-side authorized capabilities expose request and approval actions without an extra operational gate');
 
 $emptyHtml = $render(['coverageRows' => [], 'roles' => []]);
 $assert(str_contains($emptyHtml, 'Aún no hay coberturas registradas')

@@ -117,23 +117,21 @@ $assert(str_contains($writer, "'REQUESTED'")
     && str_contains($writer, 'FOR UPDATE')
     && str_contains($writer, 'readback'),
     'requests, explicit authorization, cancellation, idempotency, locks and readback are present');
-$assert(method_exists(RolComodinesPortalWriterService::class, 'writesEnabled')
-    && str_contains($writer, 'CHECADOR_COMODINES_PORTAL_WRITES')
-    && str_contains($writer, 'CHECADOR_COMODINES_API_MUTATIONS_DENIED')
-    && str_contains($writer, "if (!self::writesEnabled()) return self::failure('coverage_writer_disabled', 503);")
-    && !str_contains($writer, 'isLocalDevelopmentDatabaseConnection')
-    && !str_contains($writer, 'assertLocalDevelopmentDatabase')
-    && str_contains($checadorController, 'coverageWritesEnabled')
-    && str_contains($checadorController, "'canReviewCoverage' => \$coverageWritesEnabled")
-    && !str_contains($checadorController, 'isLocalDevelopmentDatabaseConnection')
-    && str_contains($database, 'CHECADOR_COMODINES_DB_HOST')
-    && str_contains($writer, "Capsule::connection('checador_comodines')"),
-    'canonical writer and UI gate mutations behind Portal3 and API-cutover attestations, including PREPROD');
+$assert(!method_exists(RolComodinesPortalWriterService::class, 'writesEnabled')
+    && !str_contains($writer, 'CHECADOR_COMODINES_PORTAL_WRITES')
+    && !str_contains($writer, 'CHECADOR_COMODINES_API_MUTATIONS_DENIED')
+    && !str_contains($writer, 'CHECADOR_COMODINES_DB_')
+    && !str_contains($writer, 'APP_ENV')
+    && !str_contains($checadorController, 'coverageWritesEnabled')
+    && !str_contains($database, 'CHECADOR_COMODINES_DB_')
+    && str_contains($writer, 'Capsule::connection()->transaction(')
+    && !str_contains($writer, "Capsule::connection('checador_comodines')"),
+    'canonical writer and UI use the standard Portal3 MariaDB connection without Comodines-specific gates');
 $assert(str_contains($checadorController, 'COMODINES_REQUEST')
     && str_contains($checadorController, 'COMODINES_APPROVE')
     && str_contains($checadorController, 'COMODINES_CANCEL')
     && str_contains($controller, 'authorizeCoverageActor($user, ChecadorV2PermissionService::COMODINES_REQUEST)')
-    && str_contains($writer, 'assertActor($actorId, ChecadorV2PermissionService::COMODINES_REQUEST, $connection)')
+    && str_contains($writer, 'assertActor($actorId, ChecadorV2PermissionService::COMODINES_REQUEST)')
     && str_contains($writer, 'assertScope(')
     && str_contains($writer, 'assertHomeMembership('),
     'request, approval and cancellation retain independent server permissions, authorized scope, and canonical membership checks');

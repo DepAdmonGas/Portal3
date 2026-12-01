@@ -6,10 +6,9 @@ $coverageRows = is_array($coverageRows ?? null) ? $coverageRows : [];
 $roles = is_array($roles ?? null) ? $roles : [];
 $coverageReadState = (string) ($coverageReadState ?? 'unavailable');
 $coverageReadMessage = is_string($coverageReadMessage ?? null) ? $coverageReadMessage : '';
-$coverageWritesEnabled = !empty($coverageWritesEnabled);
-$canRequestCoverage = $coverageWritesEnabled && !empty($canRequestCoverage);
-$canReviewCoverage = $coverageWritesEnabled && !empty($canReviewCoverage);
-$canCancelCoverage = $coverageWritesEnabled && !empty($canCancelCoverage);
+$canRequestCoverage = !empty($canRequestCoverage);
+$canReviewCoverage = !empty($canReviewCoverage);
+$canCancelCoverage = !empty($canCancelCoverage);
 $coverageWorkplaces = is_array($coverageWorkplaces ?? null) ? $coverageWorkplaces : [];
 $coverageTemplates = is_array($coverageTemplates ?? null) ? $coverageTemplates : [];
 $workplaces = is_array($workplaces ?? null) ? $workplaces : [];
@@ -77,9 +76,6 @@ $filterWorkers = array_replace(array_fill_keys(array_keys($filterWorkers), ''), 
             </div>
         </div>
         <div class="card-body">
-            <?php if (!$coverageWritesEnabled): ?>
-                <div class="alert alert-info" role="status">La consulta está disponible. Las solicitudes y cambios de cobertura estarán disponibles cuando se complete su habilitación operativa.</div>
-            <?php endif; ?>
             <?php if ($coverageReadState !== 'ready'): ?>
                 <div class="alert alert-warning mb-0" role="status">
                     <?= $esc($coverageReadMessage !== '' ? $coverageReadMessage : 'No fue posible consultar las coberturas canónicas en este momento.') ?>

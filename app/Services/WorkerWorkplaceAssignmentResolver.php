@@ -8,7 +8,6 @@ use App\Models\Operativo\RhPersonal;
 use App\Models\Operativo\RhPersonalLocalidadVersion;
 use DateTimeImmutable;
 use DateTimeZone;
-use Illuminate\Database\Connection;
 use Throwable;
 
 /** Resolves the active set of canonical Workplaces without a legacy fallback. */
@@ -16,12 +15,10 @@ final class WorkerWorkplaceAssignmentResolver
 {
     /** @var callable():DateTimeImmutable */
     private $clock;
-    private ?Connection $connection;
 
-    public function __construct(?callable $clock = null, ?Connection $connection = null)
+    public function __construct(?callable $clock = null)
     {
         $this->clock = $clock ?? static fn(): DateTimeImmutable => new DateTimeImmutable('now', new DateTimeZone('UTC'));
-        $this->connection = $connection;
     }
 
     /** @return array{status:string,worker_id:int,effective_at_utc:string,recorded_as_of_utc:string,assignments:list<array<string,mixed>>} */
@@ -36,17 +33,11 @@ final class WorkerWorkplaceAssignmentResolver
             return $this->result('DATA_INVALID', $workerId, '', '', []);
         }
 
-        $personal = new RhPersonal();
-        $memberships = new RhPersonalLocalidadVersion();
-        if ($this->connection !== null) {
-            $personal->setConnection($this->connection->getName());
-            $memberships->setConnection($this->connection->getName());
-        }
-        if ($workerId <= 0 || !$personal->newQuery()->whereKey($workerId)->exists()) {
+        if ($workerId <= 0 || !RhPersonal::query()->whereKey($workerId)->exists()) {
             return $this->result('DATA_INVALID', $workerId, $effectiveAtUtc, $recordedAsOfUtc, []);
         }
 
-        $rows = $memberships->newQuery()
+        $rows = RhPersonalLocalidadVersion::query()
             ->where('worker_id', $workerId)
             ->where('recorded_at_utc', '<=', $recordedAsOfUtc)
             ->orderBy('id')

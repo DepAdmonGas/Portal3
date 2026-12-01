@@ -13,68 +13,22 @@ $assert = static function (bool $condition, string $label) use (&$passes, &$fail
     echo ($condition ? 'PASS: ' : 'FAIL: ') . $label . PHP_EOL;
     $condition ? $passes++ : $fails++;
 };
-$configKeys = [
-    'APP_ENV', 'CHECADOR_COMODINES_PORTAL_WRITES', 'CHECADOR_COMODINES_API_MUTATIONS_DENIED',
-    'DB_CONNECTION', 'DB_HOST', 'DB_PORT', 'DB_DATABASE', 'DB_USERNAME', 'DB_PASSWORD',
-    'CHECADOR_COMODINES_DB_HOST', 'CHECADOR_COMODINES_DB_PORT', 'CHECADOR_COMODINES_DB_DATABASE',
-    'CHECADOR_COMODINES_DB_USERNAME', 'CHECADOR_COMODINES_DB_PASSWORD',
-];
-$originalConfigValues = [];
-foreach ($configKeys as $key) $originalConfigValues[$key] = array_key_exists($key, $_ENV) ? $_ENV[$key] : null;
-$_ENV['APP_ENV'] = 'preprod';
-$_ENV['CHECADOR_COMODINES_PORTAL_WRITES'] = '1';
-$_ENV['CHECADOR_COMODINES_API_MUTATIONS_DENIED'] = '0';
-$closedWithoutApiCutover = !\App\Services\RolComodinesPortalWriterService::writesEnabled();
-$_ENV['CHECADOR_COMODINES_API_MUTATIONS_DENIED'] = '1';
-$_ENV['CHECADOR_COMODINES_PORTAL_WRITES'] = '0';
-$closedWithoutPortalGate = !\App\Services\RolComodinesPortalWriterService::writesEnabled();
-$_ENV['CHECADOR_COMODINES_PORTAL_WRITES'] = '1';
-$closedWithoutDedicatedConnection = !\App\Services\RolComodinesPortalWriterService::writesEnabled();
-$_ENV['DB_CONNECTION'] = 'mysql';
-$_ENV['DB_HOST'] = '127.0.0.1';
-$_ENV['DB_PORT'] = '1';
-$_ENV['DB_DATABASE'] = 'portal3_gate_test';
-$_ENV['DB_USERNAME'] = 'synthetic';
-$_ENV['DB_PASSWORD'] = 'synthetic-only';
-$_ENV['CHECADOR_COMODINES_DB_HOST'] = '127.0.0.1';
-$_ENV['CHECADOR_COMODINES_DB_PORT'] = '1';
-$_ENV['CHECADOR_COMODINES_DB_DATABASE'] = 'checador_comodines_test';
-$_ENV['CHECADOR_COMODINES_DB_USERNAME'] = 'synthetic';
-$_ENV['CHECADOR_COMODINES_DB_PASSWORD'] = 'synthetic-only';
-\App\Core\Database::initialize();
-unset($_ENV['CHECADOR_COMODINES_PORTAL_WRITES'], $_ENV['CHECADOR_COMODINES_API_MUTATIONS_DENIED']);
-$closedByDefault = !\App\Services\RolComodinesPortalWriterService::writesEnabled();
-$_ENV['CHECADOR_COMODINES_PORTAL_WRITES'] = '1';
-$_ENV['CHECADOR_COMODINES_API_MUTATIONS_DENIED'] = '1';
-$enabledInPreprodWithBothGatesAndDedicatedConnection = \App\Services\RolComodinesPortalWriterService::writesEnabled();
-$_ENV['APP_ENV'] = 'production';
-$_ENV['CHECADOR_COMODINES_PORTAL_WRITES'] = '1';
-$closedOutsideAllowedEnvironments = !\App\Services\RolComodinesPortalWriterService::writesEnabled();
-foreach ($originalConfigValues as $key => $value) {
-    if ($value === null) unset($_ENV[$key]); else $_ENV[$key] = $value;
-}
-$assert($closedByDefault && $closedWithoutApiCutover && $closedWithoutPortalGate && $closedWithoutDedicatedConnection
-    && $enabledInPreprodWithBothGatesAndDedicatedConnection && $closedOutsideAllowedEnvironments,
-    'PREPROD requires both explicit gates and a dedicated connection; gates default closed and other environments stay denied');
-$assert(!str_contains($writer, 'App\\Core\\Database')
-    && !str_contains($writer, 'isLocalDevelopmentDatabaseConnection')
-    && !str_contains($writer, 'assertLocalDevelopmentDatabase')
-    && str_contains($writer, 'public static function writesEnabled(): bool')
-    && str_contains($writer, "'CHECADOR_COMODINES_PORTAL_WRITES'")
-    && str_contains($writer, "'CHECADOR_COMODINES_API_MUTATIONS_DENIED'")
-    && str_contains($writer, "in_array(\$environment, ['dev', 'development', 'local', 'preprod'], true)")
-    && !str_contains($writer, 'writer_database_not_local'),
-    'canonical writer requires explicit Portal3 and API-cutover gates in approved environments');
-$assert(str_contains($writer, '$connection->transaction(')
-    && str_contains($writer, "Capsule::connection('checador_comodines')")
-    && str_contains($writer, 'CHECADOR_COMODINES_DB_PASSWORD')
-    && str_contains($writer, 'coverage_writer_unavailable')
-    && str_contains($writer, '$this->dataConnection()->getPdo()->lastInsertId()')
-    && !str_contains($writer, 'Capsule::connection()->getPdo()->lastInsertId()')
+$assert(!str_contains($database, 'CHECADOR_COMODINES_DB_')
+    && !str_contains($writer, 'CHECADOR_COMODINES_DB_')
+    && !str_contains($writer, 'CHECADOR_COMODINES_PORTAL_WRITES')
+    && !str_contains($writer, 'CHECADOR_COMODINES_API_MUTATIONS_DENIED')
+    && !str_contains($writer, 'APP_ENV')
+    && !str_contains($writer, 'checador_comodines')
+    && !method_exists(\App\Services\RolComodinesPortalWriterService::class, 'writesEnabled')
+    && !method_exists(\App\Services\RolComodinesPortalWriterService::class, 'dedicatedConnection'),
+    'Comodines uses no additional environment variables, writer gates, environment restriction, or named connection');
+$assert(str_contains($writer, 'Capsule::connection()->transaction(')
+    && str_contains($writer, 'return Capsule::connection();')
+    && str_contains($writer, 'Capsule::connection()->getPdo()->lastInsertId()')
     && str_contains($writer, 'INSERT INTO op_rh_v2_worker_workplace_coverage_versions')
-    && !str_contains($writer, 'Capsule::connection()->transaction(')
+    && !str_contains($writer, 'Capsule::connection(\'checador_comodines\')')
     && !str_contains($writer, 'assertDedicatedWriterProfile'),
-    'coverage mutations require the configured dedicated connection and have no default fallback');
+    'coverage mutations and readbacks use Portal3 default MariaDB connection and one transaction');
 $assert(str_contains($writer, 'isMariaDbDeadlock')
     && str_contains($writer, "(int) (\$e->errorInfo[1] ?? 0) === 1213")
     && str_contains($writer, "self::failure('coverage_transition_conflict', 409)")
@@ -100,12 +54,12 @@ $assert(str_contains($writer, 'idempotency_key_hash')
 $assert(str_contains($writer, 'puesto=? AND estado IN (?,?)')
     && str_contains($writer, 'ChecadorRolComodinesService::COVERAGE_WORKER_ALLOWED_STATES')
     && str_contains($writer, 'ChecadorRolComodinesService::COVERAGE_WORKER_POSITION_ID')
-    && str_contains($writer, 'resolveCoverageCandidateSource($request[\'id_personal\'], true, $connection)')
+    && str_contains($writer, 'resolveCoverageCandidateSource($request[\'id_personal\'], true)')
     && str_contains($writer, '$action === \'AUTHORIZE\'')
-    && str_contains($writer, 'resolveCoverageCandidateSource((int) $current[\'id_personal\'], true, $connection)'),
+    && str_contains($writer, 'resolveCoverageCandidateSource((int) $current[\'id_personal\'], true)'),
     'the transaction re-locks and validates the same Comodines-only role and status policy as candidate search');
-$assert(str_contains($writer, 'self::assertActor($actorId, ChecadorV2PermissionService::COMODINES_REQUEST, $connection)')
-    && str_contains($writer, 'self::assertActor($actorId, $permission, $connection)')
+$assert(str_contains($writer, 'self::assertActor($actorId, ChecadorV2PermissionService::COMODINES_REQUEST)')
+    && str_contains($writer, 'self::assertActor($actorId, $permission)')
     && str_contains($writer, 'self::assertScope(')
     && str_contains($writer, 'assertHomeMembership')
     && str_contains($writer, 'lockWorkerAndWorkplaces')
