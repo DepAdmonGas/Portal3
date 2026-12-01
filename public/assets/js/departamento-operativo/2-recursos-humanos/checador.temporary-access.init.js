@@ -1,6 +1,59 @@
 (() => {
     'use strict';
     const init = () => {
+        if (typeof window.fetch === 'function') document.querySelectorAll('[data-temporary-pin-issue]').forEach((form) => {
+            const button = form.querySelector('button[type="submit"]');
+            const result = form.querySelector('[data-temporary-pin-result]');
+            const pin = result.querySelector('[data-one-time-pin]');
+            const message = result.querySelector('[data-direct-message]');
+            const expiry = result.querySelector('[data-direct-expiry]');
+            const modal = form.closest('.modal');
+            let submitted = false;
+            let discarded = false;
+            let clearTimer;
+            const clearSecret = () => {
+                if (pin.textContent) message.textContent = 'PIN emitido. Por seguridad no se vuelve a mostrar. Consulta el historial.';
+                pin.textContent = ''; expiry.textContent = ''; window.clearTimeout(clearTimer);
+            };
+            modal?.addEventListener('hide.bs.modal', () => { if (submitted) discarded = true; clearSecret(); });
+            window.addEventListener('pagehide', () => { discarded = true; clearSecret(); });
+            button.disabled = false;
+            form.addEventListener('submit', async (event) => {
+                event.preventDefault();
+                if (submitted) return;
+                submitted = true;
+                button.disabled = true;
+                const body = new FormData(form);
+                form.querySelectorAll('select').forEach((field) => { field.disabled = true; });
+                result.classList.remove('d-none', 'alert-success', 'alert-warning');
+                result.classList.add('alert-info');
+                message.textContent = 'Generando PIN…';
+                clearSecret();
+                try {
+                    const response = await fetch(form.action, { method: 'POST', body, credentials: 'same-origin', cache: 'no-store', redirect: 'error', headers: { 'Accept': 'application/json' } });
+                    const payload = await response.json();
+                    result.classList.remove('alert-info');
+                    if (response.status === 201 && payload.ok === true && /^[0-9]{6}$/.test(payload.data?.temporary_pin ?? '') && payload.data.request_uuid === body.get('request_uuid')) {
+                        result.classList.add('alert-success');
+                        message.textContent = 'PIN generado para ' + (payload.worker_name || 'el colaborador') + '.';
+                        const expires = Date.parse(String(payload.data.pin_expires_at_utc).replace(' ', 'T') + 'Z');
+                        if (!discarded && Number.isFinite(expires) && expires > Date.now()) {
+                            pin.textContent = payload.data.temporary_pin;
+                            expiry.textContent = 'Vence: ' + new Date(expires).toLocaleString('es-MX');
+                            clearTimer = window.setTimeout(clearSecret, Math.min(900000, expires - Date.now()));
+                        } else {
+                            message.textContent = 'PIN emitido. Por seguridad no se vuelve a mostrar. Consulta el historial.';
+                        }
+                    } else {
+                        result.classList.add('alert-warning');
+                        message.textContent = payload.message || 'No se pudo confirmar la emisión. Consulta el historial.';
+                    }
+                } catch (_) {
+                    result.classList.remove('alert-info'); result.classList.add('alert-warning');
+                    message.textContent = 'No se pudo confirmar la emisión. Consulta el historial antes de generar otro.';
+                }
+            });
+        });
         const table = document.querySelector('#temporary-access-requests-table');
         if (table && window.jQuery?.fn?.DataTable && !window.jQuery.fn.DataTable.isDataTable(table)) {
             window.jQuery(table).DataTable({

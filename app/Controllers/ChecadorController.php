@@ -1653,6 +1653,15 @@ final class ChecadorController extends BaseController
             'message' => '',
             'cancelable_uuid' => null,
         ];
+        $temporaryDirectCandidates = ['ok'=>false, 'items'=>[]];
+        if ($canViewTemporaryPin && $requestedWorkplace !== null && $currentUser !== null
+            && \App\Services\ChecadorTemporaryAccessSqlService::writerMode() === 'API') {
+            $temporaryDirectCandidates = self::temporaryDirectCandidates($currentUser, $requestedWorkplace);
+        }
+        $temporaryBiometricAlerts = null;
+        if ($workspace === 'temporary-access' && !$demoMode && $requestedWorkplace !== null && $currentUser !== null) {
+            $temporaryBiometricAlerts = (new \App\Services\ChecadorTemporaryAccessSqlService())->openAlertsForLocality($currentUser, $requestedWorkplace);
+        }
         $temporaryAccessHistory = null;
         $temporaryAccessHistoryFilters = [];
         if ($workspace === 'temporary-access' && !$demoMode && $requestedWorkplace !== null && $currentUser !== null) {
@@ -2321,6 +2330,9 @@ final class ChecadorController extends BaseController
                 'evaluationFeedback' => $evaluationFeedback,
                 'temporaryAccessPanel' => $workspaceTemporaryAccessPanel,
                 'temporaryAccessHistory' => $temporaryAccessHistory,
+                'temporaryDirectCandidates' => $temporaryDirectCandidates,
+                'temporaryBiometricAlerts' => $temporaryBiometricAlerts,
+                'temporaryV11CanWrite' => $canViewTemporaryPin && \App\Services\ChecadorTemporaryAccessSqlService::writerMode() === 'API',
                 'temporaryAccessHistoryFilters' => $temporaryAccessHistoryFilters,
                 'administrativePinPanel' => $administrativePinPanel,
                 'administrativePinFeedback' => $administrativePinFeedback,
@@ -2346,7 +2358,7 @@ final class ChecadorController extends BaseController
                         '/assets/js/vendor.min.js',
                         '/assets/libs/datatables.net/js/jquery.dataTables.min.js',
                         '/assets/libs/datatables.net-bs5/js/dataTables.bootstrap5.min.js',
-                        '/assets/js/departamento-operativo/2-recursos-humanos/checador.temporary-access.init.js?v=20261126-1',
+                        '/assets/js/departamento-operativo/2-recursos-humanos/checador.temporary-access.init.js?v=20261130-2',
                     ] : []),
                     ...(in_array($workspace, ['daily-attendance', 'journeys'], true) ? [
                         '/assets/js/vendor.min.js',
@@ -4780,6 +4792,124 @@ final class ChecadorController extends BaseController
         self::redirect($redirect);
     }
 
+    private static function temporaryDirectCandidates(\App\Models\Usuario $user, int $locality): array
+    {
+        try {
+            $access = ChecadorAccessService::authorizeTemporaryAccess($locality, 'editar');
+            if (empty($access['allowed'])) return ['ok'=>false,'items'=>[]];
+            $reader = new ChecadorDailyAttendanceSqlReadService();
+            $day = $reader->resolveCurrentLocalDay($locality, [$locality]);
+            if (empty($day['ok'])) return ['ok'=>false,'items'=>[]];
+            $date = (string)($day['data']['local_date'] ?? '');
+            $timezone = (string)($day['data']['timezone'] ?? '');
+            if (!self::isCivilDate($date) || !ChecadorOperationalPeriod::isIanaTimezone($timezone)) return ['ok'=>false,'items'=>[]];
+            $roster = (new ChecadorAttendanceRosterService())->workersForAttendanceFilter($locality, $date, $timezone, false);
+            if (!in_array($roster['status'] ?? '', ['ready','partial','current_roster_only'], true)) return ['ok'=>false,'items'=>[]];
+            $profiles = [];
+            foreach ($roster['workers'] ?? [] as $profile) {
+                $id = self::positiveInteger($profile['worker_id'] ?? null);
+                if ($id !== null) $profiles[$id] = $profile;
+            }
+            $coverage = $reader->readPersistedCoverageForDate($locality, $date, [$locality], null);
+            if (empty($coverage['ok'])) return ['ok'=>false,'items'=>[]];
+            foreach ($coverage['data']['by_worker'] ?? [] as $id => $item) {
+                if (($item['status'] ?? '') !== 'authorized' || (int)($item['effective_workplace_id'] ?? 0) !== $locality) {
+                    unset($profiles[(int)$id]); continue;
+                }
+                $profile = $item['worker_profile'] ?? [];
+                if ((int)($profile['worker_id'] ?? 0) === (int)$id && (int)$id > 0) $profiles[(int)$id] = $profile;
+            }
+            return (new \App\Services\ChecadorTemporaryAccessSqlService())->directCandidates($user, $locality, $profiles);
+        } catch (\Throwable) { return ['ok'=>false,'items'=>[]]; }
+    }
+
+    /** Same-origin JSON response: do not put a new PIN in session, redirect URLs or logs. */
+    public function temporaryAccessDirect(): void
+    {
+        $headers = ['Cache-Control'=>'private, no-store, no-cache, must-revalidate, max-age=0','Pragma'=>'no-cache','Expires'=>'0'];
+        $fail = static function (string $message, int $status) use ($headers): never {
+            JsonResponse::send(['ok'=>false,'message'=>$message], $status, $headers); exit;
+        };
+        $input = Request::all();
+        $user = Auth::user();
+        $locality = self::positiveInteger($input['workplace_id'] ?? null);
+        $pair = is_string($input['candidate'] ?? null) ? $input['candidate'] : '';
+        $uuid = is_string($input['request_uuid'] ?? null) ? $input['request_uuid'] : '';
+        $reason = is_string($input['reason'] ?? null) ? $input['reason'] : '';
+        $alertUuid = $input['alert_uuid'] ?? null;
+        if (!$user) $fail('Inicia sesión nuevamente.', 401);
+        if (!is_string($input['_csrf_token'] ?? null) || !CsrfToken::validate($input['_csrf_token'])) $fail('Actualiza la página antes de continuar.', 419);
+        if ($locality === null || !preg_match('/\A([1-9][0-9]*):([1-9][0-9]*)\z/D', $pair, $matches)
+            || !preg_match('/\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/D', $uuid)
+            || ($alertUuid !== null && (!is_string($alertUuid) || !preg_match('/\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/D', $alertUuid)))
+            || !in_array($reason, ['FINGERPRINT_NOT_RECOGNIZED','FINGERPRINT_INJURY','FINGERPRINT_NOT_ENROLLED','OTHER'], true)) $fail('Selecciona un colaborador, dispositivo y motivo válidos.', 400);
+        $auth = ChecadorAccessService::authorizeTemporaryAccess($locality, 'editar');
+        if (empty($auth['allowed']) || (int)($auth['permissions']['leer'] ?? 0) !== 1) $fail('No tienes permisos para esta estación.', 403);
+        if (ChecadorDailyReadService::demoModeEnabled() || !ChecadorDailyReadService::temporaryAccessApiPostOperationsEnabled()
+            || \App\Services\ChecadorTemporaryAccessSqlService::writerMode() !== 'API') $fail('La emisión de PIN no está habilitada.', 403);
+        $candidates = self::temporaryDirectCandidates($user, $locality);
+        if (empty($candidates['ok'])) $fail('No se pudo verificar el padrón de la estación.', 503);
+        $workerId = (int)$matches[1]; $deviceId = (int)$matches[2];
+        $selected = null;
+        foreach ($candidates['items'] as $item) {
+            if ($item['worker_id'] === $workerId && $item['device_id'] === $deviceId) { $selected = $item; break; }
+        }
+        if ($selected === null) $fail('El colaborador o dispositivo ya no está disponible en esta estación.', 403);
+        if ($alertUuid !== null && !self::temporaryAlertOpenInLocality($user, $locality, $deviceId, $alertUuid)) $fail('La alerta no está disponible en esta estación. Actualiza la lista.', 409);
+        try { $result = (new ChecadorDailyReadService())->temporaryAccessDirect($user, $deviceId, $workerId, $uuid, $reason, $alertUuid); }
+        catch (\Throwable) { $result = ['ok'=>false,'error'=>['status'=>503]]; }
+        if (empty($result['ok'])) {
+            $status = (int)($result['error']['status'] ?? 503);
+            $message = match ($status) {
+                400 => 'Solicitud inválida.', 401,403 => 'El API no autorizó la emisión para este colaborador.',
+                409 => 'No se puede emitir o recuperar el PIN. Consulta el historial antes de generar otro.',
+                429 => 'Se alcanzó el límite temporal de emisiones.',
+                default => 'No se pudo confirmar la emisión. Consulta el historial antes de generar otro.',
+            };
+            $fail($message, in_array($status,[400,401,403,409,429],true) ? $status : 503);
+        }
+        JsonResponse::send(['ok'=>true,'data'=>$result['data'],'worker_name'=>$selected['worker_name']], 201, $headers);
+    }
+
+    private static function temporaryAlertOpenInLocality(\App\Models\Usuario $user, int $locality, int $deviceId, string $alertUuid): bool
+    {
+        $alerts = (new \App\Services\ChecadorTemporaryAccessSqlService())->openAlertsForLocality($user, $locality);
+        if (empty($alerts['ok'])) return false;
+        foreach ($alerts['items'] as $alert) {
+            if ((int)$alert['device_id'] === $deviceId && (string)$alert['alert_uuid'] === $alertUuid) return true;
+        }
+        return false;
+    }
+
+    public function temporaryAccessAlertDecision(): void
+    {
+        $input = Request::all();
+        $user = Auth::user();
+        $locality = self::positiveInteger($input['workplace_id'] ?? null);
+        $device = self::positiveInteger($input['device_id'] ?? null);
+        $alert = is_string($input['alert_uuid'] ?? null) ? $input['alert_uuid'] : '';
+        $action = is_string($input['decision'] ?? null) ? $input['decision'] : '';
+        $redirect = '/departamento-operativo/recursos-humanos/checador/acceso-temporal?' . http_build_query(['workplace_id'=>$locality]);
+        $finish = static function (bool $ok, string $message) use ($user,$locality,$redirect): never {
+            if ($user && $locality !== null) Session::set('checador_temporary_access_feedback', [
+                'user_id'=>(int)$user->id,'workplace_id'=>$locality,'type'=>$ok?'success':'error','message'=>$message,
+            ]);
+            self::redirect($redirect);
+        };
+        if (!$user || $locality === null || $device === null || !preg_match('/\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/D',$alert)
+            || !in_array($action,['reject','cancel'],true) || ($input['confirm_action'] ?? '') !== '1'
+            || !is_string($input['_csrf_token'] ?? null) || !CsrfToken::validate($input['_csrf_token'])) $finish(false,'La acción no es válida. Actualiza la página.');
+        $auth = ChecadorAccessService::authorizeTemporaryAccess($locality,'editar');
+        if (empty($auth['allowed']) || (int)($auth['permissions']['leer'] ?? 0) !== 1
+            || ChecadorDailyReadService::demoModeEnabled() || !ChecadorDailyReadService::temporaryAccessApiPostOperationsEnabled()
+            || \App\Services\ChecadorTemporaryAccessSqlService::writerMode() !== 'API'
+            || !self::temporaryAlertOpenInLocality($user,$locality,$device,$alert)) $finish(false,'La alerta no está disponible para esta estación.');
+        try { $result = (new ChecadorDailyReadService())->temporaryAccessAlertDecision($user,$device,$alert,$action); }
+        catch (\Throwable) { $result = ['ok'=>false]; }
+        $ok = ($result['ok'] ?? false) === true;
+        $finish($ok,$ok?($action==='reject'?'Alerta rechazada.':'Alerta cancelada.'):'No se pudo confirmar la acción. Actualiza la lista.');
+    }
+
     public function temporaryAccessAuthorize(string $requestUuid): void
     {
         $this->handleTemporaryAccessAction($requestUuid, 'authorize');
@@ -4821,7 +4951,8 @@ final class ChecadorController extends BaseController
         if (!in_array($action, ['authorize', 'reject', 'cancel'], true)
             || $workplaceId === null
             || !preg_match('/\\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\\z/i', $requestUuid)
-            || (string) ($input['confirm_action'] ?? '') !== '1') {
+            || (string) ($input['confirm_action'] ?? '') !== '1'
+            || !is_string($input['_csrf_token'] ?? null) || !CsrfToken::validate($input['_csrf_token'])) {
             $feedback('error', 'La acción de acceso temporal no es válida o requiere confirmación explícita.');
             self::redirect($redirect);
         }
@@ -4853,8 +4984,8 @@ final class ChecadorController extends BaseController
             && (int) ($cancelMarker['expires_at'] ?? 0) > time();
 
         $writerMode = \App\Services\ChecadorTemporaryAccessSqlService::writerMode();
-        if ($writerMode === 'INVALID') {
-            $feedback('error', 'La configuración del escritor de acceso temporal no es válida.');
+        if ($writerMode !== 'API') {
+            $feedback('error', 'El acceso temporal requiere el API como escritor canónico.');
             self::redirect($redirect);
         }
         try {
@@ -4880,7 +5011,9 @@ final class ChecadorController extends BaseController
                 break;
             }
         }
-        if (!$pendingInSelectedWorkplace && !$temporaryAccessRecoveryMarker) {
+        $activeDirectCancellation = $action === 'cancel' && $writerMode === 'API'
+            && $sqlReader->activeAuthorizationBelongsToLocality($user, $workplaceId, $requestUuid);
+        if (!$pendingInSelectedWorkplace && !$temporaryAccessRecoveryMarker && !$activeDirectCancellation) {
             $feedback('error', 'La solicitud ya no está pendiente o no pertenece al centro autorizado. Actualiza la cola.');
             self::redirect($redirect);
         }
@@ -4912,14 +5045,10 @@ final class ChecadorController extends BaseController
             ]);
         }
 
-        if ($writerMode === 'PORTAL3') {
-            $result = $sqlReader->action($user, $workplaceId, $requestUuid, $action);
-        } else {
-            try {
-                $result = (new ChecadorDailyReadService())->temporaryAccessAction($user, $requestUuid, $action);
-            } catch (\Throwable) {
-                $result = ['ok' => false, 'error' => ['kind' => 'api_unavailable']];
-            }
+        try {
+            $result = (new ChecadorDailyReadService())->temporaryAccessAction($user, $requestUuid, $action);
+        } catch (\Throwable) {
+            $result = ['ok' => false, 'error' => ['kind' => 'api_unavailable']];
         }
         if (($result['ok'] ?? false) === true) {
             $data = $result['data'];

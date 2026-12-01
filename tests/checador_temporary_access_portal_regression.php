@@ -25,7 +25,7 @@ $assert = static function (bool $condition, string $message) use (&$passes, &$fa
     }
 };
 
-$environmentKeys = ['CHECADOR_TEMPORARY_ACCESS_POSTS_ENABLED', 'APP_ENV', 'CHECADOR_API_REAL_POSTS_ENABLED', 'CHECADOR_ADVANCED_DEMO_ENABLED', 'CHECADOR_ADVANCED_DEMO_SCENARIO', 'CHECADOR_ADVANCED_DEMO_REFERENCE_DATE'];
+$environmentKeys = ['CHECADOR_M08_HUMAN_WRITER', 'CHECADOR_TEMPORARY_ACCESS_POSTS_ENABLED', 'APP_ENV', 'CHECADOR_API_REAL_POSTS_ENABLED', 'CHECADOR_ADVANCED_DEMO_ENABLED', 'CHECADOR_ADVANCED_DEMO_SCENARIO', 'CHECADOR_ADVANCED_DEMO_REFERENCE_DATE'];
 $originalEnvironment = [];
 foreach ($environmentKeys as $key) {
     $originalEnvironment[$key] = [array_key_exists($key, $_ENV), $_ENV[$key] ?? null, getenv($key)];
@@ -221,6 +221,53 @@ try {
         && str_contains($accessService, "Estacion::query()->where('numlista', \$numlista)->count() !== 1")
         && str_contains($accessService, "RhLocalidad::query()->where('numlista', \$numlista)->count() !== 1"),
         'TAP13 physical station request IDs are matched to canonical localities only by unique numlista mapping');
+    $setEnvironment('CHECADOR_ADVANCED_DEMO_ENABLED', 'false');
+    $setEnvironment('CHECADOR_M08_HUMAN_WRITER', 'API');
+    $setEnvironment('CHECADOR_TEMPORARY_ACCESS_POSTS_ENABLED', '1');
+    $alert = 'c71e8400-e29b-41d4-a716-446655440002';
+    $reply = ['code'=>201,'status'=>'AUTHORIZED','request_uuid'=>$uuid,'temporary_pin'=>'004281','pin_expires_at_utc'=>$expiresAt];
+    $alertReply = array_merge($reply,['code'=>200,'alert_uuid'=>$alert]);
+    $newHistory = [];
+    $v11 = $makeService([
+        new Response(201, [], json_encode($reply, JSON_THROW_ON_ERROR)),
+        new Response(409, [], '{"code":409,"status":"PIN_ALREADY_ISSUED_NOT_RETRIEVABLE"}'),
+        new Response(200, [], json_encode($alertReply, JSON_THROW_ON_ERROR)),
+        new Response(200, [], json_encode(['code'=>200,'status'=>'REJECTED','device_id'=>17,'alert_uuid'=>$alert], JSON_THROW_ON_ERROR)),
+        new Response(201, [], json_encode(array_merge($reply,['temporary_pin'=>4281]), JSON_THROW_ON_ERROR)),
+        new Response(200, [], json_encode($reply, JSON_THROW_ON_ERROR)),
+    ], $newHistory);
+    $direct = $v11->temporaryAccessDirect($user,17,558,$uuid,'FINGERPRINT_INJURY');
+    $http = $newHistory[0]['request'];
+    $assert(($direct['data']['temporary_pin'] ?? null) === '004281'
+        && $http->getMethod() === 'POST' && $http->getUri()->getPath() === '/api/v2/temporary-access/direct-authorizations'
+        && $http->getHeaderLine('Idempotency-Key') === $uuid && $http->hasHeader('Authorization')
+        && json_decode((string)$http->getBody(),true) === ['worker_id'=>558,'reason'=>'FINGERPRINT_INJURY','device_id'=>17],
+        'V11 direct HTTP uses exact JSON, JWT, UUID and preserves leading zero');
+    $replay = $v11->temporaryAccessDirect($user,17,558,$uuid,'FINGERPRINT_INJURY');
+    $assert(empty($replay['ok']) && !isset($replay['data']['temporary_pin']) && ($replay['error']['status'] ?? null) === 409,
+        'V11 exact replay cannot retrieve PIN');
+    $fromAlert = $v11->temporaryAccessDirect($user,17,558,$uuid,'FINGERPRINT_NOT_RECOGNIZED',$alert);
+    $http = $newHistory[2]['request'];
+    $assert(($fromAlert['data']['temporary_pin'] ?? null) === '004281'
+        && $http->getUri()->getPath() === '/api/v2/temporary-access/biometric-alerts/17/'.$alert.'/authorize'
+        && json_decode((string)$http->getBody(),true) === ['worker_id'=>558,'reason'=>'FINGERPRINT_NOT_RECOGNIZED']
+        && $http->getHeaderLine('Idempotency-Key') === $uuid,
+        'V11 alert authorization uses compound identity and exact JSON');
+    $rejectedAlert = $v11->temporaryAccessAlertDecision($user,17,$alert,'reject');
+    $assert(!empty($rejectedAlert['ok']) && $newHistory[3]['request']->getUri()->getPath() === '/api/v2/temporary-access/biometric-alerts/17/'.$alert.'/reject',
+        'V11 reject uses compound identity');
+    $bad = $v11->temporaryAccessDirect($user,17,558,$uuid,'OTHER');
+    $assert(empty($bad['ok']) && !isset($bad['data']['temporary_pin']), 'V11 rejects non-string PIN');
+    $bad = $v11->temporaryAccessDirect($user,17,558,$uuid,'OTHER');
+    $assert(empty($bad['ok']), 'V11 rejects unexpected HTTP success status');
+    $setEnvironment('CHECADOR_TEMPORARY_ACCESS_POSTS_ENABLED','0');
+    $assert(empty($v11->temporaryAccessDirect($user,17,558,$uuid,'OTHER')['ok'])
+        && empty($v11->temporaryAccessAlertDecision($user,17,$alert,'cancel')['ok']) && count($newHistory) === 6,
+        'V11 gate closed: neither direct nor alert sends HTTP');
+    $setEnvironment('CHECADOR_TEMPORARY_ACCESS_POSTS_ENABLED','1');
+    $setEnvironment('CHECADOR_M08_HUMAN_WRITER','PORTAL3');
+    $assert(empty($v11->temporaryAccessDirect($user,17,558,$uuid,'OTHER')['ok']) && count($newHistory) === 6,
+        'V11 API writer required before any HTTP call');
 } finally {
     $restoreEnvironment();
 }

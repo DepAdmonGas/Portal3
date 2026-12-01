@@ -25,6 +25,76 @@ final class ChecadorTemporaryAccessSqlService
             && (ChecadorAccessService::authorizeTemporaryAccess($locality, $action)['allowed'] ?? false) === true;
     }
 
+    /** New V1.1 readers reuse the same one-to-one physical station mapping as legacy reads. */
+    private static function directStation($db, int $locality): int
+    {
+        $local = $db->table('op_rh_localidades')->where('id', $locality)->first(['numlista']);
+        if (!$local || (int)$local->numlista < 1 || $db->table('op_rh_localidades')->where('numlista', $local->numlista)->count() !== 1) throw new \RuntimeException('mapping');
+        $stations = $db->table('tb_estaciones')->where('numlista', $local->numlista)->get(['id']);
+        if ($stations->count() !== 1) throw new \RuntimeException('mapping');
+        $station = (int)$stations[0]->id;
+        if (!ChecadorAccessService::temporaryAccessRequestBelongsToLocality($station, $locality)) throw new \RuntimeException('mapping');
+        return $station;
+    }
+
+    /** Open alerts are anonymous, scoped by both physical station and current device. */
+    public function openAlertsForLocality(Usuario $user, int $locality): array
+    {
+        if (!self::allowed($user, $locality, 'leer')) return ['ok'=>false,'items'=>[]];
+        try {
+            $db = Capsule::connection('default');
+            $station = self::directStation($db, $locality);
+            $rows = $db->table('op_rh_v2_temporary_access_biometric_alerts as a')
+                ->join('op_rh_v2_dispositivos as d','d.id','=','a.id_dispositivo')
+                ->where('a.id_estacion',$station)->where('d.id_estacion',$station)->where('d.estado',1)
+                ->where('a.status','OPEN')->whereRaw('a.expires_at_utc > UTC_TIMESTAMP(6)')
+                ->orderBy('a.received_at_utc','desc')->orderBy('a.id','desc')->limit(101)
+                ->get(['a.alert_uuid','a.id_dispositivo as device_id','d.nombre as device_name','a.received_at_utc','a.expires_at_utc','a.failed_capture_count']);
+            if ($rows->count() > 100) return ['ok'=>false,'items'=>[]];
+            return ['ok'=>true,'items'=>array_map(static fn($row)=>(array)$row,$rows->all())];
+        } catch (Throwable) { return ['ok'=>false,'items'=>[]]; }
+    }
+
+    /** Candidate pairs only; the API rechecks effective membership, coverage and identity under locks. */
+    public function directCandidates(Usuario $user, int $locality, array $profiles): array
+    {
+        if (!self::allowed($user, $locality, 'editar')) return ['ok'=>false, 'items'=>[]];
+        if ($profiles === []) return ['ok'=>true, 'items'=>[]];
+        try {
+            $db = Capsule::connection('default');
+            $station = self::directStation($db, $locality);
+            $rows = $db->table('op_rh_v2_dispositivo_identidad_personal as i')
+                ->join('op_rh_v2_dispositivos as d', 'd.id', '=', 'i.id_dispositivo')
+                ->join('op_rh_personal as p', 'p.id', '=', 'i.id_personal')
+                ->where('d.id_estacion', $station)->where('d.estado', 1)->where('p.estado', 1)
+                ->where('i.es_activo', 1)->whereIn('i.id_personal', array_keys($profiles))
+                ->whereRaw('i.valido_desde <= UTC_TIMESTAMP(6)')
+                ->whereRaw('(i.valido_hasta IS NULL OR i.valido_hasta > UTC_TIMESTAMP(6))')
+                ->orderBy('p.nombre_completo')->orderBy('d.nombre')
+                ->get(['i.id_personal','d.id as device_id','d.nombre as device_name','p.nombre_completo as worker_name']);
+            $pairs = []; $ambiguous = [];
+            foreach ($rows as $row) {
+                $key = (int)$row->id_personal . ':' . (int)$row->device_id;
+                if (isset($pairs[$key])) $ambiguous[$key] = true;
+                $pairs[$key] = ['worker_id'=>(int)$row->id_personal,'device_id'=>(int)$row->device_id,
+                    'worker_name'=>(string)$row->worker_name,'device_name'=>(string)$row->device_name];
+            }
+            return ['ok'=>true,'items'=>array_values(array_diff_key($pairs,$ambiguous))];
+        } catch (Throwable) { return ['ok'=>false,'items'=>[]]; }
+    }
+
+    /** Scope check for cancellation of persisted active authorizations, including direct V1.1. */
+    public function activeAuthorizationBelongsToLocality(Usuario $user, int $locality, string $uuid): bool
+    {
+        if (!self::allowed($user, $locality, 'editar')) return false;
+        try {
+            $row = Capsule::connection('default')->table('op_rh_v2_solicitudes_acceso_temporal')
+                ->where('request_uuid', $uuid)->where('status', 'AUTHORIZED')
+                ->whereRaw('pin_expires_at_utc > UTC_TIMESTAMP(6)')->first(['id_estacion']);
+            return $row && ChecadorAccessService::temporaryAccessRequestBelongsToLocality((int)$row->id_estacion, $locality);
+        } catch (Throwable) { return false; }
+    }
+
     public function listForLocality(Usuario $user, int $locality): array
     {
         if (!self::allowed($user, $locality, 'leer')) return ['ok'=>false, 'error'=>['kind'=>'permission_denied']];

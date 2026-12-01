@@ -95,7 +95,7 @@ final class ChecadorDailyReadService
     {
         $environment = strtolower(trim((string) ($_ENV['APP_ENV'] ?? getenv('APP_ENV') ?: '')));
         $flag = (string) ($_ENV['CHECADOR_TEMPORARY_ACCESS_POSTS_ENABLED'] ?? getenv('CHECADOR_TEMPORARY_ACCESS_POSTS_ENABLED') ?: '');
-        return in_array($environment, ['dev', 'development', 'local'], true) && $flag === '1';
+        return in_array($environment, ['dev', 'development', 'local', 'preproduction'], true) && $flag === '1';
     }
 
     /** Keep approved local schedule writes isolated from unrelated API POSTs. */
@@ -2072,6 +2072,51 @@ final class ChecadorDailyReadService
      *
      * @return array{ok:bool,data?:array<string,mixed>,error?:array{kind:string,status:int}}
      */
+    /** Direct V1.1 emission; API is the sole writer and never returns a PIN on replay. */
+    public function temporaryAccessDirect(Usuario $user, int $deviceId, int $workerId, string $uuid, string $reason, ?string $alertUuid = null): array
+    {
+        if ($deviceId < 1 || $workerId < 1
+            || !preg_match('/\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/D', $uuid)
+            || ($alertUuid !== null && !preg_match('/\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/D', $alertUuid))
+            || !in_array($reason, ['FINGERPRINT_NOT_RECOGNIZED', 'FINGERPRINT_INJURY', 'FINGERPRINT_NOT_ENROLLED', 'OTHER'], true)) {
+            return self::failure('bad_request', 400);
+        }
+        if ($this->demoScenario !== null || self::demoModeEnabled()) return self::failure('demo_operation_blocked', 403);
+        if (!self::temporaryAccessApiPostOperationsEnabled() || ChecadorTemporaryAccessSqlService::writerMode() !== 'API') {
+            return self::failure('api_post_disabled', 403);
+        }
+        $path = $alertUuid === null ? 'api/v2/temporary-access/direct-authorizations'
+            : 'api/v2/temporary-access/biometric-alerts/' . $deviceId . '/' . $alertUuid . '/authorize';
+        $body = ['worker_id' => $workerId, 'reason' => $reason];
+        if ($alertUuid === null) $body['device_id'] = $deviceId;
+        $response = $this->requestJson($user, 'POST', $path, $body, $uuid);
+        if (!$response['ok']) return $response;
+        $payload = $response['payload'];
+        $pin = $payload['temporary_pin'] ?? null;
+        $expires = $payload['pin_expires_at_utc'] ?? null;
+        $expectedCode = $alertUuid === null ? 201 : 200;
+        if (($response['http_status'] ?? null) !== $expectedCode || ($payload['code'] ?? null) !== $expectedCode || ($payload['status'] ?? null) !== 'AUTHORIZED'
+            || ($alertUuid !== null && ($payload['alert_uuid'] ?? null) !== $alertUuid)
+            || ($payload['request_uuid'] ?? null) !== $uuid || !is_string($pin) || !preg_match('/\A[0-9]{6}\z/D', $pin)
+            || !is_string($expires) || !self::isUtcDateTime($expires)) return self::failure('api_unavailable', 502);
+        return ['ok' => true, 'data' => ['request_uuid' => $uuid, 'temporary_pin' => $pin, 'pin_expires_at_utc' => $expires]];
+    }
+
+    public function temporaryAccessAlertDecision(Usuario $user, int $deviceId, string $alertUuid, string $action): array
+    {
+        if ($deviceId < 1 || !preg_match('/\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/D', $alertUuid)
+            || !in_array($action, ['reject','cancel'], true)) return self::failure('bad_request', 400);
+        if ($this->demoScenario !== null || self::demoModeEnabled()) return self::failure('demo_operation_blocked', 403);
+        if (!self::temporaryAccessApiPostOperationsEnabled() || ChecadorTemporaryAccessSqlService::writerMode() !== 'API') return self::failure('api_post_disabled', 403);
+        $response = $this->requestJson($user, 'POST', 'api/v2/temporary-access/biometric-alerts/' . $deviceId . '/' . $alertUuid . '/' . $action, []);
+        if (!$response['ok']) return $response;
+        $payload = $response['payload'];
+        if (($response['http_status'] ?? null) !== 200 || ($payload['code'] ?? null) !== 200
+            || ($payload['status'] ?? null) !== ($action === 'reject' ? 'REJECTED' : 'CANCELLED')
+            || ($payload['device_id'] ?? null) !== $deviceId || ($payload['alert_uuid'] ?? null) !== $alertUuid) return self::failure('api_unavailable', 502);
+        return ['ok'=>true];
+    }
+
     public function temporaryAccessAction(Usuario $user, string $requestUuid, string $action): array
     {
         $requestUuid = strtolower(trim($requestUuid));
@@ -2467,7 +2512,9 @@ final class ChecadorDailyReadService
                 $response = $this->demoResponse($method, $path, [], $body, $user, $idempotencyKey, $demoLocalityId);
             } else {
                 $scheduleWrite = preg_match('#\Aapi/v2/shift-(?:assignments(?:/[1-9][0-9]*/(?:close|replace))?|templates(?:/[A-Za-z0-9_-]{1,64}/versions)?)\z#D', ltrim($path, '/')) === 1;
-                $temporaryWrite = preg_match('#\Aapi/v2/temporary-access/requests/[0-9a-fA-F-]{36}/(?:authorize|reject|cancel)\z#D', ltrim($path, '/')) === 1;
+                $temporaryWrite = ltrim($path, '/') === 'api/v2/temporary-access/direct-authorizations'
+                    || preg_match('#\Aapi/v2/temporary-access/biometric-alerts/[1-9][0-9]*/[0-9a-f-]{36}/(?:authorize|reject|cancel)\z#D', ltrim($path, '/')) === 1
+                    || preg_match('#\Aapi/v2/temporary-access/requests/[0-9a-fA-F-]{36}/(?:authorize|reject|cancel)\z#D', ltrim($path, '/')) === 1;
                 if (strtoupper($method) === 'POST' && $temporaryWrite && !self::temporaryAccessApiPostOperationsEnabled()) {
                     return self::failure('api_post_disabled', 403);
                 }
@@ -2495,6 +2542,7 @@ final class ChecadorDailyReadService
                     'headers' => $headers,
                     'json' => $body,
                     'http_errors' => false,
+                    ...($temporaryWrite ? ['allow_redirects' => false] : []),
                 ]);
             }
             $status = $response->getStatusCode();
@@ -2516,7 +2564,7 @@ final class ChecadorDailyReadService
                 return $failure;
             }
 
-            return ['ok' => true, 'payload' => $payload];
+            return ['ok' => true, 'payload' => $payload, 'http_status' => $status];
         } catch (ChecadorApiJwtConfigurationException) {
             return self::failure('api_unavailable', 503);
         } catch (\Throwable) {

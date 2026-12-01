@@ -52,7 +52,7 @@ $controllerSource = file_get_contents(__DIR__ . '/../app/Controllers/ChecadorCon
 $temporaryAccessScriptBlock = substr($controllerSource, strpos($controllerSource, "'scripts' => [", strpos($controllerSource, "'temporaryAccessPanel' =>")));
 $assert(str_contains($temporaryAccessScriptBlock, '/assets/libs/datatables.net/js/jquery.dataTables.min.js')
     && str_contains($temporaryAccessScriptBlock, '/assets/libs/datatables.net-bs5/js/dataTables.bootstrap5.min.js')
-    && str_contains($temporaryAccessScriptBlock, '/assets/js/departamento-operativo/2-recursos-humanos/checador.temporary-access.init.js?v=20261126-1'),
+    && str_contains($temporaryAccessScriptBlock, '/assets/js/departamento-operativo/2-recursos-humanos/checador.temporary-access.init.js?v=20261130-2'),
     'M08 loads the existing local DataTables 1.13.5 assets before its initializer');
 $temporaryAccessPanel['can_edit'] = true;
 $temporaryAccessPostOperationsEnabled = true;
@@ -71,4 +71,15 @@ $assert(substr_count($actionHtml, 'name="_csrf_token"') >= 3
     && substr_count($actionHtml, 'name="confirm_action"') >= 3
     && str_contains($actionHtml, 'name="workplace_id" value="1"'),
     'request action dropdown retains CSRF, explicit confirmation and selected station fields');
-echo "RESULT: 9 PASS / 0 FAIL".PHP_EOL;
+$temporaryV11CanWrite = true;
+$temporaryDirectCandidates = ['ok'=>true,'items'=>[['worker_id'=>565,'device_id'=>17,'worker_name'=>'Trabajador <Prueba>','device_name'=>'Lector Interlomas']]];
+$temporaryBiometricAlerts = ['ok'=>true,'items'=>[['device_id'=>17,'device_name'=>'Lector Interlomas','alert_uuid'=>'c71e8400-e29b-41d4-a716-446655440002','failed_capture_count'=>3,'received_at_utc'=>'2026-11-30 20:00:00','expires_at_utc'=>'2026-11-30 20:30:00']]];
+$temporaryAccessHistory = ['ok'=>true,'items'=>[array_merge($requestRow,['status'=>'AUTHORIZED','pin_expires_at_utc'=>gmdate('Y-m-d H:i:s',time()+900)])],'page'=>1,'total'=>1,'per_page'=>25];
+ob_start(); include __DIR__ . '/../app/Views/departamento-operativo/2-recursos-humanos/checador/workspace-temporary-access.php'; $v11Html=(string)ob_get_clean();
+$assert(substr_count($v11Html,'data-temporary-pin-issue')===2 && str_contains($v11Html,'Trabajador &lt;Prueba&gt;') && str_contains($v11Html,'name="alert_uuid"'), 'V11 direct and alert forms reuse the existing workspace');
+$assert(preg_match_all('/name="request_uuid" value="([0-9a-f-]+)"/', $v11Html,$issuedUuids)===2 && count(array_unique($issuedUuids[1]))===2 && preg_match('/\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/', $issuedUuids[1][0])===1, 'V11 unique UUIDv4 per form');
+$assert(str_contains($v11Html,'Cancelar PIN') && str_contains($v11Html,'Cancelar alerta'), 'V11 persisted active authorization and open alert have separate cancellation actions');
+$temporaryAccessPanel['can_edit']=false;
+ob_start(); include __DIR__ . '/../app/Views/departamento-operativo/2-recursos-humanos/checador/workspace-temporary-access.php'; $readonlyV11=(string)ob_get_clean();
+$assert(!str_contains($readonlyV11,'data-temporary-pin-issue') && !str_contains($readonlyV11,'Cancelar PIN') && !str_contains($readonlyV11,'Cancelar alerta') && str_contains($readonlyV11,'Alertas de huella no reconocida'), 'V11 read-only has alert visibility but no mutation forms');
+echo "RESULT: V11 AND LEGACY LAYOUT PASS".PHP_EOL;

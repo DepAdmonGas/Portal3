@@ -118,6 +118,16 @@ try {
     $assert(!ChecadorDailyReadService::realApiPostOperationsEnabled(), 'the local gate remains closed in production even if its flag is present');
     $set('APP_ENV', 'preproduction');
     $assert(!ChecadorDailyReadService::realApiPostOperationsEnabled(), 'the local gate remains closed in preproduction even if its flag is present');
+
+    $assert(ChecadorDailyReadService::temporaryAccessApiPostOperationsEnabled(), 'temporary access explicitly enabled in preproduction');
+
+    $set('CHECADOR_TEMPORARY_ACCESS_POSTS_ENABLED', null);
+    $assert(!ChecadorDailyReadService::temporaryAccessApiPostOperationsEnabled(), 'temporary access defaults closed in preproduction');
+
+    $set('CHECADOR_TEMPORARY_ACCESS_POSTS_ENABLED', '1');
+    $set('APP_ENV', 'production');
+    $assert(!ChecadorDailyReadService::temporaryAccessApiPostOperationsEnabled(), 'temporary access remains closed in production');
+
 } finally {
     $restore();
 }

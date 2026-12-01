@@ -672,6 +672,8 @@ $r->addRoute('POST', '/recursos-humanos/checador/incidencias/{uuidIncidencia:[0-
 $r->addRoute('POST', '/recursos-humanos/checador/incidencias/{uuidIncidencia:[0-9a-fA-F-]{36}}/rechazar', Route::auth(['ChecadorController', 'lifecycleReject']));
 $r->addRoute('POST', '/recursos-humanos/checador/incidencias/{uuidIncidencia:[0-9a-fA-F-]{36}}/revocar', Route::auth(['ChecadorController', 'lifecycleRevoke']));
 $r->addRoute('POST', '/recursos-humanos/checador/evaluations/evaluate', Route::auth(['ChecadorController', 'administrativeEvaluation']));
+$r->addRoute('POST', '/recursos-humanos/checador/acceso-temporal/generar', Route::auth(['ChecadorController', 'temporaryAccessDirect']));
+$r->addRoute('POST', '/recursos-humanos/checador/acceso-temporal/alertas/resolver', Route::auth(['ChecadorController', 'temporaryAccessAlertDecision']));
 $r->addRoute('POST', '/recursos-humanos/checador/acceso-temporal/{requestUuid}/authorize', Route::auth(['ChecadorController', 'temporaryAccessAuthorize']));
 $r->addRoute('POST', '/recursos-humanos/checador/acceso-temporal/{requestUuid}/reject', Route::auth(['ChecadorController', 'temporaryAccessReject']));
 $r->addRoute('POST', '/recursos-humanos/checador/acceso-temporal/{requestUuid}/cancel', Route::auth(['ChecadorController', 'temporaryAccessCancel']));
