@@ -38,6 +38,15 @@ $capsule = new Capsule();
 $capsule->addConnection(['driver' => 'sqlite', 'database' => $database, 'prefix' => '']);
 $capsule->setAsGlobal();
 $capsule->bootEloquent();
+// The production lookup uses MariaDB SUBSTRING_INDEX for stored paths. The
+// isolated SQLite fixture implements that function so missing files exercise
+// the same authorization lookup instead of failing before the response.
+$capsule->getConnection()->getPdo()->sqliteCreateFunction('SUBSTRING_INDEX', static function (?string $value, string $delimiter, int $count): ?string {
+    if ($value === null) return null;
+    if ($delimiter === '' || $count === 0) return '';
+    $parts = explode($delimiter, $value);
+    return implode($delimiter, $count > 0 ? array_slice($parts, 0, $count) : array_slice($parts, $count));
+}, 3);
 $schema = $capsule->schema();
 if (!$schema->hasTable('tb_usuarios')) {
     // SolicitudChequeService resolves Usuario::puesto while calculating the

@@ -107,6 +107,22 @@ $projection = \App\Services\ChecadorAttendanceProjection::workerRow(
     'America/Mexico_City'
 );
 $extraEventIds = array_map(static fn(array $event): string => (string) ($event['event_uuid'] ?? ''), $projection['additional_events'] ?? []);
+$renderAttendance = static function (array $row): string {
+    $attendanceRows = [$row];
+    $selectedWorkplaceId = 3;
+    $selectedWorkplaceName = 'Estación de prueba';
+    $selectedDate = '2026-10-12';
+    $attendanceCoverage = ['complete' => false];
+    $state = 'success';
+    ob_start();
+    require __DIR__ . '/../app/Views/departamento-operativo/2-recursos-humanos/checador/daily-attendance.php';
+    return (string) ob_get_clean();
+};
+$attendanceHtml = $renderAttendance($projection);
+$emptyProjection = \App\Services\ChecadorAttendanceProjection::workerRow(
+    ['worker_id' => 7, 'full_name' => 'Personal de prueba'], [], null, 'America/Mexico_City'
+);
+$emptyAttendanceHtml = $renderAttendance($emptyProjection);
 $requestCheck = $make([new Response(200, [], json_encode($payload($events), JSON_THROW_ON_ERROR))]);
 
 $assert(is_file($portal3Contract) && hash_file('sha256', $portal3Contract) === $expectedPortal3Hash, 'P3HP01 Portal3 V1.1 contract hash');
@@ -119,9 +135,10 @@ $assert(($projection['slots']['ENTRY:2']['event']['event_uuid'] ?? '') === 'p3h-
 $assert(($projection['slots']['EXIT:2']['event']['event_uuid'] ?? '') === 'p3h-5' && str_contains($viewSource, 'Salida 2'), 'P3HP09 Salida 2 uses ordinal 2 and EXIT');
 $assert(!preg_match('/usort|array_multisort|sort\\(\\$evaluatedEvents|array_slice\\(\\$evaluatedEvents/i', $projectionSource), 'P3HP10 chronology and first-four inference absent');
 $assert(in_array('p3h-2', $extraEventIds, true) && in_array('Marcación adicional', explode("\n", $viewSource), true) || str_contains($viewSource, "'SURPLUS' => 'Marcación adicional'"), 'P3HP11 SURPLUS remains in additional events and is labelled');
-$assert(in_array('p3h-7', $extraEventIds, true) && str_contains($viewSource, "'UNMATCHED' => 'Sin emparejar'"), 'P3HP12 UNMATCHED remains additional and is labelled');
+$assert(in_array('p3h-7', $extraEventIds, true) && str_contains($attendanceHtml, 'Registro sin emparejar') && str_contains($attendanceHtml, 'p3h-7'), 'P3HP12 UNMATCHED remains additional and is labelled');
 $assert(array_key_exists('segment_ordinal', $data['evaluated_raw_events'][6] ?? []) && $data['evaluated_raw_events'][6]['segment_ordinal'] === null, 'P3HP13 UNMATCHED null segment ordinal preserved');
-$assert(count($data['evaluated_raw_events'] ?? []) === 7 && str_contains($viewSource, 'Ver todas las marcaciones')
+$assert(count($data['evaluated_raw_events'] ?? []) === 7 && str_contains($attendanceHtml, 'Detalle de marcaciones')
+    && count(array_filter($events, static fn(array $event): bool => str_contains($attendanceHtml, $event['event_uuid']))) === 7
     && str_contains($journeyViewSource, 'Marcaciones asociadas al pareo (')
     && str_contains($journeyViewSource, 'Este conjunto no acredita por sí solo la completitud L2.'), 'P3HP14 M01 preserves events; C01 identifies persisted associations without claiming L2 completeness');
 $assert(str_contains($viewSource, "'journey_href' => \$journeyHref")
@@ -133,7 +150,9 @@ $assert(isset($data['evaluated_raw_events'][5]['segment_ordinal']) && $data['eva
 $assert(count($projection['slots']) === 4 && ($projection['slots']['ENTRY:1']['event']['event_uuid'] ?? '') === 'p3h-1' && str_contains($journeyViewSource, '$additionalSegments'), 'P3HP16 additional segments do not alter primary meanings');
 $assert(!str_contains($projectionSource, "'AMBIGUOUS' =>") && str_contains($journeyViewSource, 'AMBIGUOUS_PAIRING'), 'P3HP17 AMBIGUOUS is not a pairing role');
 $assert(($projection['journey_status'] ?? '') === 'AMBIGUOUS_PAIRING' && str_contains($journeyViewSource, 'ambigüedad'), 'P3HP18 ambiguity remains segment/Journey scoped');
-$assert(str_contains($viewSource, 'No se infieren posiciones') && str_contains($viewSource, 'no confirma una ausencia') && str_contains($contractSource, 'EMPTY_SLOT_MEANS_SIN_MARCACION: NO'), 'P3HP19 empty slot is neutral');
+$assert(str_contains($emptyAttendanceHtml, 'Una celda vacía no confirma una ausencia.')
+    && count(array_filter($emptyProjection['slots'], static fn(mixed $slot): bool => ($slot['event'] ?? null) !== null)) === 0
+    && str_contains($contractSource, 'EMPTY_SLOT_MEANS_SIN_MARCACION: NO'), 'P3HP19 empty slot is neutral');
 $assert(str_contains($controllerSource, 'authorizeFalta($workplaceId)')
     && str_contains($contractSource, 'FINAL_FALTA_SOURCE: P3G_ADMINISTRATIVE_EVALUATION')
     && !str_contains($adjustmentViewSource, 'authorize_falta'), 'P3HP20 FALTA remains a separate P3-G operation and is absent from read-only M07');
@@ -163,8 +182,10 @@ $assert(!str_contains($serviceSource, 'segundos_trabajados_totales'), 'P3HP35 no
 $assert(!preg_match('/INSERT\\s+INTO|UPDATE\\s+op_rh_v2_/i', $serviceSource . $controllerSource), 'P3HP36 no payroll/database effect');
 $assert(str_contains($viewSource, 'review') || str_contains($viewSource, 'Requiere revisión'), 'P3HP37 review status remains visible');
 $assert(str_contains($viewSource, 'visible') || str_contains($viewSource, 'role="status"'), 'P3HP38 status text/accessibility is present');
-$assert(str_contains($viewSource, 'row-cols-2') && str_contains($viewSource, 'row-cols-lg-4'), 'P3HP39 responsive semantic layout');
-$assert(str_contains($viewSource, 'No se infieren posiciones') && str_contains($viewSource, 'no confirma una ausencia'), 'P3HP40 fail-closed user-facing message');
+$assert(str_contains($attendanceHtml, 'table-responsive') && str_contains($attendanceHtml, 'modal-dialog-scrollable')
+    && str_contains($attendanceHtml, 'scope="col"') && str_contains($attendanceHtml, 'scope="row"'), 'P3HP39 responsive semantic layout');
+$assert(str_contains($emptyAttendanceHtml, 'Una celda vacía no confirma una ausencia.')
+    && !str_contains($emptyAttendanceHtml, '>Falta</') && str_contains($viewSource, "default => 'Registro pendiente de clasificación'"), 'P3HP40 fail-closed user-facing message');
 $assert(str_contains($contractSource, 'Every presentation') && str_contains($contractSource, 'No Portal3 runtime behavior'), 'P3HP41 presentation-only authority preserved');
 
 $missingRole = $events;
