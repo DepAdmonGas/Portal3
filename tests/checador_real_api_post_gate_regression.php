@@ -121,8 +121,12 @@ try {
 
     $assert(ChecadorDailyReadService::temporaryAccessApiPostOperationsEnabled(), 'temporary access explicitly enabled in preproduction');
 
+    $set('APP_ENV', 'preprod');
+    $assert(!ChecadorDailyReadService::realApiPostOperationsEnabled(), 'the generic API POST gate remains closed in preprod');
+    $assert(ChecadorDailyReadService::temporaryAccessApiPostOperationsEnabled(), 'the dedicated temporary-access gate accepts the preprod environment alias');
+
     $set('CHECADOR_TEMPORARY_ACCESS_POSTS_ENABLED', null);
-    $assert(!ChecadorDailyReadService::temporaryAccessApiPostOperationsEnabled(), 'temporary access defaults closed in preproduction');
+    $assert(!ChecadorDailyReadService::temporaryAccessApiPostOperationsEnabled(), 'temporary access defaults closed in preprod');
 
     $set('CHECADOR_TEMPORARY_ACCESS_POSTS_ENABLED', '1');
     $set('APP_ENV', 'production');

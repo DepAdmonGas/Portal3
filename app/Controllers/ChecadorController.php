@@ -990,7 +990,145 @@ final class ChecadorController extends BaseController
 
     public function temporaryAccess(): void
     {
+        if (array_key_exists('draw', Request::query())) {
+            $this->temporaryAccessHistoryData();
+            return;
+        }
         $this->renderDashboardWorkspace('temporary-access');
+    }
+
+    /** Authorized server-side DataTables source for the two temporary-access history tables. */
+    private function temporaryAccessHistoryData(): void
+    {
+        $query=Request::query();
+        $draw=self::nonNegativeInteger($query['draw']??null);
+        $start=self::nonNegativeInteger($query['start']??null);
+        $length=self::positiveInteger($query['length']??null);
+        $empty=['draw'=>$draw??0,'recordsTotal'=>0,'recordsFiltered'=>0,'data'=>[]];
+        $send=static function(array $body,int $status=200):never{
+            JsonResponse::send($body,$status,['Cache-Control'=>'private, no-store, no-cache, must-revalidate, max-age=0','Pragma'=>'no-cache','Expires'=>'0']);
+        };
+        $actor=Auth::user();
+        if(!($actor instanceof \App\Models\Usuario)||!Auth::check())$send($empty+['error'=>'La sesión ya no está disponible.'],401);
+        if(ChecadorDailyReadService::demoModeEnabled())$send($empty+['error'=>'La consulta no está disponible en modo demostración.'],403);
+        $table=$query['table']??null;
+        $workplaceId=self::positiveInteger($query['workplace_id']??null);
+        $context=ModuleStationService::getContext(ChecadorAccessService::MODULE_KEY);
+        $contextWorkplace=self::positiveInteger($context['id_depto']??$context['id_estacion']??null);
+        $searchInput=$query['search']??[];
+        $search=is_array($searchInput)&&is_string($searchInput['value']??null)?trim($searchInput['value']):'';
+        $regexSearch=is_array($searchInput)&&(($searchInput['regex']??false)===true||($searchInput['regex']??null)==='true');
+        $orderInput=$query['order']??[];
+        $order=is_array($orderInput)?($orderInput[0]??null):null;
+        $orderColumn=is_array($order)?self::nonNegativeInteger($order['column']??null):null;
+        $direction=is_array($order)?($order['dir']??null):'desc';
+        if($draw===null||$start===null||$start>1000000||$length===null||!in_array($length,[25,50,75,100],true)||$start%$length!==0
+            ||($table!=='attendance'&&$table!=='administrative')||$workplaceId===null||$contextWorkplace!==$workplaceId
+            ||strlen($search)>100||$regexSearch||!in_array($direction,['asc','desc'],true)){
+            $send($empty+['error'=>'La solicitud de la tabla no es válida.'],422);
+        }
+        if(!(ChecadorAccessService::authorize($workplaceId)['allowed']??false))
+            $send($empty+['error'=>'La estación seleccionada ya no está autorizada.'],403);
+        if($table==='attendance'){
+            $readAccess=ChecadorAccessService::authorizeTemporaryAccess($workplaceId,'leer');
+            if(empty($readAccess['allowed']))$send($empty+['error'=>'No tienes acceso al historial de PIN de asistencia.'],403);
+            $indexMap=[0=>'worker',1=>'device',2=>'reason',3=>'date',4=>'status',5=>'expiry'];
+            if($orderColumn!==null&&!array_key_exists($orderColumn,$indexMap))$send($empty+['error'=>'El orden de la tabla no es válido.'],422);
+            $sort=$orderColumn===null?'date':$indexMap[$orderColumn];
+            $filters=[];
+            foreach(['status','search','worker_id','from','to'] as $key){
+                $value=$query['history_'.$key]??'';
+                if(!is_string($value))$send($empty+['error'=>'Los filtros del historial no son válidos.'],422);
+                $filters[$key]=$value;
+            }
+            $filters['sort']=$sort;
+            $filters['direction']=$direction;
+            $filters['global_search']=$search;
+            $page=intdiv($start,$length)+1;
+            $read=(new \App\Services\ChecadorTemporaryAccessSqlService())->historyForLocality($actor,$workplaceId,$filters,$page,$length);
+            if(!($read['ok']??false)){
+                $error=(string)($read['error']['kind']??'sql_unavailable');
+                $status=$error==='permission_denied'?403:($error==='invalid_filter'?422:503);
+                $send($empty+['error'=>$error==='invalid_filter'?'Los filtros del historial no son válidos.':'No fue posible consultar el historial de PIN.'],$status);
+            }
+            $canWrite=ChecadorDailyReadService::temporaryAccessApiPostOperationsEnabled()
+                && \App\Services\ChecadorTemporaryAccessSqlService::writerMode()==='API'
+                && (ChecadorAccessService::authorizeTemporaryAccess($workplaceId,'editar')['allowed']??false)===true;
+            $items=[];
+            foreach($read['items'] as $item){
+                $items[]=[
+                    'worker_name'=>(string)($item['nombre_trabajador']??'No disponible'),
+                    'device_name'=>(string)($item['device_display']??'Dispositivo'),
+                    'reason_label'=>(string)($item['reason_display']??'Motivo no identificado'),
+                    'requested_display'=>is_array($item['requested_display']??null)?$item['requested_display']:['display'=>'No disponible','timezone'=>'UTC','local'=>false],
+                    'status_display'=>is_array($item['presentation_status']??null)?$item['presentation_status']:['label'=>'Estado no identificado','tone'=>'secondary','registered_label'=>null],
+                    'expiry_display'=>is_array($item['expiry_display']??null)?$item['expiry_display']:['display'=>'No disponible','timezone'=>'UTC','local'=>false],
+                    'actions_html'=>self::temporaryAttendanceHistoryActions($item,$workplaceId,$canWrite),
+                ];
+            }
+            $send(['draw'=>$draw,'recordsTotal'=>(int)($read['records_total']??0),'recordsFiltered'=>(int)($read['total']??0),'data'=>$items]);
+        }
+
+        $adminOrderMap=[0=>'issued',1=>'actor',2=>'device',3=>'pin_status',4=>'session_status',5=>'pin_expiry',6=>'session_expiry'];
+        if($orderColumn!==null&&!array_key_exists($orderColumn,$adminOrderMap))$send($empty+['error'=>'El orden de la tabla no es válido.'],422);
+        $orderBy=$orderColumn===null?'issued':$adminOrderMap[$orderColumn];
+        $read=(new ChecadorAdministrativePinSqlService())->historyForWorkplace($actor,$workplaceId,$start,$length,$search,$orderBy,$direction);
+        if(!($read['ok']??false)){
+            $error=(string)($read['error']??'admin_pin_read_unavailable');
+            $status=$error==='permission_denied'?403:($error==='invalid_request'?422:503);
+            $send($empty+['error'=>$status===403?'No tienes acceso al historial de PIN administrativo.':'No fue posible consultar el historial de PIN administrativo.'],$status);
+        }
+        $items=[];
+        foreach($read['items'] as $item){
+            $items[]=[
+                'issued_display'=>is_array($item['issued_display']??null)?$item['issued_display']:['display'=>'No disponible','timezone'=>'UTC','local'=>false],
+                'actor_name'=>(string)($item['actor_name']??'No disponible'),
+                'device_name'=>(string)($item['device_name']??'Dispositivo'),
+                'pin_status'=>is_array($item['pin_status']??null)?$item['pin_status']:['label'=>'Estado no identificado','tone'=>'secondary'],
+                'session_status'=>is_array($item['session_status']??null)?$item['session_status']:['label'=>'Estado no identificado','tone'=>'secondary'],
+                'expires_display'=>is_array($item['expires_display']??null)?$item['expires_display']:['display'=>'No disponible','timezone'=>'UTC','local'=>false],
+                'session_expires_display'=>is_array($item['session_expires_display']??null)?$item['session_expires_display']:null,
+                'actions_html'=>self::administrativePinHistoryActions($item,$workplaceId),
+            ];
+        }
+        $send(['draw'=>$draw,'recordsTotal'=>(int)($read['records_total']??0),'recordsFiltered'=>(int)($read['records_filtered']??0),'data'=>$items]);
+    }
+
+    private static function temporaryAttendanceHistoryActions(array $item,int $workplaceId,bool $canWrite):string
+    {
+        $uuid=(string)($item['request_uuid']??'');
+        if(!$canWrite||empty($item['can_cancel'])||!preg_match('/\\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\\z/i',$uuid))return '—';
+        $esc=static fn(string $value):string=>htmlspecialchars($value,ENT_QUOTES,'UTF-8');
+        return '<div class="dropdown dropstart"><button class="btn btn-link text-body p-1" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Acciones del PIN"><i class="ti ti-dots-vertical" aria-hidden="true"></i></button>'
+            .'<ul class="dropdown-menu"><li class="px-3 py-2"><form method="post" action="/departamento-operativo/recursos-humanos/checador/acceso-temporal/'.$esc(rawurlencode($uuid)).'/cancel">'
+            .'<input type="hidden" name="_csrf_token" value="'.$esc(\App\Core\CsrfToken::token()).'">'
+            .'<input type="hidden" name="workplace_id" value="'.(int)$workplaceId.'">'
+            .'<label class="form-check small mb-2"><input class="form-check-input" type="checkbox" name="confirm_action" value="1" required> Confirmar</label>'
+            .'<button type="submit" class="dropdown-item text-danger p-0"><i class="ti ti-x me-2" aria-hidden="true"></i>Cancelar PIN</button></form></li></ul></div>';
+    }
+
+    private static function administrativePinHistoryActions(array $item,int $workplaceId):string
+    {
+        $esc=static fn(string $value):string=>htmlspecialchars($value,ENT_QUOTES,'UTF-8');
+        $token=$esc(\App\Core\CsrfToken::token());
+        $workplace='<input type="hidden" name="workplace_id" value="'.(int)$workplaceId.'"><input type="hidden" name="return_to" value="acceso-temporal">';
+        if(!empty($item['can_revoke_session'])&&is_string($item['session_id']??null)){
+            $uuid=$esc(rawurlencode($item['session_id']));
+            return '<div class="dropdown dropstart"><button class="btn btn-link text-body p-1" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Acciones del PIN administrativo"><i class="ti ti-dots-vertical" aria-hidden="true"></i></button>'
+                .'<ul class="dropdown-menu"><li class="px-3 py-2"><form method="post" action="/departamento-operativo/recursos-humanos/checador/configuracion/admin-session/'.$uuid.'/revoke">'
+                .'<input type="hidden" name="_csrf_token" value="'.$token.'">'.$workplace
+                .'<label class="form-check small mb-2"><input class="form-check-input" type="checkbox" name="confirm_action" value="1" required> Confirmar revocación</label>'
+                .'<button type="submit" class="dropdown-item text-danger p-0"><i class="ti ti-x me-2" aria-hidden="true"></i>Revocar sesión</button></form></li></ul></div>';
+        }
+        if(!empty($item['can_revoke_pin'])&&is_string($item['authorization_id']??null)){
+            $uuid=$esc(rawurlencode($item['authorization_id']));
+            return '<div class="dropdown dropstart"><button class="btn btn-link text-body p-1" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Acciones del PIN administrativo"><i class="ti ti-dots-vertical" aria-hidden="true"></i></button>'
+                .'<ul class="dropdown-menu"><li class="px-3 py-2"><form method="post" action="/departamento-operativo/recursos-humanos/checador/configuracion/admin-pin/'.$uuid.'/revoke">'
+                .'<input type="hidden" name="_csrf_token" value="'.$token.'">'.$workplace
+                .'<label class="form-check small mb-2"><input class="form-check-input" type="checkbox" name="confirm_action" value="1" required> Confirmar revocación</label>'
+                .'<button type="submit" class="dropdown-item text-danger p-0"><i class="ti ti-x me-2" aria-hidden="true"></i>Revocar PIN</button></form></li></ul></div>';
+        }
+        return '—';
     }
 
     public function administrativePinIssue(): void
@@ -2352,19 +2490,18 @@ final class ChecadorController extends BaseController
                     ]
                     : ($workspace === 'temporary-access'
                         ? [
+                            '/assets/libs/datatables.net-bs5/css/dataTables.bootstrap5.min.css',
                             '/assets/libs/select2/dist/css/select2.min.css',
                             '/assets/css/select2-modal.css',
-                            '/assets/libs/datatables.net-bs5/css/dataTables.bootstrap5.min.css',
                         ]
                         : []),
                 'scripts' => [
                     ...($workspace === 'temporary-access' ? [
                         '/assets/js/vendor.min.js',
+                        '/assets/libs/datatables.net/js/jquery.dataTables.min.js',
                         '/assets/libs/select2/dist/js/select2.full.min.js',
                         '/assets/libs/select2/dist/js/i18n/es.js',
-                        '/assets/libs/datatables.net/js/jquery.dataTables.min.js',
-                        '/assets/libs/datatables.net-bs5/js/dataTables.bootstrap5.min.js',
-                        '/assets/js/departamento-operativo/2-recursos-humanos/checador.temporary-access.init.js?v=20261201-3',
+                        '/assets/js/departamento-operativo/2-recursos-humanos/checador.temporary-access.init.js?v=20261201-8',
                     ] : []),
                     ...(in_array($workspace, ['daily-attendance', 'journeys'], true) ? [
                         '/assets/js/vendor.min.js',

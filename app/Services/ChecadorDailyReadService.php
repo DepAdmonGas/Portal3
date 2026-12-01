@@ -95,7 +95,7 @@ final class ChecadorDailyReadService
     {
         $environment = strtolower(trim((string) ($_ENV['APP_ENV'] ?? getenv('APP_ENV') ?: '')));
         $flag = (string) ($_ENV['CHECADOR_TEMPORARY_ACCESS_POSTS_ENABLED'] ?? getenv('CHECADOR_TEMPORARY_ACCESS_POSTS_ENABLED') ?: '');
-        return in_array($environment, ['dev', 'development', 'local', 'preproduction'], true) && $flag === '1';
+        return in_array($environment, ['dev', 'development', 'local', 'preprod', 'preproduction'], true) && $flag === '1';
     }
 
     /** Keep approved local schedule writes isolated from unrelated API POSTs. */

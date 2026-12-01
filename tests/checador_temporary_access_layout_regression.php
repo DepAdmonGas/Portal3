@@ -8,8 +8,8 @@ $selectedWorkplaceId = 1;
 $demoMode = false;
 $realApiPostOperationsEnabled = false;
 $administrativePinPanel = ['ok'=>true, 'state'=>'ready', 'can_revoke'=>true, 'devices'=>[], 'history'=>[[
-    'issued_at_utc'=>'2026-11-25 12:00:00', 'actor_name'=>'Encargado', 'device_name'=>'Lector',
-    'expires_at_utc'=>'2026-11-25 12:05:00', 'session_state'=>null, 'state'=>'PENDING',
+    'issued_at_utc'=>gmdate('Y-m-d H:i:s',time()-60), 'actor_name'=>'Encargado', 'device_name'=>'Checador V2 Piloto Preprod Lector',
+    'expires_at_utc'=>gmdate('Y-m-d H:i:s',time()+300), 'session_state'=>null, 'state'=>'PENDING',
     'authorization_id'=>'12345678-1234-4234-8234-123456789abc',
 ]]];
 ob_start();
@@ -24,7 +24,8 @@ $assert(str_contains($html, 'PIN de acceso del personal')
 $assert(str_contains($html, 'No se devolvieron solicitudes para esta estación.') && str_contains($html, 'PIN de configuración'), 'successful empty API queue and configuration PIN card are retained');
 $assert(str_contains($html, 'configuration-pin-heading') && str_contains($html, 'personnel-pin-title'), 'both PIN cards use existing components');
 $assert(str_contains($html, 'id="pin-history"') && str_contains($html, 'id="pin-history-heading"')
-    && str_contains($html, 'Historial de autorizaciones') && !str_contains($html, 'pin-history-accordion')
+    && str_contains($html, 'Historial de PIN administrativo') && str_contains($html, 'id="administrative-pin-history-table"')
+    && !str_contains($html, 'pin-history-accordion')
     && !str_contains($html, 'data-bs-target="#pin-history"') && !str_contains($html, 'Historial de PIN de configuración')
     && str_contains($html, 'Lector') && str_contains($html, '/admin-pin/12345678-1234-4234-8234-123456789abc/revoke'),
     'history is always visible with its record and revocation action, without an accordion or duplicated heading');
@@ -50,25 +51,49 @@ $assert(str_contains($queueHtml, 'Fecha de solicitud (UTC)')
     'queue displays only contract-returned request fields and does not present an invented or unavailable status');
 $controllerSource = file_get_contents(__DIR__ . '/../app/Controllers/ChecadorController.php') ?: '';
 $temporaryAccessScriptBlock = substr($controllerSource, strpos($controllerSource, "'scripts' => [", strpos($controllerSource, "'temporaryAccessPanel' =>")));
+$temporaryAccessScriptPositions = array_map(static fn(string $resource): int|false => strpos($temporaryAccessScriptBlock, $resource), [
+    '/assets/js/vendor.min.js',
+    '/assets/libs/datatables.net/js/jquery.dataTables.min.js',
+    '/assets/libs/select2/dist/js/select2.full.min.js',
+    '/assets/libs/select2/dist/js/i18n/es.js',
+    '/assets/js/departamento-operativo/2-recursos-humanos/checador.temporary-access.init.js?v=20261201-8',
+]);
+$temporaryAccessLinksBlock = substr($controllerSource, strpos($controllerSource, "'links' => [", strpos($controllerSource, "'temporaryAccessPanel' =>")));
+$vendorBundle = file_get_contents(__DIR__ . '/../public/assets/js/vendor.min.js') ?: '';
+$portalStyles = file_get_contents(__DIR__ . '/../public/assets/css/styles.css') ?: '';
 $assert(str_contains($temporaryAccessScriptBlock, '/assets/libs/datatables.net/js/jquery.dataTables.min.js')
-    && str_contains($temporaryAccessScriptBlock, '/assets/libs/datatables.net-bs5/js/dataTables.bootstrap5.min.js')
+    && !str_contains($temporaryAccessScriptBlock, '/assets/libs/datatables.net-bs5/js/dataTables.bootstrap5.min.js')
     && str_contains($temporaryAccessScriptBlock, '/assets/libs/select2/dist/js/select2.full.min.js')
     && str_contains($temporaryAccessScriptBlock, '/assets/libs/select2/dist/js/i18n/es.js')
-    && str_contains($temporaryAccessScriptBlock, '/assets/js/departamento-operativo/2-recursos-humanos/checador.temporary-access.init.js?v=20261201-3')
-    && str_contains($controllerSource, '/assets/css/select2-modal.css'),
-    'M08 loads Portal3 local Select2, Spanish localization, modal styles and the versioned initializer');
+    && count(array_filter($temporaryAccessScriptPositions, 'is_int')) === count($temporaryAccessScriptPositions)
+    && $temporaryAccessScriptPositions[0] < $temporaryAccessScriptPositions[1]
+    && $temporaryAccessScriptPositions[1] < $temporaryAccessScriptPositions[2]
+    && $temporaryAccessScriptPositions[2] < $temporaryAccessScriptPositions[3]
+    && $temporaryAccessScriptPositions[3] < $temporaryAccessScriptPositions[4]
+    && strpos($temporaryAccessLinksBlock, '/assets/libs/datatables.net-bs5/css/dataTables.bootstrap5.min.css')
+        < strpos($temporaryAccessLinksBlock, '/assets/libs/select2/dist/css/select2.min.css')
+    && str_contains($temporaryAccessLinksBlock, '/assets/css/select2-modal.css')
+    && !str_contains($vendorBundle, 'DataTable') && !str_contains($vendorBundle, 'dt-bootstrap5')
+    && str_contains($portalStyles, '.dataTables_wrapper:not(.dt-bootstrap5) > .dataTables_length')
+    && str_contains($portalStyles, '.dataTables_wrapper:not(.dt-bootstrap5) > .dataTables_filter')
+    && str_contains($portalStyles, '.dataTables_wrapper:not(.dt-bootstrap5) > .dataTables_info')
+    && str_contains($portalStyles, '.dataTables_wrapper:not(.dt-bootstrap5) > .dataTables_paginate'),
+    'M08 follows the original resource order; vendor.min has no DataTables integration, the Bootstrap adapter is absent, and global layout rules target the default wrapper');
 $temporaryAccessPanel['can_edit'] = true;
 $temporaryAccessPostOperationsEnabled = true;
 $temporaryAccessPanel['cancelable_uuid'] = $requestRow['request_uuid'];
 ob_start();
 include __DIR__ . '/../app/Views/departamento-operativo/2-recursos-humanos/checador/workspace-temporary-access.php';
 $actionHtml = (string) ob_get_clean();
-$assert(substr_count($actionHtml, 'data-bs-toggle="dropdown"') === 1
-    && str_contains($actionHtml, 'data-bs-auto-close="outside"')
-    && str_contains($actionHtml, 'ti-dots-vertical')
-    && str_contains($actionHtml, '/12345678-1234-4234-8234-123456789abc/authorize')
-    && str_contains($actionHtml, '/12345678-1234-4234-8234-123456789abc/reject')
-    && str_contains($actionHtml, '/12345678-1234-4234-8234-123456789abc/cancel'),
+$requestTableStart = strpos($actionHtml, 'id="temporary-access-requests-table"');
+$requestTableEnd = $requestTableStart === false ? false : strpos($actionHtml, '</table>', $requestTableStart);
+$requestActionsHtml = $requestTableStart !== false && $requestTableEnd !== false ? substr($actionHtml, $requestTableStart, $requestTableEnd - $requestTableStart) : '';
+$assert(substr_count($requestActionsHtml, 'data-bs-toggle="dropdown"') === 1
+    && str_contains($requestActionsHtml, 'data-bs-auto-close="outside"')
+    && str_contains($requestActionsHtml, 'ti-dots-vertical')
+    && str_contains($requestActionsHtml, '/12345678-1234-4234-8234-123456789abc/authorize')
+    && str_contains($requestActionsHtml, '/12345678-1234-4234-8234-123456789abc/reject')
+    && str_contains($requestActionsHtml, '/12345678-1234-4234-8234-123456789abc/cancel'),
     'authorized request actions use one institutional dropdown and retain the existing three POST operations');
 $assert(substr_count($actionHtml, 'name="_csrf_token"') >= 3
     && substr_count($actionHtml, 'name="confirm_action"') >= 3
@@ -81,12 +106,12 @@ $temporaryDirectCandidates = ['ok'=>true,'items'=>[
     ['worker_id'=>566,'device_id'=>19,'worker_name'=>'Ana Gómez','device_name'=>'Checador V2 Piloto Preprod Lector Centro'],
 ]];
 $temporaryBiometricAlerts = ['ok'=>true,'items'=>[['device_id'=>17,'device_name'=>'Lector Interlomas','alert_uuid'=>'c71e8400-e29b-41d4-a716-446655440002','failed_capture_count'=>3,'received_at_utc'=>'2026-11-30 20:00:00','expires_at_utc'=>'2026-11-30 20:30:00']]];
-$temporaryAccessHistory = ['ok'=>true,'items'=>[array_merge($requestRow,['dispositivo_nombre'=>'Checador V2 Piloto Preprod Lector Interlomas','status'=>'AUTHORIZED','pin_expires_at_utc'=>gmdate('Y-m-d H:i:s',time()+900)])],'page'=>1,'total'=>1,'per_page'=>25];
+$temporaryAccessHistory = ['ok'=>true,'items'=>[array_merge($requestRow,['dispositivo_nombre'=>'Checador V2 Piloto Preprod Lector Interlomas','status'=>'AUTHORIZED','pin_expires_at_utc'=>gmdate('Y-m-d H:i:s',time()+900),'can_cancel'=>true])],'page'=>1,'total'=>1,'per_page'=>25];
 $temporaryAccessPostOperationsEnabled = false;
 ob_start(); include __DIR__ . '/../app/Views/departamento-operativo/2-recursos-humanos/checador/workspace-temporary-access.php'; $disabledAlertsHtml=(string)ob_get_clean();
 $assert(!str_contains($disabledAlertsHtml, 'Alertas de huella no reconocida')
     && !str_contains($disabledAlertsHtml, 'data-temporary-pin-issue')
-    && str_contains($disabledAlertsHtml, 'Solicitudes de PIN de asistencia'),
+    && str_contains($disabledAlertsHtml, 'Historial de PIN de asistencia'),
     'automatic alert controls stay hidden when the existing temporary-access API operation gate is disabled');
 $temporaryAccessPostOperationsEnabled = true;
 ob_start(); include __DIR__ . '/../app/Views/departamento-operativo/2-recursos-humanos/checador/workspace-temporary-access.php'; $v11Html=(string)ob_get_clean();
@@ -126,6 +151,29 @@ $assert(str_contains($v11Html,'value="FINGERPRINT_NOT_RECOGNIZED"')
     && str_contains($v11Html,'>Generar PIN</button>')
     && !preg_match('/\b(?:V2|Checador\s+V2|Piloto|Preprod)\b/i', $v11Html),
     'the reason choices and Generate PIN action remain, with no environment or pilot labels');
+$assert(str_contains($v11Html, 'id="temporary-access-history-table"')
+    && str_contains($v11Html, 'data-history-source="attendance"')
+    && str_contains($v11Html, 'Colaborador</th>') && str_contains($v11Html, 'Checador</th>')
+    && str_contains($v11Html, 'Fecha de solicitud</th>') && str_contains($v11Html, 'Vencimiento</th>')
+    && str_contains($v11Html, 'Motivo no identificado') === false
+    && !str_contains($v11Html, 'Estado persistido') && !str_contains($v11Html, 'Solicitud UTC')
+    && !str_contains($v11Html, 'Preprod') && !str_contains($v11Html, 'Checador V2'),
+    'attendance history uses a business-language table with local-time fallback and technical labels removed');
+$assert(substr_count($v11Html, '<div class="datatables mt-3">') >= 2
+    && substr_count($v11Html, '<div class="table-responsive">') >= 2
+    && substr_count($v11Html, 'class="table table-striped table-bordered mb-0 align-middle w-100" style="font-size: .82rem;"') >= 2
+    && substr_count($v11Html, '<th scope="col" class="text-center"><span class="visually-hidden">Acciones</span><i class="ti ti-dots-vertical" aria-hidden="true"></i></th>') === 2
+    && substr_count($v11Html, 'dropdown dropstart') >= 2
+    && substr_count($v11Html, 'badge checador-status-badge rounded-pill fw-semibold d-inline-flex align-items-center gap-1 text-body-emphasis') >= 3
+    && !str_contains($v11Html, 'Las fechas se muestran en la zona horaria histórica')
+    && !str_contains($v11Html, 'El estado del PIN y el de la sesión administrativa se muestran por separado'),
+    'both history tables use the Solicitud de Vales DataTables containers and typography while retaining existing status badges and action menus');
+ $assert(str_contains($v11Html, 'Estado del PIN</th>')
+    && str_contains($v11Html, 'Sesión administrativa</th>')
+    && str_contains($v11Html, 'Vencimiento del PIN</th>')
+    && str_contains($v11Html, 'Vencimiento de la sesión</th>')
+    && !str_contains($v11Html, 'Estado en inglés'),
+    'administrative PIN and session states occupy separate business-language columns');
 $assert(str_contains($v11Html, 'Lector Interlomas')
     && str_contains($v11Html, 'Lector Centro')
     && !preg_match('/\b(?:V2|Checador\s+V2|Piloto|Preprod)\b/i', $v11Html),
@@ -151,6 +199,6 @@ $assert(!str_contains($readonlyV11,'data-temporary-pin-issue')
     && !str_contains($readonlyV11,'Cancelar PIN')
     && !str_contains($readonlyV11,'Cancelar alerta')
     && str_contains($readonlyV11,'Alertas de huella no reconocida')
-    && str_contains($readonlyV11,'Solicitudes de PIN de asistencia'),
+    && str_contains($readonlyV11,'Historial de PIN de asistencia'),
     'read-only profiles keep alert visibility without mutation actions, alongside request and authorization history');
 echo "RESULT: V11 AND LEGACY LAYOUT PASS".PHP_EOL;

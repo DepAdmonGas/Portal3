@@ -126,17 +126,21 @@ final class ChecadorTemporaryAccessSqlService
         $states = ['PENDING','AUTHORIZED','REJECTED','CANCELLED','EXPIRED','USED','LOCKED'];
         $status = trim((string)($filters['status'] ?? ''));
         $search = trim((string)($filters['search'] ?? ''));
+        $globalSearch = trim((string)($filters['global_search'] ?? ''));
         $worker = $filters['worker_id'] ?? null;
         $from = trim((string)($filters['from'] ?? ''));
         $to = trim((string)($filters['to'] ?? ''));
         $sort = (string)($filters['sort'] ?? 'date');
         $direction = strtolower((string)($filters['direction'] ?? 'desc'));
-        $columns = ['date'=>'r.requested_at_utc','worker'=>'p.nombre_completo','status'=>'r.status'];
+        $columns = [
+            'date'=>'r.requested_at_utc','worker'=>'p.nombre_completo','device'=>'d.nombre',
+            'reason'=>'r.reason','status'=>'r.status','expiry'=>'r.pin_expires_at_utc',
+        ];
         $dateValid = static function (string $date): bool {
             $parsed = \DateTimeImmutable::createFromFormat('!Y-m-d', $date, new \DateTimeZone('UTC'));
             return $parsed !== false && $parsed->format('Y-m-d') === $date;
         };
-        if ($page < 1 || $perPage < 1 || $perPage > 100 || strlen($search) > 100
+        if ($page < 1 || !in_array($perPage, [25,50,75,100], true) || strlen($search) > 100 || strlen($globalSearch) > 100
             || ($status !== '' && !in_array($status, $states, true))
             || ($worker !== null && $worker !== '' && (!ctype_digit((string)$worker) || (int)$worker < 1))
             || ($from !== '' && !$dateValid($from)) || ($to !== '' && !$dateValid($to))
@@ -155,11 +159,62 @@ final class ChecadorTemporaryAccessSqlService
                 ->join('op_rh_v2_dispositivos as d','d.id','=','r.id_dispositivo')
                 ->leftJoin('op_rh_personal as p','p.id','=','r.id_personal_resuelto')
                 ->where('r.id_estacion',$station);
-            if ($status !== '') $query->where('r.status',$status);
+            $recordsTotal = (int) (clone $query)->count();
+            if ($status === 'AUTHORIZED') {
+                $query->where('r.status','AUTHORIZED')->whereNotNull('r.pin_expires_at_utc')->whereRaw('r.pin_expires_at_utc > UTC_TIMESTAMP(6)');
+            } elseif ($status === 'EXPIRED') {
+                $query->where(static function ($q): void {
+                    $q->where('r.status','EXPIRED')->orWhere(static function ($effective): void {
+                        $effective->where('r.status','AUTHORIZED')->whereNotNull('r.pin_expires_at_utc')->whereRaw('r.pin_expires_at_utc <= UTC_TIMESTAMP(6)');
+                    });
+                });
+            } elseif ($status !== '') {
+                $query->where('r.status',$status);
+            }
             if ($worker !== null && $worker !== '') $query->where('r.id_personal_resuelto',(int)$worker);
             if ($from !== '') $query->where('r.requested_at_utc','>=',$from.' 00:00:00');
             if ($to !== '') $query->where('r.requested_at_utc','<',(new \DateTimeImmutable($to,new \DateTimeZone('UTC')))->modify('+1 day')->format('Y-m-d').' 00:00:00');
             if ($search !== '') $query->where(function ($q) use ($search) { $q->where('p.nombre_completo','like','%'.$search.'%')->orWhere('d.nombre','like','%'.$search.'%'); });
+            if ($globalSearch !== '') {
+                $reasonLabels = [
+                    'FINGERPRINT_NOT_RECOGNIZED'=>'Huella no reconocida',
+                    'FINGERPRINT_INJURY'=>'Lesión en el dedo',
+                    'FINGERPRINT_NOT_ENROLLED'=>'Huella no registrada',
+                    'OTHER'=>'Otro motivo',
+                ];
+                $statusLabels = [
+                    'AUTHORIZED'=>'Vigente','USED'=>'Utilizado','EXPIRED'=>'Vencido','PENDING'=>'Pendiente',
+                    'CANCELLED'=>'Cancelado','REJECTED'=>'Rechazado','LOCKED'=>'Bloqueado',
+                ];
+                $matchingReasons = array_keys(array_filter($reasonLabels, static fn(string $label, string $code): bool =>
+                    stripos($label, $globalSearch) !== false, ARRAY_FILTER_USE_BOTH));
+                $matchingStatuses = array_keys(array_filter($statusLabels, static fn(string $label, string $code): bool =>
+                    stripos($label, $globalSearch) !== false, ARRAY_FILTER_USE_BOTH));
+                $like = '%' . $globalSearch . '%';
+                $searchingExpired = stripos($globalSearch, 'vencid') !== false;
+                $searchingCurrent = stripos('Vigente', $globalSearch) !== false;
+                $query->where(function ($q) use ($like, $matchingReasons, $matchingStatuses, $searchingExpired, $searchingCurrent): void {
+                    $q->where('p.nombre_completo','like',$like)
+                        ->orWhere('d.nombre','like',$like)
+                        ->orWhere('r.requested_at_utc','like',$like)
+                        ->orWhere('r.pin_expires_at_utc','like',$like);
+                    if ($matchingReasons !== []) $q->orWhereIn('r.reason',$matchingReasons);
+                    foreach ($matchingStatuses as $matchingStatus) {
+                        if ($matchingStatus === 'AUTHORIZED' && $searchingCurrent) {
+                            $q->orWhere(static function ($state) use ($matchingStatus): void {
+                                $state->where('r.status',$matchingStatus)->whereRaw('r.pin_expires_at_utc > UTC_TIMESTAMP(6)');
+                            });
+                        } else {
+                            $q->orWhere('r.status',$matchingStatus);
+                        }
+                    }
+                    if ($searchingExpired) {
+                        $q->orWhere(static function ($state): void {
+                            $state->where('r.status','AUTHORIZED')->whereNotNull('r.pin_expires_at_utc')->whereRaw('r.pin_expires_at_utc <= UTC_TIMESTAMP(6)');
+                        });
+                    }
+                });
+            }
             $total = (clone $query)->count();
             $rows = $query->orderBy($columns[$sort],$direction)->orderBy('r.id',$direction)
                 ->offset(($page-1)*$perPage)->limit($perPage)->get([
@@ -168,7 +223,26 @@ final class ChecadorTemporaryAccessSqlService
                     'r.authorized_by_user_id','r.authorized_at_utc','r.rejected_by_user_id','r.rejected_at_utc',
                     'r.cancelled_by_user_id','r.cancelled_at_utc','r.pin_expires_at_utc','r.used_at_utc'
                 ]);
-            return ['ok'=>true,'items'=>array_map(static fn($row)=>(array)$row,$rows->all()),'total'=>$total,'page'=>$page,'per_page'=>$perPage];
+            $nowUtc = (string) $db->selectOne('SELECT UTC_TIMESTAMP(6) AS now_utc')->now_utc;
+            try {
+                $timezoneRows = $db->table('op_rh_v2_localidades_zonas_horarias')->where('id_localidad',$locality)
+                    ->orderBy('valido_desde')->get(['timezone_iana','valido_desde','valido_hasta']);
+                $timezoneVersions = array_map(static fn($row): array => (array)$row,$timezoneRows->all());
+            } catch (Throwable) { $timezoneVersions = []; }
+            $items = [];
+            foreach ($rows as $row) {
+                $item = (array)$row;
+                $item['persisted_status'] = (string)$row->status;
+                $item['device_display'] = ChecadorTemporaryAccessPresentation::deviceName($row->dispositivo_nombre ?? '');
+                $item['reason_display'] = ChecadorTemporaryAccessPresentation::reasonLabel($row->reason ?? '');
+                $item['presentation_status'] = ChecadorTemporaryAccessPresentation::attendanceStatus($row->status ?? '', $row->pin_expires_at_utc ?? null, $nowUtc);
+                $item['requested_display'] = ChecadorTemporaryAccessPresentation::dateTime($row->requested_at_utc ?? '',$timezoneVersions);
+                $item['expiry_display'] = ChecadorTemporaryAccessPresentation::dateTime($row->pin_expires_at_utc ?? '',$timezoneVersions);
+                $item['can_cancel'] = (string)$row->status === 'AUTHORIZED'
+                    && $row->pin_expires_at_utc !== null && (string)$row->pin_expires_at_utc > $nowUtc;
+                $items[] = $item;
+            }
+            return ['ok'=>true,'items'=>$items,'records_total'=>$recordsTotal,'total'=>$total,'page'=>$page,'per_page'=>$perPage,'as_of_utc'=>$nowUtc];
         } catch (Throwable $e) {
             return ['ok'=>false,'error'=>['kind'=>'sql_unavailable']];
         }

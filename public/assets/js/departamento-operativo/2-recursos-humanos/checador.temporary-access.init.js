@@ -34,7 +34,19 @@
         const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
         return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
     };
+    const reloadTemporaryAccessDataTables = (resetPaging = false) => {
+        const $ = window.jQuery;
+        if (!$?.fn?.DataTable) return false;
+        let refreshed = false;
+        document.querySelectorAll('#temporary-access-history-table, #administrative-pin-history-table').forEach((table) => {
+            if (!$.fn.DataTable.isDataTable(table)) return;
+            $(table).DataTable().ajax.reload(null, resetPaging);
+            refreshed = true;
+        });
+        return refreshed;
+    };
     const refreshTemporaryAccessHistory = async (url) => {
+        if (reloadTemporaryAccessDataTables(true)) return;
         const historyRegion = document.querySelector('#temporary-access-history-region');
         if (!url || !historyRegion) return;
         try {
@@ -44,6 +56,103 @@
             const refreshedHistory = refreshedDocument.querySelector('#temporary-access-history-region');
             if (refreshedHistory) historyRegion.innerHTML = refreshedHistory.innerHTML;
         } catch (_) {}
+    };
+    const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+    })[character]);
+    const statusBadge = (status, type) => {
+        const label = status?.label || 'Estado no identificado';
+        if (type !== 'display') return label;
+        const tones = new Set(['primary', 'success', 'secondary', 'warning', 'danger', 'info']);
+        const tone = tones.has(status?.tone) ? status.tone : 'secondary';
+        const badgeClass = {
+            primary: 'bg-primary-subtle border border-primary-subtle',
+            success: 'bg-success-subtle border border-success-subtle',
+            warning: 'bg-warning-subtle border border-warning-subtle',
+            danger: 'bg-danger-subtle border border-danger-subtle',
+            info: 'bg-info-subtle border border-info-subtle',
+            secondary: 'bg-body-secondary border',
+        }[tone];
+        return `<span class="badge checador-status-badge rounded-pill fw-semibold d-inline-flex align-items-center gap-1 text-body-emphasis ${badgeClass}"><i class="ti ti-info-circle" aria-hidden="true"></i>${escapeHtml(label)}</span>`;
+    };
+    const dateTimeCell = (date, type) => {
+        const display = typeof date?.display === 'string' ? date.display : 'No disponible';
+        if (type !== 'display') return display;
+        const title = date?.local === true && date?.timezone
+            ? `Zona horaria: ${date.timezone}`
+            : 'Hora UTC';
+        return `<span title="${escapeHtml(title)}">${escapeHtml(display)}</span>`;
+    };
+    const initHistoryDataTables = () => {
+        const $ = window.jQuery;
+        if (!$?.fn?.DataTable) return;
+        const pageQuery = new URLSearchParams(window.location.search || '');
+        const attendanceSort = { date: 3, worker: 0, status: 4 };
+        document.querySelectorAll('#temporary-access-history-table, #administrative-pin-history-table').forEach((table) => {
+            if ($.fn.DataTable.isDataTable(table)) return;
+            const source = table.dataset.historySource;
+            const workplaceId = String(table.dataset.workplaceId || '');
+            const url = table.dataset.historyUrl;
+            if (!['attendance', 'administrative'].includes(source) || !/^\d+$/.test(workplaceId) || !url) return;
+            const isAttendance = source === 'attendance';
+            const columns = isAttendance ? [
+                { data: 'worker_name', defaultContent: 'No disponible', render: (value, type) => type === 'display' ? escapeHtml(value) : value },
+                { data: 'device_name', defaultContent: 'Dispositivo', render: (value, type) => type === 'display' ? escapeHtml(value) : value },
+                { data: 'reason_label', defaultContent: 'Motivo no identificado', render: (value, type) => type === 'display' ? escapeHtml(value) : value },
+                { data: 'requested_display', render: dateTimeCell },
+                { data: 'status_display', render: statusBadge },
+                { data: 'expiry_display', render: dateTimeCell },
+                { data: 'actions_html', orderable: false, searchable: false, defaultContent: '—', render: (value, type) => type === 'display' ? (value || '—') : '' },
+            ] : [
+                { data: 'issued_display', render: dateTimeCell },
+                { data: 'actor_name', defaultContent: 'No disponible', render: (value, type) => type === 'display' ? escapeHtml(value) : value },
+                { data: 'device_name', defaultContent: 'Dispositivo', render: (value, type) => type === 'display' ? escapeHtml(value) : value },
+                { data: 'pin_status', render: statusBadge },
+                { data: 'session_status', render: statusBadge },
+                { data: 'expires_display', render: dateTimeCell },
+                { data: 'session_expires_display', defaultContent: null, render: (value, type) => value ? dateTimeCell(value, type) : (type === 'display' ? '—' : '') },
+                { data: 'actions_html', orderable: false, searchable: false, defaultContent: '—', render: (value, type) => type === 'display' ? (value || '—') : '' },
+            ];
+            const initialOrder = isAttendance
+                ? [[attendanceSort[pageQuery.get('history_sort')] ?? 3, ['asc', 'desc'].includes(pageQuery.get('history_direction')) ? pageQuery.get('history_direction') : 'desc']]
+                : [[0, 'desc']];
+            $(table).DataTable({
+                processing: true,
+                serverSide: true,
+                deferRender: true,
+                autoWidth: false,
+                pageLength: 25,
+                lengthMenu: [25, 50, 75, 100],
+                order: initialOrder,
+                searching: true,
+                ordering: true,
+                stateSave: false,
+                columnDefs: [
+                    { targets: '_all', className: 'align-middle' },
+                    { targets: -1, orderable: false, searchable: false, className: 'align-middle text-center' },
+                ],
+                ajax: {
+                    url,
+                    type: 'GET',
+                    data: (request) => {
+                        request.table = source;
+                        request.workplace_id = workplaceId;
+                        if (isAttendance) {
+                            ['status', 'search', 'worker_id', 'from', 'to'].forEach((key) => {
+                                request[`history_${key}`] = pageQuery.get(`history_${key}`) || '';
+                            });
+                        }
+                    },
+                    dataSrc: 'data',
+                },
+                columns,
+                language: { url: '/assets/libs/datatables.net/js/es-ES.json' },
+                initComplete() {
+                    if (isAttendance) document.querySelectorAll('[data-temporary-server-pagination]').forEach((element) => { element.hidden = true; });
+                    this.api().columns.adjust();
+                },
+            });
+        });
     };
     const init = () => {
         if (typeof window.fetch === 'function') document.querySelectorAll('[data-temporary-pin-issue]').forEach((form) => {
@@ -216,6 +325,11 @@
                 row.setAttribute('aria-selected', row.classList.contains('table-primary') ? 'true' : 'false');
             });
         }
+        initHistoryDataTables();
+        window.addEventListener('focus', () => { reloadTemporaryAccessDataTables(false); });
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') reloadTemporaryAccessDataTables(false);
+        });
         document.querySelectorAll('#configuration-pin-modal, #personnel-pin-modal').forEach((modal) => {
             modal.addEventListener('shown.bs.modal', () => {
                 if (modal.id === 'personnel-pin-modal') initTemporaryPinSelect2(modal);

@@ -6,6 +6,8 @@ namespace App\Services;
 
 use App\Core\Auth;
 use App\Models\Usuario;
+use DateTimeImmutable;
+use DateTimeZone;
 use Illuminate\Database\Capsule\Manager as Capsule;
 use Throwable;
 
@@ -104,6 +106,129 @@ final class ChecadorAdministrativePinSqlService
         } catch(Throwable $exception) {
             self::logFailure('read', $exception);
             return ['ok'=>false,'state'=>'unavailable','error'=>'admin_pin_read_unavailable'];
+        }
+    }
+
+    /** Server-side DataTables read; each request rechecks the same Checador and station access. */
+    public function historyForWorkplace(
+        Usuario $actor,
+        int $workplaceId,
+        int $start,
+        int $length,
+        string $search,
+        string $orderBy = 'issued',
+        string $direction = 'desc'
+    ): array {
+        $empty = ['ok'=>false,'records_total'=>0,'records_filtered'=>0,'items'=>[]];
+        if ($workplaceId < 1 || $start < 0 || !in_array($length,[25,50,75,100],true) || strlen($search) > 100
+            || !in_array($orderBy,['issued','actor','device','pin_status','session_status','pin_expiry','session_expiry'],true)
+            || !in_array($direction,['asc','desc'],true)) return $empty + ['error'=>'invalid_request'];
+        if (!$this->authorized($actor,$workplaceId,'leer')) return $empty + ['error'=>'permission_denied'];
+        $stationId = ChecadorAccessService::resolveActiveStationIdForLocality($workplaceId);
+        if (!is_int($stationId) || $stationId < 1) return $empty + ['error'=>'station_mapping_unresolved'];
+        $orderColumns = [
+            'issued'=>'p.issued_at_utc','actor'=>'u.usuario','device'=>'d.nombre','pin_status'=>'p.state',
+            'session_status'=>'s.state','pin_expiry'=>'p.expires_at_utc','session_expiry'=>'s.expires_at_utc',
+        ];
+        try {
+            $db = Capsule::connection('default');
+            $this->assertSchemaReadable();
+            $pinBase = $db->table(self::PIN_TABLE.' as p')->where('p.station_id',$stationId)->where('p.locality_id',$workplaceId);
+            $recordsTotal = (int) (clone $pinBase)->count('p.id');
+            $latestSessions = $db->table(self::SESSION_TABLE)->where('station_id',$stationId)->where('locality_id',$workplaceId)
+                ->select('pin_id')->selectRaw('MAX(id) AS latest_id')->groupBy('pin_id');
+            $query = $db->table(self::PIN_TABLE.' as p')
+                ->join('op_rh_v2_dispositivos as d','d.id','=','p.device_id')
+                ->leftJoin('tb_usuarios as u','u.id','=','p.actor_user_id')
+                ->leftJoinSub($latestSessions,'latest_session','latest_session.pin_id','=','p.id')
+                ->leftJoin(self::SESSION_TABLE.' as s','s.id','=','latest_session.latest_id')
+                ->where('p.station_id',$stationId)->where('p.locality_id',$workplaceId);
+            if ($search !== '') {
+                $pinStatusLabels = ['PENDING'=>'Vigente','CONSUMED'=>'Utilizado','EXPIRED'=>'Vencido','REVOKED'=>'Revocado','LOCKED'=>'Bloqueado'];
+                $sessionStatusLabels = ['ACTIVE'=>'Activa','CLOSED'=>'Cerrada','REVOKED'=>'Revocada','EXPIRED'=>'Vencida'];
+                $matchingPinStates = array_keys(array_filter($pinStatusLabels, static fn(string $label,string $code): bool =>
+                    stripos($label,$search)!==false, ARRAY_FILTER_USE_BOTH));
+                $matchingSessionStates = array_keys(array_filter($sessionStatusLabels, static fn(string $label,string $code): bool =>
+                    stripos($label,$search)!==false, ARRAY_FILTER_USE_BOTH));
+                $like = '%'.$search.'%';
+                $searchingExpired = stripos($search,'vencid')!==false;
+                $searchingCurrent = stripos('Vigente',$search)!==false;
+                $searchingActiveSession = stripos('Activa',$search)!==false;
+                $searchingExpiredSession = stripos('Vencida',$search)!==false;
+                $query->where(function($q)use($like,$matchingPinStates,$matchingSessionStates,$searchingExpired,$searchingCurrent,$searchingActiveSession,$searchingExpiredSession):void{
+                    $q->where('u.usuario','like',$like)->orWhere('d.nombre','like',$like)
+                        ->orWhere('p.issued_at_utc','like',$like)->orWhere('p.expires_at_utc','like',$like)
+                        ->orWhere('s.expires_at_utc','like',$like);
+                    foreach($matchingPinStates as $state){
+                        if($state==='PENDING'&&$searchingCurrent)$q->orWhere(static function($sub):void{$sub->where('p.state','PENDING')->whereRaw('p.expires_at_utc > UTC_TIMESTAMP(6)');});
+                        else $q->orWhere('p.state',$state);
+                    }
+                    foreach($matchingSessionStates as $state){
+                        if($state==='ACTIVE'&&$searchingActiveSession)$q->orWhere(static function($sub):void{
+                            $sub->where('s.state','ACTIVE')->whereRaw('s.expires_at_utc > UTC_TIMESTAMP(6)')
+                                ->whereRaw('s.last_activity_at_utc > DATE_SUB(UTC_TIMESTAMP(6), INTERVAL 120 SECOND)');
+                        });
+                        else $q->orWhere('s.state',$state);
+                    }
+                    if($searchingExpired){
+                        $q->orWhere(static function($sub):void{$sub->where('p.state','PENDING')->whereRaw('p.expires_at_utc <= UTC_TIMESTAMP(6)');});
+                    }
+                    if($searchingExpiredSession){
+                        $q->orWhere(static function($sub):void{
+                            $sub->where('s.state','ACTIVE')->where(static function($expired):void{
+                                $expired->whereRaw('s.expires_at_utc <= UTC_TIMESTAMP(6)')
+                                    ->orWhereRaw('s.last_activity_at_utc <= DATE_SUB(UTC_TIMESTAMP(6), INTERVAL 120 SECOND)');
+                            });
+                        });
+                    }
+                });
+            }
+            $recordsFiltered = (int) (clone $query)->count('p.id');
+            $rows = $query->orderBy($orderColumns[$orderBy],$direction)->orderBy('p.id',$direction)
+                ->offset($start)->limit($length)->get([
+                    'p.id','p.authorization_uuid','p.device_id','d.nombre as device_name','p.actor_user_id',
+                    'u.usuario as actor_name','p.state','p.issued_at_utc','p.expires_at_utc','p.consumed_at_utc',
+                    'p.revoked_at_utc','s.session_uuid','s.state as session_state','s.created_at_utc as session_created_at_utc',
+                    's.expires_at_utc as session_expires_at_utc','s.last_activity_at_utc as session_last_activity_at_utc',
+                    's.ended_at_utc as session_ended_at_utc',
+                ]);
+            $nowUtc=(string)$db->selectOne('SELECT UTC_TIMESTAMP(6) AS now_utc')->now_utc;
+            try {
+                $timezoneRows=$db->table('op_rh_v2_localidades_zonas_horarias')->where('id_localidad',$workplaceId)
+                    ->orderBy('valido_desde')->get(['timezone_iana','valido_desde','valido_hasta']);
+                $timezoneVersions=array_map(static fn($row):array=>(array)$row,$timezoneRows->all());
+            } catch(Throwable) { $timezoneVersions=[]; }
+            $canRevoke=$this->featureEnabled()&&$this->authorized($actor,$workplaceId,'revocar');
+            $items=[];
+            foreach($rows as $row){
+                $pinState=(string)$row->state;
+                if($pinState==='PENDING'&&(string)$row->expires_at_utc<=$nowUtc)$pinState='EXPIRED';
+                $sessionState=$row->session_state===null?null:(string)$row->session_state;
+                $idleBoundary=(new DateTimeImmutable($nowUtc,new DateTimeZone('UTC')))->modify('-120 seconds')->format('Y-m-d H:i:s.u');
+                if($sessionState==='ACTIVE'&&((string)$row->session_expires_at_utc<=$nowUtc||(string)$row->session_last_activity_at_utc<=$idleBoundary))$sessionState='EXPIRED';
+                $item=[
+                    'authorization_id'=>(string)$row->authorization_uuid,'device_id'=>(int)$row->device_id,
+                    'device_name'=>ChecadorTemporaryAccessPresentation::deviceName($row->device_name??''),
+                    'actor_name'=>trim((string)($row->actor_name??''))?:'No disponible','state'=>(string)$row->state,
+                    'effective_pin_state'=>$pinState,
+                    'pin_status'=>ChecadorTemporaryAccessPresentation::administrativePinStatus($row->state??'',$row->expires_at_utc??null,$nowUtc),
+                    'session_id'=>$row->session_uuid===null?null:(string)$row->session_uuid,'session_state'=>$sessionState,
+                    'session_status'=>ChecadorTemporaryAccessPresentation::administrativeSessionStatus($sessionState),
+                    'issued_at_utc'=>(string)$row->issued_at_utc,
+                    'issued_display'=>ChecadorTemporaryAccessPresentation::dateTime($row->issued_at_utc??'',$timezoneVersions),
+                    'expires_at_utc'=>(string)$row->expires_at_utc,
+                    'expires_display'=>ChecadorTemporaryAccessPresentation::dateTime($row->expires_at_utc??'',$timezoneVersions),
+                    'session_expires_at_utc'=>$row->session_expires_at_utc===null?null:(string)$row->session_expires_at_utc,
+                    'session_expires_display'=>$row->session_expires_at_utc===null?null:ChecadorTemporaryAccessPresentation::dateTime($row->session_expires_at_utc,$timezoneVersions),
+                    'can_revoke_pin'=>$canRevoke&&$pinState==='PENDING',
+                    'can_revoke_session'=>$canRevoke&&$sessionState==='ACTIVE'&&$row->session_uuid!==null,
+                ];
+                $items[]=$item;
+            }
+            return ['ok'=>true,'records_total'=>$recordsTotal,'records_filtered'=>$recordsFiltered,'items'=>$items,'can_revoke'=>$canRevoke,'as_of_utc'=>$nowUtc];
+        }catch(Throwable $exception){
+            self::logFailure('history_datatable',$exception);
+            return $empty+['error'=>'admin_pin_read_unavailable'];
         }
     }
 
