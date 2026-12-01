@@ -167,7 +167,6 @@ try {
                         <button class="btn btn-primary" type="submit">
                             <i class="ti ti-search me-1" aria-hidden="true"></i>Aplicar filtros
                         </button>
-                        <button class="btn bg-danger-subtle text-danger" type="button" data-bs-dismiss="modal"><i class="ti ti-x me-1" aria-hidden="true"></i>Cancelar</button>
                     </div>
                 </form>
             </div>
@@ -218,7 +217,7 @@ try {
                 </div>
                 <div class="datatables" id="punch-report-table-wrap">
                     <div class="table-responsive overflow-x-auto pb-4">
-                        <table id="checador-punch-table" class="table table-striped table-bordered mb-0 text-nowrap align-middle" width="100%" data-endpoint="/departamento-operativo/recursos-humanos/checador/reporte/data">
+                        <table id="checador-punch-table" class="table table-striped table-bordered mb-0 text-nowrap align-middle w-100 portal-table" style="font-size: .82rem;" data-endpoint="/departamento-operativo/recursos-humanos/checador/reporte/data">
                             <caption class="visually-hidden">Listado paginado de marcaciones por localidad, fecha y hora UTC, colaborador, método de captura, origen y estado.</caption>
                             <tbody></tbody>
                         </table>

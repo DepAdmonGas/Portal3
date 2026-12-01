@@ -403,7 +403,7 @@ $readerProfileItemsJson = htmlspecialchars(
                     <?php if (!empty($canEditPositionCatalog) && (empty($m11ConfigurationPostEnabled) || ($demoMode ?? false) === true)): ?><p class="small text-muted mb-3">La edición no está disponible en este entorno.</p><?php endif; ?>
                     <div class="datatables">
                         <div class="table-responsive">
-                            <table id="m11-position-table" class="table table-sm table-striped table-bordered align-middle mb-0 w-100">
+                            <table id="m11-position-table" class="table table-striped table-bordered align-middle mb-0 w-100 portal-table" style="font-size: .82rem;">
                                 <thead>
                                     <tr>
                                         <th scope="col">Puesto</th>
@@ -638,7 +638,7 @@ $readerProfileItemsJson = htmlspecialchars(
             </p>
             <div class="datatables">
                 <div class="table-responsive">
-                    <table class="table table-sm table-striped table-bordered align-middle mb-0 w-100" id="m11-devices-table" data-checador-configuration-datatable>
+                    <table class="table table-striped table-bordered align-middle mb-0 w-100 portal-table" style="font-size: .82rem;" id="m11-devices-table" data-checador-configuration-datatable>
                         <thead>
                             <tr>
                                 <th scope="col">Identificador</th>

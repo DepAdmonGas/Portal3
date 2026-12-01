@@ -85,7 +85,7 @@ $filterWorkers = array_replace(array_fill_keys(array_keys($filterWorkers), ''), 
             <?php else: ?>
                 <div class="datatables">
                     <div class="table-responsive overflow-x-auto overflow-y-hidden pb-2">
-                        <table class="table table-striped table-bordered text-nowrap align-middle" id="checador-role-comodines-canonical-table">
+                        <table class="table table-striped table-bordered mb-0 text-nowrap align-middle w-100 portal-table" style="font-size: .82rem;" id="checador-role-comodines-canonical-table">
                             <caption class="visually-hidden">Solicitudes y coberturas dentro del alcance autorizado.</caption>
                             <thead>
                                 <tr>
@@ -167,13 +167,13 @@ $filterWorkers = array_replace(array_fill_keys(array_keys($filterWorkers), ''), 
     <?php if ($state === 'ready' && $roles !== []): ?>
         <section class="card" aria-labelledby="checador-comodines-legacy-heading">
             <div class="card-header bg-primary text-white">
-                <h3 class="h5 text-white mb-0" id="checador-comodines-legacy-heading">Registros históricos (Legacy)</h3>
+                <h3 class="h5 text-white mb-0" id="checador-comodines-legacy-heading">Registros históricos</h3>
             </div>
             <div class="card-body">
                 <p class="text-body-secondary">Estos registros históricos se muestran separados y no confirman una cobertura autorizada.</p>
                 <div class="datatables">
                     <div class="table-responsive overflow-x-auto overflow-y-hidden pb-2">
-                        <table class="table table-striped table-bordered text-nowrap align-middle" id="checador-role-comodines-legacy-table">
+                        <table class="table table-striped table-bordered mb-0 text-nowrap align-middle w-100 portal-table" style="font-size: .82rem;" id="checador-role-comodines-legacy-table">
                             <caption class="visually-hidden">Registros históricos anteriores al control canónico de coberturas.</caption>
                             <thead><tr><th scope="col">Periodo</th><th scope="col">Estado registrado</th><th scope="col">Localidad</th><th scope="col">Trabajador</th><th scope="col">Días registrados</th><th scope="col">Información</th></tr></thead>
                             <tbody>
@@ -218,7 +218,7 @@ $filterWorkers = array_replace(array_fill_keys(array_keys($filterWorkers), ''), 
             </div>
             <div class="alert d-none mt-3 mb-0" role="status" data-comodines-filter-message></div>
         </div>
-        <div class="modal-footer"><button type="button" class="btn btn-light" data-comodines-filter-clear><i class="ti ti-eraser me-1" aria-hidden="true"></i>Limpiar</button><button type="button" class="btn bg-danger-subtle text-danger" data-bs-dismiss="modal"><i class="ti ti-x me-1" aria-hidden="true"></i>Cancelar</button><button type="button" class="btn btn-primary" data-comodines-filter-apply><i class="ti ti-search me-1" aria-hidden="true"></i>Consultar</button></div>
+        <div class="modal-footer"><button type="button" class="btn btn-light" data-comodines-filter-clear><i class="ti ti-eraser me-1" aria-hidden="true"></i>Limpiar</button><button type="button" class="btn btn-primary" data-comodines-filter-apply><i class="ti ti-search me-1" aria-hidden="true"></i>Consultar</button></div>
     </div></div>
 </div>
 
@@ -245,7 +245,7 @@ $filterWorkers = array_replace(array_fill_keys(array_keys($filterWorkers), ''), 
                 </div>
                 <div id="checador-comodines-create-message" class="alert d-none mt-3 mb-0" role="status"></div>
             </div>
-            <div class="modal-footer"><button type="button" class="btn bg-danger-subtle text-danger" data-bs-dismiss="modal"><i class="ti ti-x me-1" aria-hidden="true"></i>Cancelar</button><button class="btn btn-success" type="submit" data-checador-comodines-submit><i class="ti ti-check me-1" aria-hidden="true"></i>Guardar solicitud</button></div>
+            <div class="modal-footer"><button class="btn btn-success" type="submit" data-checador-comodines-submit><i class="ti ti-check me-1" aria-hidden="true"></i>Guardar solicitud</button></div>
         </form>
     </div></div>
 </div>

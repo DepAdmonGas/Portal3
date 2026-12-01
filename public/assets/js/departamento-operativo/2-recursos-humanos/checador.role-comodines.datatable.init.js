@@ -13,7 +13,8 @@ document.addEventListener('DOMContentLoaded', () => {
             autoWidth: false,
             stateSave: false,
             order: [],
-            pageLength: 10,
+            pageLength: 25,
+            lengthMenu: [25, 50, 75, 100],
             columnDefs: [{ targets: -1, orderable: false, searchable: false, className: 'text-center' }],
             language: { url: '/assets/libs/datatables.net/js/es-ES.json' },
         });
@@ -28,7 +29,8 @@ document.addEventListener('DOMContentLoaded', () => {
             autoWidth: false,
             stateSave: false,
             order: [],
-            pageLength: 10,
+            pageLength: 25,
+            lengthMenu: [25, 50, 75, 100],
             language: { url: '/assets/libs/datatables.net/js/es-ES.json' },
         });
     }

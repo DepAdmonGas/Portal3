@@ -19,6 +19,8 @@ $baseQuery = array_filter([
     'worker_id' => $filters['worker_id'] ?? null,
     'type' => $filters['type'] ?? null,
     'status' => $filters['status'] ?? null,
+    'search' => $adjustmentSearch ?? null,
+    'per_page' => $pagination['per_page'] ?? 25,
 ], static fn(mixed $value): bool => $value !== null && $value !== '');
 $typeLabel = static fn(string $type): string => $types[$type] ?? 'Tipo no reconocido';
 $statusLabel = static fn(string $status): string => $statuses[$status] ?? 'Estado no reconocido';
@@ -48,9 +50,16 @@ $actorLabel = static fn(mixed $actor): string => (int) $actor > 0 ? (string) (in
                 <p class="text-body-secondary text-center py-3 mb-0" role="status"><i class="ti ti-info-circle text-primary me-1" aria-hidden="true"></i>No hay ajustes registrados para los filtros seleccionados.</p>
             <?php endif; ?>
 
-            <?php if ($state === 'ready' && $items !== []): ?>
+            <?php if ($state === 'ready' && ($items !== [] || trim((string) ($adjustmentSearch ?? '')) !== '')): ?>
+                <div class="datatables">
+                <form method="get" class="row g-2 align-items-end mb-3" data-m07-table-filter>
+                    <?php foreach ($baseQuery as $key => $value): if (in_array($key, ['search', 'per_page'], true)) continue; ?><input type="hidden" name="<?= $esc($key) ?>" value="<?= $esc($value) ?>"><?php endforeach; ?>
+                    <div class="col-md-7"><label class="form-label" for="m07-table-search">Buscar colaborador o fecha</label><input class="form-control form-control-sm" type="search" id="m07-table-search" name="search" maxlength="120" value="<?= $esc($adjustmentSearch ?? '') ?>"></div>
+                    <div class="col-md-3"><label class="form-label" for="m07-per-page">Mostrar registros</label><select class="form-select form-select-sm" id="m07-per-page" name="per_page" data-m07-page-size><?php foreach ([25, 50, 75, 100] as $size): ?><option value="<?= $size ?>" <?= (int) ($pagination['per_page'] ?? 25) === $size ? 'selected' : '' ?>><?= $size ?></option><?php endforeach; ?></select></div>
+                    <div class="col-md-2"><button class="btn btn-primary btn-sm" type="submit">Buscar</button></div>
+                </form>
                 <div class="table-responsive">
-                    <table class="table table-striped table-bordered align-middle w-100" id="m07-adjustments-table" data-checador-adjustments>
+                    <table class="table table-striped table-bordered align-middle w-100 portal-table" style="font-size: .82rem;" id="m07-adjustments-table" data-checador-adjustments>
                         <caption class="visually-hidden">Ajustes persistidos de <?= $esc($selectedWorkplaceName ?? 'la localidad autorizada') ?></caption>
                         <thead><tr><th scope="col">Trabajador</th><th scope="col">Fecha laboral</th><th scope="col">Tipo</th><th scope="col">Estado</th><th scope="col">Revisión</th><th scope="col">Acciones</th></tr></thead>
                         <tbody>
@@ -67,7 +76,7 @@ $actorLabel = static fn(mixed $actor): string => (int) $actor > 0 ? (string) (in
                                 <td><span class="badge rounded-pill fw-semibold d-inline-flex align-items-center gap-1 bg-info-subtle border border-info-subtle text-body-emphasis"><i class="ti ti-info-circle" aria-hidden="true"></i><?= $esc($statusLabel((string) ($current['status'] ?? ''))) ?></span></td>
                                 <td><?= (int) ($current['revision'] ?? 0) ?></td>
                                 <td><div class="dropdown">
-                                    <button type="button" class="btn btn-light btn-sm dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Acciones para <?= $esc($adjustmentWorker) ?>"><i class="ti ti-dots-vertical" aria-hidden="true"></i></button>
+                                    <button type="button" class="btn p-0 border-0 bg-transparent text-body" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Acciones para <?= $esc($adjustmentWorker) ?>"><i class="ti ti-dots-vertical" aria-hidden="true"></i></button>
                                     <ul class="dropdown-menu dropdown-menu-end">
                                         <li><button type="button" class="dropdown-item" data-bs-toggle="modal" data-bs-target="#<?= $esc($modalId) ?>" data-adjustment-tab="detail"><i class="ti ti-eye me-1" aria-hidden="true"></i>Ver detalle</button></li>
                                         <li><button type="button" class="dropdown-item" data-bs-toggle="modal" data-bs-target="#<?= $esc($modalId) ?>" data-adjustment-tab="history"><i class="ti ti-history me-1" aria-hidden="true"></i>Ver historial</button></li>
@@ -78,7 +87,9 @@ $actorLabel = static fn(mixed $actor): string => (int) $actor > 0 ? (string) (in
                         </tbody>
                     </table>
                 </div>
+                <p class="small text-body-secondary mt-3 mb-0">Mostrando <?= $items === [] ? 0 : (($page - 1) * (int) ($pagination['per_page'] ?? 25) + 1) ?> a <?= min($page * (int) ($pagination['per_page'] ?? 25), (int) ($pagination['total_records'] ?? 0)) ?> de <?= (int) ($pagination['total_records'] ?? 0) ?> ajustes</p>
                 <?php if ($totalPages > 1): ?><nav aria-label="Paginación de ajustes"><ul class="pagination justify-content-end mt-3 mb-0"><?php for ($pageNumber = 1; $pageNumber <= $totalPages; $pageNumber++): $href = '?' . http_build_query($baseQuery + ['page' => $pageNumber], '', '&', PHP_QUERY_RFC3986); ?><li class="page-item <?= $pageNumber === $page ? 'active' : '' ?>"><a class="page-link" href="<?= $esc($href) ?>" <?= $pageNumber === $page ? 'aria-current="page"' : '' ?>><?= $pageNumber ?></a></li><?php endfor; ?></ul></nav><?php endif; ?>
+                </div>
             <?php endif; ?>
         </div>
     </section>
@@ -95,7 +106,7 @@ $actorLabel = static fn(mixed $actor): string => (int) $actor > 0 ? (string) (in
                 <div class="row g-3 mb-3"><div class="col-md-6"><label class="form-label" for="m07-adjustment-start">Fecha inicial</label><input class="form-control" type="date" id="m07-adjustment-start" name="start_date" value="<?= $esc($filters['start_date'] ?? '') ?>" required></div><div class="col-md-6"><label class="form-label" for="m07-adjustment-end">Fecha final</label><input class="form-control" type="date" id="m07-adjustment-end" name="end_date" value="<?= $esc($filters['end_date'] ?? '') ?>" required></div></div>
                 <div class="row g-3"><div class="col-md-6"><label class="form-label" for="m07-adjustment-type">Tipo</label><select class="form-select" id="m07-adjustment-type" name="type"><option value="">Todos</option><?php foreach ($types as $value => $label): ?><option value="<?= $esc($value) ?>" <?= ($filters['type'] ?? '') === $value ? 'selected' : '' ?>><?= $esc($label) ?></option><?php endforeach; ?></select></div><div class="col-md-6"><label class="form-label" for="m07-adjustment-status">Estado</label><select class="form-select" id="m07-adjustment-status" name="status"><option value="">Todos</option><?php foreach ($statuses as $value => $label): ?><option value="<?= $esc($value) ?>" <?= ($filters['status'] ?? '') === $value ? 'selected' : '' ?>><?= $esc($label) ?></option><?php endforeach; ?></select></div></div>
             </div>
-            <div class="modal-footer"><button type="reset" class="btn btn-light"><i class="ti ti-eraser me-1" aria-hidden="true"></i>Limpiar</button><button type="button" class="btn bg-danger-subtle text-danger" data-bs-dismiss="modal"><i class="ti ti-x me-1" aria-hidden="true"></i>Cancelar</button><button type="submit" class="btn btn-primary"><i class="ti ti-search me-1" aria-hidden="true"></i>Buscar</button></div>
+            <div class="modal-footer"><button type="reset" class="btn btn-light"><i class="ti ti-eraser me-1" aria-hidden="true"></i>Limpiar</button><button type="submit" class="btn btn-primary"><i class="ti ti-search me-1" aria-hidden="true"></i>Buscar</button></div>
         </form>
     </div></div>
 </div>

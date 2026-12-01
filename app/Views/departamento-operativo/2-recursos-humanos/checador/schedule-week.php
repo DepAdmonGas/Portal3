@@ -81,12 +81,12 @@
             <form method="get" action="/departamento-operativo/recursos-humanos/checador/programacion-semanal" class="d-flex flex-wrap align-items-end gap-2">
                 <label for="checador-week-start" class="form-label mb-0">Semana desde el lunes</label>
                 <div class="input-group w-auto">
-                    <button class="btn btn-outline-secondary" type="submit" form="checador-week-previous" aria-label="Semana anterior" <?= $previousWeek === '' || $currentWeek === null || $previousWeek < $currentWeek ? 'disabled' : '' ?>><i class="ti ti-chevron-left" aria-hidden="true"></i></button>
-                    <input type="date" class="form-control" id="checador-week-start" name="week_start" value="<?= htmlspecialchars((string) $weekStart, ENT_QUOTES, 'UTF-8') ?>" required>
-                    <button class="btn btn-outline-secondary" type="submit" form="checador-week-next" aria-label="Semana siguiente" <?= $nextWeek === '' ? 'disabled' : '' ?>><i class="ti ti-chevron-right" aria-hidden="true"></i></button>
+                    <button class="btn btn-outline-primary btn-sm" type="submit" form="checador-week-previous" aria-label="Semana anterior" <?= $previousWeek === '' || $currentWeek === null || $previousWeek < $currentWeek ? 'disabled' : '' ?>><i class="ti ti-chevron-left" aria-hidden="true"></i></button>
+                    <input type="date" class="form-control form-control-sm" id="checador-week-start" name="week_start" value="<?= htmlspecialchars((string) $weekStart, ENT_QUOTES, 'UTF-8') ?>" required>
+                    <button class="btn btn-outline-primary btn-sm" type="submit" form="checador-week-next" aria-label="Semana siguiente" <?= $nextWeek === '' ? 'disabled' : '' ?>><i class="ti ti-chevron-right" aria-hidden="true"></i></button>
                 </div>
-                <?php if ($currentWeek !== null && $currentWeek !== $weekStart): ?><button class="btn btn-outline-secondary" type="submit" form="checador-week-current">Semana actual</button><?php endif; ?>
-                <button class="btn btn-primary" type="submit">Consultar</button>
+                <?php if ($currentWeek !== null && $currentWeek !== $weekStart): ?><button class="btn btn-outline-secondary btn-sm" type="submit" form="checador-week-current">Semana actual</button><?php endif; ?>
+                <button class="btn btn-primary btn-sm" type="submit">Consultar</button>
             </form>
         </div>
     </section>
@@ -119,9 +119,9 @@
             <li class="nav-item" role="presentation"><button class="nav-link active" id="habitual-schedule-tab" data-bs-toggle="tab" data-bs-target="#habitual-schedule-panel" type="button" role="tab" aria-controls="habitual-schedule-panel" aria-selected="true">Horario habitual del personal</button></li>
             <li class="nav-item" role="presentation"><button class="nav-link" id="temporary-schedule-tab" data-bs-toggle="tab" data-bs-target="#temporary-schedule-panel" type="button" role="tab" aria-controls="temporary-schedule-panel" aria-selected="false">Cambios temporales</button></li>
         </ul>
-        <div class="row g-2 align-items-center my-3">
+        <div class="row g-2 align-items-end my-3">
             <label class="col-auto form-label mb-0" for="habitual-worker-search">Buscar trabajador</label>
-            <div class="col-12 col-md-4"><input class="form-control" type="search" id="habitual-worker-search" data-schedule-worker-search placeholder="Nombre o trabajador" aria-label="Buscar trabajador en la programación"></div>
+            <div class="col-12 col-md-4"><input class="form-control form-control-sm" type="search" id="habitual-worker-search" data-schedule-worker-search placeholder="Nombre o número de colaborador" aria-label="Buscar trabajador en la programación"></div>
         </div>
         <div class="tab-content overflow-x-hidden">
         <div class="tab-pane fade show active" id="habitual-schedule-panel" role="tabpanel" aria-labelledby="habitual-schedule-tab" tabindex="0">
@@ -135,9 +135,9 @@
                     <p class="mb-0 text-muted">No hay trabajadores disponibles para consultar en esta estación.</p>
                 <?php else: ?>
                     <div class="table-responsive" data-schedule-matrix-panel>
-                        <table class="table table-striped align-middle mb-0" aria-describedby="habitual-schedule-heading">
+                        <table class="table table-striped table-bordered align-middle mb-0 w-100 portal-table" style="font-size: .82rem;" aria-describedby="habitual-schedule-heading">
                             <caption class="visually-hidden">Horario habitual de lunes a domingo para el personal de la estación seleccionada</caption>
-                            <thead><tr><th scope="col">Trabajador</th><?php foreach ($weekDates as $weekday): ?><th scope="col"><span><?= htmlspecialchars((string) $weekday['label'], ENT_QUOTES, 'UTF-8') ?></span><div class="small text-muted fw-normal"><?= htmlspecialchars((string) $weekday['date'], ENT_QUOTES, 'UTF-8') ?></div></th><?php endforeach; ?><th scope="col">Cobertura habitual</th><th scope="col" class="text-center text-nowrap"><span class="visually-hidden">Acciones</span><i class="ti ti-dots-vertical fs-6" aria-hidden="true"></i></th></tr></thead>
+                            <thead class="table-light"><tr><th scope="col" class="py-2">Colaborador</th><?php foreach ($weekDates as $weekday): ?><th scope="col" class="py-2"><span><?= htmlspecialchars((string) $weekday['label'], ENT_QUOTES, 'UTF-8') ?></span><div class="small text-muted fw-normal"><?= htmlspecialchars((string) $weekday['date'], ENT_QUOTES, 'UTF-8') ?></div></th><?php endforeach; ?><th scope="col" class="py-2">Cobertura habitual</th><th scope="col" class="text-center text-nowrap py-2"><span class="visually-hidden">Acciones</span><i class="ti ti-dots-vertical fs-6" aria-hidden="true"></i></th></tr></thead>
                             <tbody>
                             <?php foreach ($habitualScheduleRows as $row): ?>
                                 <?php
@@ -201,11 +201,11 @@
                                 $habitualButtonData = htmlspecialchars(json_encode($existingDays, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '{}', ENT_QUOTES, 'UTF-8');
                                 $replacementSourcesData = htmlspecialchars(json_encode($replacementSources, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '[]', ENT_QUOTES, 'UTF-8');
                                 ?>
-                                <tr data-worker-name="<?= htmlspecialchars($workerName, ENT_QUOTES, 'UTF-8') ?>">
-                                    <th scope="row"><?= htmlspecialchars($workerName, ENT_QUOTES, 'UTF-8') ?><div class="small text-muted">ID <?= $workerId ?><?= !empty($row['employee_number']) ? ' · N.º ' . htmlspecialchars((string) $row['employee_number'], ENT_QUOTES, 'UTF-8') : '' ?></div></th>
+                                <tr data-worker-name="<?= htmlspecialchars(trim($workerName . ' ' . (string) ($row['employee_number'] ?? '')), ENT_QUOTES, 'UTF-8') ?>">
+                                    <th scope="row" class="py-2"><?= htmlspecialchars($workerName, ENT_QUOTES, 'UTF-8') ?><div class="small text-muted">ID <?= $workerId ?><?= !empty($row['employee_number']) ? ' · N.º ' . htmlspecialchars((string) $row['employee_number'], ENT_QUOTES, 'UTF-8') : '' ?></div></th>
                                     <?php foreach ($weekDates as $weekday): ?>
                                         <?php $cell = $row['cells'][$weekday['date']] ?? ['status' => 'unassigned', 'label' => 'Sin asignación confirmada']; ?>
-                                        <td class="text-center">
+                                        <td class="text-center py-2">
                                             <?php if (($cell['status'] ?? '') === 'rest'): ?><span class="badge text-bg-light border">Descanso</span>
                                             <?php elseif (($cell['status'] ?? '') === 'assigned' && is_array($cell['template'] ?? null)): ?><span class="fw-semibold"><?= htmlspecialchars($cleanTemplateName($cell['template']['nombre'] ?? null), ENT_QUOTES, 'UTF-8') ?></span><div class="small text-muted"><?= htmlspecialchars(implode(' · ', array_map(static fn(array $segment): string => (string) ($segment['hora_inicio_local'] ?? '') . '–' . (string) ($segment['hora_fin_local'] ?? '') . ((int) ($segment['dia_offset_fin'] ?? 0) > 0 ? ' (+día)' : ''), $cell['template']['segmentos'] ?? [])), ENT_QUOTES, 'UTF-8') ?></div>
                                             <?php elseif (($cell['status'] ?? '') === 'unassigned'): ?><span class="small text-muted">Sin asignación</span>
@@ -285,7 +285,7 @@
                         <div class="alert alert-danger mt-3 mb-0" role="alert" x-show="error" x-text="error"></div>
                         <div class="alert alert-success mt-3 mb-0" role="status" x-show="status" x-text="status"></div>
                     </div>
-                    <div class="modal-footer"><button type="button" class="btn bg-danger-subtle text-danger" data-bs-dismiss="modal">Cancelar</button><button type="submit" class="btn btn-primary" :disabled="loading || completed || effectiveDatesComplete"><span x-show="loading" class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span>Guardar días seleccionados</button></div>
+                    <div class="modal-footer justify-content-end"><button type="submit" class="btn btn-primary" :disabled="loading || completed || effectiveDatesComplete"><span x-show="loading" class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span>Guardar días seleccionados</button></div>
                 </form>
             </div></div>
         </div>
@@ -315,7 +315,7 @@
                         </div>
                         <div class="form-check mt-3"><input class="form-check-input" type="checkbox" id="habitual-replacement-confirm" name="confirm_action" value="1" required><label class="form-check-label" for="habitual-replacement-confirm">Confirmo el reemplazo prospectivo; la versión anterior y su historial se conservarán.</label></div>
                     </div>
-                    <div class="modal-footer"><button type="button" class="btn bg-danger-subtle text-danger" data-bs-dismiss="modal">Cancelar</button><button type="submit" class="btn btn-primary" :disabled="dateInvalid || submitting">Guardar cambio</button></div>
+                    <div class="modal-footer justify-content-end"><button type="submit" class="btn btn-primary" :disabled="dateInvalid || submitting">Guardar cambio</button></div>
                 </form>
             </div></div>
         </div>
@@ -325,8 +325,8 @@
     <section class="card mb-3" aria-labelledby="weekly-matrix-heading">
         <div class="card-header bg-primary text-white d-flex flex-wrap justify-content-between align-items-center gap-2">
             <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
-                <div><h2 class="h5 mb-1 text-white" id="weekly-matrix-heading">Programación semanal / Cambios temporales</h2>
-                    <p class="text-white-50 mb-0">Un cambio temporal sólo aplica en las fechas autorizadas.</p></div>
+                <div><h2 class="h5 mb-1 text-white" id="weekly-matrix-heading">Programación semanal y cambios temporales</h2>
+                    <p class="text-white-50 mb-0">Aquí se muestra el horario vigente; los cambios temporales se identifican y sólo aplican en su fecha.</p></div>
             </div>
             <?php if (($canEditSchedules ?? false) === true && ($assignableWorkers ?? []) !== []): ?>
                 <button class="btn bg-white text-primary" type="button" data-bs-toggle="modal" data-bs-target="#temporary-schedule-assignment-modal">
@@ -372,19 +372,20 @@
                 <?php endif; ?>
             <?php else: ?>
                     <div class="table-responsive" data-schedule-matrix-panel>
-                    <table class="table table-striped align-middle mb-0">
-                        <caption class="visually-hidden">Asignaciones de turno de lunes a domingo para la semana seleccionada</caption>
-                        <thead><tr><th scope="col">Trabajador</th><?php foreach ($weekDates as $weekday): ?><th scope="col"><span><?= htmlspecialchars((string) $weekday['label'], ENT_QUOTES, 'UTF-8') ?></span><div class="small text-muted fw-normal"><?= htmlspecialchars((string) $weekday['date'], ENT_QUOTES, 'UTF-8') ?></div></th><?php endforeach; ?><th scope="col">Historial</th></tr></thead>
+                    <table class="table table-striped table-bordered align-middle mb-0 w-100 portal-table" style="font-size: .82rem;">
+                        <caption class="visually-hidden">Horario vigente de lunes a domingo; los cambios temporales se indican en su fecha</caption>
+                        <thead class="table-light"><tr><th scope="col" class="py-2">Colaborador</th><?php foreach ($weekDates as $weekday): ?><th scope="col" class="py-2"><span><?= htmlspecialchars((string) $weekday['label'], ENT_QUOTES, 'UTF-8') ?></span><div class="small text-muted fw-normal"><?= htmlspecialchars((string) $weekday['date'], ENT_QUOTES, 'UTF-8') ?></div></th><?php endforeach; ?><th scope="col" class="py-2">Historial</th></tr></thead>
                         <tbody>
                         <?php foreach ($scheduleRows as $row): ?>
-                            <tr data-worker-name="<?= htmlspecialchars((string) ($row['full_name'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
-                                <th scope="row"><?= htmlspecialchars((string) ($row['full_name'] ?? 'Nombre no disponible'), ENT_QUOTES, 'UTF-8') ?><div class="small text-muted">ID <?= (int) ($row['worker_id'] ?? 0) ?><?= !empty($row['employee_number']) ? ' · N.º ' . htmlspecialchars((string) $row['employee_number'], ENT_QUOTES, 'UTF-8') : '' ?></div></th>
+                            <tr data-worker-name="<?= htmlspecialchars(trim((string) ($row['full_name'] ?? '') . ' ' . (string) ($row['employee_number'] ?? '')), ENT_QUOTES, 'UTF-8') ?>">
+                                <th scope="row" class="py-2"><?= htmlspecialchars((string) ($row['full_name'] ?? 'Nombre no disponible'), ENT_QUOTES, 'UTF-8') ?><div class="small text-muted">ID <?= (int) ($row['worker_id'] ?? 0) ?><?= !empty($row['employee_number']) ? ' · N.º ' . htmlspecialchars((string) $row['employee_number'], ENT_QUOTES, 'UTF-8') : '' ?></div></th>
                                 <?php foreach ($weekDates as $weekday): ?>
-                                    <?php $cell = $row['cells'][$weekday['date']] ?? ['status' => 'unassigned', 'label' => 'Sin asignación visible']; $template = is_array($cell['template'] ?? null) ? $cell['template'] : null; ?>
-                                    <td class="text-center"<?= $template !== null ? ' title="' . htmlspecialchars(implode(' · ', array_map(static fn(array $s): string => (string) ($s['hora_inicio_local'] ?? '') . '–' . (string) ($s['hora_fin_local'] ?? '') . ((int) ($s['dia_offset_fin'] ?? 0) > 0 ? ' (+día)' : ''), $template['segmentos'] ?? [])), ENT_QUOTES, 'UTF-8') . '"' : '' ?>>
-                                        <?php if (($cell['status'] ?? '') === 'rest'): ?><span class="badge text-bg-light border">Descanso</span>
+                                    <?php $cell = $row['cells'][$weekday['date']] ?? ['status' => 'unassigned', 'label' => 'Sin asignación visible']; $template = is_array($cell['template'] ?? null) ? $cell['template'] : null; $cellAssignment = is_array($cell['assignment'] ?? null) ? $cell['assignment'] : []; $isTemporary = strtoupper((string) ($cellAssignment['tipo_asignacion'] ?? '')) === 'TEMPORAL'; ?>
+                                    <td class="text-center py-2"<?= $template !== null ? ' title="' . htmlspecialchars(implode(' · ', array_map(static fn(array $s): string => (string) ($s['hora_inicio_local'] ?? '') . '–' . (string) ($s['hora_fin_local'] ?? '') . ((int) ($s['dia_offset_fin'] ?? 0) > 0 ? ' (+día)' : ''), $template['segmentos'] ?? [])), ENT_QUOTES, 'UTF-8') . '"' : '' ?>>
+                                        <?php if (($cell['status'] ?? '') === 'rest'): ?><?php if ($isTemporary): ?><span class="badge text-bg-info mb-1">Cambio temporal</span><br><?php endif; ?><span class="badge text-bg-light border">Descanso</span>
                                         <?php elseif (($cell['status'] ?? '') === 'ambiguous'): ?><span class="badge text-bg-warning">Revisar conflicto</span>
                                         <?php elseif ($template !== null): ?>
+                                            <?php if ($isTemporary): ?><span class="badge text-bg-info mb-1">Cambio temporal</span><br><?php endif; ?>
                                             <span class="fw-semibold"><?= htmlspecialchars($cleanTemplateName($template['nombre'] ?? null), ENT_QUOTES, 'UTF-8') ?></span>
                                             <div class="small text-muted"><?= htmlspecialchars(implode(' · ', array_map(static fn(array $s): string => (string) ($s['hora_inicio_local'] ?? '') . '–' . (string) ($s['hora_fin_local'] ?? '') . ((int) ($s['dia_offset_fin'] ?? 0) > 0 ? ' (+día)' : ''), $template['segmentos'] ?? [])), ENT_QUOTES, 'UTF-8') ?></div>
                                         <?php else: ?><span class="small text-muted"><?= htmlspecialchars((string) ($cell['label'] ?? 'No disponible'), ENT_QUOTES, 'UTF-8') ?></span><?php endif; ?>
@@ -443,7 +444,7 @@
                         <div class="alert alert-danger mt-3 mb-0" role="alert" x-show="error" x-text="error"></div>
                         <div class="alert alert-success mt-3 mb-0" role="status" x-show="status" x-text="status"></div>
                     </div>
-                    <div class="modal-footer"><button type="button" class="btn bg-danger-subtle text-danger" data-bs-dismiss="modal">Cancelar</button><button type="submit" class="btn btn-primary" :disabled="loading || completed"><span x-show="loading" class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span>Guardar cambio</button></div>
+                    <div class="modal-footer justify-content-end"><button type="submit" class="btn btn-primary" :disabled="loading || completed"><span x-show="loading" class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span>Guardar cambio</button></div>
                 </form>
             </div></div>
         </div>

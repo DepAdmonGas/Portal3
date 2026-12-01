@@ -8,10 +8,10 @@ document.addEventListener('alpine:init', () => {
         invalid_template_segments: 'El turno no tiene segmentos laborales válidos persistidos.',
         invalid_effective_date: 'La fecha no puede ser anterior a hoy y debe quedar dentro del periodo consultado.',
         timezone_unresolved: 'No se pudo confirmar la zona horaria de la localidad para esa fecha.',
-        database_write_failed: 'MariaDB no confirmó el guardado; la asignación no se declara guardada.',
-        readback_failed: 'El guardado ocurrió, pero no pudo confirmarse mediante lectura posterior. Consulta antes de reintentar.',
-        readback_mismatch: 'La lectura posterior no coincide con el cambio; no vuelvas a enviarlo hasta revisar la programación.',
-        audit_readback_failed: 'No se pudo confirmar la auditoría del cambio; no se declara guardado.',
+        database_write_failed: 'No se pudo confirmar el guardado del horario.',
+        readback_failed: 'El cambio pudo guardarse, pero no se logró confirmar. Revisa la programación antes de intentarlo de nuevo.',
+        readback_mismatch: 'El horario consultado no coincide con el cambio. Revisa la programación antes de intentarlo de nuevo.',
+        audit_readback_failed: 'No se pudo confirmar el registro del cambio.',
     };
     const assignmentErrorMessage = (code) => assignmentErrorMessages[String(code || '')] || '';
     const scheduleModalSelectors = [
@@ -294,7 +294,7 @@ document.addEventListener('alpine:init', () => {
                     401: 'La sesión expiró. Inicia sesión nuevamente.',
                     403: 'No tienes permiso para cambiar la programación de este centro.',
                     422: 'Revisa el trabajador, la fecha, el turno y la confirmación.',
-                    502: 'No se pudo confirmar la lectura posterior de MariaDB; no se declara guardado.',
+                    502: 'No se pudo confirmar el cambio de horario. No se muestra como guardado.',
                 }[responseStatus] || 'No fue posible guardar el cambio. La programación actual no se declara modificada.');
             } finally {
                 this.loading = false;
@@ -425,17 +425,17 @@ document.addEventListener('alpine:init', () => {
                     const actual = data.target_dates.find((item) => item?.weekday === weekday)?.date || '';
                     return expected !== '' && expected === actual;
                 });
-                if (!targetDatesMatch) throw new Error('Las fechas calculadas no coinciden con el readback SQL; no se habilitó el formulario.');
+                if (!targetDatesMatch) throw new Error('Las fechas aplicables no coinciden con el horario consultado. No se habilitó el formulario.');
                 const effectiveDates = data.target_dates.map((item) => item?.date || '');
                 const uniqueEffectiveDates = new Set(effectiveDates);
                 if (uniqueEffectiveDates.size !== 7 || effectiveDates.some((date) => !/^\d{4}-\d{2}-\d{2}$/.test(date))) {
-                    throw new Error('El readback no contiene siete fechas efectivas distintas; no se habilitó el formulario.');
+                    throw new Error('No se pudieron confirmar siete fechas distintas. No se habilitó el formulario.');
                 }
                 const verifiedDates = new Set(data.verified_dates);
                 const effectiveDatesComplete = effectiveDates.every((date) => verifiedDates.has(date)
                     && Object.prototype.hasOwnProperty.call(data.existing_days_by_date, date));
                 if (data.habitual_complete !== effectiveDatesComplete) {
-                    throw new Error('La cobertura visible y las siete fechas efectivas no coinciden con el readback SQL; no se habilitó el formulario.');
+                    throw new Error('El horario consultado no coincide con las siete fechas aplicables. No se habilitó el formulario.');
                 }
                 this.effectiveDatesComplete = effectiveDatesComplete;
                 this.error = '';
@@ -522,7 +522,7 @@ document.addEventListener('alpine:init', () => {
                     || typeof preflightData.existing_days_by_date !== 'object'
                     || preflightData.effective_start_date !== form.querySelector('[name="effective_start_date"]')?.value
                     || !Array.isArray(preflightData.target_dates) || preflightData.target_dates.length !== 7) {
-                    throw new Error(preflight.data?.message || 'No se confirmaron las siete fechas efectivas; no se enviaron asignaciones.');
+                    throw new Error(preflight.data?.message || 'No se confirmaron las siete fechas aplicables; no se enviaron cambios.');
                 }
                 const verifiedDates = new Set(preflightData.verified_dates);
                 const existingByDate = preflightData.existing_days_by_date;
@@ -541,9 +541,9 @@ document.addEventListener('alpine:init', () => {
                 const response = await axios.post(form.action, payload, { headers: { Accept: 'application/json' } });
                 if (response.data?.ok !== true || !Array.isArray(response.data?.assignments)
                     || response.data.assignments.length !== pending.length) {
-                    throw new Error(response.data?.message || 'El servidor no confirmó las siete fechas seleccionadas mediante readback.');
+                    throw new Error(response.data?.message || 'No se confirmó el horario para todos los días seleccionados. Revisa la programación antes de intentarlo de nuevo.');
                 }
-                this.status = `${response.data.assignments.length} día${response.data.assignments.length === 1 ? '' : 's'} confirmado${response.data.assignments.length === 1 ? '' : 's'} en una sola transacción. Actualizando la matriz…`;
+                this.status = `${response.data.assignments.length} día${response.data.assignments.length === 1 ? '' : 's'} confirmado${response.data.assignments.length === 1 ? '' : 's'}. Actualizando la semana…`;
                 this.completed = true;
                 window.setTimeout(() => window.location.reload(), 900);
             } catch (requestError) {

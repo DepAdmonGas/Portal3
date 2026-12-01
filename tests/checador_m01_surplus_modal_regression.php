@@ -65,10 +65,10 @@ $assert(count(array_filter($row['additional_events'],static fn($e)=>($e['event_u
 preg_match('/<section[^>]*-punches-title[\s\S]*?<\/section>/', $html, $operationalSection);
 $punchHtml=$operationalSection[0]??'';
 $assert(substr_count($punchHtml,'>Marcación adicional</th>')===6 && substr_count($punchHtml,'>Registro pendiente de clasificación</th>')===1, 'operational modal table renders six surplus and one pending event');
-$assert(str_contains($html,'fixture-punch-8') && str_contains($html,'Sello almacenado') && str_contains($html,'sincronización pendiente') && str_contains($html,'Las asociaciones persistidas no permiten confirmar el conjunto completo') && str_contains($html,'Permiso'), 'modal retains provenance, incidence and incomplete-evidence warnings');
+$assert(str_contains($html,'fixture-punch-8') && str_contains($html,'Sello almacenado') && str_contains($html,'Resultado provisional') && str_contains($html,'No se ha confirmado que el resultado incluya todas las marcaciones guardadas') && str_contains($html,'Permiso'), 'modal retains provenance, incidence and incomplete-evidence warnings in plain language');
 $assert(($journey['evaluated_raw_events']??null)===null && ($row['persisted_pairing_subset']??false)===true, 'P1 subset is not represented as a complete evaluated-event snapshot');
 $journeys=[$journey]; $journeyPagination=['page'=>1,'total_records'=>1,'total_pages'=>1];
 $startDate='2026-11-30'; $endDate='2026-11-30'; $workerSelectOptions=[];
 ob_start(); require __DIR__.'/../app/Views/departamento-operativo/2-recursos-humanos/checador/workspace-journeys.php'; $historyHtml=(string)ob_get_clean();
-$assert(str_contains($historyHtml,'Marcaciones asociadas al pareo (7)') && str_contains($historyHtml,'fixture-punch-7') && str_contains($historyHtml,'Historial de revisiones P1/P2 (8)'), 'Jornada traceability and revision history retain persisted associations');
+$assert(str_contains($historyHtml,'Marcaciones asociadas al pareo (7)') && str_contains($historyHtml,'fixture-punch-7') && str_contains($historyHtml,'Historial original de evaluaciones (8)'), 'Jornada traceability and revision history retain persisted associations');
 printf("RESULT %d PASS / %d FAIL\n",$passed,$failed); exit($failed?1:0);

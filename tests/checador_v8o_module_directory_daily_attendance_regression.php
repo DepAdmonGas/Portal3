@@ -99,7 +99,7 @@ $assert(str_contains($routes, "'/recursos-humanos/checador/asistencia'")
     && str_contains($routes, "'/recursos-humanos/checador/programacion-semanal', Route::auth(['ChecadorController', 'scheduleWeek'])")
     && str_contains($routes, "'/recursos-humanos/checador/horarios-turnos', Route::auth(['ChecadorController', 'scheduleHistory'])"), 'daily alias and separate weekly/history routes remain available');
 $assert(!str_contains($mainHtml, '<h1')
-    && substr_count($mainHtml, '<h2') === 1
+    && substr_count($mainHtml, '<h2') === 10
     && !str_contains($mainHtml, 'Estación:')
     && !str_contains($mainHtml, 'Centro de prueba &amp; estación')
     && !str_contains($mainHtml, '<table')
@@ -108,20 +108,13 @@ $assert(str_contains($layout, '<h4 class="fw-semibold mt-3"><?= $title; ?></h4>'
     && str_contains($layout, '<?= $moduleStationSelector ?>')
     && str_contains($layout, 'Breadcrumb::render();')
     && str_contains($controller, "'title' => 'Checador'"), 'institutional title, breadcrumb layout, and shared station selector remain outside the directory view');
-$assert(substr_count($mainHtml, 'data-checador-featured-card') === 1
-    && substr_count($mainHtml, 'data-checador-module-card') === 9
-    && substr_count($mainHtml, '<article') === 10
+$assert(substr_count($mainHtml, 'data-checador-module-card') === 10
+    && substr_count($mainHtml, 'body-container-do') === 10
     && str_contains($mainHtml, 'Asistencia del día')
-    && substr_count($mainHtml, '<h2') === 1
-    && !str_contains($mainHtml, 'Módulos de Checador</h2>')
-    && str_contains($controller, "'href' => \$base . '/asistencia'"), 'directory renders all ten cards and links the daily view to its separate route using server-held station context');
-$copyPreserved = true;
-foreach ($cards as [$label, $description, $utility, $action]) {
-    foreach ([$label, $description, ...array_map('trim', explode('·', $utility))] as $text) {
-        $copyPreserved = $copyPreserved && str_contains($mainHtml, htmlspecialchars($text, ENT_QUOTES, 'UTF-8'));
-    }
-}
-$assert($copyPreserved, 'directory renders all ten card titles, descriptions, and utility labels');
+    && str_contains($controller, "'href' => \$base . '/asistencia'"), 'directory renders institutional cards and links attendance to its route');
+$labelsPresent = true;
+foreach ($cards as [$label]) $labelsPresent = $labelsPresent && str_contains($mainHtml, htmlspecialchars($label, ENT_QUOTES, 'UTF-8'));
+$assert($labelsPresent && !str_contains($mainHtml, 'Contenido incluido'), 'directory presents module names without repeated utility text');
 $controllerCopyPreserved = true;
 foreach ($cards as [$label, $description, $utility, $action]) {
     foreach ([$label, $description, $utility, $action] as $text) {
@@ -129,10 +122,10 @@ foreach ($cards as [$label, $description, $utility, $action]) {
     }
 }
 $assert($controllerCopyPreserved, 'controller defines all owner-approved card copy verbatim');
-$expectedColumns = ['Nombre completo', 'Horario efectivo', '1.ª entrada', '1.ª salida', '2.ª entrada', '2.ª salida', 'Estado', 'Incidencias', 'Acciones'];
+$expectedColumns = ['Nombre completo', 'Horario efectivo', '1.ª entrada', '1.ª salida', '2.ª entrada', '2.ª salida', 'Estado', 'Incidencias'];
 $columnCount = 0;
 foreach ($expectedColumns as $column) if (str_contains($dailyHtml, '>' . $column . '</th>')) $columnCount++;
-$assert($columnCount === 9 && str_contains($dailyHtml, '<h1 class="visually-hidden">Asistencia del día</h1>')
+$assert($columnCount === 8 && str_contains($dailyHtml, 'visually-hidden">Acciones') && str_contains($dailyHtml, '<h1 class="visually-hidden">Asistencia del día</h1>')
     && str_contains($dailyHtml, 'data-checador-filter-modal')
     && str_contains($dailyView, 'Ver detalle')
     && !str_contains($dailyView, 'Almuerzo') && !str_contains($dailyView, 'Comida'), 'separate attendance workspace keeps nine operational columns and neutral four-slot semantics');
@@ -143,18 +136,8 @@ $assert(str_contains($mainView, 'aria-label="Módulos de Checador"')
 $assert(substr_count($mainHtml, '<a href=') === 10
     && substr_count($mainHtml, 'focus-ring-primary rounded-3') === 10
     && !str_contains($mainHtml, 'class="btn'), 'all ten authorized cards are full-card links with visible focus and no inner buttons');
-$assert(str_contains($mainHtml, 'display-6 fw-bolder text-white')
-    && str_contains($mainHtml, 'rounded-3 bg-primary text-white p-4')
-    && str_contains($mainHtml, 'fs-13 text-white')
-    && str_contains($mainHtml, 'ti-chevron-right fs-9 text-white')
-    && str_contains($mainHtml, 'fs-7 text-white mb-4'), 'featured card uses a contrasting icon tile, larger icon and chevron, strong title and readable description');
-$assert(substr_count($mainHtml, 'card-title fs-6 fw-bolder mb-2') === 9
-    && substr_count($mainHtml, 'text-body-secondary mb-3') === 9
-    && substr_count($mainHtml, 'bg-primary-subtle text-primary p-3') === 9
-    && substr_count($mainHtml, 'fs-9" aria-hidden="true"') === 9
-    && substr_count($mainHtml, 'ti ti-chevron-right fs-7 text-primary') === 9
-    && !str_contains($mainHtml, 'text-secondary mb-3')
-    && !str_contains($mainHtml, 'fs-4" aria-hidden="true"'), 'all nine secondary cards use institutional dark titles, muted descriptions and visible icons');
+$assert(substr_count($mainHtml, 'icon-container-do') === 10 && substr_count($mainHtml, 'ti-arrow-right') === 10,
+    'directory uses the original operations icon and arrow cards');
 $previousStyleCausesVerified = preg_match('/\.display-6\s*\{[^}]*font-weight:\s*300;/', $themeCss) === 1
     && preg_match('/\.fs-1\s*\{\s*font-size:\s*0\.625rem !important;/', $themeCss) === 1
     && preg_match('/\.fs-4\s*\{\s*font-size:\s*1rem !important;/', $themeCss) === 1
@@ -162,16 +145,9 @@ $previousStyleCausesVerified = preg_match('/\.display-6\s*\{[^}]*font-weight:\s*
     && str_contains($themeCss, '--bs-secondary: #49beff;')
     && str_contains($themeCss, 'color: var(--bs-secondary-color) !important;');
 $assert($previousStyleCausesVerified, 'V8O-R3 typography scale, weight and secondary-blue color issues are confirmed in the active stylesheet');
-$assert(substr_count($mainHtml, 'badge rounded-pill bg-white text-primary fw-semibold px-3 py-2') === 3,
-    'featured card uses three light badges');
-$assert(substr_count($mainHtml, 'badge rounded-pill bg-primary-subtle text-primary fw-semibold px-2 py-1') === 28,
-    'secondary cards use light-background badges');
-$assert(substr_count($mainHtml, 'bg-primary-subtle text-primary p-3') === 9,
-    'all secondary cards use consistently sized light icon tiles');
-$assert(substr_count($mainHtml, '<li><span class="badge rounded-pill') === 31,
-    'all module utility badges remain informational and non-interactive');
+$assert(!str_contains($mainHtml, 'badge rounded-pill'), 'directory omits redundant utility badges');
 $assert(!str_contains($mainHtml, 'style='), 'card redesign adds no inline styles');
-$assert(str_contains($mainHtml, 'row row-cols-1 row-cols-md-2 row-cols-xl-3 g-3')
+$assert(str_contains($mainHtml, 'col-lg-4 col-md-6 col-12')
     && str_contains($mainHtml, 'focus-ring focus-ring-primary'), 'responsive Bootstrap grid and visible keyboard focus utilities remain in use');
 $themeClasses = ['display-6', 'fs-1', 'fs-4', 'fs-5', 'fs-6', 'fs-7', 'fs-9', 'fs-12', 'fs-13', 'fw-bold', 'fw-bolder', 'fw-semibold', 'card-title', 'text-primary', 'text-primary-emphasis', 'text-secondary', 'text-body-secondary', 'text-white', 'bg-white', 'bg-body', 'bg-primary-subtle', 'rounded-3', 'rounded-pill', 'badge', 'gap-2', 'list-unstyled', 'd-flex', 'flex-wrap', 'mt-auto', 'mb-0', 'p-3', 'p-4', 'p-lg-4', 'px-3', 'py-2', 'shadow-sm', 'border', 'focus-ring', 'focus-ring-primary', 'body-container-do', 'icon-container-do', 'card-hover'];
 $realThemeClasses = str_contains($layout, "asset('css/styles.css')");
@@ -180,16 +156,11 @@ foreach ($themeClasses as $class) {
 }
 $assert(str_contains($themeCss, 'Bootstrap  v5.3.2') && $realThemeClasses, 'all card classes exist in the active shared stylesheet; the embedded Bootstrap version is verified separately');
 $assert(substr_count($unauthorizedHtml, '<a href=') === 9
-    && substr_count($unauthorizedHtml, 'aria-disabled="true"') === 1
-    && str_contains($unauthorizedHtml, 'Disponible con autorización de lectura de programación.')
-    && str_contains($unauthorizedHtml, 'Disponible con autorización de lectura de programación.')
-    && !str_contains($unauthorizedHtml, 'No disponible para este centro o perfil.')
-    && !str_contains($unauthorizedHtml, '/checador/modulo-1?workplace_id=1'), 'unauthorized card has an availability message and no navigable link');
+    && !str_contains($unauthorizedHtml, '/checador/modulo-1?workplace_id=1')
+    && !str_contains($unauthorizedHtml, 'Programación semanal'), 'unavailable modules are hidden');
 $assert(substr_count($unauthorizedFeaturedHtml, '<a href=') === 9
-    && str_contains($unauthorizedFeaturedHtml, 'data-checador-featured-card aria-disabled="true"')
-    && !str_contains($unauthorizedFeaturedHtml, 'href="/checador/modulo-0?workplace_id=1"')
-    && str_contains($unauthorizedFeaturedHtml, 'Acceso según permisos del perfil.')
-    && !str_contains($unauthorizedFeaturedHtml, '>Disponible</'), 'featured attendance card is also non-interactive when its server gate denies access');
+    && !str_contains($unauthorizedFeaturedHtml, '/checador/modulo-0?workplace_id=1')
+    && !str_contains($unauthorizedFeaturedHtml, 'Asistencia del día'), 'unavailable attendance is hidden');
 $assert(str_contains($dailyHtml, 'Registros observados') === false
     && str_contains($dailyView, 'event_uuid'), 'empty attendance is not inferred and event provenance remains available when returned');
 $assert(str_contains($dailyView, 'snapshot_ref'), 'daily attendance preserves snapshot context in detail navigation');

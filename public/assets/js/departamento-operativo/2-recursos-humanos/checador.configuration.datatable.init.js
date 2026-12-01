@@ -9,14 +9,12 @@ document.addEventListener('DOMContentLoaded', function () {
 
         jQuery(table).DataTable({
             autoWidth: false,
-            pageLength: 15,
-            lengthMenu: [15, 30, 50, 100],
+            pageLength: 25,
+            lengthMenu: [25, 50, 75, 100],
             paging: true,
             searching: true,
             lengthChange: true,
             info: true,
-            scrollX: '',
-            scrollY: '',
             order: [[0, 'asc']],
             columnDefs: hasActions ? [{ orderable: false, searchable: false, targets: -1 }] : [],
             language: {

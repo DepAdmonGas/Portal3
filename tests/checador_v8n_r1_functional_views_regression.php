@@ -85,13 +85,16 @@ $journey = $render('workspace-journeys.php', $common + [
     ]],
     'journeyErrors' => [],
 ]);
-$assert(str_contains($journey, 'Jornadas laborales consultadas')
-    && str_contains($journey, 'Trabajadora de prueba')
-    && str_contains($journey, 'Cálculo persistido')
-    && str_contains($journey, 'INCOMPLETE')
-    && str_contains($journey, 'event-1')
-    && str_contains($journey, '08:00')
-    && !str_contains($journey, 'AUDIT-REF-1'), 'journey workspace renders the approved persisted SQL projection without legacy API-only evidence');
+$journeyDoc = new DOMDocument();
+@$journeyDoc->loadHTML('<?xml encoding="utf-8" ?>' . $journey);
+$journeyXPath = new DOMXPath($journeyDoc);
+$assert(str_contains($journey, 'Trabajadora de prueba')
+    && str_contains($journey, 'INCOMPLETE') && str_contains($journey, 'event-1')
+    && $journeyXPath->query('//table[@id="journey-results-table"]/thead/tr/th[9][normalize-space()="Tiempo trabajado"]')->length === 1
+    && $journeyXPath->query('//table[@id="journey-results-table"]/thead/tr/th[10][normalize-space()="Estado"]')->length === 1
+    && $journeyXPath->query('//table[@id="journey-results-table"]/tbody/tr/td[8]//strong[contains(.,"8 h")]')->length === 1
+    && $journeyXPath->query('//table[@id="journey-results-table"]/tbody/tr/td[9]//span[contains(@class,"journey-status-badge")]')->length === 1
+    && !str_contains($journey, 'AUDIT-REF-1'), 'journey displays persisted duration and status in their corresponding columns with traceability');
 $tableEnd = strpos($journey, '</table>');
 $detailModal = strpos($journey, 'id="journey-detail-558"');
 $assert($tableEnd !== false && $detailModal !== false && $tableEnd < $detailModal,

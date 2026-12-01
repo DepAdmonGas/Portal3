@@ -46,9 +46,10 @@ $assert(str_contains($view, 'id="temporary-access-requests-table"')
     && str_contains($adminView, 'id="administrative-pin-history-table"'), 'request modal table is preserved and both primary histories have unique IDs');
 $assert(str_contains($script, 'serverSide: true')
     && str_contains($script, "ajax.reload(null, resetPaging)")
-    && str_contains($script, "window.addEventListener('focus'")
-    && str_contains($script, "document.addEventListener('visibilitychange'"), 'primary histories reload through their authorized data source after issue and when returning from the Reader');
-$assert(!str_contains($script, 'https://') && str_contains($controller, '20261201-8')
+    && str_contains($script, "document.addEventListener('visibilitychange'")
+    && !str_contains($script, "window.addEventListener('focus'")
+    && str_contains($script, "reloadTemporaryAccessDataTables(true, 'attendance')"), 'attendance history reloads after issue and histories refresh when returning to the page');
+$assert(!str_contains($script, 'https://') && str_contains($controller, '20261201-10')
     && str_contains($script, "language: { url: '/assets/libs/datatables.net/js/es-ES.json' }"), 'local DataTables assets are reused and the JavaScript cache version is bumped');
 
 echo "RESULT: TEMPORARY ACCESS HISTORY CONTRACT PASS" . PHP_EOL;

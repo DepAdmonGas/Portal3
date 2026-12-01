@@ -43,16 +43,16 @@ final class ChecadorAdjustmentSqlReadService
     }
 
     /** @return array{ok:bool,data?:array,error?:string} */
-    public function listForWorkplace(Usuario $actor, int $workplaceId, array $filters, int $page = 1, int $perPage = self::DEFAULT_PAGE_SIZE): array
+    public function listForWorkplace(Usuario $actor, int $workplaceId, array $filters, int $page = 1, int $perPage = self::DEFAULT_PAGE_SIZE, string $search = ''): array
     {
-        if ($workplaceId < 1 || $page < 1 || $perPage < 1 || $perPage > 100) return self::failure('invalid_request');
+        if ($workplaceId < 1 || $page < 1 || $perPage < 1 || $perPage > 100 || mb_strlen($search, 'UTF-8') > 120) return self::failure('invalid_request');
         if (!(($this->authorizeRead)($actor, $workplaceId))) return self::failure('permission_denied');
         $normalized = self::normalizeFilters($filters);
         if ($normalized === null) return self::failure('invalid_filter');
 
         try {
             $connection = Capsule::connection('default');
-            return $connection->transaction(function () use ($connection, $actor, $workplaceId, $normalized, $page, $perPage): array {
+            return $connection->transaction(function () use ($connection, $actor, $workplaceId, $normalized, $page, $perPage, $search): array {
                 $recordedAsOf = ($this->clock)()->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s.u');
                 $query = $this->baseQuery($connection, $workplaceId, $normalized['start_date'], $normalized['end_date']);
                 if ($normalized['worker_id'] !== null) $query->where('j.id_personal', $normalized['worker_id']);
@@ -100,6 +100,14 @@ final class ChecadorAdjustmentSqlReadService
                 }
                 usort($items, static fn(array $left, array $right): int =>
                     [$right['current']['work_date'], $right['current']['uuid_ajuste_logico']] <=> [$left['current']['work_date'], $left['current']['uuid_ajuste_logico']]);
+                $search = trim($search);
+                if ($search !== '') {
+                    $items = array_values(array_filter($items, static function (array $item) use ($search): bool {
+                        $current = $item['current'];
+                        $text = implode(' ', array_map(static fn(string $key): string => (string) ($current[$key] ?? ''), ['worker_name', 'employee_number', 'work_date']));
+                        return mb_stripos($text, $search, 0, 'UTF-8') !== false;
+                    }));
+                }
                 $total = count($items);
                 $pages = $total === 0 ? 0 : (int) ceil($total / $perPage);
                 if ($pages > 0 && $page > $pages) return self::failure('page_out_of_range');

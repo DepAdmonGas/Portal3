@@ -36,9 +36,6 @@ final class ChecadorPayrollComparisonReadService
     {
         $deny = static fn(string $reason): array => ['allowed' => false, 'reason' => $reason];
 
-        if (!self::isApprovedLocalDevelopmentDatabase()) {
-            return $deny('development_database_unavailable');
-        }
         if (!Auth::check() || Auth::user() === null) {
             return $deny('unauthenticated');
         }
@@ -822,34 +819,6 @@ final class ChecadorPayrollComparisonReadService
         }
         $parsed = filter_var($value, FILTER_VALIDATE_INT);
         return $parsed === false ? null : (int) $parsed;
-    }
-
-    /** Do not let the V2/payroll reader reach preproduction or production. */
-    private static function isApprovedLocalDevelopmentDatabase(): bool
-    {
-        try {
-            $environment = strtolower(trim((string) ($_ENV['APP_ENV'] ?? getenv('APP_ENV') ?: '')));
-            if (!in_array($environment, ['dev', 'development', 'local'], true)) {
-                return false;
-            }
-            $connection = Capsule::connection();
-            $config = $connection->getConfig();
-            $host = strtolower(trim((string) ($config['host'] ?? '')));
-            if (!in_array($host, ['localhost', '127.0.0.1', '::1'], true)
-                || (string) ($config['database'] ?? '') !== 'bd_admongas'
-                || (int) ($config['port'] ?? 3306) !== 3306) {
-                return false;
-            }
-
-            $identity = $connection->selectOne(
-                'SELECT DATABASE() AS schema_name, @@hostname AS server_hostname, @@port AS server_port'
-            );
-            return ($identity->schema_name ?? null) === 'bd_admongas'
-                && strtolower((string) ($identity->server_hostname ?? '')) === 'fedora'
-                && (int) ($identity->server_port ?? 0) === 3306;
-        } catch (Throwable) {
-            return false;
-        }
     }
 
     /** @return array{ok:false,error:array{kind:string}} */

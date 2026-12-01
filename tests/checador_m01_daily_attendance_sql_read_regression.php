@@ -474,10 +474,11 @@ $assert(str_contains($service, 'Auth::user() !== null')
 $assert(str_contains($view, 'formato y verificación criptográfica no confirmados por Portal3')
     && str_contains($view, 'La verificación criptográfica corresponde a API V2'),
     'view distinguishes stored seal presence from format and cryptographic verification');
-$assert(str_contains($view, 'journey_message') && str_contains($view, 'journey_unavailable')
+$assert(!str_contains($view, 'journey_message')
+    && str_contains($view, "'journey_unavailable' => ['Resultado de asistencia no disponible'")
     && str_contains($controller, 'persistedJourneyStatusMessage')
     && str_contains($controller, 'schedule_projection'),
-    'M01 exposes persisted P1/P2 reason or SQL-read failure and only the stored schedule snapshot');
+    'M01 translates persisted status into plain language and keeps the stored schedule snapshot');
 $assert(str_contains($view, '$successfulM01SqlRead = $state === \'success\' && ($m01SqlReadSuccessful ?? false) === true;')
     && str_contains($view, 'elseif (!$successfulM01SqlRead && ($attendanceCoverage[\'complete\'] ?? false) !== true)')
     && str_contains($view, 'if (!$successfulM01SqlRead):')

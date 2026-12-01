@@ -40,12 +40,15 @@ final class ChecadorJourneySqlReadService
     }
 
     /** @return array{ok:bool,data?:array,error?:string} */
-    public function read(int $workplaceId, string $startDate, string $endDate, ?int $workerId = null, int $page = 1, int $perPage = self::DEFAULT_PAGE_SIZE): array
+    public function read(int $workplaceId, string $startDate, string $endDate, ?int $workerId = null, int $page = 1, int $perPage = self::DEFAULT_PAGE_SIZE, string $workerSearch = ''): array
     {
         if ($workplaceId < 1 || $page < 1 || $page > 100000 || $perPage < 1 || $perPage > 100
-            || ($workerId !== null && $workerId < 1) || !self::isCivilDate($startDate) || !self::isCivilDate($endDate)) {
+            || ($workerId !== null && $workerId < 1)
+            || (function_exists('mb_strlen') ? mb_strlen($workerSearch, 'UTF-8') : strlen($workerSearch)) > 120
+            || !self::isCivilDate($startDate) || !self::isCivilDate($endDate)) {
             return self::failure('invalid_request');
         }
+        $workerSearch = trim($workerSearch);
         $start = self::date($startDate);
         $end = self::date($endDate);
         if ($start === null || $end === null || $end < $start
@@ -56,7 +59,7 @@ final class ChecadorJourneySqlReadService
 
         try {
             $connection = Capsule::connection('default');
-            return $connection->transaction(function () use ($connection, $workplaceId, $startDate, $endDate, $workerId, $page, $perPage): array {
+            return $connection->transaction(function () use ($connection, $workplaceId, $startDate, $endDate, $workerId, $page, $perPage, $workerSearch): array {
             $recordedAsOf = ($this->clock)()->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s.u');
             $query = $connection->table('op_rh_v2_jornadas_programadas as j')
                 ->leftJoin('op_rh_personal as p', 'p.id', '=', 'j.id_personal')
@@ -126,7 +129,6 @@ final class ChecadorJourneySqlReadService
                 ];
             }
 
-            $total = count($verifiedRows);
             $workerOptionsById = [];
             foreach ($verifiedRows as $item) {
                 $workerOptionsById[$item['worker_id']] = [
@@ -139,6 +141,16 @@ final class ChecadorJourneySqlReadService
                 strcasecmp($left['full_name'], $right['full_name']) ?: ($left['worker_id'] <=> $right['worker_id'])
             );
 
+            if ($workerSearch !== '') {
+                $needle = function_exists('mb_strtolower') ? mb_strtolower($workerSearch, 'UTF-8') : strtolower($workerSearch);
+                $verifiedRows = array_values(array_filter($verifiedRows, static function (array $item) use ($needle): bool {
+                    $haystack = $item['worker_name'] . ' ' . (string) ($item['row']->no_colaborador ?? '');
+                    $haystack = function_exists('mb_strtolower') ? mb_strtolower($haystack, 'UTF-8') : strtolower($haystack);
+                    return str_contains($haystack, $needle);
+                }));
+            }
+
+            $total = count($verifiedRows);
             $pages = max(1, (int) ceil($total / $perPage));
             if ($total > 0 && $page > $pages) return self::failure('page_out_of_range');
             $offset = ($page - 1) * $perPage;

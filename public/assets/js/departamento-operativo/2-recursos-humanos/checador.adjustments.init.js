@@ -7,10 +7,16 @@
             && !window.jQuery.fn.DataTable.isDataTable(table)) {
             window.jQuery(table).DataTable({
                 pageLength: 25,
-                lengthMenu: [10, 25, 50],
-                order: [[1, 'desc']],
+                lengthMenu: [25, 50, 75, 100],
+                autoWidth: false,
+                paging: false,
+                searching: false,
+                info: false,
+                ordering: false,
+                dom: 't',
                 columnDefs: [{ targets: [5], orderable: false, searchable: false }],
                 language: {
+                    url: '/assets/libs/datatables.net/js/es-ES.json',
                     emptyTable: 'No hay ajustes en este resultado.',
                     info: 'Mostrando _START_ a _END_ de _TOTAL_ ajustes',
                     infoEmpty: 'Sin ajustes',
@@ -108,6 +114,9 @@
 
     function initialize() {
         initializeTable();
+        var form = document.querySelector('[data-m07-table-filter]');
+        var pageSize = form && form.querySelector('[data-m07-page-size]');
+        if (pageSize) pageSize.addEventListener('change', function () { form.requestSubmit(); });
         document.querySelectorAll('[data-m07-adjustment-search-modal]').forEach(bindWorkerSelect);
         bindDetailTabs();
         bindStationNavigation();

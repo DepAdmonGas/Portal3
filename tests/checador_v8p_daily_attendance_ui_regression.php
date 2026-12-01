@@ -100,7 +100,7 @@ $idMatches = [];
 preg_match_all('/\bid="([^"]+)"/', $html, $idMatches);
 $renderedIds = array_count_values($idMatches[1] ?? []);
 
-preg_match('/<table class="table table-striped table-bordered mb-0 text-nowrap align-middle portal-table portal-table--selectable" id="checador-daily-attendance-table">([\s\S]*?)<\/table>/', $html, $tableMatch);
+preg_match('/<table class="table table-striped table-bordered mb-0 align-middle w-100 portal-table portal-table--selectable" style="font-size: \.82rem;" id="checador-daily-attendance-table">([\s\S]*?)<\/table>/', $html, $tableMatch);
 $mainTable = $tableMatch[0] ?? '';
 preg_match_all('/<th scope="col"[^>]*>/', $mainTable, $columnMatches);
 $assert(count($columnMatches[0] ?? []) === 9, 'daily table exposes the nine operational columns without repeating date');
@@ -126,7 +126,7 @@ $assert(str_contains($html, 'data-bs-target="#checador-filter-modal"')
     && str_contains($html, 'Cancelar') && str_contains($html, 'Buscar')
     && !str_contains($html, 'Limpiar filtros'), 'filter modal retains only Cancel and Search, with server-derived station scope');
 $assert(count(array_filter($renderedIds, static fn(int $count): bool => $count > 1)) === 0
-    && !preg_match('/\sstyle="/i', $html), 'rendered daily view has unique control IDs and no inline styles');
+    && substr_count($html, 'style="font-size: .82rem;"') === 1, 'rendered daily view has unique control IDs and the institutional table typography');
 $assert(str_contains($mainTable, 'Ana García') && str_contains($mainTable, 'EMP-009')
     && str_contains($mainTable, '08:00') && str_contains($mainTable, '1.ª entrada')
     && str_contains($mainTable, '1.ª salida') && str_contains($mainTable, '2.ª entrada') && str_contains($mainTable, '2.ª salida')
@@ -155,7 +155,7 @@ $assert(str_contains($noObservedTable[0] ?? '', 'bg-body-secondary border text-b
 $notEvaluatedVars = $vars;
 $notEvaluatedVars['attendanceRows'][0]['status'] = 'journey_not_evaluated';
 $notEvaluatedHtml = $render($notEvaluatedVars);
-$assert(str_contains($notEvaluatedHtml, 'bg-info-subtle border border-info-subtle text-body-emphasis') && str_contains($notEvaluatedHtml, 'Jornada pendiente de evaluación'),
+$assert(str_contains($notEvaluatedHtml, 'bg-info-subtle border border-info-subtle text-body-emphasis') && str_contains($notEvaluatedHtml, 'Pendiente de evaluación'),
     'persisted journey-not-evaluated status uses the requested neutral label');
 $pendingCalculationVars = $vars;
 $pendingCalculationVars['attendanceRows'][0] = \App\Services\ChecadorAttendanceProjection::workerRow(
@@ -164,7 +164,7 @@ $pendingCalculationVars['attendanceRows'][0] = \App\Services\ChecadorAttendanceP
     'America/Mexico_City'
 );
 $pendingCalculationHtml = $render($pendingCalculationVars);
-$assert(str_contains($pendingCalculationHtml, 'Cálculo pendiente para la clasificación vigente')
+$assert(str_contains($pendingCalculationHtml, 'Evaluación pendiente')
     && str_contains($pendingCalculationHtml, 'bg-info-subtle border border-info-subtle text-body-emphasis'),
     'effective P1 without a matching P2 uses the existing neutral pending badge');
 $detailFooter = '';
@@ -172,21 +172,18 @@ if (preg_match('/<div class="modal-footer">([\s\S]*?)<\/div>\s*<\/div>\s*<\/div>
     $detailFooter = $footerMatches[1];
 }
 $closePosition = strpos($detailFooter, 'Cerrar');
-$incidencePosition = strpos($detailFooter, 'Ver incidencias');
-$assert($detailFooter !== '' && $closePosition !== false && $incidencePosition !== false
-    && $closePosition < $incidencePosition
+$assert($detailFooter !== '' && $closePosition !== false
     && str_contains($detailFooter, 'btn bg-danger-subtle text-danger')
     && str_contains($detailFooter, 'ti ti-x me-1')
-    && str_contains($detailFooter, 'btn btn-primary')
-    && str_contains($detailFooter, 'ti ti-alert-circle me-1')
+    && !str_contains($detailFooter, 'Ver incidencias')
     && str_contains($detailFooter, 'row g-0 ms-auto w-100 justify-content-end')
     && str_contains($detailFooter, 'col-12 col-md-auto d-grid'),
-    'detail modal uses ordered institutional buttons and responsive footer layout');
+    'detail modal uses one right-aligned close action and leaves incidence navigation in the row menu');
 $p1PendingVars = $vars;
 $p1PendingVars['attendanceRows'][0]['status'] = 'incomplete';
 $p1PendingVars['attendanceRows'][0]['journey_message'] = 'P1: completitud de sincronización pendiente · P2: cálculo persistido';
 $p1PendingHtml = $render($p1PendingVars);
-preg_match('/<table class="table table-striped table-bordered mb-0 text-nowrap align-middle portal-table portal-table--selectable" id="checador-daily-attendance-table">([\s\S]*?)<\/table>/', $p1PendingHtml, $p1PendingTableMatch);
+preg_match('/<table class="table table-striped table-bordered mb-0 align-middle w-100 portal-table portal-table--selectable" style="font-size: \.82rem;" id="checador-daily-attendance-table">([\s\S]*?)<\/table>/', $p1PendingHtml, $p1PendingTableMatch);
 $p1PendingTable = $p1PendingTableMatch[0] ?? '';
 $assert(str_contains($p1PendingTable, 'Información insuficiente')
     && !str_contains($p1PendingTable, 'completitud de sincronización pendiente'),
@@ -207,30 +204,32 @@ $assert(str_contains($partialTable[0] ?? '', '10:57') && str_contains($partialTa
     && !str_contains($partialTable[0] ?? '', 'Jornada pendiente de evaluación')
     && !str_contains($partialTable[0] ?? '', 'Marcación observada:'),
     'persisted partial ENTRY renders local time with a single provisional status');
-$assert(str_contains($partialHtml, '10:57:04') && str_contains($partialHtml, 'Evaluación provisional')
+$assert(str_contains($partialHtml, '10:57:04') && str_contains($partialHtml, 'Resultado provisional')
     && !str_contains($partialTable[0] ?? '', '10:57:04'), 'modal shows recorded seconds and provisional status while compact slots keep HH:mm');
 $crossDateVars = $vars;
 $crossDateVars['attendanceRows'][0]['additional_events'][0]['local_time'] = ['date' => '2026-10-24', 'time' => '00:06', 'time_seconds' => '00:06:42'];
 $crossDateHtml = $render($crossDateVars);
 preg_match('/<section[^>]*-punches-title[\s\S]*?<\/section>/', $crossDateHtml, $crossDateSection);
 $operationalPunchTable = $crossDateSection[0] ?? '';
-$assert(str_contains($operationalPunchTable, 'w-100 text-wrap')
-    && str_contains($operationalPunchTable, 'class="text-break"')
-    && !str_contains($operationalPunchTable, 'table-responsive'),
-    'operational punch table wraps content without horizontal scrolling');
-$assert(str_contains($crossDateSection[0] ?? '', '00:06:42') && str_contains($crossDateSection[0] ?? '', '2026-10-24')
-    && !str_contains($crossDateSection[0] ?? '', '2026-10-23'), 'operational punches show seconds and disclose only a different local date');
-$assert(!str_contains($mainTable, 'Horario histórico:') && str_contains($html, 'Horario histórico: 08:00–17:00')
-    && str_contains($html, 'Información técnica'), 'table uses compact schedule and detail retains its historical source and technical disclosure');
+$assert(str_contains($operationalPunchTable, 'table-responsive')
+    && str_contains($operationalPunchTable, 'title="Referencia abreviada"')
+    && str_contains($operationalPunchTable, 'Detalle de marcaciones'),
+    'operational punch details stay responsive and readable');
+$assert(str_contains($crossDateSection[0] ?? '', '00:06:42')
+    && preg_match('/<td class="text-nowrap">2026-10-24 00:06:42<\/td>/', $crossDateSection[0] ?? '') === 1,
+    'operational punches show the stored local time including seconds and the different local date');
+$assert(str_contains($mainTable, 'Horario guardado para la fecha: 08:00–17:00')
+    && str_contains($html, 'Horario guardado para la fecha: 08:00–17:00')
+    && !str_contains($html, 'Información técnica'), 'table stays compact and the detail uses a plain schedule description');
 $scheduleStateVars = $vars;
 $scheduleStateVars['attendanceRows'][0]['schedule']['estado_jornada'] = 'UNSCHEDULED_DAY';
 $scheduleStateHtml = $render($scheduleStateVars);
-preg_match('/<table class="table table-striped table-bordered mb-0 text-nowrap align-middle portal-table portal-table--selectable" id="checador-daily-attendance-table">([\s\S]*?)<\/table>/', $scheduleStateHtml, $scheduleStateTableMatch);
+preg_match('/<table class="table table-striped table-bordered mb-0 align-middle w-100 portal-table portal-table--selectable" style="font-size: \.82rem;" id="checador-daily-attendance-table">([\s\S]*?)<\/table>/', $scheduleStateHtml, $scheduleStateTableMatch);
 $scheduleStateTable = $scheduleStateTableMatch[0] ?? '';
 $assert(str_contains($scheduleStateTable, 'Sin horario asignado')
     && !str_contains($scheduleStateTable, 'Descanso programado'),
     'UNSCHEDULED_DAY remains distinct from explicit DAY_OFF');
-$assert(str_contains($html, 'table-responsive overflow-x-auto overflow-y-hidden pb-4')
+$assert(str_contains($html, '<div class="datatables">') && str_contains($html, '<div class="table-responsive">')
     && str_contains($mainTable, 'dropdown-menu dropdown-menu-end')
     && str_contains($mainTable, 'data-worker-id="900001"')
     && str_contains($mainTable, 'ti-dots-vertical')
@@ -274,7 +273,7 @@ $rosterFallbackVars['administrativeIncidences'] = [];
 $rosterFallbackVars['administrativeErrors'] = [];
 $rosterFallbackVars['incidenceCreateAllowed'] = true;
 $rosterFallbackHtml = $render($rosterFallbackVars);
-preg_match('/<table class="table table-striped table-bordered mb-0 text-nowrap align-middle portal-table portal-table--selectable" id="checador-daily-attendance-table">([\s\S]*?)<\/table>/', $rosterFallbackHtml, $fallbackTableMatch);
+preg_match('/<table class="table table-striped table-bordered mb-0 align-middle w-100 portal-table portal-table--selectable" style="font-size: \.82rem;" id="checador-daily-attendance-table">([\s\S]*?)<\/table>/', $rosterFallbackHtml, $fallbackTableMatch);
 $fallbackTable = $fallbackTableMatch[0] ?? '';
 $assert(str_contains($fallbackTable, 'Ana García')
     && str_contains($fallbackTable, 'Marcaciones no disponibles')
@@ -294,13 +293,13 @@ $assert(str_contains($fallbackTable, 'Ana García')
 $unverifiedFallbackVars = $rosterFallbackVars;
 $unverifiedFallbackVars['attendanceRosterFallbackAllowed'] = false;
 $unverifiedFallbackHtml = $render($unverifiedFallbackVars);
-preg_match('/<table class="table table-striped table-bordered mb-0 text-nowrap align-middle portal-table portal-table--selectable" id="checador-daily-attendance-table">([\s\S]*?)<\/table>/', $unverifiedFallbackHtml, $unverifiedTableMatch);
+preg_match('/<table class="table table-striped table-bordered mb-0 align-middle w-100 portal-table portal-table--selectable" style="font-size: \.82rem;" id="checador-daily-attendance-table">([\s\S]*?)<\/table>/', $unverifiedFallbackHtml, $unverifiedTableMatch);
 $unverifiedTable = $unverifiedTableMatch[0] ?? '';
 $assert(!str_contains($unverifiedTable, 'Ana García')
     && str_contains($unverifiedTable, 'El padrón no está disponible'), 'unverified roster rows remain hidden when the API read fails');
 $assert(str_contains($mainTable, 'Ver detalle')
     && str_contains($html, 'id="daily-attendance-detail-900001-0"')
-    && str_contains($html, 'Marcaciones originales y trazabilidad')
+    && str_contains($html, 'Detalle de marcaciones')
     && str_contains($html, '2026-10-23T14:00:00Z')
     && str_contains($html, 'Marcación adicional') && str_contains($html, 'Registro sin emparejar')
     && str_contains($html, '2026-10-23 19:06') && str_contains($html, '2026-10-23 20:11')
@@ -317,8 +316,9 @@ $assert(str_contains($html, '<div class="datatables">')
     && str_contains($controllerSource, '/assets/libs/select2/dist/js/select2.full.min.js')
     && str_contains($controllerSource, '/assets/libs/select2/dist/css/select2.min.css')
     && str_contains($attendanceDataTableSource, 'serverSide: false')
-    && str_contains($attendanceDataTableSource, 'pageLength: 15')
-    && str_contains($attendanceDataTableSource, 'lengthMenu: [15, 30, 50, 100]')
+    && str_contains($attendanceDataTableSource, 'pageLength: 25')
+    && str_contains($attendanceDataTableSource, 'lengthMenu: [25, 50, 75, 100]')
+    && !str_contains($attendanceDataTableSource, 'scrollX')
     && str_contains($attendanceDataTableSource, 'searching: true')
     && str_contains($attendanceDataTableSource, 'rowCallback: function (row)')
     && str_contains($attendanceDataTableSource, 'click.portal3AttendanceSelection')
@@ -329,7 +329,7 @@ $assert(str_contains($html, '<div class="datatables">')
 $assert(str_contains($html, 'Incidencias relacionadas')
     && str_contains($html, 'Permiso') && str_contains($html, 'Activa') && str_contains($html, 'INCIDENCE-001')
     && !str_contains($mainTable, 'Registrar incidencia'), 'incidence detail is readable while the closed create gate shows no write action');
-$assert(str_contains($html, 'snapshot_ref=snapshot%2Fref-1'), 'detail navigation preserves encoded snapshot context in the restored presentation');
+$assert(str_contains($html, 'Detalle de marcaciones'), 'detail remains focused on the persisted marks and their provenance');
 
 $vars['incidenceCreateAllowed'] = true;
 $vars['incidenceCreateKeys'] = [900001 => 'create-key'];
@@ -341,7 +341,7 @@ $assert(!str_contains($authorizedHtml, 'Registrar incidencia')
     && !str_contains($authorizedHtml, 'idempotency_key'), 'synthetic M01 menu exposes only detail preview and no administrative actions');
 $vars['demoMode'] = false;
 $authorizedHtml = $render($vars);
-$assert(str_contains($authorizedHtml, 'Registrar incidencia')
+$assert(substr_count($authorizedHtml, 'href="/departamento-operativo/recursos-humanos/checador/incidencias?workplace_id=14&amp;date=2026-10-23&amp;snapshot_ref=snapshot%2Fref-1&amp;worker_id=900001"') === 1
     && str_contains($authorizedHtml, 'href="/departamento-operativo/recursos-humanos/checador/incidencias?workplace_id=14&amp;date=2026-10-23&amp;snapshot_ref=snapshot%2Fref-1&amp;worker_id=900001"')
     && !str_contains($authorizedHtml, 'action="/departamento-operativo/recursos-humanos/checador/incidencias/crear"')
     && !str_contains($authorizedHtml, 'name="idempotency_key"'), 'incidence entry link appears only with existing server-provided permission and key and does not submit a write');
@@ -387,7 +387,7 @@ $assert(!str_contains($previewHtml, 'Ejemplos ficticios exclusivamente visuales;
     && str_contains($previewHtml, 'Carla Salas') && str_contains($previewHtml, 'Diego Molina')
     && str_contains($previewHtml, 'Elena Fuentes') && str_contains($previewHtml, 'Marcos Gil')
     && substr_count($previewHtml, 'modal-header modal-colored-header bg-primary text-white') === 7
-    && substr_count($previewHtml, 'btn-close btn-close-white') === 7
+    && substr_count($previewHtml, 'btn-close btn-close-white') === 1
     && str_contains($previewHtml, 'Entrada 1') && str_contains($previewHtml, 'Salida 2')
     && str_contains($previewHtml, 'id="checador-search-modal-toggle"')
     && str_contains($previewHtml, 'id="checador-filter-modal"')
@@ -407,13 +407,17 @@ preg_match_all('/<tr(?:\s|>)/', $mainTableMatch[1] ?? '', $mainTableRows);
 $assert(count($mainTableRows[0] ?? []) === 6, 'isolated synthetic presentation renders only its six fixture rows');
 $assert(str_contains($previewHtml, 'modal-dialog-scrollable modal-xl')
     && str_contains($previewHtml, 'modal-header modal-colored-header bg-primary text-white')
-    && str_contains($previewHtml, 'row-cols-2 row-cols-lg-4')
-    && str_contains($previewHtml, '<details class="mb-3" id="attendance-evaluated-events-900001">')
-    && str_contains($previewHtml, 'Marcaciones evaluadas (4)')
-    && str_contains($previewHtml, '<details class="mb-3" id="attendance-original-events-900001">')
-    && str_contains($previewHtml, 'Marcaciones originales y trazabilidad (4 mostradas)')
-    && !preg_match('/<details\b[^>]*\bopen(?:\s|>)/i', $previewHtml),
-    'detail modal uses the wide scrollable layout and keeps both evidence tables collapsed with confirmed counts');
+    && str_contains($previewHtml, 'Detalle de marcaciones')
+    && !str_contains($previewHtml, 'Marcaciones evaluadas')
+    && !str_contains($previewHtml, 'Marcaciones originales y trazabilidad')
+    && !str_contains($previewHtml, 'P1:') && !str_contains($previewHtml, 'P2:'),
+    'detail modal consolidates persisted attendance in one readable list without engine labels');
+$comodinVars = $vars;
+$comodinVars['attendanceRows'][0]['schedule']['source'] = 'persisted_coverage';
+$comodinVars['attendanceRows'][0]['schedule']['nombre'] = 'Cobertura de apoyo';
+$comodinHtml = $render($comodinVars);
+$assert(str_contains($comodinHtml, 'Horario de comodín: Cobertura de apoyo')
+    && str_contains($comodinHtml, 'Horario habitual:') === false, 'persisted temporary coverage is labeled as a comodín schedule');
 $assert(str_contains($previewHtml, 'title="Referencia abreviada"')
     && str_contains($previewHtml, 'title="Valor completo"')
     && str_contains($previewHtml, 'user-select-all')
@@ -430,6 +434,9 @@ $assert(!str_contains($routesSource, 'asistencia/vista-previa')
     && !str_contains($controllerSource, 'preview=detalle-sintetico')
     && !str_contains($dashboardWorkspaceSource, 'syntheticDetailPreviewMode')
     && !str_contains($dashboardWorkspaceSource, 'm01SyntheticDetailPreviewRows(')
+    && str_contains($controllerSource, '$m01DemoMode = false;')
+    && !str_contains($controllerSource, "if (\$workspace === 'daily-attendance' && \$m01DemoMode)")
+    && str_contains($dashboardWorkspaceSource, 'self::readDailySqlAttendance(')
     && str_contains($dashboardWorkspaceSource, 'workersForAttendanceFilter($requestedWorkplace, $date, null, false)')
     && str_contains($dashboardWorkspaceSource, "\$apiPostOperationsEnabled = \$m01DemoMode")
     && !str_contains($dashboardWorkspaceSource, 'm01SyntheticAttendanceRosterRows('),

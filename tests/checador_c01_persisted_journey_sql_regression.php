@@ -35,6 +35,20 @@ $assert(str_contains($serviceSource, "Capsule::connection('default')") && !preg_
 $assert(!preg_match('/->(?:insert|update|delete|upsert|statement|unprepared)\s*\(/i', $serviceSource), 'C01 service contains no SQL write or arbitrary statement operation');
 $assert(str_contains($serviceSource, "'id_dispositivo' => \$raw['id_dispositivo'] === null ? null : (int) \$raw['id_dispositivo']"), 'nullable device IDs remain null instead of becoming a false zero');
 $assert(str_contains($journeyMethod, 'ChecadorJourneySqlReadService') && !str_contains($journeyMethod, 'ChecadorDailyReadService') && !str_contains($journeyMethod, 'evaluateJourney('), 'journey route is isolated from the legacy API journey evaluator');
+$searchFilterPosition = strpos($serviceSource, 'if ($workerSearch !== \'\')');
+$pageSlicePosition = strpos($serviceSource, '$pageRows = array_slice($verifiedRows, $offset, $perPage);');
+$assert(str_contains($journeyMethod, '$page, $perPage, $workerSearch')
+    && $searchFilterPosition !== false && $pageSlicePosition !== false && $searchFilterPosition < $pageSlicePosition
+    && str_contains($serviceSource, '$total = count($verifiedRows);'), 'worker search filters the complete verified result set before total count and server pagination');
+$assert(str_contains($viewSource, 'name="worker_search"')
+    && str_contains($viewSource, 'name="per_page"')
+    && str_contains($viewSource, 'worker_search')
+    && str_contains($jsSource, 'searching: false')
+    && str_contains($jsSource, 'paging: false')
+    && str_contains($jsSource, "url: '/assets/libs/datatables.net/js/es-ES.json'"), 'journey table keeps PHP search and paging over the full filtered result set with institutional DataTables language');
+$assert((str_contains($viewSource, 'data-journey-detail-') || str_contains($viewSource, 'id="journey-detail-'))
+    && str_contains($viewSource, 'Diagnóstico técnico')
+    && str_contains($viewSource, 'Marcaciones de la jornada'), 'journey detail retains persisted punches and keeps technical trace information in a disclosure');
 $assert(str_contains($journeyMethod, 'ChecadorAccessService::authorize(null)')
     && str_contains($journeyMethod, 'ChecadorAccessService::authorize($workplaceId)')
     && str_contains($journeyMethod, 'in_array($workplaceId, $authorizedIds, true)'), 'route revalidates the selected locality against the active session ACL');

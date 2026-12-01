@@ -56,7 +56,7 @@ $temporaryAccessScriptPositions = array_map(static fn(string $resource): int|fal
     '/assets/libs/datatables.net/js/jquery.dataTables.min.js',
     '/assets/libs/select2/dist/js/select2.full.min.js',
     '/assets/libs/select2/dist/js/i18n/es.js',
-    '/assets/js/departamento-operativo/2-recursos-humanos/checador.temporary-access.init.js?v=20261201-8',
+    '/assets/js/departamento-operativo/2-recursos-humanos/checador.temporary-access.init.js?v=20261201-10',
 ]);
 $temporaryAccessLinksBlock = substr($controllerSource, strpos($controllerSource, "'links' => [", strpos($controllerSource, "'temporaryAccessPanel' =>")));
 $vendorBundle = file_get_contents(__DIR__ . '/../public/assets/js/vendor.min.js') ?: '';

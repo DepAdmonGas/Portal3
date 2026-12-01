@@ -55,8 +55,8 @@ $canManageIncidences = ($incidenceCanCreate ?? false) === true || $canReviseInci
                     <p class="small text-muted">Las nuevas incidencias se registran pendientes de autorización. El registro no genera faltas ni modifica marcaciones.</p>
                 <?php endif; ?>
                 <div class="text-body-secondary text-center py-3 mb-3" role="status" data-m06-list-state>Cargando incidencias…</div>
-                <div class="table-responsive" data-m06-table-wrapper>
-                    <table id="m06-incidences-table" class="table table-striped table-bordered align-middle w-100"
+                <div class="datatables"><div class="table-responsive" data-m06-table-wrapper>
+                    <table id="m06-incidences-table" class="table table-striped table-bordered align-middle w-100 portal-table" style="font-size: .82rem;"
                            data-checador-m06-incidences
                            data-m06-workplace-id="<?= (int) ($selectedWorkplaceId ?? 0) ?>"
                            data-m06-workplace-name="<?= $esc($selectedWorkplaceName ?? 'Localidad') ?>"
@@ -74,7 +74,7 @@ $canManageIncidences = ($incidenceCanCreate ?? false) === true || $canReviseInci
                             <th scope="col" class="text-center"><span class="visually-hidden">Acciones</span><i class="ti ti-dots-vertical" aria-hidden="true"></i></th>
                         </tr></thead><tbody></tbody>
                     </table>
-                </div>
+                </div></div>
                 <div class="modal fade" id="m06-incidence-detail-modal" tabindex="-1" aria-labelledby="m06-incidence-detail-title" aria-hidden="true">
                     <div class="modal-dialog modal-dialog-scrollable modal-lg"><div class="modal-content">
                         <div class="modal-header modal-colored-header bg-primary text-white">
@@ -106,7 +106,6 @@ $canManageIncidences = ($incidenceCanCreate ?? false) === true || $canReviseInci
                                 </div>
                             </div>
                         </div>
-                        <div class="modal-footer"><button type="button" class="btn bg-danger-subtle text-danger" data-bs-dismiss="modal"><i class="ti ti-x me-1" aria-hidden="true"></i>Cerrar</button></div>
                     </div></div>
                 </div>
             <?php endif; ?>
@@ -129,7 +128,7 @@ $canManageIncidences = ($incidenceCanCreate ?? false) === true || $canReviseInci
                 <div class="col-12 col-md-6" data-m06-revision-date><label class="form-label" for="m06-action-end">Fecha de término</label><input class="form-control" type="date" id="m06-action-end" name="end_date"></div>
                 <div class="col-12"><div class="form-check"><input class="form-check-input" type="checkbox" id="m06-confirm-action" name="confirm_action" value="1" required><label class="form-check-label" for="m06-confirm-action" data-m06-confirm-label>Confirmo esta acción sobre la revisión actual.</label></div></div>
             </div>
-            <div class="modal-footer"><button type="button" class="btn bg-danger-subtle text-danger" data-bs-dismiss="modal"><i class="ti ti-x me-1" aria-hidden="true"></i>Cancelar</button><button type="submit" class="btn btn-primary" data-m06-action-submit <?= $m06WriterReady ? '' : 'disabled' ?>><i class="ti ti-check me-1" aria-hidden="true"></i><span data-m06-submit-label>Confirmar</span></button></div>
+            <div class="modal-footer justify-content-end"><button type="submit" class="btn btn-primary" data-m06-action-submit <?= $m06WriterReady ? '' : 'disabled' ?>><i class="ti ti-check me-1" aria-hidden="true"></i><span data-m06-submit-label>Confirmar</span></button></div>
         </form>
     </div></div>
 </div>
@@ -150,7 +149,6 @@ $canManageIncidences = ($incidenceCanCreate ?? false) === true || $canReviseInci
             <div class="modal-footer">
                 <div class="row g-0 ms-auto w-100 justify-content-end">
                     <div class="col-12 col-md-auto d-grid mb-1 mb-md-0 me-0 me-md-2"><button class="btn btn-outline-secondary" type="button" @click="limpiar"><i class="ti ti-refresh me-1" aria-hidden="true"></i>Limpiar</button></div>
-                    <div class="col-12 col-md-auto d-grid mb-1 mb-md-0 me-0 me-md-2"><button type="button" class="btn btn-outline-danger" data-bs-dismiss="modal"><i class="ti ti-x me-1" aria-hidden="true"></i>Cancelar</button></div>
                     <div class="col-12 col-md-auto d-grid"><button type="submit" class="btn btn-primary" :disabled="cargando"><i class="ti ti-search me-1" aria-hidden="true"></i>Buscar</button></div>
                 </div>
             </div>
@@ -178,7 +176,6 @@ $canManageIncidences = ($incidenceCanCreate ?? false) === true || $canReviseInci
             </div>
             <div class="modal-footer">
                 <div class="row g-0 ms-auto w-100 justify-content-end">
-                    <div class="col-12 col-md-auto d-grid mb-1 mb-md-0 me-0 me-md-2"><button type="button" class="btn btn-outline-danger" data-bs-dismiss="modal"><i class="ti ti-x me-1" aria-hidden="true"></i>Cancelar</button></div>
                     <div class="col-12 col-md-auto d-grid"><button type="submit" class="btn btn-success" <?= (($incidenceWriterReady ?? false) !== true || ($incidenceRosterAvailable ?? false) !== true) ? 'disabled' : '' ?>><i class="ti ti-check me-1" aria-hidden="true"></i>Guardar incidencia</button></div>
                 </div>
             </div>

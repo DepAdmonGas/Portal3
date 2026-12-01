@@ -301,7 +301,7 @@ document.addEventListener('DOMContentLoaded', function () {
         autoWidth: false,
         stateSave: false,
         pageLength: 25,
-        lengthMenu: [10, 25, 50, 100],
+        lengthMenu: [25, 50, 75, 100],
         order: [[initialColumn, initialDirection]],
         language: {
             url: '/assets/libs/datatables.net/js/es-ES.json',
@@ -407,8 +407,8 @@ document.addEventListener('DOMContentLoaded', function () {
                 className: 'table-actions-cell',
                 render: function (value, type) {
                     if (type !== 'display') return '';
-                    return '<button type="button" class="btn btn-sm btn-outline-primary" data-checador-detail>' +
-                        '<i class="ti ti-eye me-1" aria-hidden="true"></i>Ver detalle</button>';
+                    return '<div class="dropdown dropstart"><button type="button" class="btn p-0 border-0 bg-transparent text-body" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Acciones de la marcación"><i class="ti ti-dots-vertical fs-6" aria-hidden="true"></i></button>' +
+                        '<div class="dropdown-menu"><button type="button" class="dropdown-item" data-checador-detail><i class="ti ti-eye me-1" aria-hidden="true"></i>Ver detalle</button></div></div>';
                 }
             }
         ]

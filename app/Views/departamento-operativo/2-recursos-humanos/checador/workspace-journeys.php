@@ -184,16 +184,27 @@ $journeyDetails = [];
                 <div class="alert alert-info d-flex align-items-start gap-2" role="status"><i class="ti ti-info-circle mt-1" aria-hidden="true"></i><span><?= $esc($stateMessage) ?></span></div>
             <?php elseif (($state ?? '') !== 'success'): ?>
                 <div class="alert alert-warning d-flex align-items-start gap-2" role="status"><i class="ti ti-alert-triangle mt-1" aria-hidden="true"></i><span><?= $esc(($stateMessage ?? '') !== '' ? $stateMessage : 'La lectura de la fuente no está disponible. No se confirma un resultado vacío.') ?></span></div>
-            <?php elseif ($journeyRows === [] && $journeyErrors === [] && (int) ($excludedUnverifiedCount ?? 0) === 0): ?>
+            <?php elseif ($journeyRows === [] && $journeyErrors === [] && (int) ($excludedUnverifiedCount ?? 0) === 0 && trim((string) ($workerSearch ?? '')) === ''): ?>
                 <p class="text-body-secondary text-center py-3 mb-0" role="status"><i class="ti ti-info-circle text-primary me-1" aria-hidden="true"></i>No existen jornadas procesadas para los filtros seleccionados.</p>
             <?php else: ?>
                 <?php if ((int) ($excludedUnverifiedCount ?? 0) > 0): ?><div class="alert alert-warning" role="status">Hay <?= (int) $excludedUnverifiedCount ?> registros cuyo alcance o integridad no pudo verificarse. No se muestran como resultados confirmados.</div><?php endif; ?>
                 <?php if ($journeyRows === []): ?><p class="text-body-secondary" role="status">No hay resultados verificables para mostrar con los filtros seleccionados.</p><?php endif; ?>
-                <?php if ($journeyRows !== []): ?>
+                <?php if ($journeyRows !== [] || (($state ?? '') === 'success' && trim((string) ($workerSearch ?? '')) !== '')): ?>
+                <?php $pager = is_array($journeyPagination ?? null) ? $journeyPagination : []; $pageNow = max(1, (int) ($pager['page'] ?? 1)); $pageCount = max(1, (int) ($pager['total_pages'] ?? 1)); $perPageValue = (int) ($pager['per_page'] ?? 25); $perPageNow = in_array($perPageValue, [25, 50, 75, 100], true) ? $perPageValue : 25; ?>
+                <div class="datatables mt-3">
+                    <form method="get" action="/departamento-operativo/recursos-humanos/checador/jornadas" class="row g-2 align-items-end mb-3" data-journey-server-filter>
+                        <input type="hidden" name="workplace_id" value="<?= (int) ($selectedWorkplaceId ?? 0) ?>">
+                        <input type="hidden" name="start_date" value="<?= $esc($startDate ?? '') ?>">
+                        <input type="hidden" name="end_date" value="<?= $esc($endDate ?? '') ?>">
+                        <?php if (!empty($selectedWorkerId)): ?><input type="hidden" name="worker_id" value="<?= (int) $selectedWorkerId ?>"><?php endif; ?>
+                        <div class="col-md-7"><label for="journey-worker-search" class="form-label mb-1">Buscar colaborador</label><input id="journey-worker-search" class="form-control form-control-sm" type="search" name="worker_search" value="<?= $esc($workerSearch ?? '') ?>" maxlength="120" placeholder="Nombre o número de colaborador"></div>
+                        <div class="col-md-3"><label for="journey-page-size" class="form-label mb-1">Mostrar registros</label><select id="journey-page-size" class="form-select form-select-sm" name="per_page" data-journey-page-size><?php foreach ([25, 50, 75, 100] as $size): ?><option value="<?= $size ?>" <?= $perPageNow === $size ? 'selected' : '' ?>><?= $size ?></option><?php endforeach; ?></select></div>
+                        <div class="col-md-2"><button type="submit" class="btn btn-primary btn-sm w-100"><i class="ti ti-search me-1" aria-hidden="true"></i>Buscar</button></div>
+                    </form>
                 <div class="table-responsive">
-                    <table id="journey-results-table" class="table table-striped table-bordered align-middle w-100" data-checador-journeys>
+                    <table id="journey-results-table" class="table table-striped table-bordered mb-0 align-middle w-100 portal-table" style="font-size: .82rem;" data-checador-journeys>
                         <caption class="visually-hidden">Resultados de Jornada por trabajador</caption>
-                        <thead><tr><th scope="col">Fecha laboral</th><th scope="col">Colaborador</th><th scope="col">Estación</th><th scope="col">Horario asignado</th><th scope="col">Entrada 1</th><th scope="col">Salida 1</th><th scope="col">Entrada 2</th><th scope="col">Salida 2</th><th scope="col">Estado</th><th scope="col">Duración</th><th scope="col">Acciones</th></tr></thead>
+                        <thead><tr><th scope="col">Colaborador</th><th scope="col">Fecha</th><th scope="col">Estación</th><th scope="col">Horario</th><th scope="col">Entrada 1</th><th scope="col">Salida 1</th><th scope="col">Entrada 2</th><th scope="col">Salida 2</th><th scope="col">Tiempo trabajado</th><th scope="col">Estado</th><th scope="col">Acciones</th></tr></thead>
                         <tbody>
                         <?php foreach ($journeyRows as $journeyKey => $journey): ?>
                             <?php
@@ -273,13 +284,13 @@ $journeyDetails = [];
                             $journeyDetails[$journeyId] = compact('journeyId', 'workerId', 'workerName', 'journey', 'context', 'schedule', 'calculation', 'pairing', 'provenance', 'source', 'auditEvents', 'eventCount', 'eventsComplete', 'segments', 'additionalSegments', 'calculationSegments', 'schedulePeriods', 'slotTimes', 'seconds', 'duration', 'scheduledDuration', 'scheduleLabel', 'scheduleSummary', 'workDate', 'operationalStatus', 'statusPresentation', 'operationalStatusCode', 'provisionalEvaluation');
                             ?>
                             <tr data-journey-row data-worker-id="<?= $workerId ?>" data-work-date="<?= $esc($workDate) ?>">
-                                <td><?= $esc($workDate !== '' ? $workDate : 'No disponible') ?></td>
                                 <th scope="row"><?= $esc($workerName) ?></th>
+                                <td><?= $esc($workDate !== '' ? $workDate : 'No disponible') ?></td>
                                 <td><?= $esc(($selectedWorkplaceName ?? '') !== '' ? $selectedWorkplaceName : 'No disponible') ?></td>
                                 <td><?= $esc($scheduleSummary) ?></td>
                                 <?php foreach (['entry1', 'exit1', 'entry2', 'exit2'] as $slotKey): ?><td class="text-nowrap fw-semibold"><?= $esc($slotTimes[$slotKey]) ?></td><?php endforeach; ?>
+                                <td><strong><?= $esc($duration) ?></strong><span class="d-block small text-body-secondary">Programado: <?= $esc($scheduledDuration) ?></span></td>
                                 <td><span class="badge checador-attendance-status-badge journey-status-badge rounded-pill fw-semibold d-inline-flex align-items-center gap-1 <?= $esc($statusPresentation[1]) ?>"><i class="ti <?= $esc($statusPresentation[2]) ?>" aria-hidden="true"></i><?= $esc($operationalStatus) ?></span><?php if ($provisionalEvaluation): ?><span class="d-block small text-body-secondary mt-1">Evaluación provisional</span><?php endif; ?></td>
-                                <td class="small"><span class="text-body-secondary">Programado:</span> <?= $esc($scheduledDuration) ?><br><span class="text-body-secondary">Trabajado:</span> <?= $esc($duration) ?></td>
                                 <td><div class="dropdown">
                                     <a class="pointer" role="button" data-bs-toggle="dropdown" aria-expanded="false" aria-haspopup="true" aria-label="Acciones para <?= $esc($workerName) ?>" title="Acciones de la jornada"><i class="ti ti-dots-vertical fs-6" aria-hidden="true"></i></a>
                                     <div class="dropdown-menu dropdown-menu-end"><button type="button" class="dropdown-item pointer" data-bs-toggle="modal" data-bs-target="#journey-detail-<?= $journeyId ?>"><i class="ti ti-eye me-1" aria-hidden="true"></i>Ver detalle</button></div>
@@ -292,10 +303,11 @@ $journeyDetails = [];
                 <?php foreach ($journeyErrors as $workerId => $errorKind): ?>
                     <div class="alert alert-warning mt-3 d-flex align-items-start gap-2" role="status"><i class="ti ti-alert-triangle mt-1" aria-hidden="true"></i><span>Personal <?= (int) $workerId ?>: el resultado de Jornada no está disponible; no se presenta como cero horas.</span></div>
                 <?php endforeach; ?>
-                <?php if ($journeyRows !== []): ?>
-                    <?php $pager = is_array($journeyPagination ?? null) ? $journeyPagination : []; $pageNow = max(1, (int) ($pager['page'] ?? 1)); $pageCount = max(1, (int) ($pager['total_pages'] ?? 1)); $pageQuery = ['workplace_id' => (int) ($selectedWorkplaceId ?? 0), 'start_date' => (string) ($startDate ?? ''), 'end_date' => (string) ($endDate ?? '')]; if (!empty($selectedWorkerId)) $pageQuery['worker_id'] = (int) $selectedWorkerId; ?>
-                    <?php if ($pageCount > 1): ?><nav aria-label="Paginación de jornadas"><ul class="pagination justify-content-end mt-3 mb-0"><?php for ($pageNumber = 1; $pageNumber <= $pageCount; $pageNumber++): $pageHref = '?' . http_build_query($pageQuery + ['page' => $pageNumber], '', '&', PHP_QUERY_RFC3986); ?><li class="page-item <?= $pageNumber === $pageNow ? 'active' : '' ?>"><a class="page-link" href="<?= $esc($pageHref) ?>" <?= $pageNumber === $pageNow ? 'aria-current="page"' : '' ?>><?= $pageNumber ?></a></li><?php endfor; ?></ul></nav><?php endif; ?>
-                <?php endif; ?>
+                    <div class="row align-items-center mt-3"><div class="col-md-6 small text-body-secondary" role="status">Mostrando <?= $journeyRows !== [] ? (($pageNow - 1) * $perPageNow + 1) : 0 ?> a <?= min($pageNow * $perPageNow, (int) ($pager['total_records'] ?? 0)) ?> de <?= (int) ($pager['total_records'] ?? 0) ?> jornadas</div><div class="col-md-6">
+                        <?php $pageQuery = ['workplace_id' => (int) ($selectedWorkplaceId ?? 0), 'start_date' => (string) ($startDate ?? ''), 'end_date' => (string) ($endDate ?? ''), 'per_page' => $perPageNow]; if (!empty($selectedWorkerId)) $pageQuery['worker_id'] = (int) $selectedWorkerId; if (trim((string) ($workerSearch ?? '')) !== '') $pageQuery['worker_search'] = (string) $workerSearch; ?>
+                        <?php if ($pageCount > 1): ?><nav aria-label="Paginación de jornadas"><ul class="pagination justify-content-md-end mt-2 mt-md-0 mb-0"><?php for ($pageNumber = 1; $pageNumber <= $pageCount; $pageNumber++): $pageHref = '?' . http_build_query($pageQuery + ['page' => $pageNumber], '', '&', PHP_QUERY_RFC3986); ?><li class="page-item <?= $pageNumber === $pageNow ? 'active' : '' ?>"><a class="page-link" href="<?= $esc($pageHref) ?>" <?= $pageNumber === $pageNow ? 'aria-current="page"' : '' ?>><?= $pageNumber ?></a></li><?php endfor; ?></ul></nav><?php endif; ?>
+                    </div></div>
+                </div>
                 <?php endif; ?>
             <?php endif; ?>
         </div>
@@ -313,7 +325,7 @@ $journeyDetails = [];
                 <div class="mb-3"><label for="journey-filter-worker" class="form-label">Trabajador</label><div class="select2-modal-field w-100"><select id="journey-filter-worker" name="worker_id" class="form-select w-100" data-journey-worker-select><option value="">Todos</option><?php foreach (is_array($workerSelectOptions ?? null) ? $workerSelectOptions : [] as $workerOption): if (!is_array($workerOption)) continue; $optionWorkerId = (int) ($workerOption['worker_id'] ?? 0); $optionName = trim((string) ($workerOption['full_name'] ?? '')); $employeeNumber = trim((string) ($workerOption['employee_number'] ?? '')); if ($optionWorkerId <= 0 || $optionName === '') continue; ?><option value="<?= $optionWorkerId ?>" <?= $optionWorkerId === (int) ($selectedWorkerId ?? 0) ? 'selected' : '' ?>><?= $esc($optionName . ($employeeNumber !== '' && $employeeNumber !== '0' ? ' · ' . $employeeNumber : '')) ?></option><?php endforeach; ?></select></div><?php if (trim((string) ($workerOptionsMessage ?? '')) !== ''): ?><p class="form-text mb-0" data-journey-worker-roster-status><?= $esc($workerOptionsMessage) ?></p><?php endif; ?></div>
                 <div class="row g-3"><div class="col-md-6"><label for="journey-filter-start" class="form-label">Fecha inicial</label><input type="date" id="journey-filter-start" name="start_date" value="<?= $esc($startDate ?? '') ?>" class="form-control" required data-journey-date-start></div><div class="col-md-6"><label for="journey-filter-end" class="form-label">Fecha final</label><input type="date" id="journey-filter-end" name="end_date" value="<?= $esc($endDate ?? '') ?>" class="form-control" required data-journey-date-end></div></div>
             </div>
-            <div class="modal-footer"><button type="reset" class="btn btn-light"><i class="ti ti-eraser me-1" aria-hidden="true"></i>Limpiar</button><button type="button" class="btn bg-danger-subtle text-danger" data-bs-dismiss="modal"><i class="ti ti-x me-1" aria-hidden="true"></i>Cancelar</button><button type="submit" class="btn btn-primary"><i class="ti ti-search me-1" aria-hidden="true"></i>Buscar</button></div>
+            <div class="modal-footer"><button type="reset" class="btn btn-light"><i class="ti ti-eraser me-1" aria-hidden="true"></i>Limpiar</button><button type="submit" class="btn btn-primary"><i class="ti ti-search me-1" aria-hidden="true"></i>Buscar</button></div>
         </form>
     </div></div>
 </div>
@@ -441,7 +453,6 @@ $journeyDetails = [];
                 </details>
             </details>
         </div>
-        <div class="modal-footer"><button type="button" class="btn bg-danger-subtle text-danger ms-auto" data-bs-dismiss="modal"><i class="ti ti-x me-1" aria-hidden="true"></i>Cerrar</button></div>
     </div></div>
 </div>
 <?php endforeach; ?>

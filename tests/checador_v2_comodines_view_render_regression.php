@@ -93,7 +93,7 @@ $assert(str_contains($html, '&lt;img src=x onerror=&quot;window.__comodinesXss=t
     && $xpath->query('//table[@id="checador-role-comodines-legacy-table"]//img')->length === 0,
     'canonical and historical labels are escaped before rendering');
 $assert($xpath->query('//table[@id="checador-role-comodines-legacy-table"]')->length === 1
-    && $xpath->query('//h3[normalize-space(.)="Registros históricos (Legacy)"]')->length === 1
+    && $xpath->query('//h3[normalize-space(.)="Registros históricos"]')->length === 1
     && $xpath->query('//table[@id="checador-role-comodines-legacy-table"]//button')->length === 0,
     'historical records remain in a separate read-only section');
 $assert($xpath->query('//*[@id="checador-comodines-search-modal"]')->length === 1
@@ -110,7 +110,7 @@ $assert(!str_contains($html, 'coverageWriterEnabled')
 $assert($xpath->query('//*[@id="checador-comodines-search-modal"]//div[contains(@class,"modal-header") and contains(@class,"bg-primary") and contains(@class,"text-white")]')->length === 1
     && $xpath->query('//*[@id="checador-comodines-search-modal"]//button[contains(@class,"btn-close-white")]')->length === 1
     && $xpath->query('//*[@id="checador-comodines-search-modal"]//button[@data-comodines-filter-clear and contains(@class,"btn-light")]')->length === 1
-    && $xpath->query('//*[@id="checador-comodines-search-modal"]//button[@data-bs-dismiss="modal" and contains(@class,"bg-danger-subtle") and contains(@class,"text-danger")]')->length === 1
+    && $xpath->query('//*[@id="checador-comodines-search-modal"]//button[@data-bs-dismiss="modal" and contains(@class,"bg-danger-subtle") and contains(@class,"text-danger")]')->length === 0
     && $xpath->query('//*[@id="checador-comodines-search-modal"]//button[@data-comodines-filter-apply and contains(@class,"btn-primary")]')->length === 1,
     'search modal uses Portal3 blue header, close, neutral clear, soft-red cancel, and primary search controls');
 
@@ -134,7 +134,7 @@ $assert($requestXPath->query('//*[@id="checador-comodines-create-modal"]')->leng
     'new coverage modal renders Select2 worker search, authorized destination, seven explicit weekdays, and exact template versions');
 $assert($requestXPath->query('//*[@id="checador-comodines-create-modal"]//div[contains(@class,"modal-header") and contains(@class,"bg-primary") and contains(@class,"text-white")]')->length === 1
     && $requestXPath->query('//*[@id="checador-comodines-create-modal"]//button[contains(@class,"btn-close-white")]')->length === 1
-    && $requestXPath->query('//*[@id="checador-comodines-create-modal"]//button[@data-bs-dismiss="modal" and contains(@class,"bg-danger-subtle") and contains(@class,"text-danger")]')->length === 1
+    && $requestXPath->query('//*[@id="checador-comodines-create-modal"]//button[@data-bs-dismiss="modal" and contains(@class,"bg-danger-subtle") and contains(@class,"text-danger")]')->length === 0
     && $requestXPath->query('//*[@id="checador-comodines-create-modal"]//button[@data-checador-comodines-submit and contains(@class,"btn-success")]')->length === 1,
     'new coverage modal follows Portal3 blue header, close control, and institutional footer button styles');
 $assert($toolbar instanceof DOMElement

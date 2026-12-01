@@ -7,7 +7,7 @@ $sourceLabel = static function (string $status): string {
         'available' => 'Información disponible',
         'partial' => 'Información parcial; no se confirma cobertura completa',
         'unavailable', 'service_unavailable' => 'Fuente no disponible',
-        'contract_pending' => 'Lectura SQL de esta comparación pendiente de autorización contractual',
+        'contract_pending' => 'Consulta pendiente',
         'permission_denied' => 'Consulta no autorizada',
         'sql_read_failed', 'database_unavailable', 'schema_unavailable' => 'Error al consultar la fuente SQL',
         'result_limit_exceeded' => 'La consulta excede el límite seguro de resultados',
@@ -189,7 +189,7 @@ $filters = is_array($filters ?? null) ? $filters : [];
                     </div>
                 <?php else: ?>
                     <div class="table-responsive">
-                        <table class="table table-striped table-bordered align-middle mb-0" data-payroll-comparison-table>
+                        <table class="table table-striped table-bordered align-middle mb-0 w-100 portal-table" style="font-size: .82rem;" data-payroll-comparison-table>
                             <caption class="visually-hidden">Marcaciones V2 observadas para el trabajador y periodo seleccionado</caption>
                             <thead><tr><th scope="col">Día local consultado</th><th scope="col">Fecha y hora ocurrida (UTC)</th><th scope="col">Recepción (UTC)</th><th scope="col">Dispositivo</th><th scope="col">Método</th><th scope="col">Estado recibido</th><th scope="col">Evento</th></tr></thead>
                             <tbody>
@@ -224,20 +224,20 @@ $filters = is_array($filters ?? null) ? $filters : [];
                     </ul>
                 <?php endif; ?>
                 <?php if (($comparison['schedules']['days'] ?? []) !== []): ?>
-                    <div class="table-responsive"><table class="table table-striped table-bordered align-middle mb-0" data-payroll-comparison-table>
-                        <thead><tr><th scope="col">Fecha laboral</th><th scope="col">Resultado</th><th scope="col">Zona horaria</th><th scope="col">Snapshot de segmentos</th></tr></thead><tbody>
+                    <div class="table-responsive"><table class="table table-striped table-bordered align-middle mb-0 w-100 portal-table" style="font-size: .82rem;">
+                        <thead><tr><th scope="col">Fecha laboral</th><th scope="col">Resultado</th><th scope="col">Zona horaria</th><th scope="col">Horario registrado</th></tr></thead><tbody>
                         <?php foreach ($comparison['schedules']['days'] as $day): ?>
                             <tr>
                                 <td><?= $e($day['date'] ?? '') ?></td>
                                 <td><?= $e($sourceLabel((string) ($day['status'] ?? 'unavailable'))) ?></td>
                                 <td><?= $e($day['timezone'] ?? 'No disponible') ?></td>
                                 <td>
-                                    <?php if (is_string($day['segments_snapshot_json'] ?? null) && trim($day['segments_snapshot_json']) !== ''): ?><code><?= $e($day['segments_snapshot_json']) ?></code>
-                                    <?php elseif (($day['segments'] ?? []) === []): ?>No disponible en el snapshot persistido<?php else: ?>
+                                    <?php if (($day['segments'] ?? []) === []): ?><?= is_string($day['segments_snapshot_json'] ?? null) && trim($day['segments_snapshot_json']) !== '' ? 'Datos de horario disponibles' : 'No disponible en el horario registrado' ?><?php else: ?>
                                         <?php foreach ($day['segments'] as $segment): ?>
-                                            <?= (int) ($segment['ordinal'] ?? 0) ?>. <?= $e($segment['type'] ?? '') ?> <?= $e($segment['start_local'] ?? '') ?>–<?= $e($segment['end_local'] ?? '') ?><?php if ((int) ($segment['end_day_offset'] ?? 0) > 0): ?> (+<?= (int) $segment['end_day_offset'] ?> día)<?php endif; ?><br>
+                                            <?= (int) ($segment['ordinal'] ?? 0) ?>. <?= $e(match ($segment['type'] ?? '') { 'WORK' => 'Trabajo', 'BREAK' => 'Descanso', default => 'Periodo' }) ?> <?= $e($segment['start_local'] ?? '') ?>–<?= $e($segment['end_local'] ?? '') ?><?php if ((int) ($segment['end_day_offset'] ?? 0) > 0): ?> (+<?= (int) $segment['end_day_offset'] ?> día)<?php endif; ?><br>
                                         <?php endforeach; ?>
                                     <?php endif; ?>
+                                    <?php if (is_string($day['segments_snapshot_json'] ?? null) && trim($day['segments_snapshot_json']) !== ''): ?><details><summary>Datos originales del horario</summary><code><?= $e($day['segments_snapshot_json']) ?></code></details><?php endif; ?>
                                 </td>
                             </tr>
                         <?php endforeach; ?>
@@ -274,10 +274,9 @@ $filters = is_array($filters ?? null) ? $filters : [];
                             <?php endforeach; ?>
                         </ul><?php endif; ?>
                         <p class="small mb-1">Ajustes vinculados: <?= $e($sourceLabel((string) ($comparison['adjustments']['status'] ?? 'unavailable'))) ?>.</p>
-                        <?php if (($comparison['adjustments']['status'] ?? '') === 'contract_pending'): ?><p class="small text-muted mb-0">No se consultaron ajustes relacionados; el alcance SQL de esta comparación está pendiente de autorización.</p>
-                        <?php elseif (($comparison['adjustments']['items'] ?? []) !== []): ?><ul class="small mb-0">
+                        <?php if (($comparison['adjustments']['items'] ?? []) !== []): ?><ul class="small mb-0">
                             <?php foreach ($comparison['adjustments']['items'] as $adjustment): ?><li><code><?= $e($adjustment['uuid'] ?? '') ?></code> · <?= $e($adjustmentTypeLabel($adjustment['type'] ?? null)) ?> · <?= $e($recordedStatusLabel($adjustment['status'] ?? null)) ?></li><?php endforeach; ?>
-                        </ul><?php else: ?><p class="small text-muted mb-0">No hay referencias de ajustes en las evaluaciones consultadas; no se infiere inexistencia fuera de esa respuesta.</p><?php endif; ?>
+                        </ul><?php elseif (($comparison['adjustments']['status'] ?? '') === 'available'): ?><p class="small text-muted mb-0">No hay ajustes vinculados en las evaluaciones consultadas.</p><?php else: ?><p class="small text-muted mb-0">No fue posible confirmar los ajustes vinculados para esta consulta.</p><?php endif; ?>
                     </div>
                 </section>
             </div>
@@ -291,7 +290,7 @@ $filters = is_array($filters ?? null) ? $filters : [];
                     <p class="mb-0" role="status"><?= $e($comparison['journeys']['message'] ?? 'No hay jornadas persistidas disponibles para esta consulta.') ?></p>
                 <?php else: ?>
                     <div class="table-responsive">
-                        <table class="table table-striped table-bordered align-middle mb-0" data-payroll-comparison-table>
+                        <table class="table table-striped table-bordered align-middle mb-0 w-100 portal-table" style="font-size: .82rem;">
                             <caption class="visually-hidden">Jornadas persistidas de la persona y periodo seleccionados</caption>
                             <thead><tr><th scope="col">Fecha laboral</th><th scope="col">Horario</th><th scope="col">Estado persistido</th><th scope="col">Tiempo informado</th><th scope="col">Revisiones</th><th scope="col">Trazabilidad</th></tr></thead>
                             <tbody>
@@ -371,11 +370,10 @@ $filters = is_array($filters ?? null) ? $filters : [];
                             </div>
                         </div>
                     </div>
-                    <div class="modal-footer justify-content-between">
+                    <div class="modal-footer justify-content-end">
                         <button type="reset" class="btn btn-outline-secondary"><i class="ti ti-eraser me-1" aria-hidden="true"></i>Limpiar</button>
                         <div class="d-flex flex-wrap gap-2 justify-content-end">
                             <button type="submit" name="load_roster" value="1" formnovalidate class="btn btn-outline-primary"><i class="ti ti-users me-1" aria-hidden="true"></i>Cargar personal del periodo</button>
-                            <button type="button" class="btn bg-danger-subtle text-danger" data-bs-dismiss="modal"><i class="ti ti-x me-1" aria-hidden="true"></i>Cancelar</button>
                             <button type="submit" name="compare" value="1" class="btn btn-primary"><i class="ti ti-search me-1" aria-hidden="true"></i>Buscar</button>
                         </div>
                     </div>

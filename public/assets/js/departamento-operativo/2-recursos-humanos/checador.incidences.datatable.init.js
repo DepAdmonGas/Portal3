@@ -225,10 +225,11 @@
             dataTable = $(table).DataTable({
                 processing: true,
                 serverSide: true,
+                autoWidth: false,
                 stateSave: false,
                 order: [[6, 'desc']],
                 pageLength: 25,
-                lengthMenu: [10, 25, 50, 100],
+                lengthMenu: [25, 50, 75, 100],
                 columnDefs: [{ targets: [1, 4, 7], orderable: false, searchable: false }],
                 language: {
                     url: lang,

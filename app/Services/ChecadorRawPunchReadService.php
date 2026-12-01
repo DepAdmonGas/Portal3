@@ -20,7 +20,7 @@ final class ChecadorRawPunchReadService
 {
     public const DEFAULT_PAGE_SIZE = 50;
     public const MAX_PAGE_SIZE = 200;
-    public const DATATABLE_PAGE_SIZES = [10, 25, 50, 100];
+    public const DATATABLE_PAGE_SIZES = [10, 25, 50, 75, 100];
     public const MAX_EXPORT_RECORDS = 100000;
     public const CAPTURE_METHOD_FILTERS = [
         'BIOMETRIC', 'PIN', 'CARD', 'NFC', 'MOBILE', 'WEB_TERMINAL',

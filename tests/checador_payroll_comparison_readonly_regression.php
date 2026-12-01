@@ -101,7 +101,7 @@ $assert(str_contains($service, 'ChecadorDailyReadService::demoModeEnabled()')
     && str_contains($service, "'snapshot' => 'NOT_QUERIED'"), 'demo mode remains isolated and unqueried sources are not described as live evidence');
 $assert(str_contains($service, 'MAX_PERIOD_DAYS = 16')
     && str_contains($service, "'no_persisted_journey_snapshot'")
-    && str_contains($view, 'Snapshot de segmentos'), 'period remains bounded and dates without C01 rows are not misreported as unscheduled');
+    && str_contains($view, 'Datos originales del horario'), 'period remains bounded and dates without C01 rows are not misreported as unscheduled');
 $assert(str_contains($service, 'ChecadorJourneySqlReadService())->read(')
     && str_contains($service, "'no_persisted_journeys'")
     && str_contains($view, 'segundos_trabajados_totales'), 'persisted P1/P2 journey read is SQL-backed and displayed without evaluation');
@@ -159,9 +159,8 @@ $assert(str_contains($service, '$totalRecords += $total;')
 $assert(str_contains($service, '$fromDate = self::civilDate($from);')
     && str_contains($service, '$toDate = self::civilDate($to);')
     && str_contains($service, '$toDate >= $fromDate'), 'incidence date projections fail closed when persisted date values are malformed');
-$assert(str_contains($service, "'development_database_unavailable'")
-    && str_contains($service, "'bd_admongas'")
-    && str_contains($service, "'fedora'"), 'reader fails closed unless the local Fedora development database is verified');
+$assert(!str_contains($service, 'isApprovedLocalDevelopmentDatabase')
+    && str_contains($service, 'Auth::check()') && str_contains($service, 'PAYROLL_PARENT_KEY'), 'reader uses institutional connection with Checador and payroll ACLs without a Fedora-only restriction');
 $assert(str_contains($controller, 'payrollComparisonAvailable')
     && str_contains($controller, "'moduleStationKey' => ChecadorAccessService::MODULE_KEY")
     && str_contains($controller, 'comparisonReader->authorization($workplaceId)'), 'navigation keeps the existing Checador locality context and revalidates it server-side');

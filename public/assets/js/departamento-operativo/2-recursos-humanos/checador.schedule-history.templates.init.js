@@ -54,6 +54,7 @@
             autoWidth: false,
             stateSave: false,
             pageLength: 25,
+            lengthMenu: [25, 50, 75, 100],
             order: [[0, 'asc']],
             columnDefs: actionColumnIndex >= 0
                 ? [{ targets: actionColumnIndex, orderable: false, searchable: false, className: 'text-center text-nowrap' }]
@@ -64,6 +65,18 @@
 
     document.addEventListener('DOMContentLoaded', () => {
         initDataTable();
+        const globalTable = document.getElementById('m04-global-template-table');
+        if (globalTable && window.jQuery?.fn?.DataTable && !window.jQuery.fn.DataTable.isDataTable(globalTable)) {
+            const actionHeader = globalTable.querySelector('[data-m04-actions-header]');
+            const actionColumn = actionHeader ? Array.from(actionHeader.parentElement.children).indexOf(actionHeader) : -1;
+            window.jQuery(globalTable).DataTable({
+                autoWidth: false,
+                pageLength: 25,
+                lengthMenu: [25, 50, 75, 100],
+                columnDefs: actionColumn < 0 ? [] : [{ targets: actionColumn, orderable: false, searchable: false }],
+                language: { url: '/assets/libs/datatables.net/js/es-ES.json' },
+            });
+        }
     });
 
     document.addEventListener('alpine:init', () => {

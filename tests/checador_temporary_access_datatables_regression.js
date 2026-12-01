@@ -15,7 +15,12 @@ const listeners = new Map();
 const initialized = new Map();
 const focusListeners = [];
 const reloadCounts = new Map();
+const requests = [];
+const errors = [];
+tables.forEach((table) => { table.closest = () => ({ before: (node) => errors.push({ table, node }) }); });
+
 const document = {
+    createElement() { return { setAttribute() {}, textContent: '', hidden: false }; },
     readyState: 'complete',
     visibilityState: 'visible',
     addEventListener(type, callback) {
@@ -47,6 +52,11 @@ function jquery(element) {
         },
     };
 }
+jquery.ajax = (options) => {
+    const request = { options, done(fn) { this.onDone = fn; return this; }, fail(fn) { this.onFail = fn; return this; },
+        abort() { this.aborted = true; if (this.onFail) this.onFail({ status: 0 }, 'abort'); } };
+    requests.push(request); return request;
+};
 jquery.fn = { DataTable() {} };
 jquery.fn.DataTable.isDataTable = (table) => initialized.has(table);
 
@@ -81,7 +91,7 @@ assert.equal(administrative.columns.at(-1).searchable, false);
 assert.equal(legacyPagination.hidden, true, 'legacy server pagination is hidden after DataTables takes over, preventing double pagination');
 
 const attendanceRequest = { draw: 2, start: 50, length: 25, search: { value: 'Vigente', regex: false }, order: [{ column: 3, dir: 'asc' }] };
-attendance.ajax.data(attendanceRequest);
+attendance.ajax(attendanceRequest, () => {}, { oLanguage: {} });
 assert.equal(attendanceRequest.start, 50, 'the selected DataTables page offset is retained');
 assert.equal(attendanceRequest.length, 25);
 assert.equal(attendanceRequest.table, 'attendance');
@@ -94,7 +104,7 @@ assert.equal(attendanceRequest.order[0].column, 3, 'sort column passes to the se
 assert.equal(attendanceRequest.order[0].dir, 'asc', 'sort direction passes to the server');
 
 const administrativeRequest = { draw: 1, start: 0, length: 25, search: { value: 'Activa', regex: false }, order: [{ column: 0, dir: 'desc' }] };
-administrative.ajax.data(administrativeRequest);
+administrative.ajax(administrativeRequest, () => {}, { oLanguage: {} });
 assert.equal(administrativeRequest.table, 'administrative', 'administrative search is independent from attendance history');
 assert.equal(administrativeRequest.workplace_id, '7');
 assert.equal(administrativeRequest.search.value, 'Activa');
@@ -111,14 +121,55 @@ assert.equal(attendance.columns.at(-1).render(rowAfterPaging.actions_html, 'disp
 assert.equal(attendance.columns.at(-1).render(rowAfterPaging.actions_html, 'filter'), '', 'action form markup is excluded from searches');
 assert.equal(administrative.columns.at(-1).render(rowAfterPaging.actions_html, 'display'), rowAfterPaging.actions_html,
     'administrative revoke actions remain present on a paged row');
-focusListeners[0]();
-assert.equal(reloadCounts.get(tables[0]), 1, 'returning to Portal3 refreshes attendance after the Reader may have used a PIN');
-assert.equal(reloadCounts.get(tables[1]), 1, 'returning to Portal3 independently refreshes administrative PIN status');
+assert.equal(focusListeners.length, 0, 'focus does not trigger duplicate history reloads');
+listeners.get('visibilitychange')[0]();
+assert.equal(reloadCounts.get(tables[0]), undefined, 'visibility does not duplicate an in-flight request');
+assert.equal(reloadCounts.get(tables[1]), undefined);
 
-// Re-evaluating the initializer must not create duplicate DataTables.
-vm.runInNewContext(source, sandbox, { filename: 'checador.temporary-access.init.js' });
-assert.equal(initialized.size, 2, 'DataTables is never initialized twice for either table');
-assert.equal(focusListeners.length, 2, 'existing focus refresh hooks are registered for the page lifecycle');
+const callbacks = [];
+const language = { oLanguage: {} };
+const request = (draw) => attendance.ajax({ draw, start: 0, length: 25 }, (value) => callbacks.push(value), language);
+request(3);
+assert.equal(requests[0].aborted, true, 'superseded requests are cancelled');
+requests.at(-1).onDone({ draw: 3, recordsTotal: 1, recordsFiltered: 1, data: [{ worker_name: 'Ana' }] });
+assert.equal(callbacks.at(-1).data[0].worker_name, 'Ana');
+assert.equal(errors.at(-1).node.hidden, true);
+request(4);
+requests.at(-1).onFail({ status: 503 }, 'error');
+assert.match(errors.at(-1).node.textContent, /no está disponible/);
+assert.equal(callbacks.at(-1).data[0].worker_name, 'Ana', 'failed refresh keeps labelled last confirmed data');
+request(5);
+requests.at(-1).onDone({ draw: 5, recordsTotal: 1, recordsFiltered: 2, data: [] });
+assert.match(errors.at(-1).node.textContent, /no es válida/);
+for (const [code, phrase] of [[401, /sesión terminó/], [403, /estación/], [422, /otra pestaña/], [500, /No fue posible/], [503, /no está disponible/], [0, /conectar/]]) {
+    request(code + 600);
+    requests.at(-1).onFail({ status: code }, 'error');
+    assert.match(errors.at(-1).node.textContent, phrase);
+}
+request(700);
+requests.at(-1).onFail({ status: 200 }, 'parsererror');
+assert.match(errors.at(-1).node.textContent, /no es válida/);
+request(701);
+requests.at(-1).onDone({ draw: 701, recordsTotal: 0, recordsFiltered: 0, data: [], error: 'falló' });
+assert.match(errors.at(-1).node.textContent, /no es válida/);
+const beforeAbort = callbacks.length;
+request(702); request(703);
+assert.equal(callbacks.length, beforeAbort, 'an aborted superseded request is not reported as a failure');
+listeners.get('visibilitychange')[0]();
+assert.equal(reloadCounts.get(tables[0]), undefined, 'repeated visibility events do not replace an in-flight refresh');
+requests.at(-1).onDone({ draw: 703, recordsTotal: 0, recordsFiltered: 0, data: [] });
+assert.equal(errors.at(-1).node.hidden, true, 'valid recovery clears the error');
+assert.equal(language.oLanguage.sEmptyTable, 'No hay registros en este historial.');
+listeners.get('visibilitychange')[0]();
+assert.equal(reloadCounts.get(tables[0]), 1, 'visibility refresh resumes after the request completes');
+let administrativeResult;
+administrative.ajax({ draw: 2, start: 0, length: 25 }, (value) => { administrativeResult = value; }, { oLanguage: {} });
+requests.at(-1).onFail({ status: 403 }, 'error');
+assert.match(errors.at(-1).node.textContent, /estación/);
+assert.equal(administrativeResult.data.length, 0, 'administrative history also reports an unavailable read');
+administrative.ajax({ draw: 3, start: 0, length: 25 }, () => {}, { oLanguage: {} });
+requests.at(-1).onDone({ draw: 2, recordsTotal: 0, recordsFiltered: 0, data: [] });
+assert.match(errors.at(-1).node.textContent, /no es válida/, 'mismatched draw is rejected');
 
 const isolationSource = fs.readFileSync(path.join(__dirname, '../public/assets/js/core/datatables-scroll-isolation.js'), 'utf8');
 class IsolationNode {

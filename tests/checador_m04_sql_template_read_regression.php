@@ -205,6 +205,18 @@ Capsule::table('op_rh_v2_turnos_plantillas')->insert([
     'id' => 20, 'clave' => 'SQL_FAILURE_PROBE', 'version' => 1, 'nombre' => 'No mostrar',
     'tipo_turno' => 'REGULAR', 'scope' => 'GLOBAL', 'id_estacion' => null, 'es_activo' => 1,
 ]);
+$manyTemplates = [];
+for ($i = 0; $i < 201; $i++) {
+    $manyTemplates[] = ['clave' => sprintf('TEST-PAGE-%03d', $i), 'version' => 1, 'nombre' => 'Turno de prueba',
+        'tipo_turno' => 'REGULAR', 'scope' => 'STATION', 'id_estacion' => 1, 'es_activo' => 1];
+}
+Capsule::table('op_rh_v2_turnos_plantillas')->insert($manyTemplates);
+$firstCatalogPage = $reader->getShiftTemplates($user, 1, 1, 200);
+$secondCatalogPage = $reader->getShiftTemplates($user, 1, 2, 200);
+$combinedKeys = array_column(array_merge($firstCatalogPage['data']['items'] ?? [], $secondCatalogPage['data']['items'] ?? []), 'clave');
+$assert(($firstCatalogPage['ok'] ?? false) && ($secondCatalogPage['ok'] ?? false)
+    && count(array_filter($combinedKeys, static fn(string $key): bool => str_starts_with($key, 'TEST-PAGE-'))) === 201,
+    'M04 SQL reader returns all 201 test templates across catalog pages');
 Capsule::schema()->drop('op_rh_v2_shift_template_station_lineage');
 $sqlFailure = $reader->getShiftTemplates($user, 1, 1, 200, 'GLOBAL');
 $assert(($sqlFailure['error']['kind'] ?? '') === 'database_unavailable' && ($sqlFailure['error']['status'] ?? 0) === 503,
@@ -224,10 +236,10 @@ $renderSource = $renderStart !== false && $renderEnd !== false
 $viewSource = file_get_contents(__DIR__ . '/../app/Views/departamento-operativo/2-recursos-humanos/checador/schedule-history.php') ?: '';
 $templatesJs = file_get_contents(__DIR__ . '/../public/assets/js/departamento-operativo/2-recursos-humanos/checador.schedule-history.templates.init.js') ?: '';
 $assert(str_contains($controllerSource, 'new ChecadorShiftTemplateSqlReadService(null, ChecadorShiftTemplateSqlWriteService::CONNECTION_NAME)')
-    && str_contains($controllerSource, 'getShiftTemplates($currentUser, $workplaceId, 1, 200)'),
+    && str_contains($controllerSource, 'getShiftTemplates($currentUser, $workplaceId, $catalogPage, 200, $scope)') && str_contains($controllerSource, "\$readCompleteCatalog('STATION')"),
     'M04 catalog route reads from its authorized SQL connection');
 $assert($renderSource !== '' && str_contains($renderSource, "\$templateCatalogAccess['include_global_templates'] ?? false")
-    && str_contains($renderSource, "getShiftTemplates(\$currentUser, \$workplaceId, 1, 200, 'GLOBAL')"),
+    && str_contains($renderSource, "\$readCompleteCatalog('GLOBAL')"),
     'M04 loads global source schedules only when the authorized catalog scope permits customization');
 $assert(str_contains($controllerSource, "\$detailError === 'database_unavailable' ? 'database_error'")
     && str_contains($controllerSource, "\$catalog['error']['kind'] ?? '') === 'permission_denied'")
@@ -271,5 +283,10 @@ $assert(str_contains($controllerSource, 'getShiftTemplateVersion(')
     && str_contains($templatesJs, 'Array.isArray(confirmed.segmentos) ? [...confirmed.segmentos] : null'),
     'write success requires SQL segment readback and DataTables receives a DOM row without array fallback');
 
+$assert(substr_count($templatesJs, 'lengthMenu: [25, 50, 75, 100]') === 2
+    && substr_count($templatesJs, 'pageLength: 25') === 2
+    && !str_contains($renderSource, 'array_slice($catalogItems, 0, 50)')
+    && !str_contains($renderSource, 'array_slice($globalItems, 0, 50)'),
+    'both catalog tables provide the requested sizes and the controller does not truncate at 50');
 echo "\n{$passes} PASS, {$fails} FAIL\n";
 exit($fails === 0 ? 0 : 1);

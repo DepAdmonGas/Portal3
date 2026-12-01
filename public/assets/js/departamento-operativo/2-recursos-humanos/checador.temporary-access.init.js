@@ -34,19 +34,21 @@
         const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
         return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
     };
-    const reloadTemporaryAccessDataTables = (resetPaging = false) => {
+    const reloadTemporaryAccessDataTables = (resetPaging = false, source = null) => {
         const $ = window.jQuery;
         if (!$?.fn?.DataTable) return false;
         let refreshed = false;
         document.querySelectorAll('#temporary-access-history-table, #administrative-pin-history-table').forEach((table) => {
+            if (source && table.dataset.historySource !== source) return;
             if (!$.fn.DataTable.isDataTable(table)) return;
+            if (!resetPaging && table.dataset.historyLoading === '1') return;
             $(table).DataTable().ajax.reload(null, resetPaging);
             refreshed = true;
         });
         return refreshed;
     };
     const refreshTemporaryAccessHistory = async (url) => {
-        if (reloadTemporaryAccessDataTables(true)) return;
+        if (reloadTemporaryAccessDataTables(true, 'attendance')) return;
         const historyRegion = document.querySelector('#temporary-access-history-region');
         if (!url || !historyRegion) return;
         try {
@@ -116,6 +118,20 @@
             const initialOrder = isAttendance
                 ? [[attendanceSort[pageQuery.get('history_sort')] ?? 3, ['asc', 'desc'].includes(pageQuery.get('history_direction')) ? pageQuery.get('history_direction') : 'desc']]
                 : [[0, 'desc']];
+            let pendingRequest = null;
+            let sequence = 0;
+            let lastGood = null;
+            let errorBox = null;
+            const showHistoryError = (message) => {
+                if (!errorBox) {
+                    errorBox = document.createElement('div');
+                    errorBox.className = 'alert alert-warning mt-2';
+                    errorBox.setAttribute('role', 'alert');
+                    table.closest('.datatables, .table-responsive')?.before(errorBox);
+                }
+                errorBox.textContent = message;
+                errorBox.hidden = !message;
+            };
             $(table).DataTable({
                 processing: true,
                 serverSide: true,
@@ -131,19 +147,53 @@
                     { targets: '_all', className: 'align-middle' },
                     { targets: -1, orderable: false, searchable: false, className: 'align-middle text-center' },
                 ],
-                ajax: {
-                    url,
-                    type: 'GET',
-                    data: (request) => {
-                        request.table = source;
-                        request.workplace_id = workplaceId;
-                        if (isAttendance) {
-                            ['status', 'search', 'worker_id', 'from', 'to'].forEach((key) => {
-                                request[`history_${key}`] = pageQuery.get(`history_${key}`) || '';
-                            });
+                ajax: (request, callback, settings) => {
+                    const current = ++sequence;
+                    if (pendingRequest) pendingRequest.abort();
+                    table.dataset.historyLoading = '1';
+                    request.table = source;
+                    request.workplace_id = workplaceId;
+                    if (isAttendance) {
+                        ['status', 'search', 'worker_id', 'from', 'to'].forEach((key) => {
+                            request[`history_${key}`] = pageQuery.get(`history_${key}`) || '';
+                        });
+                    }
+                    const finishFailure = (message) => {
+                        if (settings?.oLanguage) { settings.oLanguage.sEmptyTable = ''; settings.oLanguage.sZeroRecords = ''; }
+                        showHistoryError(message + (lastGood ? ' Se muestra la última consulta confirmada; actualiza para reintentar.' : ' No se pudo confirmar el historial.'));
+                        callback(lastGood ? { ...lastGood, draw: request.draw } : { draw: request.draw, recordsTotal: 0, recordsFiltered: 0, data: [] });
+                    };
+                    pendingRequest = $.ajax({ url, type: 'GET', data: request, dataType: 'json', cache: false });
+                    pendingRequest.done((json) => {
+                        if (current !== sequence) return;
+                        pendingRequest = null;
+                        delete table.dataset.historyLoading;
+                        if (!json || !Number.isInteger(json.draw) || json.draw !== Number(request.draw)
+                            || !Number.isInteger(json.recordsTotal) || json.recordsTotal < 0
+                            || !Number.isInteger(json.recordsFiltered) || json.recordsFiltered < 0
+                            || json.recordsFiltered > json.recordsTotal || !Array.isArray(json.data)
+                            || (json.error !== undefined && (typeof json.error !== 'string' || json.error !== ''))) {
+                            finishFailure('La respuesta del historial no es válida.');
+                            return;
                         }
-                    },
-                    dataSrc: 'data',
+                        lastGood = json;
+                        if (settings?.oLanguage) { settings.oLanguage.sEmptyTable = 'No hay registros en este historial.'; settings.oLanguage.sZeroRecords = 'No se encontraron registros.'; }
+                        showHistoryError('');
+                        callback(json);
+                    }).fail((xhr, status) => {
+                        if (current !== sequence || status === 'abort') return;
+                        pendingRequest = null;
+                        delete table.dataset.historyLoading;
+                        if ([401, 403, 422].includes(xhr?.status)) lastGood = null;
+                        const messages = {
+                            401: 'La sesión terminó. Inicia sesión nuevamente.',
+                            403: 'No tienes acceso al historial o cambió la estación. Recarga la página y verifica la estación seleccionada.',
+                            422: 'La consulta no es válida o cambió la estación en otra pestaña. Recarga la página y verifica los filtros.',
+                            500: 'No fue posible consultar el historial.',
+                            503: 'El historial no está disponible en este momento.',
+                        };
+                        finishFailure(messages[xhr?.status] || (status === 'parsererror' ? 'La respuesta del historial no es válida.' : 'No fue posible conectar para consultar el historial.'));
+                    });
                 },
                 columns,
                 language: { url: '/assets/libs/datatables.net/js/es-ES.json' },
@@ -326,7 +376,6 @@
             });
         }
         initHistoryDataTables();
-        window.addEventListener('focus', () => { reloadTemporaryAccessDataTables(false); });
         document.addEventListener('visibilitychange', () => {
             if (document.visibilityState === 'visible') reloadTemporaryAccessDataTables(false);
         });
@@ -340,6 +389,15 @@
             modal.addEventListener('hidden.bs.modal', () => {
                 if (modal.id === 'personnel-pin-modal') destroyTemporaryPinSelect2(modal);
                 modal.querySelectorAll('[data-one-time-pin]').forEach((pin) => { pin.textContent = ''; });
+                if (modal.id === 'configuration-pin-modal') {
+                    const issued = modal.querySelector('[data-configuration-pin-result]');
+                    const form = modal.querySelector('#configuration-pin-form');
+                    const actions = modal.querySelector('[data-configuration-pin-actions]');
+                    if (issued) issued.remove();
+                    if (form) { form.hidden = false; form.reset(); }
+                    if (actions) actions.hidden = false;
+                    modal.querySelector('.modal-body > .alert')?.remove();
+                }
             });
             modal.querySelectorAll('[data-copy-pin]').forEach((button) => {
                 button.addEventListener('click', async () => {

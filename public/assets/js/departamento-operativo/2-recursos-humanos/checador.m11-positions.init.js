@@ -28,9 +28,10 @@ document.addEventListener('alpine:init', () => {
                 processing: false,
                 serverSide: false,
                 autoWidth: false,
-                stateSave: true,
+                stateSave: false,
                 order: [[0, 'asc']],
-                pageLength: 10,
+                pageLength: 25,
+                lengthMenu: [25, 50, 75, 100],
                 language: { url: '/assets/libs/datatables.net/js/es-ES.json' },
                 columns: [
                     {

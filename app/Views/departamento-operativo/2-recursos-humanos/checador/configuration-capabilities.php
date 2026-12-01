@@ -21,9 +21,9 @@ $capabilityBase = '/departamento-operativo/recursos-humanos/checador/configuraci
         </div>
         <div class="card-body">
             <?php if (empty($actorAccess['can_write'])): ?>
-                <div class="alert alert-info mb-0" role="status">Acceso de consulta. Para modificar grants se requiere el permiso efectivo de edición de Recursos Humanos y alcance global completo del Checador.</div>
+                <div class="alert alert-info mb-0" role="status">Acceso de consulta. Para modificar permisos se requiere autorización de edición de Recursos Humanos y alcance global completo del Checador.</div>
             <?php else: ?>
-                <p class="mb-0">Los grants por puesto y usuario son globales. Las denegaciones individuales prevalecen sobre el puesto. “Heredar” restaura el permiso efectivo del puesto.</p>
+                <p class="mb-0">Los permisos por puesto y usuario son globales. Las denegaciones individuales prevalecen sobre el puesto. “Heredar” restaura el permiso efectivo del puesto.</p>
             <?php endif; ?>
         </div>
     </div>
@@ -68,7 +68,7 @@ $capabilityBase = '/departamento-operativo/recursos-humanos/checador/configuraci
                                 <p class="mb-0">No hay puestos activos aplicables al catálogo de capacidades.</p>
                             <?php else: ?>
                                 <div class="table-responsive">
-                                    <table class="table table-sm table-striped align-middle mb-0">
+                                    <table class="table table-striped table-bordered align-middle mb-0 w-100 portal-table" style="font-size: .82rem;">
                                         <thead><tr><th>Puesto</th><th class="text-end">Acción</th></tr></thead>
                                         <tbody><?php foreach ($positions as $position): ?>
                                             <tr>
@@ -93,7 +93,7 @@ $capabilityBase = '/departamento-operativo/recursos-humanos/checador/configuraci
                                 <p class="mb-0">No hay usuarios activos en puestos aplicables al catálogo.</p>
                             <?php else: ?>
                                 <div class="table-responsive">
-                                    <table class="table table-sm table-striped align-middle mb-0">
+                                    <table class="table table-striped table-bordered align-middle mb-0 w-100 portal-table" style="font-size: .82rem;">
                                         <thead><tr><th>Usuario</th><th>Puesto</th><th class="text-end">Acción</th></tr></thead>
                                         <tbody><?php foreach ($users as $user): ?>
                                             <tr>

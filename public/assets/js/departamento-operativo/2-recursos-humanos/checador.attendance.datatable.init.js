@@ -55,8 +55,8 @@ window.initChecadorAttendanceDataTable = function (root) {
         paging: true,
         info: true,
         ordering: true,
-        pageLength: 15,
-        lengthMenu: [15, 30, 50, 100],
+        pageLength: 25,
+        lengthMenu: [25, 50, 75, 100],
         order: [[0, 'asc']],
         columnDefs: [
             { orderable: false, searchable: false, targets: [8] }

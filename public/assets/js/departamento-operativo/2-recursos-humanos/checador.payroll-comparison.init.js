@@ -42,9 +42,11 @@
                 if (window.jQuery.fn.DataTable.isDataTable(this)) return;
                 window.jQuery(this).DataTable({
                     pageLength: 25,
-                    lengthMenu: [10, 25, 50],
+                    lengthMenu: [25, 50, 75, 100],
+                    autoWidth: false,
                     order: [],
                     language: {
+                        url: '/assets/libs/datatables.net/js/es-ES.json',
                         emptyTable: 'No hay registros para mostrar.',
                         info: 'Mostrando _START_ a _END_ de _TOTAL_ registros',
                         infoEmpty: 'Sin registros',

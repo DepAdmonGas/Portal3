@@ -68,31 +68,29 @@
             });
         }
 
+        const serverFilter = document.querySelector('[data-journey-server-filter]');
+        const pageSize = serverFilter && serverFilter.querySelector('[data-journey-page-size]');
+        if (pageSize && serverFilter) {
+            pageSize.addEventListener('change', function () {
+                serverFilter.requestSubmit();
+            });
+        }
+
         if (table && window.jQuery && window.jQuery.fn && window.jQuery.fn.DataTable) {
             const $ = window.jQuery;
-            let dataTable = null;
             if (!$.fn.DataTable.isDataTable(table)) {
-                dataTable = $(table).DataTable({
+                $(table).DataTable({
+                    autoWidth: false,
+                    searching: false,
+                    paging: false,
+                    lengthChange: false,
+                    info: false,
+                    ordering: false,
+                    dom: 't',
                     pageLength: 25,
-                    lengthMenu: [10, 25, 50],
-                    order: [[0, 'desc']],
-                    columnDefs: [{ targets: 10, orderable: false, searchable: false }],
-                    language: {
-                        emptyTable: 'No hay resultados de Jornada en esta consulta.',
-                        info: 'Mostrando _START_ a _END_ de _TOTAL_ jornadas',
-                        infoEmpty: 'Sin jornadas',
-                        infoFiltered: '(filtrado de _MAX_ jornadas cargadas)',
-                        lengthMenu: 'Mostrar _MENU_ jornadas',
-                        loadingRecords: 'Cargando…',
-                        processing: 'Procesando…',
-                        search: 'Buscar en resultados cargados:',
-                        zeroRecords: 'No se encontraron jornadas en los resultados cargados',
-                        paginate: { first: 'Primera', last: 'Última', next: 'Siguiente', previous: 'Anterior' },
-                        aria: { sortAscending: ': ordenar ascendente', sortDescending: ': ordenar descendente' }
-                    }
+                    lengthMenu: [25, 50, 75, 100],
+                    language: { url: '/assets/libs/datatables.net/js/es-ES.json' }
                 });
-            } else {
-                dataTable = $(table).DataTable();
             }
             form.addEventListener('reset', function () {
                 if (end) end.setCustomValidity('');

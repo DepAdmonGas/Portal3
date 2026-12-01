@@ -391,8 +391,8 @@ $assert(str_contains($moduleJs, 'showIncidence(row,')
     && str_contains($moduleJs, 'revision.created_by_user_id')
     && str_contains($moduleJs, 'row.uuid_incidencia'),
     'detail and persisted revision data are populated from the authorized SQL response after each asynchronous draw');
-$assert(str_contains($renderedIncidenceView, '<div class="modal-footer"><button type="button" class="btn bg-danger-subtle text-danger" data-bs-dismiss="modal"><i class="ti ti-x me-1"')
-    && str_contains($renderedIncidenceView, '>Cerrar</button></div>'),
+$assert(str_contains($renderedIncidenceView, 'class="btn-close btn-close-white" data-bs-dismiss="modal"')
+    && !str_contains($renderedIncidenceView, '>Cerrar</button></div>'),
     'shared detail/history modal uses the right-aligned Portal3 red-soft close button');
 $assert(str_contains($controller, 'm06AdministrativeIncidenceSqlService()')
     && !str_contains($controller, '$reader->createIncidence($user')
@@ -459,7 +459,7 @@ $assert(str_contains($view, '<i class="ti ti-search me-1"')
     && str_contains($view, '<i class="ti ti-plus me-1"')
     && str_contains($view, '<i class="ti ti-eye me-1"')
     && str_contains($view, '<i class="ti ti-history me-1"')
-    && str_contains($view, '<i class="ti ti-x me-1"'),
+    && str_contains($view, 'btn-close btn-close-white'),
     'M06 dropdown actions and modal close control include the requested Tabler icons');
 $searchOption = strpos($view, 'Buscar incidencias</button>');
 $createOption = strpos($view, 'Nueva incidencia</button>');
@@ -483,7 +483,7 @@ $assert(str_contains($view, 'card-header bg-primary text-white')
     && str_contains($view, 'btn btn-light dropdown-toggle text-dark')
     && str_contains($view, 'modal-header modal-colored-header bg-primary text-white')
     && str_contains($view, 'ti ti-plus me-1')
-    && str_contains($view, 'btn btn-outline-danger')
+    && str_contains($view, 'btn btn-light')
     && str_contains($view, 'btn btn-success')
     && str_contains($view, 'btn btn-primary'),
     'card, icon dropdown, modal headers and modal footer buttons reuse the referenced Portal3 components');

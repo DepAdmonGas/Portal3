@@ -150,7 +150,7 @@ $assert(str_contains($view, 'id="punch-report-worker" name="worker_id"')
 $assert(str_contains($view, 'name="worker_id"') && !str_contains($view, 'name="workplace_id"')
     && str_contains($view, 'from_date') && str_contains($view, 'to_date')
     && str_contains($reportMethod, '$this->sessionWorkplaceId($access)'), 'view filters by canonical worker and UTC range while locality comes from authorized session');
-$assert(str_contains($view, 'if (!empty($canDownload))') && str_contains($datatableJs, 'pageLength: 25') && str_contains($datatableJs, 'lengthMenu: [10, 25, 50, 100]'), 'CSV control follows download permission and DataTables provides the only page-size/pagination controls');
+$assert(str_contains($view, 'if (!empty($canDownload))') && str_contains($datatableJs, 'pageLength: 25') && str_contains($datatableJs, 'lengthMenu: [25, 50, 75, 100]'), 'CSV control follows download permission and DataTables provides the only page-size/pagination controls');
 $assert(str_contains($datatableJs, "url: '/assets/libs/datatables.net/js/es-ES.json'")
     && str_contains($view, 'un periodo sin resultados no confirma ausencia laboral'), 'empty results reuse the institutional Spanish language file while the report explains the evidence limit');
 $assert(str_contains($view, 'Los eventos sin instante de captura confirmado no se incluyen')
@@ -159,7 +159,7 @@ $assert(str_contains($view, 'Los eventos sin instante de captura confirmado no s
     && !str_contains($datatableJs, '_occurred_local'), 'report does not fabricate local time and labels unresolved occurrence time');
 $assert(str_contains($view, 'class="datatables"')
     && str_contains($view, 'class="table-responsive overflow-x-auto pb-4"')
-    && str_contains($view, 'class="table table-striped table-bordered mb-0 text-nowrap align-middle" width="100%"')
+    && str_contains($view, 'class="table table-striped table-bordered mb-0 text-nowrap align-middle w-100 portal-table"')
     && str_contains($datatableJs, "title: 'Estación'")
     && !str_contains($view, '<thead'), 'report reuses the Día Doble table HTML structure and institutional responsive classes');
 $assert(str_contains($view, 'id="checador-punch-detail-modal"') && str_contains($view, 'modal-dialog-scrollable') && str_contains($view, 'aria-labelledby') && str_contains($view, 'modal-colored-header bg-primary text-white') && str_contains($view, 'btn bg-danger-subtle text-danger') && str_contains($datatableJs, 'bootstrap.Modal.getOrCreateInstance'), 'each event detail uses the shared accessible Portal3 modal and close style');
@@ -196,7 +196,7 @@ $assert(str_contains($diaDobleJs, 'processing: false')
     && str_contains($diaDobleJs, 'pageLength: 25')
     && str_contains($datatableJs, 'pageLength: 25')
     && str_contains($diaDobleJs, 'lengthMenu: [10, 25, 50, 100]')
-    && str_contains($datatableJs, 'lengthMenu: [10, 25, 50, 100]')
+    && str_contains($datatableJs, 'lengthMenu: [25, 50, 75, 100]')
     && str_contains($datatableJs, 'serverSide: true'), 'report matches Día Doble DataTables controls and configuration while retaining only the required server-side mode');
 $assert(str_contains($datatableJs, 'showRequestError()')
     && str_contains($datatableJs, 'dataSrc: function (json)')

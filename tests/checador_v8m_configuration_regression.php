@@ -325,8 +325,8 @@ $assert(str_contains($checadorReaderProfileJs, "this.password = '';")
     && str_contains($checadorReaderProfileJs, "this.passwordConfirm = '';")
     && !str_contains($checadorReaderProfileJs, 'password: this.password'), 'original reader profile editor starts with blank, write-only credential fields');
 $assert(str_contains($configurationJs, "querySelectorAll('[data-checador-configuration-datatable]')")
-    && str_contains($configurationJs, 'pageLength: 15') && str_contains($configurationJs, 'lengthMenu: [15, 30, 50, 100]')
-    && str_contains($configurationJs, "scrollX: ''") && str_contains($configurationJs, "scrollY: ''")
+    && str_contains($configurationJs, 'pageLength: 25') && str_contains($configurationJs, 'lengthMenu: [25, 50, 75, 100]')
+    && !str_contains($configurationJs, "scrollX:") && !str_contains($configurationJs, "scrollY:")
     && str_contains($configurationJs, 'drawCallback')
     && str_contains($checadorController, 'checador.configuration.datatable.init.js'), 'positions DataTable reuses the Checador initializer and maintains dropdowns after redraw');
 $assert(str_contains($checadorController, 'checador.attendance-policy.init.js')
@@ -338,7 +338,7 @@ $assert(str_contains($checadorController, 'checador.attendance-policy.init.js')
 $configurationMethod = $methodSlice($checadorController, 'public function configuration(): void', 'public function saveConfigurationPosition(): void');
 $assert(str_contains($permissionsJs, 'pageLength: 15') && str_contains($permissionsJs, 'lengthMenu: [15, 30, 50, 100]')
     && str_contains($permissionsJs, "url: '/assets/libs/datatables.net/js/es-ES.json'")
-    && str_contains($configurationJs, 'pageLength: 15') && str_contains($configurationJs, 'lengthMenu: [15, 30, 50, 100]')
+    && str_contains($configurationJs, 'pageLength: 25') && str_contains($configurationJs, 'lengthMenu: [25, 50, 75, 100]')
     && !str_contains($configurationJs, 'pagingType:') && !str_contains($configurationJs, 'dom:')
     && !str_contains($configurationMethod, '/assets/libs/datatables.net-bs5/js/dataTables.bootstrap5.min.js'),
     'configuration uses the same DataTables core pagination defaults as the institutional Permisos table');

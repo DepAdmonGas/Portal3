@@ -293,7 +293,7 @@ final class ChecadorController extends BaseController
                     '/assets/libs/select2/dist/js/select2.full.min.js',
                     '/assets/js/core/module-station-selector.js',
                     '/assets/js/departamento-operativo/2-recursos-humanos/checador.module-station.init.js?v=20261027-1',
-                    '/assets/js/departamento-operativo/2-recursos-humanos/checador.role-comodines.datatable.init.js?v=20261110-1',
+                    '/assets/js/departamento-operativo/2-recursos-humanos/checador.role-comodines.datatable.init.js?v=20261201-9',
                     '/assets/js/departamento-operativo/2-recursos-humanos/checador.role-comodines.programming.init.js?v=20261123-1',
                 ],
                 'help' => false,
@@ -365,10 +365,18 @@ final class ChecadorController extends BaseController
         $workerRaw = $query['worker_id'] ?? null;
         $workerId = $workerRaw === null || $workerRaw === '' ? null : self::positiveInteger($workerRaw);
         $workerInvalid = $workerRaw !== null && $workerRaw !== '' && $workerId === null;
+        $searchRaw = $query['worker_search'] ?? '';
+        $workerSearch = is_string($searchRaw) ? trim($searchRaw) : '';
+        $searchInvalid = !is_string($searchRaw)
+            || (function_exists('mb_strlen') ? mb_strlen($workerSearch, 'UTF-8') : strlen($workerSearch)) > 120;
         $pageRaw = $query['page'] ?? 1;
         $page = self::positiveInteger($pageRaw);
         $pageInvalid = $page === null;
         $page ??= 1;
+        $perPageRaw = $query['per_page'] ?? ChecadorJourneySqlReadService::DEFAULT_PAGE_SIZE;
+        $perPage = self::positiveInteger($perPageRaw);
+        $perPageInvalid = $perPage === null || !in_array($perPage, [25, 50, 75, 100], true);
+        $perPage = $perPageInvalid ? ChecadorJourneySqlReadService::DEFAULT_PAGE_SIZE : $perPage;
         $state = $workplaceId === null ? 'selection_required' : 'filter_required';
         $stateMessage = $workplaceId === null
             ? 'Selecciona una estación o departamento autorizado para consultar su padrón y sus jornadas.'
@@ -379,21 +387,21 @@ final class ChecadorController extends BaseController
             : self::journeyWorkerRosterOptions($workplaceId, $startDate, $endDate);
         $workerOptions = $rosterOptions['workers'];
         $workerOptionsMessage = $rosterOptions['message'];
-        $pagination = ['page' => $page, 'per_page' => ChecadorJourneySqlReadService::DEFAULT_PAGE_SIZE, 'total_records' => 0, 'total_pages' => 0];
+        $pagination = ['page' => $page, 'per_page' => $perPage, 'total_records' => 0, 'total_pages' => 0];
         $excludedUnverifiedCount = 0;
 
         if ($workplaceId === null) {
             // Dirección must choose an authorized locality explicitly. Do not
             // query the roster or C01 until the server has a validated scope.
             $state = 'selection_required';
-        } elseif ($workerInvalid || $pageInvalid) {
+        } elseif ($workerInvalid || $pageInvalid || $perPageInvalid || $searchInvalid) {
             $state = 'invalid_filter';
-            $stateMessage = 'El trabajador o la página solicitados no son válidos.';
+            $stateMessage = 'Revisa los filtros de colaborador y paginación.';
         } elseif (($startDate === null) !== ($endDate === null)) {
             $state = 'invalid_filter';
             $stateMessage = 'Indica ambas fechas para consultar el periodo laboral.';
         } elseif ($startDate !== null && $endDate !== null) {
-            $read = (new ChecadorJourneySqlReadService())->read($workplaceId, $startDate, $endDate, $workerId, $page);
+            $read = (new ChecadorJourneySqlReadService())->read($workplaceId, $startDate, $endDate, $workerId, $page, $perPage, $workerSearch);
             if (($read['ok'] ?? false) === true) {
                 $state = 'success';
                 $stateMessage = '';
@@ -439,6 +447,7 @@ final class ChecadorController extends BaseController
             'startDate' => $startDate ?? '',
             'endDate' => $endDate ?? '',
             'selectedWorkerId' => $workerId,
+            'workerSearch' => $workerSearch,
             'workerSelectOptions' => $workerOptions,
             'workerOptionsMessage' => $workerOptionsMessage,
             'journeys' => $journeys,
@@ -459,7 +468,7 @@ final class ChecadorController extends BaseController
                 '/assets/libs/select2/dist/js/i18n/es.js',
                 '/assets/libs/datatables.net/js/jquery.dataTables.min.js',
                 '/assets/js/departamento-operativo/2-recursos-humanos/checador.module-station.init.js?v=20261120-journeys-1',
-                '/assets/js/departamento-operativo/2-recursos-humanos/checador.journeys.datatable.init.js?v=20261120-5',
+                '/assets/js/departamento-operativo/2-recursos-humanos/checador.journeys.datatable.init.js?v=20261201-9',
             ],
             'help' => false,
         ], 'departamento-operativo');
@@ -694,7 +703,7 @@ final class ChecadorController extends BaseController
                     '/assets/libs/datatables.net/js/jquery.dataTables.min.js',
                     '/assets/js/core/module-station-selector.js',
                     '/assets/js/departamento-operativo/2-recursos-humanos/checador.module-station.init.js?v=20261027-1',
-                    '/assets/js/departamento-operativo/2-recursos-humanos/checador.incidences.datatable.init.js?v=20261123-1',
+                    '/assets/js/departamento-operativo/2-recursos-humanos/checador.incidences.datatable.init.js?v=20261201-9',
                 ],
                 'help' => false,
             ],
@@ -773,7 +782,7 @@ final class ChecadorController extends BaseController
         $start = self::nonNegativeInteger($payload['start'] ?? 0);
         $length = self::positiveInteger($payload['length'] ?? 25);
         if ($draw === null || $workplaceId === null || $start === null || $start > 10000000
-            || $length === null || !in_array($length, [10, 25, 50, 100], true)) {
+            || $length === null || !in_array($length, [10, 25, 50, 75, 100], true)) {
             return ['ok' => false, 'error' => 'invalid_request', 'draw' => $draw ?? 0];
         }
 
@@ -902,6 +911,12 @@ final class ChecadorController extends BaseController
         $workerInvalid = $workerRaw !== null && $workerRaw !== '' && $workerId === null;
         $type = $readFilter('type');
         $status = $readFilter('status');
+        $adjustmentSearchRaw = $query['search'] ?? '';
+        $adjustmentSearch = is_string($adjustmentSearchRaw) ? trim($adjustmentSearchRaw) : '';
+        $adjustmentSearchInvalid = !is_string($adjustmentSearchRaw) || mb_strlen($adjustmentSearch, 'UTF-8') > 120;
+        $adjustmentPerPage = self::positiveInteger($query['per_page'] ?? 25);
+        $adjustmentPerPageInvalid = $adjustmentPerPage === null || !in_array($adjustmentPerPage, [25, 50, 75, 100], true);
+        $adjustmentPerPage = $adjustmentPerPageInvalid ? 25 : $adjustmentPerPage;
         $page = self::positiveInteger($query['page'] ?? 1);
         $pageInvalid = $page === null;
         $page ??= 1;
@@ -912,7 +927,7 @@ final class ChecadorController extends BaseController
             : 'Selecciona un rango de fechas laborales para consultar ajustes persistidos.';
         $items = [];
         $excludedUnverified = 0;
-        $pagination = ['page' => $page, 'per_page' => ChecadorAdjustmentSqlReadService::DEFAULT_PAGE_SIZE, 'total_records' => 0, 'total_pages' => 0];
+        $pagination = ['page' => $page, 'per_page' => $adjustmentPerPage, 'total_records' => 0, 'total_pages' => 0];
         $workers = [];
         $workerOptionsMessage = '';
         if ($workplaceId !== null && (($startDate === null && $endDate === null) || ($startDate !== null && $endDate !== null))) {
@@ -920,7 +935,7 @@ final class ChecadorController extends BaseController
             $workers = array_values($roster['workers'] ?? []);
             $workerOptionsMessage = (string) ($roster['message'] ?? '');
         }
-        if ($workplaceId !== null && ($workerInvalid || $pageInvalid)) {
+        if ($workplaceId !== null && ($workerInvalid || $pageInvalid || $adjustmentSearchInvalid || $adjustmentPerPageInvalid)) {
             $state = 'invalid_filter';
             $stateMessage = 'Los filtros enviados no son válidos.';
         } elseif ($workplaceId !== null && (($startDate === null) !== ($endDate === null))) {
@@ -932,7 +947,7 @@ final class ChecadorController extends BaseController
                 self::renderAccessDenied('unauthenticated', $workplaceId);
                 return;
             }
-            $read = (new ChecadorAdjustmentSqlReadService())->listForWorkplace($actor, $workplaceId, $filters, $page);
+            $read = (new ChecadorAdjustmentSqlReadService())->listForWorkplace($actor, $workplaceId, $filters, $page, $adjustmentPerPage, $adjustmentSearch);
             if (($read['ok'] ?? false) === true) {
                 $state = 'ready';
                 $stateMessage = '';
@@ -966,7 +981,7 @@ final class ChecadorController extends BaseController
             'workplaces' => $workplaces, 'selectedWorkplaceId' => $workplaceId,
             'selectedWorkplaceName' => $selectedWorkplaceName, 'adjustmentState' => $state,
             'adjustmentStateMessage' => $stateMessage, 'adjustmentItems' => $items,
-            'adjustmentFilters' => $filters, 'adjustmentPagination' => $pagination,
+            'adjustmentFilters' => $filters, 'adjustmentPagination' => $pagination, 'adjustmentSearch' => $adjustmentSearch,
             'adjustmentWorkers' => $workers, 'adjustmentWorkerOptionsMessage' => $workerOptionsMessage,
             'adjustmentExcludedUnverified' => $excludedUnverified,
             'adjustmentTypes' => [
@@ -982,7 +997,7 @@ final class ChecadorController extends BaseController
                 '/assets/js/vendor.min.js', '/assets/js/core/module-station-selector.js',
                 '/assets/libs/select2/dist/js/select2.full.min.js', '/assets/libs/select2/dist/js/i18n/es.js',
                 '/assets/libs/datatables.net/js/jquery.dataTables.min.js',
-                '/assets/js/departamento-operativo/2-recursos-humanos/checador.adjustments.init.js?v=20261120-1',
+                '/assets/js/departamento-operativo/2-recursos-humanos/checador.adjustments.init.js?v=20261201-9',
             ],
             'help' => false,
         ], 'departamento-operativo');
@@ -1301,7 +1316,8 @@ final class ChecadorController extends BaseController
             );
         $scheduleRead = $workplaceId !== null
             && (ChecadorAccessService::authorizeScheduling($workplaceId, 'leer')['allowed'] ?? false) === true;
-        $m04TemplateRead = $scheduleRead;
+        $m04TemplateRead = $workplaceId !== null
+            && (ChecadorAccessService::authorizeShiftTemplateCatalogRead($workplaceId)['allowed'] ?? false) === true;
         $temporaryRead = $workplaceId !== null
             && in_array($workplaceId, array_map('intval', array_column($access['station_workplaces'] ?? [], 'id')), true)
             && (ChecadorAccessService::authorizeTemporaryAccess($workplaceId, 'leer')['allowed'] ?? false) === true;
@@ -1376,7 +1392,7 @@ final class ChecadorController extends BaseController
                 'action' => 'Ver incidencias',
                 'icon' => 'ti-alert-circle',
                 'href' => $base . '/incidencias',
-                'available' => true,
+                'available' => $workplaceId !== null && (ChecadorAccessService::authorizeIncidenceRead($workplaceId)['allowed'] ?? false) === true,
             ],
             [
                 'label' => 'Ajustes administrativos',
@@ -1440,7 +1456,7 @@ final class ChecadorController extends BaseController
             ));
         }
 
-        return $entries;
+        return array_values(array_filter($entries, static fn(array $entry): bool => ($entry['available'] ?? false) === true));
     }
 
     private function renderDashboardWorkspace(?string $workspace, bool $dedicatedScheduleHistory = false): void
@@ -1617,7 +1633,9 @@ final class ChecadorController extends BaseController
         // Synthetic fixtures are permitted only by the development-only gate.
         // Production and preproduction always use the operational data path.
         $advancedDemoMode = ChecadorDailyReadService::demoModeEnabled();
-        $m01DemoMode = $workspace === 'daily-attendance' && $advancedDemoMode;
+        // Asistencia del Día muestra únicamente lecturas persistidas en MariaDB.
+        // Los fixtures sintéticos siguen aislados de esta consulta operativa.
+        $m01DemoMode = false;
         $demoMode = $workspace === 'daily-attendance' ? $m01DemoMode : $advancedDemoMode;
         $realApiPostOperationsEnabled = ChecadorDailyReadService::realApiPostOperationsEnabled();
         $apiPostOperationsEnabled = $m01DemoMode
@@ -1686,7 +1704,10 @@ final class ChecadorController extends BaseController
                         }
                     } catch (\Throwable) {
                         if ($workspace !== 'schedule-week') {
-                            $defaultTimezoneResolution = ['ok' => false, 'error' => ['kind' => 'api_unavailable', 'status' => 0]];
+                            $defaultTimezoneResolution = ['ok' => false, 'error' => [
+                                'kind' => $workspace === 'daily-attendance' ? 'database_unavailable' : 'api_unavailable',
+                                'status' => 0,
+                            ]];
                         }
                     }
                 }
@@ -1837,30 +1858,7 @@ final class ChecadorController extends BaseController
             } else {
                 $workerCatalog = null;
                 try {
-                    if ($workspace === 'daily-attendance' && $m01DemoMode) {
-                        $demoAttendance = self::readM01SyntheticAttendance(
-                            $requestedWorkplace,
-                            $date,
-                            $requestedWorker,
-                            $requestedWorkerInvalid
-                        );
-                        $state = $demoAttendance['state'];
-                        $stateMessage = $demoAttendance['state_message'];
-                        $timezone = $demoAttendance['timezone'];
-                        $events = $demoAttendance['events'];
-                        $attendanceEvents = $demoAttendance['attendance_events'];
-                        $attendanceCoverage = $demoAttendance['attendance_coverage'];
-                        $attendanceRoster = $demoAttendance['attendance_roster'];
-                        $attendanceRosterFallbackAllowed = false;
-                        $workerSelectOptions = $demoAttendance['worker_options'];
-                        $requestedWorker = $demoAttendance['selected_worker_id'];
-                        $scheduledComodines = $demoAttendance['scheduled_comodines'];
-                        $attendanceRows = $demoAttendance['attendance_rows'];
-                        $effectiveSchedules = $demoAttendance['effective_schedules'];
-                        $effectiveScheduleErrors = $demoAttendance['effective_schedule_errors'];
-                        $journeys = $demoAttendance['journeys'];
-                        $journeyEvaluationState = $demoAttendance['journey_evaluation_state'];
-                    } elseif ($workspace === 'daily-attendance') {
+                    if ($workspace === 'daily-attendance') {
                         $workerCatalog = (new \App\Services\ChecadorAttendanceRosterService())
                             ->workersForAttendanceFilter($requestedWorkplace, $date, null, false);
                         $authorizedM01LocalityIds = array_values(array_filter(array_map(
@@ -2501,7 +2499,7 @@ final class ChecadorController extends BaseController
                         '/assets/libs/datatables.net/js/jquery.dataTables.min.js',
                         '/assets/libs/select2/dist/js/select2.full.min.js',
                         '/assets/libs/select2/dist/js/i18n/es.js',
-                        '/assets/js/departamento-operativo/2-recursos-humanos/checador.temporary-access.init.js?v=20261201-8',
+                        '/assets/js/departamento-operativo/2-recursos-humanos/checador.temporary-access.init.js?v=20261201-10',
                     ] : []),
                     ...(in_array($workspace, ['daily-attendance', 'journeys'], true) ? [
                         '/assets/js/vendor.min.js',
@@ -2509,8 +2507,8 @@ final class ChecadorController extends BaseController
                         '/assets/libs/select2/dist/js/i18n/es.js',
                         '/assets/libs/datatables.net/js/jquery.dataTables.min.js',
                         ...($workspace === 'daily-attendance'
-                            ? ['/assets/js/departamento-operativo/2-recursos-humanos/checador.attendance.datatable.init.js?v=20261116-1']
-                            : ['/assets/js/departamento-operativo/2-recursos-humanos/checador.journeys.datatable.init.js?v=20261120-1']),
+                            ? ['/assets/js/departamento-operativo/2-recursos-humanos/checador.attendance.datatable.init.js?v=20261201-9']
+                            : ['/assets/js/departamento-operativo/2-recursos-humanos/checador.journeys.datatable.init.js?v=20261201-9']),
                     ] : []),
                     '/assets/js/core/module-station-selector.js',
                     '/assets/js/departamento-operativo/2-recursos-humanos/checador.module-station.init.js?v=20261116-1',
@@ -2657,10 +2655,10 @@ final class ChecadorController extends BaseController
                     '/assets/libs/datatables.net/js/jquery.dataTables.min.js',
                     '/assets/js/core/module-station-selector.js',
                     '/assets/js/departamento-operativo/2-recursos-humanos/checador.attendance-policy.init.js?v=20261126-1',
-                    '/assets/js/departamento-operativo/2-recursos-humanos/checador.m11-positions.init.js?v=20261103-4',
+                    '/assets/js/departamento-operativo/2-recursos-humanos/checador.m11-positions.init.js?v=20261201-9',
                     '/assets/js/departamento-operativo/2-recursos-humanos/checador.m11-reader-profile.init.js?v=20261103-2',
                     '/assets/js/departamento-operativo/2-recursos-humanos/checador.m11-device-link.init.js?v=20261124-2',
-                    '/assets/js/departamento-operativo/2-recursos-humanos/checador.configuration.datatable.init.js?v=20261117-2',
+                    '/assets/js/departamento-operativo/2-recursos-humanos/checador.configuration.datatable.init.js?v=20261201-9',
                 ],
                 'moduleStationKey' => ChecadorAccessService::MODULE_KEY,
                 'help' => false,
@@ -3579,11 +3577,23 @@ final class ChecadorController extends BaseController
         if ($workplaceId !== null && !$demoMode && $currentUser !== null) {
             try {
                 $templateReader = new ChecadorShiftTemplateSqlReadService(null, ChecadorShiftTemplateSqlWriteService::CONNECTION_NAME);
-                $catalog = $templateReader->getShiftTemplates($currentUser, $workplaceId, 1, 200);
+                $readCompleteCatalog = static function (string $scope) use ($templateReader, $currentUser, $workplaceId): array {
+                    $items = [];
+                    for ($catalogPage = 1; $catalogPage <= 10000; $catalogPage++) {
+                        $result = $templateReader->getShiftTemplates($currentUser, $workplaceId, $catalogPage, 200, $scope);
+                        if (($result['ok'] ?? false) !== true) return $result;
+                        $pageItems = $result['data']['items'] ?? null;
+                        if (!is_array($pageItems)) return ['ok' => false, 'error' => ['kind' => 'database_unavailable']];
+                        $items = array_merge($items, $pageItems);
+                        if (count($pageItems) < 200) return ['ok' => true, 'data' => ['items' => $items]];
+                    }
+                    return ['ok' => false, 'error' => ['kind' => 'database_unavailable']];
+                };
+                $catalog = $readCompleteCatalog('STATION');
                 if (($catalog['ok'] ?? false) === true) {
                     $templateCatalogStatus = 'received';
                     $catalogItems = $catalog['data']['items'];
-                    foreach (array_slice($catalogItems, 0, 50) as $template) {
+                    foreach ($catalogItems as $template) {
                         if (($template['scope'] ?? '') !== 'STATION'
                             || (int) ($template['id_estacion'] ?? 0) !== $workplaceId) {
                             $templateCatalogStatus = 'partial';
@@ -3615,14 +3625,13 @@ final class ChecadorController extends BaseController
                     }
                     unset($template);
                     if (($templateCatalogAccess['include_global_templates'] ?? false) === true) {
-                        $globalCatalog = $templateReader->getShiftTemplates($currentUser, $workplaceId, 1, 200, 'GLOBAL');
+                        $globalCatalog = $readCompleteCatalog('GLOBAL');
                         if (($globalCatalog['ok'] ?? false) !== true) {
                             $globalTemplateError = 'No se pudieron consultar los horarios globales para personalizar.';
                         } else {
                             $globalItems = $globalCatalog['data']['items'] ?? [];
-                            if (count($globalItems) > 50) $globalTemplateError = 'La lista de horarios globales puede estar incompleta.';
                             $localByKey = array_column($scheduleTemplates, null, 'clave');
-                            foreach (array_slice($globalItems, 0, 50) as $globalItem) {
+                            foreach ($globalItems as $globalItem) {
                                 if (($globalItem['scope'] ?? '') !== 'GLOBAL' || ($globalItem['id_estacion'] ?? null) !== null) {
                                     $globalTemplateError = 'No se pudo confirmar uno de los horarios globales.';
                                     continue;
@@ -3644,9 +3653,6 @@ final class ChecadorController extends BaseController
                         $templateCatalogMessage = 'No se pudieron consultar los horarios. Actualiza la página; si el problema continúa, contacta a soporte.';
                     } elseif ($templateCatalogStatus === 'permission_denied') {
                         $templateCatalogMessage = 'No tienes autorización para consultar los horarios de este centro.';
-                    } elseif (count($catalogItems) > 50) {
-                        $templateCatalogStatus = 'partial';
-                        $templateCatalogMessage = 'La lista de horarios podría estar incompleta. Actualiza la página o contacta a soporte.';
                     } elseif ($templateCatalogStatus === 'partial') {
                         $templateCatalogMessage = 'No se pudieron cargar todos los horarios. Actualiza la página o contacta a soporte.';
                     } else {
@@ -3740,7 +3746,7 @@ final class ChecadorController extends BaseController
                     '/assets/libs/datatables.net/js/jquery.dataTables.min.js',
                     '/assets/js/core/module-station-selector.js',
                     '/assets/js/departamento-operativo/2-recursos-humanos/checador.module-station.init.js?v=20261021-1',
-                    '/assets/js/departamento-operativo/2-recursos-humanos/checador.schedule-history.templates.init.js?v=20261130-1',
+                    '/assets/js/departamento-operativo/2-recursos-humanos/checador.schedule-history.templates.init.js?v=20261201-9',
                 ],
                 'help' => false,
                 'moduleStationKey' => ChecadorAccessService::MODULE_KEY,
@@ -3864,7 +3870,7 @@ final class ChecadorController extends BaseController
                 'legalReference' => $legalReference,
                 'dailyLimits' => \App\Services\ChecadorLaborPolicy::generalDailyReferences(),
                 'links' => [],
-                'scripts' => ['/assets/js/core/module-station-selector.js', '/assets/js/departamento-operativo/2-recursos-humanos/checador.module-station.init.js?v=20261021-1', '/assets/js/departamento-operativo/2-recursos-humanos/checador.schedule-template.init.js', '/assets/js/departamento-operativo/2-recursos-humanos/checador.habitual-schedule.init.js', '/assets/js/departamento-operativo/2-recursos-humanos/checador.schedule-week-ui.init.js'],
+                'scripts' => ['/assets/js/core/module-station-selector.js', '/assets/js/departamento-operativo/2-recursos-humanos/checador.module-station.init.js?v=20261021-1', '/assets/js/departamento-operativo/2-recursos-humanos/checador.schedule-template.init.js', '/assets/js/departamento-operativo/2-recursos-humanos/checador.habitual-schedule.init.js?v=20261201-9', '/assets/js/departamento-operativo/2-recursos-humanos/checador.schedule-week-ui.init.js'],
                 'help' => false, 'moduleStationKey' => ChecadorAccessService::MODULE_KEY,
             ],
             'departamento-operativo'
@@ -4463,7 +4469,7 @@ final class ChecadorController extends BaseController
                     '/assets/js/departamento-operativo/2-recursos-humanos/checador.module-station.init.js?v=20261113-2',
                     '/assets/js/departamento-operativo/2-recursos-humanos/checador.filters.init.js?v=20261116-6',
                     '/assets/libs/datatables.net/js/jquery.dataTables.min.js',
-                    '/assets/js/departamento-operativo/2-recursos-humanos/checador.datatable.init.js?v=20261126-2',
+                    '/assets/js/departamento-operativo/2-recursos-humanos/checador.datatable.init.js?v=20261201-9',
                 ],
                 'help' => false,
             ],
@@ -4807,7 +4813,6 @@ final class ChecadorController extends BaseController
                     'invalid_period' => 'El periodo no corresponde al tipo configurado para la localidad o está fuera de rango.',
                     'worker_not_available' => 'El trabajador no está disponible en la localidad autorizada.',
                     'forbidden' => 'No se pudo autorizar la consulta simultáneamente para Checador y Nómina.',
-                    'development_database_unavailable' => 'La lectura está deshabilitada porque el destino no pudo verificarse como bd_admongas local de desarrollo.',
                     default => 'No fue posible validar la consulta solicitada.',
                 };
             }
@@ -4852,7 +4857,7 @@ final class ChecadorController extends BaseController
                     '/assets/libs/select2/dist/js/i18n/es.js',
                     '/assets/libs/datatables.net/js/jquery.dataTables.min.js',
                     '/assets/js/departamento-operativo/2-recursos-humanos/checador.module-station.init.js?v=20261120-payroll-1',
-                    '/assets/js/departamento-operativo/2-recursos-humanos/checador.payroll-comparison.init.js?v=20261120-1',
+                    '/assets/js/departamento-operativo/2-recursos-humanos/checador.payroll-comparison.init.js?v=20261201-9',
                 ],
             ],
             'departamento-operativo'

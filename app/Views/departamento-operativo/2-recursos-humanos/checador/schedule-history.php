@@ -125,12 +125,12 @@
                 <p class="mb-0 text-muted" role="status">Aún no hay horarios configurados para este centro de trabajo.</p>
             <?php else: ?>
                 <?php if ($catalogStatus === 'partial'): ?>
-                    <p class="small text-warning-emphasis" role="status">La información de horarios puede estar incompleta.</p>
+                    <p class="small text-warning-emphasis" role="status"><?= htmlspecialchars((string) ($templateCatalogMessage ?? 'La información de horarios puede estar incompleta.'), ENT_QUOTES, 'UTF-8') ?></p>
                 <?php elseif ($catalogStatus === 'database_error'): ?>
                     <p class="small text-warning-emphasis" role="alert"><?= htmlspecialchars((string) ($templateCatalogMessage ?? 'No se pudieron consultar todos los horarios. Actualiza la página; si el problema continúa, contacta a soporte.'), ENT_QUOTES, 'UTF-8') ?></p>
                 <?php endif; ?>
-                <div class="table-responsive">
-                    <table class="table table-sm table-striped table-bordered align-middle mb-0 w-100" id="m04-template-table">
+                <div class="datatables"><div class="table-responsive">
+                    <table class="table table-striped table-bordered align-middle mb-0 w-100 portal-table" style="font-size: .82rem;" id="m04-template-table">
                         <caption class="visually-hidden">Horarios disponibles para el centro de trabajo seleccionado</caption>
                         <thead><tr>
                             <th scope="col">Turno</th>
@@ -200,7 +200,7 @@
                         <?php endforeach; ?>
                         </tbody>
                     </table>
-                </div>
+                </div></div>
             <?php endif; ?>
         </div>
 
@@ -209,8 +209,8 @@
                 <h3 class="h6">Horarios globales</h3>
                 <?php if (!empty($globalTemplateError)): ?><p class="text-warning-emphasis" role="alert"><?= htmlspecialchars((string) $globalTemplateError, ENT_QUOTES, 'UTF-8') ?></p><?php endif; ?>
                 <?php if (!empty($globalScheduleTemplates)): ?>
-                    <div class="table-responsive"><table id="m04-global-template-table" class="table table-sm table-striped table-bordered align-middle mb-0 w-100">
-                        <thead><tr><th>Horario</th><th>Disponibilidad</th><?php if (!empty($canManageStationTemplates)): ?><th>Acciones</th><?php endif; ?></tr></thead>
+                    <div class="datatables"><div class="table-responsive"><table id="m04-global-template-table" class="table table-striped table-bordered align-middle mb-0 w-100 portal-table" style="font-size: .82rem;">
+                        <thead><tr><th>Horario</th><th>Disponibilidad</th><?php if (!empty($canManageStationTemplates)): ?><th data-m04-actions-header>Acciones</th><?php endif; ?></tr></thead>
                         <tbody><?php foreach ($globalScheduleTemplates as $global): ?>
                             <?php
                                 $copy = $global['station_customization']['template'] ?? null;
@@ -234,7 +234,7 @@
                                 </td><?php endif; ?>
                             </tr>
                         <?php endforeach; ?></tbody>
-                    </table></div>
+                    </table></div></div>
                 <?php endif; ?>
             </div>
         <?php endif; ?>
