@@ -1,5 +1,29 @@
 (() => {
     'use strict';
+    const initTemporaryPinSelect2 = (modal) => {
+        const $ = window.jQuery;
+        if (!$?.fn?.select2 || !modal) return;
+        modal.querySelectorAll('[data-temporary-pin-select2]').forEach((select) => {
+            const $select = $(select);
+            if ($select.hasClass('select2-hidden-accessible')) return;
+            $select.select2({
+                width: '100%',
+                language: 'es',
+                minimumResultsForSearch: 0,
+                placeholder: 'Buscar colaborador',
+                allowClear: true,
+                dropdownParent: $(modal),
+            });
+            $select.next('.select2-container').css('width', '100%');
+        });
+    };
+    const destroyTemporaryPinSelect2 = (modal) => {
+        const $ = window.jQuery;
+        if (!$?.fn?.select2 || !modal) return;
+        modal.querySelectorAll('select.select2-hidden-accessible[data-temporary-pin-select2]').forEach((select) => {
+            $(select).select2('destroy');
+        });
+    };
     const init = () => {
         if (typeof window.fetch === 'function') document.querySelectorAll('[data-temporary-pin-issue]').forEach((form) => {
             const button = form.querySelector('button[type="submit"]');
@@ -8,6 +32,11 @@
             const message = result.querySelector('[data-direct-message]');
             const expiry = result.querySelector('[data-direct-expiry]');
             const modal = form.closest('.modal');
+            const workerSelect = form.querySelector('[data-temporary-worker-select]');
+            const deviceSelect = form.querySelector('[data-temporary-device-select]');
+            const deviceField = form.querySelector('[data-temporary-device-field]');
+            const candidatePair = form.querySelector('[data-temporary-candidate-pair]');
+            const reasonSelect = form.querySelector('[name="reason"]');
             let submitted = false;
             let discarded = false;
             let clearTimer;
@@ -17,7 +46,37 @@
             };
             modal?.addEventListener('hide.bs.modal', () => { if (submitted) discarded = true; clearSecret(); });
             window.addEventListener('pagehide', () => { discarded = true; clearSecret(); });
-            button.disabled = false;
+            if (workerSelect && deviceSelect && deviceField && candidatePair) {
+                const syncCandidate = () => {
+                    candidatePair.value = workerSelect.value && deviceSelect.value
+                        ? `${workerSelect.value}:${deviceSelect.value}`
+                        : '';
+                    button.disabled = !candidatePair.value || !reasonSelect?.value;
+                };
+                const updateDevices = () => {
+                    const selectedWorker = workerSelect.selectedOptions[0];
+                    let devices = [];
+                    try { devices = JSON.parse(selectedWorker?.dataset.authorizedDevices || '[]'); } catch (_) { devices = []; }
+                    deviceSelect.replaceChildren(new Option('Seleccionar dispositivo', ''));
+                    devices.forEach((device) => {
+                        if (!Number.isInteger(Number(device.device_id)) || Number(device.device_id) < 1 || !device.device_name) return;
+                        deviceSelect.add(new Option(String(device.device_name), String(device.device_id)));
+                    });
+                    const deviceCount = deviceSelect.options.length - 1;
+                    deviceField.hidden = deviceCount < 2;
+                    deviceSelect.required = deviceCount > 1;
+                    deviceSelect.disabled = deviceCount < 2;
+                    if (deviceCount === 1) deviceSelect.value = deviceSelect.options[1].value;
+                    else deviceSelect.value = '';
+                    syncCandidate();
+                };
+                workerSelect.addEventListener('change', updateDevices);
+                deviceSelect.addEventListener('change', syncCandidate);
+                reasonSelect?.addEventListener('change', syncCandidate);
+                updateDevices();
+            } else {
+                button.disabled = false;
+            }
             form.addEventListener('submit', async (event) => {
                 event.preventDefault();
                 if (submitted) return;
@@ -74,11 +133,13 @@
         }
         document.querySelectorAll('#configuration-pin-modal, #personnel-pin-modal').forEach((modal) => {
             modal.addEventListener('shown.bs.modal', () => {
+                if (modal.id === 'personnel-pin-modal') initTemporaryPinSelect2(modal);
                 if (modal.id === 'personnel-pin-modal' && table && window.jQuery?.fn?.DataTable?.isDataTable(table)) {
                     window.jQuery(table).DataTable().columns.adjust();
                 }
             });
             modal.addEventListener('hidden.bs.modal', () => {
+                if (modal.id === 'personnel-pin-modal') destroyTemporaryPinSelect2(modal);
                 modal.querySelectorAll('[data-one-time-pin]').forEach((pin) => { pin.textContent = ''; });
             });
             modal.querySelectorAll('[data-copy-pin]').forEach((button) => {
@@ -92,6 +153,7 @@
             if (modal.dataset.showFeedback === '1' && window.bootstrap?.Modal) {
                 window.bootstrap.Modal.getOrCreateInstance(modal).show();
             }
+            if (modal.id === 'personnel-pin-modal' && modal.classList.contains('show')) initTemporaryPinSelect2(modal);
         });
     };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true });

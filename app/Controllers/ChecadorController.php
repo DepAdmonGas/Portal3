@@ -2354,14 +2354,20 @@ final class ChecadorController extends BaseController
                         '/assets/css/select2-modal.css',
                     ]
                     : ($workspace === 'temporary-access'
-                        ? ['/assets/libs/datatables.net-bs5/css/dataTables.bootstrap5.min.css']
+                        ? [
+                            '/assets/libs/select2/dist/css/select2.min.css',
+                            '/assets/css/select2-modal.css',
+                            '/assets/libs/datatables.net-bs5/css/dataTables.bootstrap5.min.css',
+                        ]
                         : []),
                 'scripts' => [
                     ...($workspace === 'temporary-access' ? [
                         '/assets/js/vendor.min.js',
+                        '/assets/libs/select2/dist/js/select2.full.min.js',
+                        '/assets/libs/select2/dist/js/i18n/es.js',
                         '/assets/libs/datatables.net/js/jquery.dataTables.min.js',
                         '/assets/libs/datatables.net-bs5/js/dataTables.bootstrap5.min.js',
-                        '/assets/js/departamento-operativo/2-recursos-humanos/checador.temporary-access.init.js?v=20261130-2',
+                        '/assets/js/departamento-operativo/2-recursos-humanos/checador.temporary-access.init.js?v=20261201-1',
                     ] : []),
                     ...(in_array($workspace, ['daily-attendance', 'journeys'], true) ? [
                         '/assets/js/vendor.min.js',

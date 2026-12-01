@@ -10,6 +10,27 @@ $canEdit = ($panel['can_edit'] ?? false) === true
 $cancelableUuid = strtolower((string) ($panel['cancelable_uuid'] ?? ''));
 $selectedWorkplace = (int) ($selectedWorkplaceId ?? 0);
 $canV11Write = $canEdit && ($temporaryV11CanWrite ?? false) === true;
+$canShowTemporaryAlerts = ($temporaryAccessPostOperationsEnabled ?? false) === true && ($demoMode ?? false) !== true;
+$temporaryPinWorkersById = [];
+foreach (($temporaryDirectCandidates['items'] ?? []) as $candidate) {
+    if (!is_array($candidate)) continue;
+    $workerId = (int) ($candidate['worker_id'] ?? 0);
+    $deviceId = (int) ($candidate['device_id'] ?? 0);
+    $workerName = trim((string) ($candidate['worker_name'] ?? ''));
+    $deviceName = trim((string) ($candidate['device_name'] ?? ''));
+    if ($workerId < 1 || $deviceId < 1 || $workerName === '' || $deviceName === '') continue;
+    if (!isset($temporaryPinWorkersById[$workerId])) {
+        $temporaryPinWorkersById[$workerId] = ['worker_id' => $workerId, 'worker_name' => $workerName, 'devices' => []];
+    }
+    $temporaryPinWorkersById[$workerId]['devices'][$deviceId] = ['device_id' => $deviceId, 'device_name' => $deviceName];
+}
+$temporaryPinWorkers = array_values($temporaryPinWorkersById);
+usort($temporaryPinWorkers, static fn(array $a, array $b): int => strnatcasecmp($a['worker_name'], $b['worker_name']));
+foreach ($temporaryPinWorkers as &$worker) {
+    $worker['devices'] = array_values($worker['devices']);
+    usort($worker['devices'], static fn(array $a, array $b): int => strnatcasecmp($a['device_name'], $b['device_name']));
+}
+unset($worker);
 $newTemporaryUuid = static function (): string {
     $bytes = random_bytes(16);
     $bytes[6] = chr((ord($bytes[6]) & 15) | 64);
@@ -52,7 +73,7 @@ $newTemporaryUuid = static function (): string {
     <section class="card" id="temporary-access-requests" aria-labelledby="temporary-access-workspace-heading">
         <div class="card-header bg-primary text-white d-flex align-items-center gap-2">
             <span class="rounded-circle bg-white text-primary d-inline-flex align-items-center justify-content-center p-2" aria-hidden="true"><i class="ti ti-key fs-5"></i></span>
-            <div><h2 class="h5 mb-0 text-white" id="temporary-access-workspace-heading">Solicitudes de acceso temporal</h2><?php if (trim((string) ($selectedWorkplaceName ?? '')) !== ''): ?><span class="small text-white-50"><?= $esc($selectedWorkplaceName) ?></span><?php endif; ?></div>
+            <div><h2 class="h5 mb-0 text-white" id="temporary-access-workspace-heading">Generar PIN temporal</h2><?php if (trim((string) ($selectedWorkplaceName ?? '')) !== ''): ?><span class="small text-white-50"><?= $esc($selectedWorkplaceName) ?></span><?php endif; ?></div>
         </div>
         <div class="card-body">
             <?php if (is_array($temporaryAccessFeedback ?? null)): ?>
@@ -68,16 +89,17 @@ $newTemporaryUuid = static function (): string {
                     <?php endif; ?>
                 </div>
             <?php endif; ?>
-            <?php if ($canV11Write && ($temporaryDirectCandidates['ok'] ?? false) === true && !empty($temporaryDirectCandidates['items'])): ?>
+            <?php if ($canV11Write && ($temporaryDirectCandidates['ok'] ?? false) === true && $temporaryPinWorkers !== []): ?>
                 <form id="temporary-direct-form" data-temporary-pin-issue method="post" action="/departamento-operativo/recursos-humanos/checador/acceso-temporal/generar" class="border rounded p-3 mb-3">
-                    <h3 class="h6 mb-3">Generar PIN temporal</h3>
                     <input type="hidden" name="_csrf_token" value="<?= $esc(\App\Core\CsrfToken::token()) ?>">
                     <input type="hidden" name="workplace_id" value="<?= $selectedWorkplace ?>">
                     <input type="hidden" name="request_uuid" value="<?= $esc($newTemporaryUuid()) ?>">
+                    <input type="hidden" name="candidate" value="" data-temporary-candidate-pair>
                     <div class="row g-2 align-items-end">
-                        <div class="col-md-6"><label class="form-label" for="temporary-direct-candidate">Colaborador y checador</label><select required class="form-select" id="temporary-direct-candidate" name="candidate"><option value="">Seleccionar colaborador</option><?php foreach ($temporaryDirectCandidates['items'] as $candidate): ?><option value="<?= (int)$candidate['worker_id'] ?>:<?= (int)$candidate['device_id'] ?>"><?= $esc($candidate['worker_name']) ?> — <?= $esc($candidate['device_name']) ?></option><?php endforeach; ?></select></div>
-                        <div class="col-md-4"><label class="form-label" for="temporary-direct-reason">Motivo</label><select required class="form-select" id="temporary-direct-reason" name="reason"><option value="FINGERPRINT_NOT_RECOGNIZED">Huella no reconocida</option><option value="FINGERPRINT_INJURY">Lesión en el dedo</option><option value="FINGERPRINT_NOT_ENROLLED">Huella no registrada</option><option value="OTHER">Otro</option></select></div>
-                        <div class="col-md-2"><button type="submit" class="btn btn-primary w-100" disabled>Generar PIN</button></div>
+                        <div class="col-12 col-md"><label class="form-label" for="temporary-direct-candidate">Colaborador</label><div class="select2-modal-field"><select required class="form-select" id="temporary-direct-candidate" data-temporary-worker-select data-temporary-pin-select2><option value="">Buscar colaborador</option><?php foreach ($temporaryPinWorkers as $worker): ?><option value="<?= (int) $worker['worker_id'] ?>" data-authorized-devices="<?= $esc(json_encode($worker['devices'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '[]') ?>"><?= $esc($worker['worker_name']) ?></option><?php endforeach; ?></select></div></div>
+                        <div class="col-12 col-md" data-temporary-device-field hidden><label class="form-label" for="temporary-direct-device">Dispositivo autorizado</label><select class="form-select" id="temporary-direct-device" data-temporary-device-select disabled></select></div>
+                        <div class="col-12 col-md"><label class="form-label" for="temporary-direct-reason">Motivo</label><select required class="form-select" id="temporary-direct-reason" name="reason"><option value="FINGERPRINT_NOT_RECOGNIZED">Huella no reconocida</option><option value="FINGERPRINT_INJURY">Lesión en el dedo</option><option value="FINGERPRINT_NOT_ENROLLED">Huella no registrada</option><option value="OTHER">Otro</option></select></div>
+                        <div class="col-12 col-md"><button type="submit" class="btn btn-primary w-100" disabled>Generar PIN</button></div>
                     </div>
                     <p class="small text-body-secondary mt-2 mb-0">15 minutos · Una marcación · Se muestra una sola vez.</p>
                     <noscript><p class="text-warning">Habilita JavaScript para generar el PIN.</p></noscript>
@@ -86,7 +108,7 @@ $newTemporaryUuid = static function (): string {
             <?php elseif ($canV11Write && isset($temporaryDirectCandidates)): ?>
                 <p class="small text-body-secondary">No hay colaboradores y dispositivos disponibles para generar un PIN, o no se pudo confirmar el padrón.</p>
             <?php endif; ?>
-            <?php if (is_array($temporaryBiometricAlerts ?? null)): ?>
+            <?php if ($canShowTemporaryAlerts && is_array($temporaryBiometricAlerts ?? null)): ?>
                 <section class="border rounded p-3 mb-3" aria-labelledby="biometric-alerts-heading">
                     <div class="d-flex justify-content-between align-items-center mb-2"><h3 class="h6 mb-0" id="biometric-alerts-heading">Alertas de huella no reconocida</h3><a href="?workplace_id=<?= $selectedWorkplace ?>" class="btn btn-sm btn-outline-primary">Actualizar</a></div>
                     <?php if (empty($temporaryBiometricAlerts['ok'])): ?><p class="text-warning small mb-0">No se pudieron consultar las alertas.</p>
@@ -99,7 +121,7 @@ $newTemporaryUuid = static function (): string {
                             <?php if ($canV11Write && $alertWorkers !== []): ?>
                             <form data-temporary-pin-issue method="post" action="/departamento-operativo/recursos-humanos/checador/acceso-temporal/generar" class="mb-2">
                                 <input type="hidden" name="_csrf_token" value="<?= $esc(\App\Core\CsrfToken::token()) ?>"><input type="hidden" name="workplace_id" value="<?= $selectedWorkplace ?>"><input type="hidden" name="request_uuid" value="<?= $esc($newTemporaryUuid()) ?>"><input type="hidden" name="alert_uuid" value="<?= $esc($alert['alert_uuid']) ?>"><input type="hidden" name="reason" value="FINGERPRINT_NOT_RECOGNIZED">
-                                <div class="row g-2 align-items-end"><div class="col-md-8"><label class="form-label" for="alert-worker-<?= (int)$alertIndex ?>">Colaborador identificado por el encargado</label><select required class="form-select" id="alert-worker-<?= (int)$alertIndex ?>" name="candidate"><option value="">Seleccionar colaborador</option><?php foreach ($alertWorkers as $candidate): ?><option value="<?= (int)$candidate['worker_id'] ?>:<?= (int)$candidate['device_id'] ?>"><?= $esc($candidate['worker_name']) ?></option><?php endforeach; ?></select></div><div class="col-md-4"><button type="submit" class="btn btn-primary" disabled>Autorizar y generar PIN</button></div></div>
+                                <div class="row g-2 align-items-end"><div class="col-12 col-md-8"><label class="form-label" for="alert-worker-<?= (int)$alertIndex ?>">Colaborador</label><div class="select2-modal-field"><select required class="form-select" id="alert-worker-<?= (int)$alertIndex ?>" name="candidate" data-temporary-pin-select2><option value="">Buscar colaborador</option><?php foreach ($alertWorkers as $candidate): ?><option value="<?= (int)$candidate['worker_id'] ?>:<?= (int)$candidate['device_id'] ?>"><?= $esc($candidate['worker_name']) ?></option><?php endforeach; ?></select></div></div><div class="col-12 col-md-4"><button type="submit" class="btn btn-primary" disabled>Autorizar y generar PIN</button></div></div>
                                 <div data-temporary-pin-result class="alert mt-2 mb-0 d-none" role="status" aria-live="polite"><span data-direct-message></span><p class="h3 mb-1 mt-2"><code data-one-time-pin></code></p><span data-direct-expiry></span><div><a href="?workplace_id=<?= $selectedWorkplace ?>" class="btn btn-outline-secondary btn-sm mt-2">Actualizar historial</a></div></div>
                             </form>
                             <?php endif; ?>
@@ -111,6 +133,7 @@ $newTemporaryUuid = static function (): string {
                     <?php endforeach; endif; ?>
                 </section>
             <?php endif; ?>
+            <h3 class="h6 mt-4 mb-3">Solicitudes de acceso temporal</h3>
             <?php if (($panel['state'] ?? '') === 'demo_blocked'): ?>
                 <div class="alert alert-info" role="status"><?= $esc($panel['message'] ?? 'La cola no está disponible en la demostración.') ?></div>
             <?php elseif (($panel['state'] ?? '') === 'error'): ?>
