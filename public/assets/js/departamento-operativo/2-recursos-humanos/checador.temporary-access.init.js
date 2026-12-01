@@ -38,6 +38,9 @@
             const candidatePair = form.querySelector('[data-temporary-candidate-pair]');
             const reasonSelect = form.querySelector('[name="reason"]');
             let submitted = false;
+            let inFlight = false;
+            let completed = false;
+            let retryBody = null;
             let discarded = false;
             let clearTimer;
             const clearSecret = () => {
@@ -71,6 +74,13 @@
                     syncCandidate();
                 };
                 workerSelect.addEventListener('change', updateDevices);
+                window.jQuery?.(workerSelect)?.on?.('select2:select.temporaryPin select2:clear.temporaryPin', (event) => {
+                    const eventType = String(event.type || '').split('.')[0];
+                    const selectedWorkerId = String(event.params?.data?.id ?? '');
+                    const hasMatchingWorker = Array.from(workerSelect.options).some((option) => option.value === selectedWorkerId && selectedWorkerId !== '');
+                    workerSelect.value = eventType === 'select2:select' && hasMatchingWorker ? selectedWorkerId : '';
+                    workerSelect.dispatchEvent(new Event('change', { bubbles: true }));
+                });
                 deviceSelect.addEventListener('change', syncCandidate);
                 reasonSelect?.addEventListener('change', syncCandidate);
                 updateDevices();
@@ -79,10 +89,12 @@
             }
             form.addEventListener('submit', async (event) => {
                 event.preventDefault();
-                if (submitted) return;
+                if (inFlight || completed) return;
+                if (!retryBody) retryBody = new FormData(form);
+                const body = retryBody;
                 submitted = true;
+                inFlight = true;
                 button.disabled = true;
-                const body = new FormData(form);
                 form.querySelectorAll('select').forEach((field) => { field.disabled = true; });
                 result.classList.remove('d-none', 'alert-success', 'alert-warning');
                 result.classList.add('alert-info');
@@ -93,6 +105,7 @@
                     const payload = await response.json();
                     result.classList.remove('alert-info');
                     if (response.status === 201 && payload.ok === true && /^[0-9]{6}$/.test(payload.data?.temporary_pin ?? '') && payload.data.request_uuid === body.get('request_uuid')) {
+                        completed = true;
                         result.classList.add('alert-success');
                         message.textContent = 'PIN generado para ' + (payload.worker_name || 'el colaborador') + '.';
                         const expires = Date.parse(String(payload.data.pin_expires_at_utc).replace(' ', 'T') + 'Z');
@@ -105,11 +118,15 @@
                         }
                     } else {
                         result.classList.add('alert-warning');
-                        message.textContent = payload.message || 'No se pudo confirmar la emisión. Consulta el historial.';
+                        message.textContent = (payload.message || 'No se pudo confirmar la emisión.') + ' Consulta el historial; si no aparece, puedes reintentar esta misma solicitud.';
+                        button.disabled = false;
                     }
                 } catch (_) {
                     result.classList.remove('alert-info'); result.classList.add('alert-warning');
-                    message.textContent = 'No se pudo confirmar la emisión. Consulta el historial antes de generar otro.';
+                    message.textContent = 'No se pudo confirmar la emisión. Consulta el historial antes de reintentar; se conservará la misma solicitud.';
+                    button.disabled = false;
+                } finally {
+                    inFlight = false;
                 }
             });
         });

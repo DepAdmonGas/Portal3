@@ -54,7 +54,7 @@ $assert(str_contains($temporaryAccessScriptBlock, '/assets/libs/datatables.net/j
     && str_contains($temporaryAccessScriptBlock, '/assets/libs/datatables.net-bs5/js/dataTables.bootstrap5.min.js')
     && str_contains($temporaryAccessScriptBlock, '/assets/libs/select2/dist/js/select2.full.min.js')
     && str_contains($temporaryAccessScriptBlock, '/assets/libs/select2/dist/js/i18n/es.js')
-    && str_contains($temporaryAccessScriptBlock, '/assets/js/departamento-operativo/2-recursos-humanos/checador.temporary-access.init.js?v=20261201-1')
+    && str_contains($temporaryAccessScriptBlock, '/assets/js/departamento-operativo/2-recursos-humanos/checador.temporary-access.init.js?v=20261201-2')
     && str_contains($controllerSource, '/assets/css/select2-modal.css'),
     'M08 loads Portal3 local Select2, Spanish localization, modal styles and the versioned initializer');
 $temporaryAccessPanel['can_edit'] = true;
