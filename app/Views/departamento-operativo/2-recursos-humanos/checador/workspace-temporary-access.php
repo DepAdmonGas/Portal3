@@ -11,13 +11,20 @@ $cancelableUuid = strtolower((string) ($panel['cancelable_uuid'] ?? ''));
 $selectedWorkplace = (int) ($selectedWorkplaceId ?? 0);
 $canV11Write = $canEdit && ($temporaryV11CanWrite ?? false) === true;
 $canShowTemporaryAlerts = ($temporaryAccessPostOperationsEnabled ?? false) === true && ($demoMode ?? false) !== true;
+$displayDeviceName = static function (mixed $value): string {
+    $name = trim((string) $value);
+    $name = preg_replace('/\b(?:Checador\s+V2|V2|Piloto|Preprod)\b/iu', ' ', $name) ?? $name;
+    $name = preg_replace('/\s+/u', ' ', $name) ?? $name;
+    $name = trim($name, " \t\n\r\0\x0B-–—|·");
+    return $name !== '' ? $name : 'Dispositivo';
+};
 $temporaryPinWorkersById = [];
 foreach (($temporaryDirectCandidates['items'] ?? []) as $candidate) {
     if (!is_array($candidate)) continue;
     $workerId = (int) ($candidate['worker_id'] ?? 0);
     $deviceId = (int) ($candidate['device_id'] ?? 0);
     $workerName = trim((string) ($candidate['worker_name'] ?? ''));
-    $deviceName = trim((string) ($candidate['device_name'] ?? ''));
+    $deviceName = $displayDeviceName($candidate['device_name'] ?? '');
     if ($workerId < 1 || $deviceId < 1 || $workerName === '' || $deviceName === '') continue;
     if (!isset($temporaryPinWorkersById[$workerId])) {
         $temporaryPinWorkersById[$workerId] = ['worker_id' => $workerId, 'worker_name' => $workerName, 'devices' => []];
@@ -90,7 +97,7 @@ $newTemporaryUuid = static function (): string {
                 </div>
             <?php endif; ?>
             <?php if ($canV11Write && ($temporaryDirectCandidates['ok'] ?? false) === true && $temporaryPinWorkers !== []): ?>
-                <form id="temporary-direct-form" data-temporary-pin-issue method="post" action="/departamento-operativo/recursos-humanos/checador/acceso-temporal/generar" class="border rounded p-3 mb-3">
+                <form id="temporary-direct-form" data-temporary-pin-issue data-temporary-history-url="?workplace_id=<?= $selectedWorkplace ?>" method="post" action="/departamento-operativo/recursos-humanos/checador/acceso-temporal/generar" class="border rounded p-3 mb-3">
                     <input type="hidden" name="_csrf_token" value="<?= $esc(\App\Core\CsrfToken::token()) ?>">
                     <input type="hidden" name="workplace_id" value="<?= $selectedWorkplace ?>">
                     <input type="hidden" name="request_uuid" value="<?= $esc($newTemporaryUuid()) ?>">
@@ -103,7 +110,7 @@ $newTemporaryUuid = static function (): string {
                     </div>
                     <p class="small text-body-secondary mt-2 mb-0">15 minutos · Una marcación · Se muestra una sola vez.</p>
                     <noscript><p class="text-warning">Habilita JavaScript para generar el PIN.</p></noscript>
-                    <div id="temporary-direct-result" data-temporary-pin-result class="alert mt-3 mb-0 d-none" role="status" aria-live="polite"><span data-direct-message></span><p class="h3 mb-1 mt-2"><code data-one-time-pin></code></p><span data-direct-expiry></span><div><a href="?workplace_id=<?= $selectedWorkplace ?>" class="btn btn-outline-secondary btn-sm mt-2">Actualizar historial</a></div></div>
+                    <div id="temporary-direct-result" data-temporary-pin-result class="alert mt-3 mb-0 d-none" role="status" aria-live="polite"><span data-direct-message></span><p class="h3 mb-1 mt-2"><code data-one-time-pin></code></p><span data-direct-expiry></span></div>
                 </form>
             <?php elseif ($canV11Write && isset($temporaryDirectCandidates)): ?>
                 <p class="small text-body-secondary">No hay colaboradores y dispositivos disponibles para generar un PIN, o no se pudo confirmar el padrón.</p>
@@ -116,13 +123,13 @@ $newTemporaryUuid = static function (): string {
                     <?php else: foreach ($temporaryBiometricAlerts['items'] as $alertIndex => $alert):
                         $alertWorkers = array_values(array_filter($temporaryDirectCandidates['items'] ?? [], static fn(array $candidate): bool => $candidate['device_id'] === (int)$alert['device_id'])); ?>
                         <div class="border-top py-3">
-                            <div class="fw-semibold"><?= $esc($alert['device_name'] ?? '') ?> · <?= (int)$alert['failed_capture_count'] ?> intentos sin coincidencia</div>
+                            <div class="fw-semibold"><?= $esc($displayDeviceName($alert['device_name'] ?? '')) ?> · <?= (int)$alert['failed_capture_count'] ?> intentos sin coincidencia</div>
                             <p class="small text-body-secondary mb-2">Recibida: <?= $esc($alert['received_at_utc']) ?> UTC · Vence: <?= $esc($alert['expires_at_utc']) ?> UTC. Identidad no determinada.</p>
                             <?php if ($canV11Write && $alertWorkers !== []): ?>
-                            <form data-temporary-pin-issue method="post" action="/departamento-operativo/recursos-humanos/checador/acceso-temporal/generar" class="mb-2">
+                            <form data-temporary-pin-issue data-temporary-history-url="?workplace_id=<?= $selectedWorkplace ?>" method="post" action="/departamento-operativo/recursos-humanos/checador/acceso-temporal/generar" class="mb-2">
                                 <input type="hidden" name="_csrf_token" value="<?= $esc(\App\Core\CsrfToken::token()) ?>"><input type="hidden" name="workplace_id" value="<?= $selectedWorkplace ?>"><input type="hidden" name="request_uuid" value="<?= $esc($newTemporaryUuid()) ?>"><input type="hidden" name="alert_uuid" value="<?= $esc($alert['alert_uuid']) ?>"><input type="hidden" name="reason" value="FINGERPRINT_NOT_RECOGNIZED">
                                 <div class="row g-2 align-items-end"><div class="col-12 col-md-8"><label class="form-label" for="alert-worker-<?= (int)$alertIndex ?>">Colaborador</label><div class="select2-modal-field"><select required class="form-select" id="alert-worker-<?= (int)$alertIndex ?>" name="candidate" data-temporary-pin-select2><option value="">Buscar colaborador</option><?php foreach ($alertWorkers as $candidate): ?><option value="<?= (int)$candidate['worker_id'] ?>:<?= (int)$candidate['device_id'] ?>"><?= $esc($candidate['worker_name']) ?></option><?php endforeach; ?></select></div></div><div class="col-12 col-md-4"><button type="submit" class="btn btn-primary" disabled>Autorizar y generar PIN</button></div></div>
-                                <div data-temporary-pin-result class="alert mt-2 mb-0 d-none" role="status" aria-live="polite"><span data-direct-message></span><p class="h3 mb-1 mt-2"><code data-one-time-pin></code></p><span data-direct-expiry></span><div><a href="?workplace_id=<?= $selectedWorkplace ?>" class="btn btn-outline-secondary btn-sm mt-2">Actualizar historial</a></div></div>
+                                <div data-temporary-pin-result class="alert mt-2 mb-0 d-none" role="status" aria-live="polite"><span data-direct-message></span><p class="h3 mb-1 mt-2"><code data-one-time-pin></code></p><span data-direct-expiry></span></div>
                             </form>
                             <?php endif; ?>
                             <?php if ($canV11Write): ?><form method="post" action="/departamento-operativo/recursos-humanos/checador/acceso-temporal/alertas/resolver" class="d-flex gap-2 flex-wrap align-items-center">
@@ -144,7 +151,7 @@ $newTemporaryUuid = static function (): string {
                 <div class="table-responsive"><table class="table table-striped table-bordered align-middle mb-0" id="temporary-access-requests-table"><caption class="visually-hidden">Solicitudes de acceso temporal devueltas para el centro autorizado</caption><thead><tr><th scope="col">Trabajador</th><th scope="col">Dispositivo</th><th scope="col">Motivo</th><th scope="col">Fecha de solicitud (UTC)</th><th scope="col">Vencimiento de solicitud (UTC)</th><th scope="col">Acciones</th></tr></thead><tbody>
                     <?php foreach ($requests as $request): $requestUuid = strtolower((string) ($request['request_uuid'] ?? '')); ?><tr>
                         <th scope="row"><?= $esc($request['nombre_trabajador'] ?? 'No disponible') ?><?php if ((int) ($request['id_personal_resuelto'] ?? 0) > 0): ?><span class="d-block small text-body-secondary">ID RH: <?= (int) $request['id_personal_resuelto'] ?></span><?php endif; ?></th>
-                        <td><?= $esc($request['dispositivo_nombre'] ?? 'No disponible') ?></td>
+                        <td><?= $esc($displayDeviceName($request['dispositivo_nombre'] ?? 'No disponible')) ?></td>
                         <td><?= $esc($request['reason'] ?? 'No disponible') ?></td>
                         <td><?= $esc($request['requested_at_utc'] ?? 'No disponible') ?></td>
                         <td><?= $esc($request['request_expires_at_utc'] ?? 'No disponible') ?></td>
@@ -175,7 +182,7 @@ $newTemporaryUuid = static function (): string {
                                         <?php endif; ?>
                                     </ul>
                                 </div>
-                            <?php else: ?><span class="small text-muted">No disponible para este perfil o ambiente.</span><?php endif; ?>
+                            <?php else: ?><span class="small text-muted" aria-label="Sin acciones">—</span><?php endif; ?>
                         </td>
                     </tr><?php endforeach; ?>
                 </tbody></table></div>
@@ -186,7 +193,7 @@ $newTemporaryUuid = static function (): string {
     </section>
     <div class="modal-footer"><button type="button" class="btn bg-danger-subtle text-danger" data-bs-dismiss="modal"><i class="ti ti-x me-1" aria-hidden="true"></i>Cerrar</button></div></div></div></div>
     <?php if (is_array($temporaryAccessHistory ?? null)): $historyFilters = $temporaryAccessHistoryFilters ?? []; ?>
-    <section class="card mb-3" aria-labelledby="attendance-pin-history-heading">
+    <section class="card mb-3" id="temporary-access-history-region" aria-labelledby="attendance-pin-history-heading">
         <div class="card-header bg-primary text-white d-flex align-items-center justify-content-between"><h2 class="h5 mb-0 text-white" id="attendance-pin-history-heading">Solicitudes de PIN de asistencia</h2><button type="button" class="btn bg-white text-primary" data-bs-toggle="modal" data-bs-target="#pin-history-search-modal"><i class="ti ti-search me-1" aria-hidden="true"></i>Buscar</button></div>
         <div class="card-body">
             <div class="modal fade" id="pin-history-search-modal" tabindex="-1" aria-labelledby="pin-history-search-title" aria-hidden="true"><div class="modal-dialog modal-lg modal-dialog-centered"><div class="modal-content"><div class="modal-header bg-primary"><h3 class="modal-title h5 text-white" id="pin-history-search-title"><i class="ti ti-search me-1" aria-hidden="true"></i>Buscar solicitudes de PIN</h3><button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Cerrar"></button></div><form method="get"><div class="modal-body"><div class="row g-2">
@@ -202,7 +209,7 @@ $newTemporaryUuid = static function (): string {
             <?php if (empty($temporaryAccessHistory['ok'])): ?><div class="alert alert-warning" role="status"><?= ($temporaryAccessHistory['error']['kind'] ?? '') === 'invalid_filter' ? 'Los filtros del historial no son válidos.' : 'El historial de solicitudes no está disponible.' ?></div>
             <?php elseif (empty($temporaryAccessHistory['items'])): ?><p class="text-body-secondary">No se encontraron solicitudes.</p>
             <?php else: ?><div class="table-responsive"><table class="table table-striped table-bordered align-middle"><thead><tr><th>Trabajador</th><th>Dispositivo</th><th>Motivo</th><th>Solicitud UTC</th><th>Estado persistido</th><th>Vencimiento PIN UTC</th><?php if ($canV11Write): ?><th>Acciones</th><?php endif; ?></tr></thead><tbody>
-                <?php foreach ($temporaryAccessHistory['items'] as $item): $statusLabels = ['PENDING'=>'Pendiente','AUTHORIZED'=>'Autorizado','REJECTED'=>'Rechazado','CANCELLED'=>'Cancelado','EXPIRED'=>'Vencido','USED'=>'Utilizado','LOCKED'=>'Bloqueado']; ?><tr><td><?= $esc($item['nombre_trabajador'] ?? 'No disponible') ?></td><td><?= $esc($item['dispositivo_nombre'] ?? '') ?></td><td><?= $esc($item['reason'] ?? '') ?></td><td><?= $esc($item['requested_at_utc'] ?? '') ?></td><td><span class="badge rounded-pill fw-semibold d-inline-flex align-items-center gap-1 border text-body-emphasis <?= in_array(($item['status'] ?? ''), ['AUTHORIZED','USED'], true) ? 'bg-success-subtle border-success-subtle' : (in_array(($item['status'] ?? ''), ['REJECTED','LOCKED'], true) ? 'bg-danger-subtle border-danger-subtle' : (($item['status'] ?? '') === 'PENDING' ? 'bg-warning-subtle border-warning-subtle' : 'bg-body-secondary')) ?>"><i class="ti ti-info-circle" aria-hidden="true"></i><?= $esc($statusLabels[$item['status'] ?? ''] ?? ($item['status'] ?? '')) ?></span></td><td><?= $esc($item['pin_expires_at_utc'] ?? '—') ?></td><?php if ($canV11Write): ?><td><?php if (($item['status'] ?? '') === 'AUTHORIZED' && is_string($item['request_uuid'] ?? null) && (string)($item['pin_expires_at_utc'] ?? '') > gmdate('Y-m-d H:i:s')): ?><form method="post" action="/departamento-operativo/recursos-humanos/checador/acceso-temporal/<?= rawurlencode($item['request_uuid']) ?>/cancel"><input type="hidden" name="_csrf_token" value="<?= $esc(\App\Core\CsrfToken::token()) ?>"><input type="hidden" name="workplace_id" value="<?= $selectedWorkplace ?>"><label class="form-check small"><input class="form-check-input" type="checkbox" name="confirm_action" value="1" required> Confirmar</label><button type="submit" class="btn btn-sm btn-outline-danger">Cancelar PIN</button></form><?php endif; ?></td><?php endif; ?></tr><?php endforeach; ?>
+                <?php foreach ($temporaryAccessHistory['items'] as $item): $statusLabels = ['PENDING'=>'Pendiente','AUTHORIZED'=>'Autorizado','REJECTED'=>'Rechazado','CANCELLED'=>'Cancelado','EXPIRED'=>'Vencido','USED'=>'Utilizado','LOCKED'=>'Bloqueado']; ?><tr><td><?= $esc($item['nombre_trabajador'] ?? 'No disponible') ?></td><td><?= $esc($displayDeviceName($item['dispositivo_nombre'] ?? '')) ?></td><td><?= $esc($item['reason'] ?? '') ?></td><td><?= $esc($item['requested_at_utc'] ?? '') ?></td><td><span class="badge rounded-pill fw-semibold d-inline-flex align-items-center gap-1 border text-body-emphasis <?= in_array(($item['status'] ?? ''), ['AUTHORIZED','USED'], true) ? 'bg-success-subtle border-success-subtle' : (in_array(($item['status'] ?? ''), ['REJECTED','LOCKED'], true) ? 'bg-danger-subtle border-danger-subtle' : (($item['status'] ?? '') === 'PENDING' ? 'bg-warning-subtle border-warning-subtle' : 'bg-body-secondary')) ?>"><i class="ti ti-info-circle" aria-hidden="true"></i><?= $esc($statusLabels[$item['status'] ?? ''] ?? ($item['status'] ?? '')) ?></span></td><td><?= $esc($item['pin_expires_at_utc'] ?? '—') ?></td><?php if ($canV11Write): ?><td><?php if (($item['status'] ?? '') === 'AUTHORIZED' && is_string($item['request_uuid'] ?? null) && (string)($item['pin_expires_at_utc'] ?? '') > gmdate('Y-m-d H:i:s')): ?><form method="post" action="/departamento-operativo/recursos-humanos/checador/acceso-temporal/<?= rawurlencode($item['request_uuid']) ?>/cancel"><input type="hidden" name="_csrf_token" value="<?= $esc(\App\Core\CsrfToken::token()) ?>"><input type="hidden" name="workplace_id" value="<?= $selectedWorkplace ?>"><label class="form-check small"><input class="form-check-input" type="checkbox" name="confirm_action" value="1" required> Confirmar</label><button type="submit" class="btn btn-sm btn-outline-danger">Cancelar PIN</button></form><?php endif; ?></td><?php endif; ?></tr><?php endforeach; ?>
             </tbody></table></div><?php endif; ?>
             <?php if (!empty($temporaryAccessHistory['ok'])): $historyPage = (int)$temporaryAccessHistory['page']; $historyTotal = (int)$temporaryAccessHistory['total']; $historyPages = max(1,(int)ceil($historyTotal / (int)$temporaryAccessHistory['per_page'])); $historyParams = ['workplace_id'=>$selectedWorkplace]; foreach ($historyFilters as $key=>$value) { if ($value !== '') $historyParams['history_'.$key] = $value; } ?>
                 <p class="small">Solicitudes: <?= $historyTotal ?> · Página <?= $historyPage ?> de <?= $historyPages ?></p><nav aria-label="Páginas del historial"><?php if ($historyPage > 1): $historyParams['history_page']=$historyPage-1; ?><a class="btn btn-outline-primary btn-sm" href="?<?= $esc(http_build_query($historyParams)) ?>">Anterior</a><?php endif; ?> <?php if ($historyPage < $historyPages): $historyParams['history_page']=$historyPage+1; ?><a class="btn btn-outline-primary btn-sm" href="?<?= $esc(http_build_query($historyParams)) ?>">Siguiente</a><?php endif; ?></nav>

@@ -2364,7 +2364,7 @@ final class ChecadorController extends BaseController
                         '/assets/libs/select2/dist/js/i18n/es.js',
                         '/assets/libs/datatables.net/js/jquery.dataTables.min.js',
                         '/assets/libs/datatables.net-bs5/js/dataTables.bootstrap5.min.js',
-                        '/assets/js/departamento-operativo/2-recursos-humanos/checador.temporary-access.init.js?v=20261201-2',
+                        '/assets/js/departamento-operativo/2-recursos-humanos/checador.temporary-access.init.js?v=20261201-3',
                     ] : []),
                     ...(in_array($workspace, ['daily-attendance', 'journeys'], true) ? [
                         '/assets/js/vendor.min.js',

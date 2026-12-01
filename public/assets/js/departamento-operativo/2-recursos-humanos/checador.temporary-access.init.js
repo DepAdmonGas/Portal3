@@ -24,6 +24,27 @@
             $(select).select2('destroy');
         });
     };
+    const createRequestUuid = () => {
+        const cryptoApi = window.crypto;
+        if (typeof cryptoApi?.randomUUID === 'function') return cryptoApi.randomUUID();
+        if (typeof cryptoApi?.getRandomValues !== 'function') return '';
+        const bytes = cryptoApi.getRandomValues(new Uint8Array(16));
+        bytes[6] = (bytes[6] & 0x0f) | 0x40;
+        bytes[8] = (bytes[8] & 0x3f) | 0x80;
+        const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+        return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+    };
+    const refreshTemporaryAccessHistory = async (url) => {
+        const historyRegion = document.querySelector('#temporary-access-history-region');
+        if (!url || !historyRegion) return;
+        try {
+            const response = await fetch(url, { method: 'GET', credentials: 'same-origin', cache: 'no-store', headers: { 'Accept': 'text/html' } });
+            if (!response.ok) return;
+            const refreshedDocument = new DOMParser().parseFromString(await response.text(), 'text/html');
+            const refreshedHistory = refreshedDocument.querySelector('#temporary-access-history-region');
+            if (refreshedHistory) historyRegion.innerHTML = refreshedHistory.innerHTML;
+        } catch (_) {}
+    };
     const init = () => {
         if (typeof window.fetch === 'function') document.querySelectorAll('[data-temporary-pin-issue]').forEach((form) => {
             const button = form.querySelector('button[type="submit"]');
@@ -37,15 +58,56 @@
             const deviceField = form.querySelector('[data-temporary-device-field]');
             const candidatePair = form.querySelector('[data-temporary-candidate-pair]');
             const reasonSelect = form.querySelector('[name="reason"]');
+            const requestUuidField = form.querySelector('[name="request_uuid"]');
+            const initialReason = reasonSelect?.value ?? '';
             let submitted = false;
             let inFlight = false;
             let completed = false;
+            let pinWasDisplayed = false;
             let retryBody = null;
             let discarded = false;
             let clearTimer;
             const clearSecret = () => {
                 if (pin.textContent) message.textContent = 'PIN emitido. Por seguridad no se vuelve a mostrar. Consulta el historial.';
                 pin.textContent = ''; expiry.textContent = ''; window.clearTimeout(clearTimer);
+            };
+            const resetConfirmedDirectRequest = () => {
+                if (form.id !== 'temporary-direct-form') return false;
+                const nextUuid = createRequestUuid();
+                if (!nextUuid || !requestUuidField) {
+                    result.classList.remove('alert-success', 'alert-info');
+                    result.classList.add('alert-warning');
+                    result.classList.remove('d-none');
+                    message.textContent = 'No se pudo preparar una nueva solicitud. La autorización anterior permanece registrada; consulta el historial.';
+                    return false;
+                }
+                destroyTemporaryPinSelect2(modal);
+                requestUuidField.value = nextUuid;
+                submitted = false;
+                inFlight = false;
+                completed = false;
+                pinWasDisplayed = false;
+                retryBody = null;
+                discarded = false;
+                window.clearTimeout(clearTimer);
+                pin.textContent = '';
+                expiry.textContent = '';
+                message.textContent = '';
+                result.classList.remove('alert-info', 'alert-success', 'alert-warning');
+                result.classList.add('d-none');
+                form.querySelectorAll('select').forEach((field) => { field.disabled = false; });
+                if (workerSelect) {
+                    workerSelect.value = '';
+                    workerSelect.dispatchEvent(new Event('change', { bubbles: true }));
+                }
+                if (reasonSelect) {
+                    reasonSelect.value = initialReason;
+                    reasonSelect.dispatchEvent(new Event('change', { bubbles: true }));
+                }
+                if (candidatePair) candidatePair.value = '';
+                button.disabled = true;
+                if (modal?.classList.contains('show')) initTemporaryPinSelect2(modal);
+                return true;
             };
             modal?.addEventListener('hide.bs.modal', () => { if (submitted) discarded = true; clearSecret(); });
             window.addEventListener('pagehide', () => { discarded = true; clearSecret(); });
@@ -87,6 +149,9 @@
             } else {
                 button.disabled = false;
             }
+            modal?.addEventListener('hidden.bs.modal', () => {
+                if (completed) resetConfirmedDirectRequest();
+            });
             form.addEventListener('submit', async (event) => {
                 event.preventDefault();
                 if (inFlight || completed) return;
@@ -111,11 +176,14 @@
                         const expires = Date.parse(String(payload.data.pin_expires_at_utc).replace(' ', 'T') + 'Z');
                         if (!discarded && Number.isFinite(expires) && expires > Date.now()) {
                             pin.textContent = payload.data.temporary_pin;
+                            pinWasDisplayed = true;
                             expiry.textContent = 'Vence: ' + new Date(expires).toLocaleString('es-MX');
                             clearTimer = window.setTimeout(clearSecret, Math.min(900000, expires - Date.now()));
                         } else {
                             message.textContent = 'PIN emitido. Por seguridad no se vuelve a mostrar. Consulta el historial.';
                         }
+                        await refreshTemporaryAccessHistory(form.dataset.temporaryHistoryUrl);
+                        if (discarded && !pinWasDisplayed) resetConfirmedDirectRequest();
                     } else {
                         result.classList.add('alert-warning');
                         message.textContent = (payload.message || 'No se pudo confirmar la emisión.') + ' Consulta el historial; si no aparece, puedes reintentar esta misma solicitud.';

@@ -54,7 +54,7 @@ $assert(str_contains($temporaryAccessScriptBlock, '/assets/libs/datatables.net/j
     && str_contains($temporaryAccessScriptBlock, '/assets/libs/datatables.net-bs5/js/dataTables.bootstrap5.min.js')
     && str_contains($temporaryAccessScriptBlock, '/assets/libs/select2/dist/js/select2.full.min.js')
     && str_contains($temporaryAccessScriptBlock, '/assets/libs/select2/dist/js/i18n/es.js')
-    && str_contains($temporaryAccessScriptBlock, '/assets/js/departamento-operativo/2-recursos-humanos/checador.temporary-access.init.js?v=20261201-2')
+    && str_contains($temporaryAccessScriptBlock, '/assets/js/departamento-operativo/2-recursos-humanos/checador.temporary-access.init.js?v=20261201-3')
     && str_contains($controllerSource, '/assets/css/select2-modal.css'),
     'M08 loads Portal3 local Select2, Spanish localization, modal styles and the versioned initializer');
 $temporaryAccessPanel['can_edit'] = true;
@@ -78,10 +78,10 @@ $temporaryV11CanWrite = true;
 $temporaryDirectCandidates = ['ok'=>true,'items'=>[
     ['worker_id'=>565,'device_id'=>17,'worker_name'=>'Zoé López','device_name'=>'Lector Interlomas'],
     ['worker_id'=>565,'device_id'=>18,'worker_name'=>'Zoé López','device_name'=>'Lector Satélite'],
-    ['worker_id'=>566,'device_id'=>19,'worker_name'=>'Ana Gómez','device_name'=>'Lector Centro'],
+    ['worker_id'=>566,'device_id'=>19,'worker_name'=>'Ana Gómez','device_name'=>'Checador V2 Piloto Preprod Lector Centro'],
 ]];
 $temporaryBiometricAlerts = ['ok'=>true,'items'=>[['device_id'=>17,'device_name'=>'Lector Interlomas','alert_uuid'=>'c71e8400-e29b-41d4-a716-446655440002','failed_capture_count'=>3,'received_at_utc'=>'2026-11-30 20:00:00','expires_at_utc'=>'2026-11-30 20:30:00']]];
-$temporaryAccessHistory = ['ok'=>true,'items'=>[array_merge($requestRow,['status'=>'AUTHORIZED','pin_expires_at_utc'=>gmdate('Y-m-d H:i:s',time()+900)])],'page'=>1,'total'=>1,'per_page'=>25];
+$temporaryAccessHistory = ['ok'=>true,'items'=>[array_merge($requestRow,['dispositivo_nombre'=>'Checador V2 Piloto Preprod Lector Interlomas','status'=>'AUTHORIZED','pin_expires_at_utc'=>gmdate('Y-m-d H:i:s',time()+900)])],'page'=>1,'total'=>1,'per_page'=>25];
 $temporaryAccessPostOperationsEnabled = false;
 ob_start(); include __DIR__ . '/../app/Views/departamento-operativo/2-recursos-humanos/checador/workspace-temporary-access.php'; $disabledAlertsHtml=(string)ob_get_clean();
 $assert(!str_contains($disabledAlertsHtml, 'Alertas de huella no reconocida')
@@ -126,6 +126,10 @@ $assert(str_contains($v11Html,'value="FINGERPRINT_NOT_RECOGNIZED"')
     && str_contains($v11Html,'>Generar PIN</button>')
     && !preg_match('/\b(?:V2|Checador\s+V2|Piloto|Preprod)\b/i', $v11Html),
     'the reason choices and Generate PIN action remain, with no environment or pilot labels');
+$assert(str_contains($v11Html, 'Lector Interlomas')
+    && str_contains($v11Html, 'Lector Centro')
+    && !preg_match('/\b(?:V2|Checador\s+V2|Piloto|Preprod)\b/i', $v11Html),
+    'device names shown in tables and selector metadata omit technical environment labels');
 $temporaryAccessJs = file_get_contents(__DIR__ . '/../public/assets/js/departamento-operativo/2-recursos-humanos/checador.temporary-access.init.js') ?: '';
 $assert(str_contains($temporaryAccessJs, 'dropdownParent: $(modal)')
     && str_contains($temporaryAccessJs, "select2-hidden-accessible")
