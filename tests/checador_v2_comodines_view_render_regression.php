@@ -44,6 +44,7 @@ $base = [
     'stateMessage' => '',
     'coverageReadState' => 'ready',
     'coverageReadMessage' => '',
+    'coverageWritesEnabled' => false,
     'canRequestCoverage' => false,
     'canReviewCoverage' => false,
     'canCancelCoverage' => false,
@@ -115,6 +116,7 @@ $assert($xpath->query('//*[@id="checador-comodines-search-modal"]//div[contains(
     'search modal uses Portal3 blue header, close, neutral clear, soft-red cancel, and primary search controls');
 
 $requestHtml = $render([
+    'coverageWritesEnabled' => true,
     'canRequestCoverage' => true,
     'coverageTemplates' => [['id' => 4, 'version' => 2, 'nombre' => 'Turno Local Matutino']],
 ]);
@@ -149,6 +151,17 @@ $assert($toolbar instanceof DOMElement
     'one right-aligned institutional dropdown contains search and authorized create actions before the registered-coverages card');
 $assert($requestXPath->query('//*[@data-bs-target="#checador-comodines-create-modal"]')->length === 1,
     'the create dropdown action appears only when server-side capability permits it');
+
+$closedGateHtml = $render([
+    'coverageWritesEnabled' => false,
+    'canRequestCoverage' => true,
+    'canReviewCoverage' => true,
+    'canCancelCoverage' => true,
+]);
+$assert(str_contains($closedGateHtml, 'Las solicitudes y cambios de cobertura estarán disponibles cuando se complete su habilitación operativa.')
+    && !str_contains($closedGateHtml, 'data-coverage-transition=')
+    && !str_contains($closedGateHtml, 'checador-comodines-create-modal'),
+    'closed operational writer gate explains pending activation and hides all mutation controls');
 
 $emptyHtml = $render(['coverageRows' => [], 'roles' => []]);
 $assert(str_contains($emptyHtml, 'Aún no hay coberturas registradas')

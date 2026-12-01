@@ -208,6 +208,7 @@ final class ChecadorController extends BaseController
             default => $state === 'ready' ? '' : 'No se pudo consultar el rol de comodines de forma segura.',
         };
         $coverageWriter = new \App\Services\RolComodinesPortalWriterService();
+        $coverageWritesEnabled = \App\Services\RolComodinesPortalWriterService::writesEnabled();
         // The shared MariaDB is the canonical record. The Portal3 administration UI
         // must not depend on the API HTTP service to list or mutate coverage records.
         $coverageRead = $coverageWriter->listVisible($authorizedWorkplaceIds);
@@ -251,7 +252,8 @@ final class ChecadorController extends BaseController
                 $coverageTemplateCatalogReady = true;
             }
         }
-        $canRequestCoverage = $canRequestCoverageGrant
+        $canRequestCoverage = $coverageWritesEnabled
+            && $canRequestCoverageGrant
             && $workplaceId !== null
             && !empty($coverageRead['ok'])
             && $coverageTemplateCatalogReady
@@ -274,8 +276,9 @@ final class ChecadorController extends BaseController
                 'coverageWorkplaces' => $coverageWorkplaces,
                 'coverageTemplates' => $coverageTemplates,
                 'canRequestCoverage' => $canRequestCoverage,
-                'canReviewCoverage' => $canApproveCoverageGrant && !empty($coverageRead['ok']),
-                'canCancelCoverage' => $canCancelCoverageGrant && !empty($coverageRead['ok']),
+                'canReviewCoverage' => $coverageWritesEnabled && $canApproveCoverageGrant && !empty($coverageRead['ok']),
+                'canCancelCoverage' => $coverageWritesEnabled && $canCancelCoverageGrant && !empty($coverageRead['ok']),
+                'coverageWritesEnabled' => $coverageWritesEnabled,
                 'coverageCreateUrl' => '/departamento-operativo/recursos-humanos/checador/rol-comodines/coberturas',
                 'coverageWorkersUrl' => '/departamento-operativo/recursos-humanos/checador/rol-comodines/trabajadores',
                 'coverageDetailUrl' => '/departamento-operativo/recursos-humanos/checador/rol-comodines/coberturas',

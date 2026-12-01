@@ -7,6 +7,7 @@ namespace App\Services;
 use DateTimeImmutable;
 use DateTimeZone;
 use Illuminate\Database\Capsule\Manager as Capsule;
+use Illuminate\Database\Connection;
 use InvalidArgumentException;
 use PDO;
 use RuntimeException;
@@ -23,6 +24,31 @@ final class RolComodinesPortalWriterService
 {
     private const TZ = 'America/Mexico_City';
     private const DAYS = ['LUNES', 'MARTES', 'MIERCOLES', 'JUEVES', 'VIERNES', 'SABADO', 'DOMINGO'];
+    private ?Connection $transactionConnection = null;
+
+    public static function dedicatedConnection(): ?Connection
+    {
+        foreach (['CHECADOR_COMODINES_DB_HOST','CHECADOR_COMODINES_DB_PORT','CHECADOR_COMODINES_DB_DATABASE','CHECADOR_COMODINES_DB_USERNAME','CHECADOR_COMODINES_DB_PASSWORD'] as $key) {
+            if (trim((string) ($_ENV[$key] ?? getenv($key) ?: '')) === '') return null;
+        }
+        try { return Capsule::connection('checador_comodines'); } catch (Throwable) { return null; }
+    }
+
+    /**
+     * Administrative writes stay closed unless the environment explicitly confirms
+     * both the Portal3 writer gate and the API mutation cutover.
+     */
+    public static function writesEnabled(): bool
+    {
+        $environment = strtolower(trim((string) ($_ENV['APP_ENV'] ?? getenv('APP_ENV') ?: '')));
+        $portalWriter = (string) ($_ENV['CHECADOR_COMODINES_PORTAL_WRITES'] ?? getenv('CHECADOR_COMODINES_PORTAL_WRITES') ?: '');
+        $apiMutationCutover = (string) ($_ENV['CHECADOR_COMODINES_API_MUTATIONS_DENIED'] ?? getenv('CHECADOR_COMODINES_API_MUTATIONS_DENIED') ?: '');
+
+        return in_array($environment, ['dev', 'development', 'local', 'preprod'], true)
+            && $portalWriter === '1'
+            && $apiMutationCutover === '1'
+            && self::dedicatedConnection() !== null;
+    }
 
     /** @return array{ok:bool,http_status:int,code?:string,data?:array<string,mixed>} */
     public function listVisible(array $authorizedWorkplaceIds): array
@@ -114,6 +140,7 @@ final class RolComodinesPortalWriterService
     /** New request is always REQUESTED; no active shift assignment is created here. */
     public function createRequest(int $actorId, array $authorizedWorkplaceIds, array $payload, string $idempotencyKey): array
     {
+        if (!self::writesEnabled()) return self::failure('coverage_writer_disabled', 503);
         if (!self::validIdempotencyKey($idempotencyKey)) return self::failure('idempotency_key_required', 422);
         try {
             $request = self::normalizeRequest($payload);
@@ -121,11 +148,15 @@ final class RolComodinesPortalWriterService
             self::assertScope($scope, $request['id_home_workplace'], $request['id_coverage_workplace']);
             $keyHash = hash('sha256', $idempotencyKey);
             $fingerprint = self::fingerprint('REQUEST', ['actor_user_id' => $actorId, 'request' => $request]);
-            $result = Capsule::connection()->transaction(function () use ($request, $actorId, $keyHash, $fingerprint): array {
-                self::assertActor($actorId, ChecadorV2PermissionService::COMODINES_REQUEST);
+            $connection = self::dedicatedConnection();
+            if ($connection === null) return self::failure('coverage_writer_unavailable', 503);
+            $result = $connection->transaction(function () use ($connection, $request, $actorId, $keyHash, $fingerprint): array {
+                $this->transactionConnection = $connection;
+                try {
+                self::assertActor($actorId, ChecadorV2PermissionService::COMODINES_REQUEST, $connection);
                 $this->lockWorkerAndWorkplaces($request['id_personal'], [$request['id_home_workplace'], $request['id_coverage_workplace']]);
-                $this->assertCoverageDestination($request['id_coverage_workplace']);
-                $candidateSource = ChecadorRolComodinesService::resolveCoverageCandidateSource($request['id_personal'], true);
+                $this->assertCoverageDestination($request['id_coverage_workplace'], $connection);
+                $candidateSource = ChecadorRolComodinesService::resolveCoverageCandidateSource($request['id_personal'], true, $connection);
                 if (empty($candidateSource['ok']) || empty($candidateSource['eligible'])) {
                     throw new RuntimeException('worker_candidate_not_eligible');
                 }
@@ -149,11 +180,12 @@ final class RolComodinesPortalWriterService
                      $request['fecha_desde_local'],$request['fecha_hasta_local_exclusiva'],self::TZ,$json,$actorId,$actorId,
                      $request['motivo_solicitud'],$keyHash,$fingerprint]
                 );
-                $id = (int) Capsule::connection()->getPdo()->lastInsertId();
+                $id = (int) $connection->getPdo()->lastInsertId();
                 $coverage = $this->one('SELECT * FROM op_rh_v2_worker_workplace_coverage_versions WHERE id=?', [$id]);
                 if ($coverage === null) throw new RuntimeException('coverage_readback_failed');
                 $this->writeCoverageAudit($id, $actorId, 'REQUEST', $coverage, ['coverage_uuid'=>$uuid,'revision_no'=>1]);
                 return ['created'=>true,'coverage'=>self::normalizeRow($coverage)];
+                } finally { $this->transactionConnection = null; }
             }, 1);
             return ['ok'=>true,'http_status'=>empty($result['created'])?200:201,'data'=>$result['coverage']];
         } catch (Throwable $e) {
@@ -175,6 +207,7 @@ final class RolComodinesPortalWriterService
     /** Explicit AUTHORIZE or CANCEL transition. REJECT is intentionally not exposed by this slice. */
     public function transition(string $coverageUuid, string $action, int $actorId, array $authorizedWorkplaceIds, string $reason, string $idempotencyKey): array
     {
+        if (!self::writesEnabled()) return self::failure('coverage_writer_disabled', 503);
         $action = strtoupper(trim($action));
         $permission = $action === 'AUTHORIZE' ? ChecadorV2PermissionService::COMODINES_APPROVE
             : ($action === 'CANCEL' ? ChecadorV2PermissionService::COMODINES_CANCEL : '');
@@ -185,8 +218,12 @@ final class RolComodinesPortalWriterService
             $scope = self::positiveIds($authorizedWorkplaceIds);
             $keyHash = hash('sha256', $idempotencyKey);
             $reason = trim($reason);
-            $result = Capsule::connection()->transaction(function () use ($coverageUuid,$action,$actorId,$scope,$keyHash,$reason,$permission): array {
-                self::assertActor($actorId, $permission);
+            $connection = self::dedicatedConnection();
+            if ($connection === null) return self::failure('coverage_writer_unavailable', 503);
+            $result = $connection->transaction(function () use ($connection, $coverageUuid,$action,$actorId,$scope,$keyHash,$reason,$permission): array {
+                $this->transactionConnection = $connection;
+                try {
+                self::assertActor($actorId, $permission, $connection);
                 $current = $this->one('SELECT * FROM op_rh_v2_worker_workplace_coverage_versions WHERE coverage_uuid=? ORDER BY revision_no DESC LIMIT 1 FOR UPDATE', [$coverageUuid]);
                 if ($current === null) throw new RuntimeException('coverage_not_found');
                 self::assertScope($scope,(int)$current['id_home_workplace'],(int)$current['id_coverage_workplace']);
@@ -203,8 +240,8 @@ final class RolComodinesPortalWriterService
                 $sourceStatus = (string)$current['status'];
                 if (($action==='AUTHORIZE' && $sourceStatus!=='REQUESTED') || ($action==='CANCEL' && $sourceStatus!=='AUTHORIZED')) throw new RuntimeException('coverage_state_conflict');
                 if ($action === 'AUTHORIZE') {
-                    $this->assertCoverageDestination((int) $current['id_coverage_workplace']);
-                    $candidateSource = ChecadorRolComodinesService::resolveCoverageCandidateSource((int) $current['id_personal'], true);
+                    $this->assertCoverageDestination((int) $current['id_coverage_workplace'], $connection);
+                    $candidateSource = ChecadorRolComodinesService::resolveCoverageCandidateSource((int) $current['id_personal'], true, $connection);
                     if (empty($candidateSource['ok']) || empty($candidateSource['eligible'])) {
                         throw new RuntimeException('worker_candidate_not_eligible');
                     }
@@ -235,7 +272,7 @@ final class RolComodinesPortalWriterService
                 $newStatus = $action==='AUTHORIZE'?'AUTHORIZED':'CANCELLED';
                 $effectiveTo = $action==='CANCEL' && $closeAt !== (string)$current['fecha_desde_local'] ? $closeAt : $to;
                 $this->insertRevision($current,$newStatus,$action,$actorId,$reason,$keyHash,$fp,$effectiveTo);
-                $newId=(int)Capsule::connection()->getPdo()->lastInsertId();
+                $newId=(int)$connection->getPdo()->lastInsertId();
                 if ($action==='AUTHORIZE') $this->createLinkedAssignments($newId,$current,$actorId);
                 else $this->closeLinkedAssignments((int)$current['id'],$newId,$current,(string)$closeAt,$actorId);
                 $revision=$this->one('SELECT * FROM op_rh_v2_worker_workplace_coverage_versions WHERE id=?',[$newId]);
@@ -245,9 +282,13 @@ final class RolComodinesPortalWriterService
                     'motivo'=>$reason,'effective_to_local_exclusive'=>$effectiveTo,'cancel_effective_from_local'=>$action==='CANCEL'?$closeAt:null
                 ]);
                 return ['created'=>true,'coverage'=>self::normalizeRow($revision)];
+                } finally { $this->transactionConnection = null; }
             },1);
             return ['ok'=>true,'http_status'=>empty($result['created'])?200:201,'data'=>$result['coverage']];
         } catch (Throwable $e) {
+            if (self::isMariaDbDeadlock($e)) {
+                return self::failure('coverage_transition_conflict', 409);
+            }
             if (isset($keyHash) && self::isUniqueViolation($e)) {
                 try {
                     $prior = $this->one('SELECT * FROM op_rh_v2_worker_workplace_coverage_versions WHERE idempotency_key_hash=?', [$keyHash]);
@@ -286,12 +327,12 @@ final class RolComodinesPortalWriterService
         foreach($ids as $id) if($this->one('SELECT id FROM op_rh_localidades WHERE id=? FOR UPDATE',[$id])===null) throw new RuntimeException('workplace_not_found');
     }
 
-    private function assertCoverageDestination(int $workplaceId): void
+    private function assertCoverageDestination(int $workplaceId, Connection $connection): void
     {
         if (!ChecadorRolComodinesService::isAllowedCoverageDestination($workplaceId)) {
             throw new RuntimeException('coverage_destination_not_authorized');
         }
-        if (ChecadorRolComodinesService::resolveCoverageDestination($workplaceId, true) === null) {
+        if (ChecadorRolComodinesService::resolveCoverageDestination($workplaceId, true, $connection) === null) {
             throw new RuntimeException('coverage_destination_mapping_unavailable');
         }
     }
@@ -301,7 +342,7 @@ final class RolComodinesPortalWriterService
         $from=self::localBoundaryUtc((string)$request['fecha_desde_local']);
         $to=self::localBoundaryUtc((string)$request['fecha_hasta_local_exclusiva']);
         $atEnd=(new DateTimeImmutable($to,new DateTimeZone('UTC')))->modify('-1 microsecond')->format('Y-m-d\TH:i:s.u\Z');
-        $resolver=new WorkerWorkplaceAssignmentResolver();
+        $resolver=new WorkerWorkplaceAssignmentResolver(null, $this->dataConnection());
         $first=$resolver->resolveAssignments((int)$request['id_personal'],$from);
         $last=$resolver->resolveAssignments((int)$request['id_personal'],$atEnd);
         if (($first['status']??'')!=='RESOLVED_SINGLE'||($last['status']??'')!=='RESOLVED_SINGLE') throw new RuntimeException('worker_membership_unverified');
@@ -342,9 +383,24 @@ final class RolComodinesPortalWriterService
 
     private function assertNoCoverageOverlap(int $workerId,string $from,string $to,?string $exceptUuid=null): void
     {
-        $sql="SELECT c.id FROM op_rh_v2_worker_workplace_coverage_versions c JOIN (SELECT coverage_uuid,MAX(id) id FROM op_rh_v2_worker_workplace_coverage_versions GROUP BY coverage_uuid) l ON l.id=c.id WHERE c.id_personal=? AND c.status IN ('REQUESTED','AUTHORIZED') AND c.fecha_desde_local<? AND c.fecha_hasta_local_exclusiva>?";
-        $params=[$workerId,$to,$from];if($exceptUuid!==null){$sql.=' AND c.coverage_uuid<>?';$params[]=$exceptUuid;}$sql.=' FOR UPDATE';
-        if($this->one($sql,$params)!==null)throw new RuntimeException('coverage_overlap_conflict');
+        // Lock and read the worker's coverage history directly. A locking
+        // clause on the former derived-table query did not serialize its
+        // MAX(id) subquery under MariaDB concurrent transactions.
+        $rows = $this->all(
+            'SELECT id,coverage_uuid,status,fecha_desde_local,fecha_hasta_local_exclusiva
+             FROM op_rh_v2_worker_workplace_coverage_versions
+             WHERE id_personal=? ORDER BY id FOR UPDATE',
+            [$workerId]
+        );
+        $latest = [];
+        foreach ($rows as $row) $latest[(string) $row['coverage_uuid']] = $row;
+        foreach ($latest as $uuid => $row) {
+            if ($uuid === $exceptUuid || !in_array((string) $row['status'], ['REQUESTED','AUTHORIZED'], true)) continue;
+            if ((string) $row['fecha_desde_local'] < $to
+                && (string) $row['fecha_hasta_local_exclusiva'] > $from) {
+                throw new RuntimeException('coverage_overlap_conflict');
+            }
+        }
     }
 
     private function assertNoTemporalConflict(int $workerId,int $workplaceId,string $from,string $to): void
@@ -367,7 +423,7 @@ final class RolComodinesPortalWriterService
             $template=$entry['tipo']==='WORK'?(int)$entry['id_plantilla']:null;
             $reason='WORKPLACE_COVERAGE:'.(string)$coverage['coverage_uuid'].':'.((int)$coverage['revision_no']+1);
             $this->execute("INSERT INTO op_rh_v2_turnos_asignaciones (id_personal,id_estacion,id_plantilla,tipo_asignacion,dia_semana,valido_desde,valido_hasta,es_activo,creado_at,registrado_at_utc,creado_por_usuario_id,motivo,id_cobertura_version) VALUES (?,?,?,'TEMPORAL',?,?,?,1,UTC_TIMESTAMP(),UTC_TIMESTAMP(),?,?,?)",[$worker,$workplace,$template,$day,$from,$to,$actorId,$reason,$coverageRevisionId]);
-            $assignmentId=(int)Capsule::connection()->getPdo()->lastInsertId();
+            $assignmentId=(int)$this->dataConnection()->getPdo()->lastInsertId();
             $version=$entry['tipo']==='WORK'?(int)$entry['version_plantilla']:null;
             $details=json_encode(['coverage_revision_id'=>$coverageRevisionId,'coverage_uuid'=>$coverage['coverage_uuid'],'assignment_id'=>$assignmentId,'source'=>'WORKPLACE_COVERAGE'],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
             $this->execute("INSERT INTO op_rh_v2_turnos_audit_log (entity_type,entity_id,operacion,id_usuario_actor,id_estacion,id_personal,tipo_asignacion,valido_desde,valido_hasta,id_plantilla,version_plantilla,detalle_json,recorded_at_utc) VALUES ('WORKPLACE_COVERAGE',?,'COVERAGE_ASSIGN',?,?,?,'TEMPORAL',?,?,?,?,?,UTC_TIMESTAMP())",[$coverageRevisionId,$actorId,$workplace,$worker,$from,$to,$template,$version,$details]);
@@ -419,10 +475,10 @@ final class RolComodinesPortalWriterService
         $this->execute("INSERT INTO op_rh_v2_turnos_audit_log (entity_type,entity_id,operacion,id_usuario_actor,id_estacion,id_personal,valido_desde,valido_hasta,detalle_json,recorded_at_utc) VALUES ('WORKPLACE_COVERAGE',?,?,?,?,?,?,?,?,UTC_TIMESTAMP())",[$coverageId,$operation,$actorId,(int)$coverage['id_coverage_workplace'],(int)$coverage['id_personal'],$coverage['fecha_desde_local'],$coverage['fecha_hasta_local_exclusiva'],$json]);
     }
 
-    private static function assertActor(int $actorId,string $permission): void
+    private static function assertActor(int $actorId,string $permission, Connection $connection): void
     {
-        $actor=Capsule::table('tb_usuarios')->where('id',$actorId)->first(['id','id_puesto']);
-        if($actor===null||(int)$actor->id_puesto!==13||!ChecadorV2PermissionService::allowsComodines($actorId,13,$permission))throw new RuntimeException('function_permission_denied');
+        $actor=$connection->table('tb_usuarios')->where('id',$actorId)->first(['id','id_puesto']);
+        if($actor===null||(int)$actor->id_puesto!==13||!ChecadorV2PermissionService::allowsComodines($actorId,13,$permission,$connection))throw new RuntimeException('function_permission_denied');
     }
 
     private static function assertScope(array $scope,int $home,int $target): void
@@ -472,6 +528,14 @@ final class RolComodinesPortalWriterService
         } while ($e !== null);
         return false;
     }
+    private static function isMariaDbDeadlock(Throwable $e): bool
+    {
+        do {
+            if ($e instanceof \PDOException && (int) ($e->errorInfo[1] ?? 0) === 1213) return true;
+            $e = $e->getPrevious();
+        } while ($e !== null);
+        return false;
+    }
     private static function uuidV4(): string { $b=random_bytes(16);$b[6]=chr((ord($b[6])&0x0f)|0x40);$b[8]=chr((ord($b[8])&0x3f)|0x80);$h=bin2hex($b);return substr($h,0,8).'-'.substr($h,8,4).'-'.substr($h,12,4).'-'.substr($h,16,4).'-'.substr($h,20); }
     private static function fingerprint(string $op,array $payload): string { $sort=static function(mixed $v)use(&$sort):mixed{if(!is_array($v))return $v;if(array_is_list($v))return array_map($sort,$v);ksort($v,SORT_STRING);foreach($v as $k=>$x)$v[$k]=$sort($x);return $v;};return hash('sha256',json_encode(['operation'=>$op,'payload'=>$sort($payload)],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)); }
     private static function positiveIds(array $ids): array { $out=[];foreach($ids as $id){$v=filter_var($id,FILTER_VALIDATE_INT);if($v!==false&&$v>0)$out[(int)$v]=(int)$v;}return array_values($out); }
@@ -481,9 +545,9 @@ final class RolComodinesPortalWriterService
     private static function publicCode(Throwable $e): string { $allowed=['invalid_coverage_request','invalid_coverage_schedule','worker_not_active','workplace_not_found','worker_candidate_not_eligible','worker_membership_unverified','coverage_destination_not_authorized','coverage_destination_mapping_unavailable','coverage_template_unavailable','coverage_overlap_conflict','coverage_assignment_conflict','coverage_consolidated_date_conflict','coverage_not_future','coverage_no_future_segment','coverage_state_conflict','coverage_assignment_readback_failed','coverage_assignment_close_failed','coverage_readback_failed','coverage_scope_denied','function_permission_denied','idempotency_key_conflict','idempotency_key_required','coverage_not_found','workplace_timezone_unresolved'];$msg=strtolower($e->getMessage());foreach($allowed as $code)if(str_contains($msg,$code))return $code;return 'coverage_operation_failed'; }
     private static function httpFor(Throwable $e): int { return match(self::publicCode($e)){ 'function_permission_denied','coverage_scope_denied'=>403,'coverage_not_found'=>404,'coverage_state_conflict','coverage_overlap_conflict','coverage_assignment_conflict','coverage_consolidated_date_conflict','idempotency_key_conflict'=>409,'invalid_coverage_request','invalid_coverage_schedule','worker_candidate_not_eligible','worker_membership_unverified','coverage_destination_not_authorized','coverage_template_unavailable','coverage_not_future','coverage_no_future_segment','workplace_timezone_unresolved'=>422,default=>503}; }
     private static function failure(string $code,int $status): array { return ['ok'=>false,'http_status'=>$status,'code'=>$code]; }
-    private function dataConnection(): \Illuminate\Database\Connection
+    private function dataConnection(): Connection
     {
-        return Capsule::connection();
+        return $this->transactionConnection ?? Capsule::connection();
     }
 
     private function one(string $sql,array $params=[]): ?array { $stmt=$this->dataConnection()->getPdo()->prepare($sql);$stmt->execute($params);$row=$stmt->fetch(PDO::FETCH_ASSOC);return $row===false?null:$row; }

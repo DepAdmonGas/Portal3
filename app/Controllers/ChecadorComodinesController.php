@@ -271,6 +271,9 @@ final class ChecadorComodinesController extends BaseController
         $status = (int) ($result['http_status'] ?? 503);
         $code = (string) ($result['code'] ?? 'coverage_operation_failed');
         $message = match ($code) {
+            'coverage_writer_disabled' => 'La operación de cobertura aún no está habilitada. No se guardó ningún cambio.',
+            'coverage_writer_unavailable' => 'La conexión segura de coberturas no está disponible. No se guardó ningún cambio.',
+            'coverage_transition_conflict' => 'Esta programación ya fue actualizada. Consulta su estado actual antes de continuar.',
             'function_permission_denied' => 'Tu permiso efectivo no autoriza esta operación.',
             'station_scope_denied', 'coverage_scope_denied' => 'La localidad no está dentro del alcance autorizado.',
             'coverage_destination_not_authorized' => 'La localidad seleccionada no está autorizada como destino de cobertura.',

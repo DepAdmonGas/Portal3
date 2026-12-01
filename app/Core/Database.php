@@ -23,6 +23,26 @@ class Database
         ];
         $capsule->addConnection($default, 'default');
 
+        $coverageKeys = [
+            'host' => 'CHECADOR_COMODINES_DB_HOST',
+            'port' => 'CHECADOR_COMODINES_DB_PORT',
+            'database' => 'CHECADOR_COMODINES_DB_DATABASE',
+            'username' => 'CHECADOR_COMODINES_DB_USERNAME',
+            'password' => 'CHECADOR_COMODINES_DB_PASSWORD',
+        ];
+        $coverage = [];
+        foreach ($coverageKeys as $field => $key) {
+            $coverage[$field] = (string) ($_ENV[$key] ?? getenv($key) ?: '');
+        }
+        if (!in_array('', $coverage, true)) {
+            $capsule->addConnection([
+                'driver' => 'mysql', 'host' => $coverage['host'], 'port' => $coverage['port'],
+                'database' => $coverage['database'], 'username' => $coverage['username'],
+                'password' => $coverage['password'], 'charset' => 'utf8mb4',
+                'collation' => 'utf8mb4_unicode_ci', 'prefix' => '',
+            ], 'checador_comodines');
+        }
+
 
         // Hacer disponible Eloquent globalmente
         $capsule->setAsGlobal();
