@@ -23,6 +23,7 @@ use App\Services\ModuleStationService;
 use App\Services\MultiestacionService;
 use App\Models\ConfigPuesto;
 use Illuminate\Support\Carbon;
+use Illuminate\Database\Capsule\Manager as Capsule;
 
 class SolicitudChequeService
 {
@@ -768,12 +769,11 @@ if (in_array(true, $validacion, true)) {
     return ['success' => false, 'message' => 'Completa los campos obligatorios.', 'validation' => $validacion];
 }
 
-$id = self::nextId();
 $hora = Carbon::now()->format('H:i:s');
+$archivosCreados = [];
 
 try {
-$solicitud = SolicitudCheque::create([
-'id' => $id,
+$atributos = [
 'id_year' => $idYear,
 'id_mes' => $idMes,
 'id_estacion' => $valIdEstacion,
@@ -798,20 +798,31 @@ $solicitud = SolicitudCheque::create([
 'depto' => $valDepto,
 'razonsocial' => $razonSocial,
 'status' => 0,
-]);
+];
 
-if (!empty($data['firma_base64'])) {
-self::guardarFirmaImagen($id, $idUsuario, 'A', $data['firma_base64']);
+$id = Capsule::connection()->transaction(function () use ($atributos, $idUsuario, $data, $files, &$archivosCreados): int {
+$solicitud = SolicitudCheque::create($atributos);
+$idSolicitud = (int) $solicitud->getKey();
+if ($idSolicitud <= 0) {
+throw new \RuntimeException('No se obtuvo el identificador de la solicitud creada.');
 }
 
-self::procesarDocumentosCrear($id, $idUsuario, $files);
+self::guardarFirmaImagen($idSolicitud, $idUsuario, 'A', $data['firma_base64'], $archivosCreados);
+self::procesarDocumentosCrear($idSolicitud, $idUsuario, $files, $archivosCreados);
+
+return $idSolicitud;
+});
+
+} catch (\Throwable $e) {
+foreach ($archivosCreados as $archivo) {
+if (is_file($archivo)) @unlink($archivo);
+}
+return ['success' => false, 'message' => 'Error al guardar: ' . $e->getMessage()];
+}
 
 self::notificarCreacion($id, $idUsuario, $nameEstacion, $valIdEstacion, $valDepto, $fecha, $monto, $moneda, $concepto, $beneficiario, $razonSocial, $solicitante, $noFactura, $idYear, $idMes);
 
 return ['success' => true, 'message' => 'Solicitud creada exitosamente.', 'id' => $id];
-} catch (\Throwable $e) {
-return ['success' => false, 'message' => 'Error al guardar: ' . $e->getMessage()];
-}
 }
 
 public static function update(int $id, array $data, array $files): array
@@ -2157,13 +2168,7 @@ return [
 ];
 }
 
-private static function nextId(): int
-{
-$max = SolicitudCheque::max('id');
-return ($max ?: 0) + 1;
-}
-
-private static function guardarFirmaImagen(int $idSolicitud, int $idUsuario, string $tipoFirma, string $base64): void
+private static function guardarFirmaImagen(int $idSolicitud, int $idUsuario, string $tipoFirma, string $base64, array &$archivosCreados): void
 {
 $img = preg_replace('#^data:image/png;base64,#i', '', trim($base64));
 $fileData = base64_decode((string)$img, true);
@@ -2177,7 +2182,9 @@ if (!is_dir($firmaDir) && !mkdir($firmaDir, 0755, true) && !is_dir($firmaDir)) {
 throw new \RuntimeException('No se pudo crear el directorio de firmas de solicitud de cheque.');
 }
 
-if (file_put_contents($firmaDir . DIRECTORY_SEPARATOR . $fileName, $fileData) === false) {
+$rutaFirma = $firmaDir . DIRECTORY_SEPARATOR . $fileName;
+$archivosCreados[] = $rutaFirma;
+if (file_put_contents($rutaFirma, $fileData) === false) {
 throw new \RuntimeException('No se pudo guardar la firma de solicitud de cheque.');
 }
 
@@ -2229,7 +2236,7 @@ SolicitudChequeFirma::create([
 }
 }
 
-private static function procesarDocumentosCrear(int $idSolicitud, int $idUsuario, array $files): void
+private static function procesarDocumentosCrear(int $idSolicitud, int $idUsuario, array $files, array &$archivosCreados): void
 {
 $documentTypes = [
 0 => 'PRESUPUESTO',
@@ -2275,6 +2282,7 @@ $rutaDestino = $uploadDir . DIRECTORY_SEPARATOR . $archivoNombre;
 if (!move_uploaded_file($files[$fieldName]['tmp_name'], $rutaDestino)) {
 throw new \RuntimeException('No se pudo guardar el archivo de ' . strtolower($nombre) . '.');
 }
+$archivosCreados[] = $rutaDestino;
 
 try {
 SolicitudChequeDocumento::create([

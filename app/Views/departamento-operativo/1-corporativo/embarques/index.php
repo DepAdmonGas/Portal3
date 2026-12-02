@@ -1,13 +1,15 @@
-<div id="embarques-empty-message" class="alert alert-secondary border-0 text-center text-muted py-4 mt-4"<?= $idEstacion ? ' style="display:none"' : '' ?>>
+<div id="embarques-empty-message" class="alert alert-secondary border-0 text-center text-muted py-4 mt-4"<?= ($idEstacion || $modoGlobal) ? ' style="display:none"' : '' ?>>
 Debes de seleccionar una estación del menú superior para poder visualizar la información de los Embarques.
 </div>
 
-<?php $mostrarDataTable = $idEstacion && !($multiestacion && $idEstacion === 8); ?>
+<?php $mostrarDataTable = ($idEstacion || $modoGlobal) && !($multiestacion && $idEstacion === 8); ?>
 
 <div id="embarques-content" class="mt-3 mb-4"<?= $mostrarDataTable ? '' : ' style="display:none"' ?>
 data-id-year="<?= $idYear ?>"
 data-id-mes="<?= $idMes ?>"
 data-id-estacion="<?= $idEstacion ?>"
+data-modo-global="<?= $modoGlobal ? 'true' : 'false' ?>"
+data-puede-todas-estaciones="<?= $puedeTodasEstaciones ? 'true' : 'false' ?>"
 data-id-mes-db="<?= $idMesDb ?? '' ?>"
 data-puede-agregar="<?= $puedeAgregar ? 'true' : 'false' ?>"
 data-puede-agregar-comentarios="<?= $puedeAgregarComentarios ? 'true' : 'false' ?>"
@@ -20,7 +22,7 @@ x-data="{ ...actions(), ...embarquesComponent() }">
 
 
 <?php if ($esEncargadoAsistente): ?>
-<button type="button" class="btn bg-primary-subtle text-primary " @click="abrirModalAgregar()">
+<button type="button" class="btn bg-primary-subtle text-primary " @click="abrirModalAgregar()"<?= $modoGlobal ? ' style="display:none"' : '' ?>>
 <i class="ti ti-plus"></i> Nuevo
 </button>
 <?php endif; ?>
@@ -33,7 +35,7 @@ x-data="{ ...actions(), ...embarquesComponent() }">
 </button>
 <ul class="dropdown-menu dropdown-menu-end">
 <?php if ($puedeAgregar): ?>
-<li>
+<li<?= $modoGlobal ? ' style="display:none"' : '' ?>>
 <a class="dropdown-item pointer" @click.prevent="abrirModalAgregar()">
 <i class="ti ti-plus me-2"></i> Nuevo
 </a>

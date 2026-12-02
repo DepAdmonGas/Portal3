@@ -71,7 +71,15 @@ document.addEventListener('DOMContentLoaded', () => {
         return html;
     }
 
-    $tabla.DataTable({
+    let filtroActividad = 'activas';
+    $.fn.dataTable.ext.search.push(function (settings, data, dataIndex) {
+        if (settings.nTable !== $tabla[0]) return true;
+        const row = settings.aoData[dataIndex]?._aData;
+        const noActiva = String(row?.estado ?? '').trim().toLowerCase() === 'no';
+        return filtroActividad === 'inactivas' ? noActiva : !noActiva;
+    });
+
+    const tabla = $tabla.DataTable({
         processing: true,
         serverSide: false,
         ajax: {
@@ -190,7 +198,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 title: 'Estatus',
                 data: 'estatus_label',
                 className: 'align-middle text-center text-nowrap',
-                render: (v, t, row) => '<span class="badge rounded-pill ' + (row.estatus_badge || 'bg-success text-white') + '">' + v + '</span>'
+                render: (v, t, row) => '<span class="badge rounded-pill ' + (row.estatus_badge || 'bg-success text-white') + '"' + (row.estatus_codigo === 2 ? ' style="background-color:#dc3545!important"' : '') + '>' + v + '</span>'
             },
             {
                 title: '<i class="ti ti-dots-vertical fs-6"></i>',
@@ -207,6 +215,20 @@ document.addEventListener('DOMContentLoaded', () => {
                 Alpine.initTree(document.getElementById('tabla-terminales-punto-venta'));
             }
         }
+    });
+
+    c.querySelectorAll('[data-tpv-filtro]').forEach((button) => {
+        button.addEventListener('click', () => {
+            filtroActividad = button.dataset.tpvFiltro;
+            c.querySelectorAll('[data-tpv-filtro]').forEach((item) => {
+                const seleccionado = item === button;
+                item.classList.toggle('btn-primary', seleccionado);
+                item.classList.toggle('bg-primary-subtle', !seleccionado);
+                item.classList.toggle('text-primary', !seleccionado);
+                item.setAttribute('aria-pressed', String(seleccionado));
+            });
+            tabla.draw();
+        });
     });
 
     function reloadTable() {

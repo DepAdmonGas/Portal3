@@ -16,7 +16,7 @@ use App\Models\Usuario;
  * "terminales-tpv" a la arquitectura de Portal3.
  *
  * Reglas de negocio preservadas del legacy:
- *  - Sólo registros con status = 1 (activos), ordenados por tpv ASC.
+ *  - Registros con status 1 o 2, ordenados por tpv ASC.
  *  - Fila resaltada y columna ESTATUS "En falla" cuando existen reportes abiertos
  *    (op_terminales_tpv_reporte.status < 2).
  *  - "Total reparaciones" = reportes finalizados (status = 2).
@@ -202,6 +202,10 @@ class AlmacenTerminalesPuntoVentaService
             }
         }
 
+        if (($datos['estado'] ?? '') !== '' && !in_array($datos['estado'], ['Si', 'No'], true)) {
+            $errores['estado'] = 'Selecciona Sí o No.';
+        }
+
         if (isset($datos['no_impresiones']) && $datos['no_impresiones'] !== '') {
             if (!ctype_digit($datos['no_impresiones'])) {
                 $errores['no_impresiones'] = 'Debe ser un número entero.';
@@ -229,7 +233,7 @@ class AlmacenTerminalesPuntoVentaService
             return [];
         }
 
-        $query = TerminalesTpv::query()->where('status', 1);
+        $query = TerminalesTpv::query()->whereIn('status', [1, 2]);
 
         if ($estacionFiltro !== null && $estacionFiltro > 0) {
             // Autoridad en el backend: nunca filtrar por estación no autorizada.
@@ -253,6 +257,10 @@ class AlmacenTerminalesPuntoVentaService
                 ->where('status', 2)
                 ->count();
 
+            // Los valores históricos de estado siguen determinando el filtro y
+            // la etiqueta, incluso antes de volver a guardar el registro.
+            $noActiva = mb_strtolower(trim((string)$t->estado), 'UTF-8') === 'no';
+
             return [
                 'id'                 => (int)$t->id,
                 'estacion_id'        => (int)$t->id_estacion,
@@ -274,8 +282,9 @@ class AlmacenTerminalesPuntoVentaService
                 'tipo_tpv'           => (string)$t->tipo_tpv,
                 'total_reparaciones' => $totalReparaciones,
                 'fallas_abiertas'    => $fallasAbiertas,
-                'estatus_label'      => $fallasAbiertas > 0 ? 'En falla' : 'Activo',
-                'estatus_badge'      => $fallasAbiertas > 0 ? 'bg-danger' : 'bg-success text-white',
+                'estatus_codigo'     => $noActiva ? 2 : 1,
+                'estatus_label'      => $noActiva ? 'No activo' : ($fallasAbiertas > 0 ? 'En falla' : 'Activo'),
+                'estatus_badge'      => $noActiva ? 'bg-danger text-white' : ($fallasAbiertas > 0 ? 'bg-danger' : 'bg-success text-white'),
             ];
         })->all();
     }
@@ -369,7 +378,7 @@ class AlmacenTerminalesPuntoVentaService
             'estatus_tpv'    => $datos['estatus_tpv'],
             'no_impresiones' => (int)$datos['no_impresiones'],
             'tipo_tpv'       => $datos['tipo_tpv'],
-            'status'         => 1,
+            'status'         => $datos['estado'] === 'No' ? 2 : 1,
         ]);
 
         self::notificar('agregar', $idEstacion, [
@@ -414,6 +423,7 @@ class AlmacenTerminalesPuntoVentaService
             'estatus_tpv'    => $datos['estatus_tpv'],
             'no_impresiones' => (int)$datos['no_impresiones'],
             'tipo_tpv'       => $datos['tipo_tpv'],
+            'status'         => $datos['estado'] === 'No' ? 2 : 1,
         ]);
 
         self::notificar('editar', (int)$terminal->id_estacion, [

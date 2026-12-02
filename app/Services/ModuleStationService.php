@@ -203,6 +203,11 @@ $config = MultiestacionService::getConfig($user);
 
         if ($config !== null) {
             $allowed = $config['estaciones'];
+            // En corte diario, null representa acceso a las estaciones
+            // soportadas por el módulo, según MultiestacionService.
+            if ($allowed === null && $moduleKey === 'corte-diario') {
+                $allowed = $supported;
+            }
             if ($allowed === null || empty($allowed)) return [];
 
             $ids = array_values(array_intersect($supported, $allowed));

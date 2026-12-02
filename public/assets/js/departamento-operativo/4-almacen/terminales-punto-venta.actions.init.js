@@ -257,6 +257,8 @@ document.addEventListener('alpine:init', () => {
                     this.campos.forEach((campo) => {
                         this.form[campo] = d[campo] === undefined || d[campo] === null ? '' : String(d[campo]);
                     });
+                    const estadoAnterior = this.form.estado.trim().toLocaleLowerCase('es');
+                    this.form.estado = estadoAnterior === 'no' ? 'No' : (estadoAnterior === 'si' || estadoAnterior === 'sí' ? 'Si' : '');
 
                     ['rollos', 'cargadores', 'pedestales'].forEach((campo) => {
                         this.form[campo] = this.formatearValorCantidad(this.form[campo]);
