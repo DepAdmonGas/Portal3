@@ -72,14 +72,17 @@ namespace {
     $denied = $service::editarPin(2, '98765');
     $assert(($denied['code'] ?? null) === 403 && $db->table('op_rh_personal_acceso')->count() === 1, 'cross-station PIN write denied before lookup or insert');
     \App\Services\ModuloDptoOperativoService::$permissions = ['leer'=>1, 'editar'=>1, 'crear'=>1];
-    $assert($service::getPermisos()['puedeCrear'] === true, 'Encargado with create permission does not require multi-station');
+    $assert($service::getPermisos()['puedeCrear'] === false, 'Encargado cannot create even with create permission');
     \App\Services\ModuleStationService::$stations = [['id'=>101], ['id'=>202]];
     $input = ['id_estacion'=>202, 'fecha_ingreso'=>'2026-11-25', 'no_colaborador'=>'19', 'nombre_completo'=>'Ejemplo', 'puesto'=>6];
     $assert($service::addPersonal($input, []) === null && $db->table('op_rh_personal')->count() === 3, 'Encargado cannot create for a foreign physical station even with a broad list');
+    \App\Core\Auth::$position = 13;
+    \App\Services\ModuleStationService::$stations = [['id'=>101]];
+    $assert($service::addPersonal($input, []) === null && $db->table('op_rh_personal')->count() === 3, 'Dirección cannot create outside authorized stations');
     $input['id_estacion'] = 101;
     $createdId = $service::addPersonal($input, []);
     $created = $db->table('op_rh_personal')->where('id', $createdId)->first();
-    $assert($created !== null && (int)$created->id_estacion === 101 && (int)$created->estado === 1, 'authorized Encargado creates an active worker at the assigned station');
+    $assert($created !== null && (int)$created->id_estacion === 101 && (int)$created->estado === 1, 'authorized Dirección creates an active worker at the assigned station');
     $membership = $db->table('op_rh_personal_localidad_version')->where('worker_id', $createdId)->first();
     $assert($membership !== null && (int)$membership->workplace_id === 1001, 'new worker receives canonical membership through append-only assignment service');
     $assignment = $membership ? (new \App\Services\WorkerWorkplaceAssignmentResolver())->resolveAssignmentsAsRecordedAt(
@@ -102,9 +105,20 @@ namespace {
         && $db->table('op_rh_personal_acceso')->count() === 2,
         'access-row failure rolls back worker and canonical membership in the same transaction');
     $db->statement('DROP TRIGGER fail_personal_access_insert');
+    $input['no_colaborador'] = '';
+    $first = $service::addPersonal($input, []);
+    $input['no_colaborador'] = '0';
+    $second = $service::addPersonal($input, []);
+    $assert($first && $second && $first !== $second && (int)$db->table('op_rh_personal')->where('id', $first)->value('no_colaborador') === 0 && (int)$db->table('op_rh_personal')->where('id', $second)->value('no_colaborador') === 0, 'two unassigned employee numbers persist as zero in the same station');
+    $input['no_colaborador'] = 'invalid';
+    $assert(isset($service::validatePersonalInput($input)['no_colaborador']) && $service::addPersonal($input, []) === null, 'invalid employee number is rejected');
+    $input['no_colaborador'] = '';
+    $assert($service::editPersonal($first, $input, []) && (int)$db->table('op_rh_personal')->where('id', $first)->value('no_colaborador') === 0, 'editing with no employee number preserves zero');
+    $input['no_colaborador'] = '25';
+    $assert($service::editPersonal($first, $input, []) && (int)$db->table('op_rh_personal')->where('id', $first)->value('no_colaborador') === 25 && $db->table('op_rh_personal')->where('id', $first)->exists(), 'later assignment preserves worker identity');
     \App\Services\ModuloDptoOperativoService::$permissions = ['leer'=>0, 'editar'=>0];
     $assert($service::getAcceso(1) === null && ($service::editarPin(1, '98765')['code'] ?? null) === 403, 'missing permissions deny read and write');
-    $assert($service::addPersonal([], []) === null && $db->table('op_rh_personal')->count() === 4, 'worker creation without create permission is denied before writes');
+    $assert($service::addPersonal([], []) === null && $db->table('op_rh_personal')->count() === 6, 'worker creation without create permission is denied before writes');
     \App\Core\Auth::$active = false;
     $assert($service::getAcceso(1) === null && ($service::editarPin(1, '98765')['code'] ?? null) === 403, 'anonymous access denied');
 }

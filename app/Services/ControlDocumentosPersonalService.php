@@ -500,7 +500,7 @@ $record = Capsule::connection('default')->transaction(static function () use ($d
     $station = $connection->table('tb_estaciones')
         ->where('id', $idEstacion)->where('estatus', 0)->lockForUpdate()->first(['id']);
     if (!$station || self::resolveCanonicalWorkplaceForStation($idEstacion) !== $workplaceId) return null;
-    $duplicate = RhPersonal::query()->where('id_estacion', $idEstacion)
+    $duplicate = $data['no_colaborador'] > 0 && RhPersonal::query()->where('id_estacion', $idEstacion)
         ->where('no_colaborador', $data['no_colaborador'])->where('estado', 1)->exists();
     if ($duplicate) return null;
     $personal = RhPersonal::create($data);
@@ -779,8 +779,8 @@ $fecha = trim((string)($input['fecha_ingreso'] ?? ''));
 if ($fecha === '' || !normalizarFecha($fecha)) $errors['fecha_ingreso'] = true;
 
 $noColaborador = trim((string)($input['no_colaborador'] ?? ''));
-if (!preg_match('/^(?:\d+|\d{1,3}(?:,\d{3})+)$/', $noColaborador)
-|| self::parseCollaboratorNumber($noColaborador) < 1) $errors['no_colaborador'] = true;
+if ($noColaborador !== '' && (!preg_match('/^(?:\d+|\d{1,3}(?:,\d{3})+)$/', $noColaborador)
+|| ($noColaborador !== '0' && self::parseCollaboratorNumber($noColaborador) < 1))) $errors['no_colaborador'] = true;
 
 if (trim((string)($input['nombre_completo'] ?? '')) === '') $errors['nombre_completo'] = true;
 
