@@ -56,6 +56,10 @@ x-data="{ ...actions(), ...terminalesPuntoVentaComponent() }">
 
 <!-- ENCABEZADO -->
 <div class="col-12 mb-3">
+<div class="btn-group" role="group" aria-label="Filtrar terminales por actividad">
+<button type="button" class="btn btn-primary" data-tpv-filtro="activas" aria-pressed="true">Activas</button>
+<button type="button" class="btn bg-primary-subtle text-primary" data-tpv-filtro="inactivas" aria-pressed="false">No activas</button>
+</div>
 <template x-if="puedeUsarSelector">
 <button type="button" class="btn bg-warning-subtle text-warning float-end" @click="irAFallasTPV()">
 <i class="ti ti-alert-triangle me-1"></i> Fallas TPV
@@ -157,11 +161,12 @@ x-model="form.telefono"
 
 <div class="col-md-6">
 <label class="form-label mb-1">* Activas:</label>
-<input type="text"
-class="form-control"
+<select class="form-select"
 x-model="form.estado"
 :style="errores.estado ? 'border: 2px solid #A52525 !important;' : ''"
-@input="errores.estado = false">
+@change="errores.estado = false">
+<option value="">Selecciona una opción...</option><option value="Si">Sí</option><option value="No">No</option>
+</select>
 </div>
 
 <div class="col-md-6">
@@ -333,11 +338,13 @@ x-model="form.telefono"
 
 <div class="col-md-6">
 <label class="form-label mb-1">* Activas:</label>
-<input type="text"
-class="form-control"
+<select class="form-select"
 x-model="form.estado"
 :style="errores.estado ? 'border: 2px solid #A52525 !important;' : ''"
-@input="errores.estado = false">
+@change="errores.estado = false">
+<option value="">Selecciona una opción...</option><option value="Si">Sí</option><option value="No">No</option>
+</select>
+<small class="form-text" x-show="detalle && detalle.estado && !form.estado" x-text="'Valor anterior: ' + (detalle?.estado || '')"></small>
 </div>
 
 <div class="col-md-6">

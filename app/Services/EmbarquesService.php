@@ -70,13 +70,53 @@ return [
 ];
 }
 
-public static function getDatos(?int $idMesDb): array
+/** Estaciones visibles en el contexto actual, limitadas por la configuración del usuario. */
+public static function estacionesAutorizadas(): array
 {
-if (!$idMesDb) {
+if (!ModuloDptoOperativoService::validaPermiso('corporativo', 'leer')
+    && !ModuloDptoOperativoService::validaPermiso('personal-general', 'leer')) return [];
+$estaciones = ModuleStationService::getAvailableStations('corte-diario');
+$ctx = ModuleStationService::getContext('corte-diario');
+if (!empty($ctx['id_depto'])) return [];
+$seleccionada = (int) ($ctx['id_estacion'] ?? 0);
+if ($seleccionada > 0) {
+return array_values(array_filter($estaciones, static fn ($estacion) => (int) $estacion['id'] === $seleccionada));
+}
+return MultiestacionService::isEnabled() ? $estaciones : [];
+}
+
+public static function buscarAutorizado(int $id): ?Embarque
+{
+$ids = array_map('intval', array_column(self::estacionesAutorizadas(), 'id'));
+if (!$ids) return null;
+return Embarque::whereKey($id)->whereHas('mes.year', static function ($q) use ($ids) {
+$q->whereIn('id_estacion', $ids);
+})->first();
+}
+
+public static function getDatosPorPeriodo(array $estaciones, int $idYear, int $idMes): array
+{
+$nombres = [];
+foreach ($estaciones as $estacion) $nombres[(int) $estacion['id']] = (string) $estacion['nombre'];
+if (!$nombres) return [];
+$meses = CorteMes::with('year')->where('mes', $idMes)
+->whereHas('year', static function ($q) use ($nombres, $idYear) {
+$q->where('year', $idYear)->whereIn('id_estacion', array_keys($nombres));
+})->get();
+$nombresPorMes = [];
+foreach ($meses as $mes) {
+if ($mes->year) $nombresPorMes[(int) $mes->id] = $nombres[(int) $mes->year->id_estacion] ?? '';
+}
+return self::getDatos(array_keys($nombresPorMes), $nombresPorMes);
+}
+
+public static function getDatos(array $idsMes, array $nombresPorMes = []): array
+{
+if (!$idsMes) {
 return [];
 }
 
-$rows = Embarque::where('id_mes', $idMesDb)
+$rows = Embarque::whereIn('id_mes', $idsMes)
 ->orderBy('fecha', 'desc')
 ->orderBy('id', 'desc')
 ->get();
@@ -89,6 +129,7 @@ $numCom = EmbarquesComentario::where('id_embarques', $row->id)->count();
 $result[] = [
 'id' => $row->id,
 'id_mes' => $row->id_mes,
+'estacion_nombre' => $nombresPorMes[(int) $row->id_mes] ?? '',
 'fecha' => formatearFecha($row->fecha ?? ''),
 'fecha_raw' => !empty($row->fecha) ? $row->fecha->format('Y-m-d') : '',
 'embarque' => $row->embarque ?? '',
@@ -164,6 +205,15 @@ $usuario = Auth::user();
 if (!$usuario) {
 return ['success' => false, 'message' => 'Sesión no válida'];
 }
+$ctx = ModuleStationService::getContext('corte-diario');
+$estaciones = self::estacionesAutorizadas();
+$seleccionada = (int) ($ctx['id_estacion'] ?? 0);
+if (!self::getPermisos()['puede_agregar'] || !$seleccionada || !$estaciones
+    || !CorteMes::whereKey($idMesDb)->whereHas('year', static function ($q) use ($seleccionada) {
+        $q->where('id_estacion', $seleccionada);
+    })->exists()) {
+return ['success' => false, 'message' => 'Selecciona una estación autorizada para agregar un embarque.'];
+}
 
 $faltantes = self::camposObligatoriosFaltantes($data, $files, true);
 if ($faltantes) {
@@ -221,10 +271,11 @@ return ['success' => false, 'message' => 'Error al guardar: ' . $e->getMessage()
 
 public static function update(int $id, array $data, array $files): array
 {
-$embarque = Embarque::find($id);
+$embarque = self::buscarAutorizado($id);
 if (!$embarque) {
 return ['success' => false, 'message' => 'Embarque no encontrado'];
 }
+if (!self::getPermisos()['puede_editar']) return ['success' => false, 'message' => 'No tienes permiso para editar este embarque.'];
 
 $faltantes = self::camposObligatoriosFaltantes($data, $files, false, $embarque);
 if ($faltantes) {
@@ -284,10 +335,11 @@ return ['success' => false, 'message' => 'Error al actualizar: ' . $e->getMessag
 
 public static function destroy(int $id): array
 {
-$embarque = Embarque::find($id);
+$embarque = self::buscarAutorizado($id);
 if (!$embarque) {
 return ['success' => false, 'message' => 'Embarque no encontrado'];
 }
+if (!self::getPermisos()['puede_eliminar']) return ['success' => false, 'message' => 'No tienes permiso para eliminar este embarque.'];
 
 $fileFields = ['documento', 'pdf', 'xml', 'comprobante_p', 'nc_pdf', 'nc_xml', 'comPDF', 'comXML'];
 foreach ($fileFields as $field) {
@@ -306,6 +358,7 @@ return ['success' => false, 'message' => 'Error al eliminar: ' . $e->getMessage(
 
 public static function getComentarios(int $idEmbarque): array
 {
+if (!self::buscarAutorizado($idEmbarque)) return [];
 return EmbarquesComentario::where('id_embarques', $idEmbarque)
 ->orderBy('fecha_hora', 'asc')
 ->with('usuario:id,nombre')
@@ -315,7 +368,7 @@ return EmbarquesComentario::where('id_embarques', $idEmbarque)
 
 public static function getComentarioResumen(int $idEmbarque): ?array
 {
-$embarque = Embarque::find($idEmbarque);
+$embarque = self::buscarAutorizado($idEmbarque);
 if (!$embarque) {
 return null;
 }
@@ -333,6 +386,9 @@ public static function storeComentario(int $idEmbarque, string $comentario): arr
 $usuario = Auth::user();
 if (!$usuario) {
 return ['success' => false, 'message' => 'Sesión no válida'];
+}
+if (!self::buscarAutorizado($idEmbarque) || !self::getPermisos()['puede_agregar_comentarios']) {
+return ['success' => false, 'message' => 'No tienes acceso para comentar este embarque.'];
 }
 
 if (!trim($comentario)) {
