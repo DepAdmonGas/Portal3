@@ -99,7 +99,8 @@ $assert(str_contains($routes, "'/recursos-humanos/checador/asistencia'")
     && str_contains($routes, "'/recursos-humanos/checador/programacion-semanal', Route::auth(['ChecadorController', 'scheduleWeek'])")
     && str_contains($routes, "'/recursos-humanos/checador/horarios-turnos', Route::auth(['ChecadorController', 'scheduleHistory'])"), 'daily alias and separate weekly/history routes remain available');
 $assert(!str_contains($mainHtml, '<h1')
-    && substr_count($mainHtml, '<h2') === 10
+    && substr_count($mainHtml, '<h2') === 1
+    && substr_count($mainHtml, '<h3') === 9
     && !str_contains($mainHtml, 'Estación:')
     && !str_contains($mainHtml, 'Centro de prueba &amp; estación')
     && !str_contains($mainHtml, '<table')
@@ -108,13 +109,14 @@ $assert(str_contains($layout, '<h4 class="fw-semibold mt-3"><?= $title; ?></h4>'
     && str_contains($layout, '<?= $moduleStationSelector ?>')
     && str_contains($layout, 'Breadcrumb::render();')
     && str_contains($controller, "'title' => 'Checador'"), 'institutional title, breadcrumb layout, and shared station selector remain outside the directory view');
-$assert(substr_count($mainHtml, 'data-checador-module-card') === 10
-    && substr_count($mainHtml, 'body-container-do') === 10
+$assert(substr_count($mainHtml, 'data-checador-featured-card') === 1
+    && substr_count($mainHtml, 'data-checador-module-card') === 9
+    && substr_count($mainHtml, 'body-container-do') === 1
     && str_contains($mainHtml, 'Asistencia del día')
     && str_contains($controller, "'href' => \$base . '/asistencia'"), 'directory renders institutional cards and links attendance to its route');
 $labelsPresent = true;
 foreach ($cards as [$label]) $labelsPresent = $labelsPresent && str_contains($mainHtml, htmlspecialchars($label, ENT_QUOTES, 'UTF-8'));
-$assert($labelsPresent && !str_contains($mainHtml, 'Contenido incluido'), 'directory presents module names without repeated utility text');
+$assert($labelsPresent && substr_count($mainHtml, 'aria-label="Contenido incluido"') === 10, 'directory presents module names and the restored utility lists');
 $controllerCopyPreserved = true;
 foreach ($cards as [$label, $description, $utility, $action]) {
     foreach ([$label, $description, $utility, $action] as $text) {
@@ -136,8 +138,8 @@ $assert(str_contains($mainView, 'aria-label="Módulos de Checador"')
 $assert(substr_count($mainHtml, '<a href=') === 10
     && substr_count($mainHtml, 'focus-ring-primary rounded-3') === 10
     && !str_contains($mainHtml, 'class="btn'), 'all ten authorized cards are full-card links with visible focus and no inner buttons');
-$assert(substr_count($mainHtml, 'icon-container-do') === 10 && substr_count($mainHtml, 'ti-arrow-right') === 10,
-    'directory uses the original operations icon and arrow cards');
+$assert(substr_count($mainHtml, 'icon-container-do') === 1 && substr_count($mainHtml, 'ti-chevron-right') === 10,
+    'directory uses the restored featured icon container and card chevrons');
 $previousStyleCausesVerified = preg_match('/\.display-6\s*\{[^}]*font-weight:\s*300;/', $themeCss) === 1
     && preg_match('/\.fs-1\s*\{\s*font-size:\s*0\.625rem !important;/', $themeCss) === 1
     && preg_match('/\.fs-4\s*\{\s*font-size:\s*1rem !important;/', $themeCss) === 1
@@ -145,9 +147,10 @@ $previousStyleCausesVerified = preg_match('/\.display-6\s*\{[^}]*font-weight:\s*
     && str_contains($themeCss, '--bs-secondary: #49beff;')
     && str_contains($themeCss, 'color: var(--bs-secondary-color) !important;');
 $assert($previousStyleCausesVerified, 'V8O-R3 typography scale, weight and secondary-blue color issues are confirmed in the active stylesheet');
-$assert(!str_contains($mainHtml, 'badge rounded-pill'), 'directory omits redundant utility badges');
+$expectedUtilityCount = array_sum(array_map(static fn(array $card): int => count(explode('·', $card[2])), $cards));
+$assert(substr_count($mainHtml, 'badge rounded-pill') === $expectedUtilityCount, 'directory retains the restored utility badges for each card');
 $assert(!str_contains($mainHtml, 'style='), 'card redesign adds no inline styles');
-$assert(str_contains($mainHtml, 'col-lg-4 col-md-6 col-12')
+$assert(str_contains($mainHtml, 'row-cols-1 row-cols-md-2 row-cols-xl-3')
     && str_contains($mainHtml, 'focus-ring focus-ring-primary'), 'responsive Bootstrap grid and visible keyboard focus utilities remain in use');
 $themeClasses = ['display-6', 'fs-1', 'fs-4', 'fs-5', 'fs-6', 'fs-7', 'fs-9', 'fs-12', 'fs-13', 'fw-bold', 'fw-bolder', 'fw-semibold', 'card-title', 'text-primary', 'text-primary-emphasis', 'text-secondary', 'text-body-secondary', 'text-white', 'bg-white', 'bg-body', 'bg-primary-subtle', 'rounded-3', 'rounded-pill', 'badge', 'gap-2', 'list-unstyled', 'd-flex', 'flex-wrap', 'mt-auto', 'mb-0', 'p-3', 'p-4', 'p-lg-4', 'px-3', 'py-2', 'shadow-sm', 'border', 'focus-ring', 'focus-ring-primary', 'body-container-do', 'icon-container-do', 'card-hover'];
 $realThemeClasses = str_contains($layout, "asset('css/styles.css')");

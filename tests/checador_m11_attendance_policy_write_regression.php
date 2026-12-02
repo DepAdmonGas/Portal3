@@ -60,6 +60,9 @@ $schema->create('op_rh_v2_attendance_policy_versions', static function (Blueprin
     $table->string('timezone_id');
     $table->unsignedInteger('retardo_tolerance_minutes');
     $table->unsignedInteger('incidence_deadline_days');
+    $table->unsignedSmallInteger('early_entry_allowed_minutes')->nullable();
+    $table->unsignedSmallInteger('duplicate_punch_window_minutes')->nullable();
+    $table->unsignedSmallInteger('exit_priority_window_minutes')->nullable();
     $table->unsignedInteger('actor_portal_user_id');
     $table->string('source');
     $table->string('idempotency_key');
