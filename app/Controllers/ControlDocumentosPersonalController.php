@@ -95,6 +95,7 @@ class ControlDocumentosPersonalController extends BaseController
             'multiestacion'    => $esMultiestacion,
             'moduleStationKey' => 'control-documentos-personal',
             'puedeCrear'       => $permisos['puedeCrear'],
+            'puedeVerExcelKpi' => $permisos['puedeVerExcelKpi'],
             'puedeEditar'      => $permisos['puedeEditar'],
             'puedeEliminar'    => $permisos['puedeEliminar'],
             'puedeDescargar'   => $permisos['puedeDescargar'],
