@@ -169,6 +169,11 @@ console.error('Error cargando catálogos:', e);
 },
 
 abrirModalAgregar() {
+const c = document.getElementById('embarques-content');
+if (!c || !Number(c.dataset.idEstacion) || !Number(c.dataset.idMesDb)) {
+if (window.Notify) Notify.error('Selecciona una estación con un periodo disponible para agregar un embarque.');
+return;
+}
 this.editando = false;
 this.editandoId = null;
 this.resetForm();

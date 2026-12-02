@@ -9,6 +9,7 @@ use App\Services\DropdownYearMesService;
 use App\Services\EmbarquesService;
 use App\Services\ModuloDptoOperativoService;
 use App\Services\ModuleStationService;
+use App\Services\MultiestacionService;
 use App\Models\Operativo\Embarque;
 
 class EmbarquesController extends BaseController
@@ -32,6 +33,8 @@ return;
 
 $permisos = EmbarquesService::getPermisos();
 $esEncargadoAsistente = $permisos['es_encargado'] || $permisos['es_asistente'];
+$estacionesAutorizadas = EmbarquesService::estacionesAutorizadas();
+$modoGlobal = MultiestacionService::isEnabled() && !$idEstacion && empty($moduleCtx['id_depto']) && !empty($estacionesAutorizadas);
 
 $idMesDb = $idEstacion ? EmbarquesService::getMesId($idEstacion, $idYear, $idMes) : null;
 
@@ -74,6 +77,9 @@ $data = [
 'idYear' => $idYear,
 'idMes' => $idMes,
 'idEstacion' => $idEstacion,
+'modoGlobal' => $modoGlobal,
+'puedeTodasEstaciones' => MultiestacionService::isEnabled(),
+'moduleStationPlaceholder' => MultiestacionService::isEnabled() ? 'Todas las estaciones' : null,
 'moduleStationKey' => 'corte-diario',
 'ocultarSelectorEstacion' => $fromCorteDiario,
 'multiestacion' => $permisos['multiestacion'],
@@ -118,22 +124,19 @@ $validados = DropdownYearMesService::validarYearMes($idYear, $idMes);
 $idYear = $validados['idYear'];
 $idMes = $validados['idMes'];
 
-$moduleCtx = ModuleStationService::getContext('corte-diario');
-$idEstacion = $moduleCtx['id_estacion'];
-
-if (!$idEstacion) {
-echo json_encode(['success' => false, 'data' => []]);
-exit;
-}
-
 $puedeLeer = ModuloDptoOperativoService::validaPermiso('corporativo', 'leer') || ModuloDptoOperativoService::validaPermiso('personal-general', 'leer');
 if (!$puedeLeer) {
 echo json_encode(['success' => false, 'data' => []]);
 exit;
 }
 
-$idMesDb = EmbarquesService::getMesId($idEstacion, $idYear, $idMes);
-$rows = EmbarquesService::getDatos($idMesDb);
+$estaciones = EmbarquesService::estacionesAutorizadas();
+if (!$estaciones) {
+http_response_code(403);
+echo json_encode(['success' => false, 'message' => 'Sin estaciones autorizadas.', 'data' => []]);
+exit;
+}
+$rows = EmbarquesService::getDatosPorPeriodo($estaciones, $idYear, $idMes);
 $permisos = EmbarquesService::getPermisos();
 
 echo json_encode([
@@ -289,6 +292,11 @@ header('Content-Type: application/json; charset=utf-8');
 $idEmbarque = (int) ($_GET['id_embarque'] ?? 0);
 if (!$idEmbarque) {
 echo json_encode(['success' => false, 'comentarios' => []]);
+exit;
+}
+if (!EmbarquesService::buscarAutorizado($idEmbarque)) {
+http_response_code(403);
+echo json_encode(['success' => false, 'message' => 'Embarque no disponible.', 'comentarios' => []]);
 exit;
 }
 

@@ -1,18 +1,17 @@
 document.addEventListener('DOMContentLoaded', () => {
 
+const contenedorEmbarques = document.getElementById('embarques-content');
+const selectorEstacion = document.getElementById('module-station-selector-corte-diario');
+if (contenedorEmbarques && contenedorEmbarques.dataset.puedeTodasEstaciones === 'true' && selectorEstacion) {
+const opcionGlobal = selectorEstacion.querySelector('option[value=""]');
+if (opcionGlobal) opcionGlobal.textContent = 'Todas las estaciones';
+}
+
 ModuleStationSelector.init('corte-diario', {
 customReload: function (ms) {
-var v = ms.getValue();
-if (v.id_estacion === null && v.id_depto === null) {
-ms.hideBadge();
-$('#embarques-content').hide();
-$('#embarques-empty-message').show();
-return;
-}
-$('#embarques-empty-message').hide();
-$('#embarques-content').show();
-var dt = $('#tabla-embarques').DataTable();
-if (dt) { dt.ajax.reload(null, false); }
+// El mes de la base y los permisos dependen de la estación seleccionada.
+// Recargar conserva el selector y evita usar el mes de la estación anterior.
+window.location.reload();
 }
 });
 
@@ -21,6 +20,7 @@ if (!c) return;
 
 const idYear = parseInt(c.dataset.idYear);
 const idMes = parseInt(c.dataset.idMes);
+const modoGlobal = c.dataset.modoGlobal === 'true';
 if (!idYear || !idMes) return;
 
 const $table = $('#tabla-embarques');
@@ -73,7 +73,10 @@ return json.data || [];
 },
 autoWidth: false,
 stateSave: true,
-order: [[1, 'desc']],
+order: [[2, 'desc']],
+stateLoadParams: function (settings, data) {
+if (data.columns && data.columns[1]) data.columns[1].visible = modoGlobal;
+},
 pageLength: 10,
 lengthMenu: [10, 25, 50, 100],
 language: {
@@ -81,6 +84,7 @@ url: '/assets/libs/datatables.net/js/es-ES.json'
 },
 columns: [
 { title: '#', data: 'id', className: 'align-middle text-center fw-normal' },
+{ title: 'Estación', data: 'estacion_nombre', defaultContent: '', className: 'align-middle text-center', visible: modoGlobal, render: $.fn.dataTable.render.text() },
 { title: 'Fecha', data: 'fecha', className: 'align-middle text-center' },
 { title: 'Embarque', data: 'embarque', className: 'align-middle text-center' },
 { title: 'Producto', data: 'producto', className: 'align-middle text-center' },
@@ -219,8 +223,8 @@ rowCallback: function (row, rowData) {
 $(row).addClass('pointer').toggleClass('selected', selectedEmbarqueId === rowData.id);
 },
 columnDefs: [
-{ orderable: false, targets: [4, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22] },
-{ searchable: false, targets: [4, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22] }
+{ orderable: false, targets: [5, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23] },
+{ searchable: false, targets: [5, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23] }
 ],
 drawCallback: function () {
 if (window.Alpine) {

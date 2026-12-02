@@ -1364,7 +1364,7 @@ class RefaccionesService
         $notas = trim((string) ($data['notas'] ?? ''));
 
         if ($sku === '' || mb_strlen($sku) > 60 || $nombre === '' || mb_strlen($nombre) > 250
-            || $dimension === '' || mb_strlen($dimension) > 100 || $colores === '' || mb_strlen($colores) > 250 || $norma === '' || mb_strlen($norma) > 250
+            || $dimension === '' || mb_strlen($dimension) > 100 || mb_strlen($colores) > 250 || $norma === '' || mb_strlen($norma) > 250
             || !in_array($acabado, ['Mate', 'Brillante', 'Reflejante'], true)
             || !in_array($reproduccion, ['Estireno', 'Acrílico', 'Trovisel', 'Imán', 'Calcomanía'], true)) {
             return self::respuesta(false, 'Completa los datos de la calcomanía y selecciona un acabado y reproducción válidos.', 422);
@@ -1447,7 +1447,7 @@ class RefaccionesService
         $norma = trim((string) ($data['norma'] ?? ''));
         $notas = trim((string) ($data['notas'] ?? ''));
         if ($sku === '' || mb_strlen($sku) > 60 || $nombre === '' || mb_strlen($nombre) > 250
-            || $dimension === '' || mb_strlen($dimension) > 100 || $colores === '' || mb_strlen($colores) > 250 || $norma === '' || mb_strlen($norma) > 250
+            || $dimension === '' || mb_strlen($dimension) > 100 || mb_strlen($colores) > 250 || $norma === '' || mb_strlen($norma) > 250
             || !in_array($acabado, ['Mate', 'Brillante', 'Reflejante'], true)
             || !in_array($reproduccion, ['Estireno', 'Acrílico', 'Trovisel', 'Imán', 'Calcomanía'], true)) {
             return self::respuesta(false, 'Completa los datos de la calcomanía y selecciona un acabado y reproducción válidos.', 422);
