@@ -228,7 +228,8 @@ $assert(str_contains($partialTable[0] ?? '', '10:57') && str_contains($partialTa
     && !str_contains($partialTable[0] ?? '', 'Jornada pendiente de evaluación')
     && !str_contains($partialTable[0] ?? '', 'Marcación observada:'),
     'persisted partial ENTRY renders local time with a single provisional status');
-$assert(str_contains($partialHtml, '10:57:04') && str_contains($partialTable[0] ?? '', 'Salida pendiente · provisional')
+$assert(str_contains($partialHtml, '10:57:04') && str_contains($partialTable[0] ?? '', 'Salida pendiente')
+    && !str_contains($partialTable[0] ?? '', 'Salida pendiente · provisional')
     && !str_contains($partialHtml, 'Resultado provisional')
     && !str_contains($partialTable[0] ?? '', '10:57:04'), 'modal shows recorded seconds and provisional status while compact slots keep HH:mm');
 
@@ -372,7 +373,8 @@ $assert(str_contains($mainTable, 'Ver detalle')
     && str_contains($html, '2026-10-23T14:00:00Z')
     && str_contains($html, 'Marcación adicional') && str_contains($html, 'Registro sin emparejar')
     && str_contains($html, '2026-10-23 19:06') && str_contains($html, '2026-10-23 20:11')
-    && str_contains($html, 'Integridad no verificada por Portal3'), 'detail modal preserves local/UTC event provenance and additional/unmatched events');
+    && str_contains($html, '>Estado</th>') && str_contains($html, '>Referencia</th>')
+    && !str_contains($html, 'Integridad no verificada por Portal3'), 'detail modal preserves event references and additional/unmatched events with operational columns');
 $temporaryScriptsStart = strpos($dashboardWorkspaceSource, "...(\$workspace === 'temporary-access' ? [");
 $temporaryScriptsEnd = $temporaryScriptsStart === false ? false : strpos($dashboardWorkspaceSource, "] : []),", $temporaryScriptsStart);
 $dailyWorkspaceSources = $temporaryScriptsStart !== false && $temporaryScriptsEnd !== false

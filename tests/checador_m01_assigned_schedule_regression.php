@@ -4,6 +4,28 @@ require __DIR__ . '/../vendor/autoload.php';
 use App\Services\ChecadorWeeklyScheduleService;
 use App\Services\ChecadorAttendanceProjection;
 use App\Services\ChecadorJourneySqlReadService;
+$recognizedJourney = [
+    'pairing_current_status'=>'ready',
+    'pairing'=>['segments'=>[['ordinal'=>1,'status'=>'EXACT_PAIR']]],
+    'schedule'=>['estado_jornada'=>'SCHEDULED','scheduled_end_utc'=>'2026-12-03 06:00:00',
+        'payload_segmentos_json'=>json_encode([['ordinal'=>1,'tipo_segmento'=>'WORK']])],
+];
+$recognizedSlots = ['ENTRY:1'=>['event'=>['event_uuid'=>'entry'],'ambiguous'=>false],
+    'EXIT:1'=>['event'=>['event_uuid'=>'exit'],'ambiguous'=>false]];
+$assertRecognition = static function (?array $journey, array $slots, string $status, int $now, ?string $expected): void {
+    $actual = ChecadorAttendanceProjection::recognizedAttendance($journey, $slots, $status, $now);
+    if ($actual !== $expected) throw new RuntimeException('recognized attendance mismatch: '.json_encode([$actual,$expected]));
+};
+$closedAt = strtotime('2026-12-03 06:00:00 UTC');
+$assertRecognition($recognizedJourney,$recognizedSlots,'incomplete',$closedAt,'entry_exit_recorded');
+$missingExit=$recognizedSlots; $missingExit['EXIT:1']['event']=null;
+$assertRecognition($recognizedJourney,$missingExit,'incomplete',$closedAt-1,'exit_pending');
+$assertRecognition($recognizedJourney,$missingExit,'incomplete',$closedAt,'pending_review');
+$ambiguous=$recognizedSlots; $ambiguous['EXIT:1']['ambiguous']=true;
+$assertRecognition($recognizedJourney,$ambiguous,'incomplete',$closedAt,'pending_review');
+$assertRecognition($recognizedJourney,$recognizedSlots,'ambiguous',$closedAt,null);
+$unavailable=$recognizedJourney; $unavailable['schedule']['scheduled_end_utc']=null;
+$assertRecognition($unavailable,$missingExit,'incomplete',$closedAt,'pending_review');
 $worker = ['worker_id'=>565, 'full_name'=>'Fixture'];
 $assignment = ['id'=>30,'id_personal'=>565,'id_estacion'=>1,'id_plantilla'=>8,'tipo_asignacion'=>'HABITUAL','dia_semana'=>'JUEVES','valido_desde'=>'2026-11-01','valido_hasta'=>null,'es_activo'=>1];
 $template = ['id'=>8,'nombre'=>'TURNO 1','segmentos'=>[['hora_inicio_local'=>'06:00:00','hora_fin_local'=>'14:00:00','dia_offset_inicio'=>0,'dia_offset_fin'=>0]]];

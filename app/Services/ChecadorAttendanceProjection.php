@@ -11,6 +11,48 @@ use Throwable;
 /** Projects only the API's explicit P3-H role and segment metadata. */
 final class ChecadorAttendanceProjection
 {
+    /** Describe only associations validated against the current persisted P1. */
+    public static function recognizedAttendance(?array $journey, array $slots, string $status, ?int $now = null): ?string
+    {
+        if (!is_array($journey) || ($journey['pairing_current_status'] ?? '') !== 'ready'
+            || !is_array($journey['pairing']['segments'] ?? null)
+            || in_array($status, ['ambiguous', 'review', 'pending_review'], true)) return null;
+        $snapshot = json_decode((string) ($journey['schedule']['payload_segmentos_json'] ?? ''), true);
+        if (!is_array($snapshot) || ($journey['schedule']['estado_jornada'] ?? '') !== 'SCHEDULED') return null;
+        $required = [];
+        foreach ($snapshot as $segment) {
+            if (!is_array($segment)) return null;
+            if (strtoupper((string) ($segment['tipo_segmento'] ?? '')) !== 'WORK') continue;
+            $ordinal = (int) ($segment['ordinal'] ?? $segment['ordinal_segmento'] ?? 0);
+            if ($ordinal < 1 || $ordinal > 2 || isset($required[$ordinal])) return null;
+            $required[$ordinal] = true;
+        }
+        if ($required === []) return null;
+        $p1Segments = [];
+        foreach ($journey['pairing']['segments'] as $segment) {
+            $ordinal = (int) ($segment['ordinal'] ?? 0);
+            if (isset($p1Segments[$ordinal]) || str_contains(strtoupper((string) ($segment['status'] ?? '')), 'AMBIGUOUS')) return 'pending_review';
+            $p1Segments[$ordinal] = true;
+        }
+        $entries = 0; $exits = 0;
+        foreach (array_keys($required) as $ordinal) {
+            if (!isset($p1Segments[$ordinal])) return 'pending_review';
+            foreach (['ENTRY', 'EXIT'] as $role) {
+                $slot = $slots[$role . ':' . $ordinal] ?? null;
+                if (!is_array($slot) || !empty($slot['ambiguous'])) return 'pending_review';
+                if (is_array($slot['event'] ?? null)) { if ($role === 'ENTRY') $entries++; else $exits++; }
+            }
+        }
+        if ($entries === count($required) && $exits === count($required)) return 'entry_exit_recorded';
+        if ($entries === 0 && $exits === 0) return null;
+        if ($entries > 0 && $exits < count($required)) {
+            $end = (string) ($journey['schedule']['scheduled_end_utc'] ?? '');
+            if (!preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/D', $end)) return 'pending_review';
+            $timestamp = strtotime($end . ' UTC');
+            return $timestamp !== false && ($now ?? time()) < $timestamp ? 'exit_pending' : 'pending_review';
+        }
+        return 'pending_review';
+    }
     /** Present signed persisted J2 segment deltas without applying attendance policy. */
     public static function factualScheduleDifferences(?array $journey): array
     {
@@ -106,6 +148,9 @@ final class ChecadorAttendanceProjection
         $evaluatedEvents = is_array($journey['evaluated_raw_events'] ?? null)
             ? $journey['evaluated_raw_events']
             : [];
+        $ambiguousPersistedJourney = is_array($journey)
+            && (strtoupper((string) ($journey['journey_status'] ?? '')) === 'AMBIGUOUS_PAIRING'
+                || self::persistedJourneyStatus($journey) === 'ambiguous');
 
         // Preserve the complete stable snapshot even when Journey has not
         // been evaluated for this worker/page. P3-H role metadata is the only
@@ -128,7 +173,7 @@ final class ChecadorAttendanceProjection
             }
         }
 
-        foreach ($slotEvents as $event) {
+        foreach ($ambiguousPersistedJourney ? [] : $slotEvents as $event) {
             if (!is_array($event)) {
                 continue;
             }
@@ -150,6 +195,9 @@ final class ChecadorAttendanceProjection
         foreach ($sourceEvents as $eventKey => $event) {
             if (!isset($classifiedIds[$eventKey])) {
                 if (!is_array($event['local_time'] ?? null)) $event['local_time'] = self::localTime($event, $timezone);
+                if ($ambiguousPersistedJourney) {
+                    unset($event['pairing_role'], $event['segment_ordinal']);
+                }
                 $extra[] = $event;
             }
         }
@@ -202,6 +250,8 @@ final class ChecadorAttendanceProjection
             'evaluated_raw_events' => is_array($journey) && is_array($journey['evaluated_raw_events'] ?? null)
                 ? $journey['evaluated_raw_events'] : null,
             'persisted_pairing_subset' => is_array($journey) && ($journey['persisted_pairing_subset'] ?? false) === true,
+            'recognized_attendance' => self::recognizedAttendance($journey, $renderedSlots, $status),
+            'p1_coverage_status' => $journey['source_evidence']['level2_status'] ?? null,
             'slots' => $renderedSlots,
             'additional_events' => $extra,
             'status' => $status,
