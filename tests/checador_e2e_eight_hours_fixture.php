@@ -1,0 +1,665 @@
+<?php
+declare(strict_types=1);
+mysqli_report(MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT);
+require_once getenv('E2E_API_ROOT').'/tests/test_mariadb_isolation_guard.php';
+TestMariaDbIsolationGuard::requireExplicitAuthorization();
+$socket=getenv('JOURNEY_BATCH_TEST_SOCKET');
+if(!is_string($socket)||!preg_match('~^/tmp/checador-batch-validation-[A-Za-z0-9]+/mysql\.sock$~D',$socket)||is_link($socket))throw new RuntimeException('ISOLATED_SOCKET_REQUIRED');
+$root=realpath(dirname($socket)); if($root!==dirname($socket))throw new RuntimeException('ISOLATED_ROOT_REQUIRED');
+$db=mysqli_init();$db->real_connect('localhost','root','','checador_batch_isolated_v1',0,$socket);
+$id=$db->query('SELECT DATABASE() db,@@datadir datadir,@@socket socket,@@port port')->fetch_assoc();
+if($id['db']!=='checador_batch_isolated_v1'||realpath($id['datadir'])!==$root.'/data'||$id['socket']!==$socket||(int)$id['port']!==0||!str_contains($db->host_info,'socket'))throw new RuntimeException('ISOLATION_VERIFICATION_FAILED');
+TestMariaDbIsolationGuard::assertConnection($db, $socket);
+foreach(['op_rh_localidades','tb_estaciones','op_rh_v2_jornadas_programadas','op_rh_v2_attendance_policy_versions','op_rh_personal'] as $table)if((int)$db->query("SELECT COUNT(*) n FROM `$table`")->fetch_assoc()['n']!==0)throw new RuntimeException('BASELINE_MUST_BE_EMPTY');
+require_once getenv('E2E_API_ROOT').'/scripts/JourneyBatchProcessor.php';
+require_once getenv('E2E_API_ROOT').'/scripts/journey_batch_runtime.php';
+require_once getenv('E2E_API_ROOT').'/modelo/v2/shift/ScheduleResolutionService.php';
+require_once getenv('E2E_API_ROOT').'/modelo/v2/shift/WorkplaceTimezoneAuthorityService.php';
+require_once getenv('E2E_API_ROOT').'/modelo/v2/shift/WorkplaceCoverageFeatureGate.php';
+require_once getenv('E2E_API_ROOT').'/modelo/v2/journey/JourneyExecutionCoordinator.php';
+require_once getenv('E2E_API_ROOT').'/modelo/v2/journey/JourneySharedExecutionService.php';
+$db->query("SET SESSION time_zone='+00:00'"); date_default_timezone_set('UTC');
+// Keep both synthetic work dates fully closed even when the runner starts late
+// in the local evening and the API's responsibility window crosses UTC midnight.
+$date=gmdate('Y-m-d',time()-2*86400);$date2=gmdate('Y-m-d',strtotime($date.' UTC')-86400);$weekday=['LUNES','MARTES','MIERCOLES','JUEVES','VIERNES','SABADO','DOMINGO'][(int)gmdate('N',strtotime($date.' UTC'))-1];$weekday2=['LUNES','MARTES','MIERCOLES','JUEVES','VIERNES','SABADO','DOMINGO'][(int)gmdate('N',strtotime($date2.' UTC'))-1];
+$coverageDate=(new DateTimeImmutable($date,new DateTimeZone('UTC')))->modify('last friday')->format('Y-m-d');
+$coverageWeekStart=(new DateTimeImmutable($coverageDate,new DateTimeZone('UTC')))->modify('monday this week')->format('Y-m-d');
+$coverageWeekEnd=(new DateTimeImmutable($coverageWeekStart,new DateTimeZone('UTC')))->modify('+7 days')->format('Y-m-d');
+$db->query("INSERT INTO tb_estaciones(numlista,nombre,estatus) VALUES(991001,'Synthetic T01',0)");
+$db->query("INSERT INTO op_rh_localidades(numlista,localidad,recuperacion_vapores) VALUES(991001,'Synthetic T01','')");$station=(int)$db->insert_id;
+$db->query("INSERT INTO tb_estaciones(numlista,nombre,estatus) VALUES(991002,'Synthetic coverage station',0)");$coveragePhysical=(int)$db->insert_id;
+$db->query("INSERT INTO op_rh_localidades(numlista,localidad,recuperacion_vapores) VALUES(991002,'Synthetic coverage station','')");$coverageLocality=(int)$db->insert_id;
+$db->query("INSERT INTO op_rh_personal(id,no_colaborador,id_estacion,nombre_completo,estado) VALUES(990001,990001,$station,'Synthetic worker',1)");
+$db->query("INSERT INTO op_rh_personal_localidad_version(worker_id,workplace_id,valid_from_utc,recorded_at_utc) VALUES(990001,$station,'2026-01-01 00:00:00','2026-01-01 00:00:00')");
+$db->query("INSERT INTO op_rh_v2_localidades_zonas_horarias(id_localidad,timezone_iana,valido_desde) VALUES($station,'America/Mexico_City','2026-01-01')");
+$db->query("INSERT INTO op_rh_v2_attendance_policy_versions(workplace_id,policy_version,effective_from_local_date,timezone_id,retardo_tolerance_minutes,incidence_deadline_days,actor_portal_user_id,source,idempotency_key,early_entry_allowed_minutes,duplicate_punch_window_minutes,exit_priority_window_minutes) VALUES($station,1,'2026-01-01','America/Mexico_City',5,1,1,'TEST','synthetic-t01',10,5,60)");
+$db->query("INSERT INTO op_rh_v2_turnos_plantillas(clave,version,nombre,tipo_turno) VALUES('T01',1,'Synthetic T01','REGULAR')");$template=(int)$db->insert_id;
+$db->query("INSERT INTO op_rh_v2_turnos_segmentos(id_plantilla,ordinal,tipo_segmento,hora_inicio_local,hora_fin_local,dia_offset_inicio,dia_offset_fin) VALUES($template,1,'WORK','08:00:00','16:00:00',0,0)");
+$db->query("INSERT INTO op_rh_v2_turnos_asignaciones(id_personal,id_estacion,id_plantilla,tipo_asignacion,dia_semana,valido_desde,es_activo) VALUES(990001,$station,$template,'HABITUAL','$weekday','$date2',1),(990001,$station,$template,'HABITUAL','$weekday2','$date2',1)");
+// Additional employees cover a confirmed rest, a partial day, factual schedule
+// deltas, and a local overnight shift through the same persisted schedule path.
+$db->query("INSERT INTO op_rh_personal(id,no_colaborador,id_estacion,nombre_completo,estado) VALUES(990003,990003,$station,'Synthetic rest worker',1),(990004,990004,$station,'Synthetic night worker',1),(990005,990005,$station,'Synthetic partial worker',1),(990006,990006,$station,'Synthetic delta worker',1),(990007,990007,$station,'Synthetic authorized absence worker',1),(990008,990008,$station,'Synthetic comodines worker',1)");
+$db->query("INSERT INTO op_rh_personal_localidad_version(worker_id,workplace_id,valid_from_utc,recorded_at_utc) VALUES(990003,$station,'2026-01-01 00:00:00','2026-01-01 00:00:00'),(990004,$station,'2026-01-01 00:00:00','2026-01-01 00:00:00'),(990005,$station,'2026-01-01 00:00:00','2026-01-01 00:00:00'),(990006,$station,'2026-01-01 00:00:00','2026-01-01 00:00:00'),(990007,$station,'2026-01-01 00:00:00','2026-01-01 00:00:00'),(990008,$station,'2026-01-01 00:00:00','2026-01-01 00:00:00')");
+$db->query("INSERT INTO op_rh_v2_turnos_plantillas(clave,version,nombre,tipo_turno) VALUES('T02',1,'Synthetic night 22 to 06','NOCTURNO')");$nightTemplate=(int)$db->insert_id;
+$db->query("INSERT INTO op_rh_v2_turnos_segmentos(id_plantilla,ordinal,tipo_segmento,hora_inicio_local,hora_fin_local,dia_offset_inicio,dia_offset_fin) VALUES($nightTemplate,1,'WORK','22:00:00','06:00:00',0,1)");
+$db->query("INSERT INTO op_rh_v2_turnos_asignaciones(id_personal,id_estacion,id_plantilla,tipo_asignacion,dia_semana,valido_desde,es_activo) VALUES
+    (990003,$station,NULL,'HABITUAL','$weekday2','$date2',1),
+    (990004,$station,$nightTemplate,'HABITUAL','$weekday2','$date2',1),
+    (990005,$station,$template,'HABITUAL','$weekday','$date2',1),
+    (990006,$station,$template,'HABITUAL','$weekday2','$date2',1),
+    (990007,$station,$template,'HABITUAL','$weekday','$date2',1)");
+$scope=['worker'=>990001,'station'=>$station,'date'=>$date];
+$before=$db->query('SELECT (SELECT COUNT(*) FROM op_rh_v2_jornadas_programadas) shifts,(SELECT COUNT(*) FROM op_rh_v2_pareos_jornada) j1,(SELECT COUNT(*) FROM op_rh_v2_calculos_jornada) j2')->fetch_assoc();
+
+require_once getenv('E2E_API_ROOT').'/modelo/v2/Level2ServerService.php';
+$service=new Level2ServerService();
+$from="$date2 10:00:00";$to=gmdate('Y-m-d H:i:s',strtotime("$date 22:00:00 UTC")+4*3600);
+function evidence(Level2ServerService $service,mysqli $db,int $physical,string $from,string $to,string $suffix): array {
+ $uuid='SYNTH_'.$suffix;$generation='GEN_'.$suffix;$q=$db->prepare('INSERT INTO op_rh_v2_dispositivos(uuid_dispositivo,id_estacion,nombre,estado) VALUES(?,?,?,1)');$name='Synthetic T07';$q->bind_param('sis',$uuid,$physical,$name);$q->execute();$device=(int)$q->insert_id;$q->close();
+ // This test evaluates a closed historical window. Seed the synthetic registry
+ // fact before that window; registrarGeneracion() correctly records real server
+ // time and would make this historical fixture unverifiable.
+ $registered=gmdate('Y-m-d H:i:s',strtotime($from.' UTC')-1);
+ $q=$db->prepare("INSERT INTO op_rh_v2_dispositivo_generaciones(id_dispositivo,device_uuid,device_generation,estado,registrado_at_utc) VALUES(?,?,?,'ACTIVE',?)");
+ $q->bind_param('isss',$device,$uuid,$generation,$registered);$q->execute();$q->close();
+ if(empty($service->registrarAsignacionEstacion($db,$device,$physical,'2026-01-01 00:00:00')['success']))throw new RuntimeException('T07_DEVICE_FIXTURE_FAILED');
+ $policy=$db->query("SELECT max_heartbeat_gap_seconds FROM op_rh_v2_coverage_policies WHERE coverage_policy_ref='POLICY_V1.0_DEFAULT' AND es_activo=1")->fetch_assoc();if(!$policy||(int)$policy['max_heartbeat_gap_seconds']<1)throw new RuntimeException('T07_POLICY_MISSING');
+ $step=(int)$policy['max_heartbeat_gap_seconds'];$start=strtotime($from.' UTC');$end=strtotime($to.' UTC');$payload=['application_running'=>true,'sdk_initialized'=>true,'sensor_connected'=>true,'capture_thread_alive'=>true,'queue_writable'=>true];$seq=1;
+ for($t=$start;$t<=$end;$t+=$step){$time=gmdate('Y-m-d H:i:s',$t);$r=$service->registrarTelemetria($db,$device,$generation,$seq++,$time,100,'CONNECTED','SYNCED',$payload,$time);if(empty($r['success']))throw new RuntimeException('T07_TELEMETRY_FAILED '.json_encode($r));}
+ if(($end-$start)%$step!==0){$time=gmdate('Y-m-d H:i:s',$end);$r=$service->registrarTelemetria($db,$device,$generation,$seq++,$time,100,'CONNECTED','SYNCED',$payload,$time);if(empty($r['success']))throw new RuntimeException('T07_TELEMETRY_FAILED');}
+ return ['device'=>$device,'generation'=>$generation,'samples'=>$seq-1,'max_gap'=>$step];
+}
+
+require_once getenv('E2E_API_ROOT').'/modelo/v2/PunchEventIntegrityService.php';
+$physical=(int)$db->query("SELECT id FROM tb_estaciones WHERE numlista=991001")->fetch_assoc()['id'];$fixture=evidence($service,$db,$physical,$from,$to,'BATCH');$device=$fixture['device'];$uuid='SYNTH_BATCH';$gen='GEN_BATCH';$key='T09-CREDENTIAL';$secret=bin2hex(random_bytes(24));$hash=password_hash($secret,PASSWORD_BCRYPT);$now=gmdate('Y-m-d H:i:s');
+$q=$db->prepare("INSERT INTO op_rh_v2_dispositivo_credenciales(id_dispositivo,credential_key,secret_hash,valido_desde,valido_hasta,estado,creado_at) VALUES(?,?,?,'2020-01-01',NULL,'ACTIVE',?)");$q->bind_param('isss',$device,$key,$hash,$now);$q->execute();
+$db->query("UPDATE op_rh_v2_dispositivos SET timezone='UTC' WHERE id=$device");$db->query("INSERT INTO op_rh_v2_dispositivo_identidad_personal(id_dispositivo,referencia_externa_personal,id_personal,valido_desde,valido_hasta,es_activo) VALUES($device,'synthetic-worker-1',990001,'2020-01-01',NULL,1),($device,'synthetic-worker-4',990004,'2020-01-01',NULL,1),($device,'synthetic-worker-5',990005,'2020-01-01',NULL,1),($device,'synthetic-worker-6',990006,'2020-01-01',NULL,1)");
+$url=getenv('T09_TEST_URL');if($url!=='http://127.0.0.1:18091/api/v2/punch-events')throw new RuntimeException('HTTP_SCOPE_DENIED');
+function ingestT09ForDate(int $seq,string $targetDate,string $targetUuid,string $targetKey,string $targetSecret,string $targetGeneration,string $eventPrefix,bool $entry,string $workerReference='synthetic-worker-1',?string $utcTimestamp=null): void {global $url; $body=['event_uuid'=>$eventPrefix.'-'.$seq,'external_worker_reference'=>$workerReference,'source_timestamp'=>$utcTimestamp??("$targetDate".($entry ? 'T14:00:00Z' : 'T22:00:00Z')),'source_timezone'=>'UTC','capture_method'=>'BIOMETRIC','device_generation'=>$targetGeneration,'device_sequence'=>$seq,'metadata'=>['fixture'=>'synthetic']];$ctx=stream_context_create(['http'=>['method'=>'POST','header'=>"Content-Type: application/json\r\nX-Device-Id: $targetUuid\r\nX-Credential-Key: $targetKey\r\nAuthorization: Bearer $targetSecret\r\n",'content'=>json_encode($body),'ignore_errors'=>true,'timeout'=>10]]);$out=file_get_contents($url,false,$ctx);$code=0;foreach(($http_response_header??[]) as $h)if(preg_match('~^HTTP/\\S+ (\\d+)~',$h,$m))$code=(int)$m[1];$r=json_decode((string)$out,true);if($code!==201||($r['status']??'')!=='ACCEPTED')throw new RuntimeException('HTTP_FAILED '.json_encode(['seq'=>$seq,'code'=>$code,'body'=>$r]));echo 'INGEST '.json_encode(['date'=>$targetDate,'seq'=>$seq,'http'=>$code]).PHP_EOL;}
+function cycleT09() {global $db,$root,$station,$date;$cp=new JourneyBatchCheckpoint($root,hash('sha256','t09b'));ob_start();$rc=journeyBatchRunCycle($db,['service_id'=>'journey-local'],[$station],$date,true,false,$cp);$result=json_decode(ob_get_clean(),true,512,JSON_THROW_ON_ERROR);if($rc!==0)throw new RuntimeException('BATCH_FAILED '.json_encode($result));return $result;}
+putenv('CHECADOR_J1_V11_PERSISTENCE_ENABLED=1');
+putenv('CHECADOR_JOURNEY_CLI_EXECUTION_ENABLED=1');
+// One device generation remains continuously responsible across both dates;
+// this lets the API verify complete Level 2 telemetry for each work window.
+$db->query("UPDATE op_rh_v2_dispositivos SET timezone='UTC' WHERE id=$device");
+ingestT09ForDate(1,$date2,$uuid,$key,$secret,$gen,'T09-WEEKLY-DAY2',true);
+$deltaEntryLocal=new DateTimeImmutable($date2.' 08:10:00',new DateTimeZone('America/Mexico_City'));
+$deltaExitLocal=new DateTimeImmutable($date2.' 15:45:00',new DateTimeZone('America/Mexico_City'));
+ingestT09ForDate(2,$date2,$uuid,$key,$secret,$gen,'T09-WEEKLY-DELTA',true,'synthetic-worker-6',$deltaEntryLocal->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d\\TH:i:s\\Z'));
+ingestT09ForDate(3,$date2,$uuid,$key,$secret,$gen,'T09-WEEKLY-DELTA',false,'synthetic-worker-6',$deltaExitLocal->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d\\TH:i:s\\Z'));
+ingestT09ForDate(4,$date2,$uuid,$key,$secret,$gen,'T09-WEEKLY-DAY2',false);
+$nightEntryLocal=new DateTimeImmutable($date2.' 22:00:00',new DateTimeZone('America/Mexico_City'));
+$nightExitLocal=(new DateTimeImmutable($date2.' 22:00:00',new DateTimeZone('America/Mexico_City')))->modify('+8 hours');
+ingestT09ForDate(5,$date2,$uuid,$key,$secret,$gen,'T09-WEEKLY-NIGHT',true,'synthetic-worker-4',$nightEntryLocal->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d\\TH:i:s\\Z'));
+ingestT09ForDate(6,$date2,$uuid,$key,$secret,$gen,'T09-WEEKLY-NIGHT',false,'synthetic-worker-4',$nightExitLocal->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d\\TH:i:s\\Z'));
+ingestT09ForDate(7,$date,$uuid,$key,$secret,$gen,'T09-B',true);
+ingestT09ForDate(8,$date,$uuid,$key,$secret,$gen,'T09-WEEKLY-PARTIAL',true,'synthetic-worker-5',"$date".'T14:10:00Z');
+ingestT09ForDate(9,$date,$uuid,$key,$secret,$gen,'T09-B',false);
+// Exercise the real CLI entry point with its ordinary development identity;
+// never substitute a production schema or bypass the API's own scope checks.
+$configPath=$root.'/journey-test-config.json';
+file_put_contents($configPath,json_encode(['environment'=>'development','service_id'=>'journey-local','system_uid'=>posix_geteuid(),'stations'=>[$station],'execution_enabled'=>true],JSON_THROW_ON_ERROR));
+chmod($configPath,0600);
+$command=[PHP_BINARY,'-d','mysqli.default_socket='.$socket,getenv('E2E_API_ROOT').'/scripts/journey_processor.php','--execute','--config='.$configPath,'--station='.$station,'--worker=990001','--date='.$date];
+$proc=proc_open($command,[1=>['pipe','w'],2=>['pipe','w']],$pipes,getenv('E2E_API_ROOT'));
+if (!is_resource($proc)) throw new RuntimeException('CLI_PROCESS_START_FAILED');
+$cliOut=stream_get_contents($pipes[1]); fclose($pipes[1]);
+$cliErr=stream_get_contents($pipes[2]); fclose($pipes[2]);
+$cliCode=proc_close($proc);
+echo 'CLI_ENTRYPOINT '.json_encode(['exit'=>$cliCode,'stdout'=>trim($cliOut),'stderr'=>trim($cliErr)]).PHP_EOL;
+if ($cliCode!==0 || (json_decode($cliOut,true)['status']??null)!=='EXECUTED') throw new RuntimeException('CLI_EXECUTION_FAILED');
+$command2=$command;foreach($command2 as &$argument)if($argument==='--date='.$date)$argument='--date='.$date2;unset($argument);
+$proc=proc_open($command2,[1=>['pipe','w'],2=>['pipe','w']],$pipes,getenv('E2E_API_ROOT'));
+if (!is_resource($proc)) throw new RuntimeException('SECOND_CLI_PROCESS_START_FAILED');
+$cliOut2=stream_get_contents($pipes[1]);fclose($pipes[1]);$cliErr2=stream_get_contents($pipes[2]);fclose($pipes[2]);$cliCode2=proc_close($proc);
+echo 'SECOND_CLI_ENTRYPOINT '.json_encode(['date'=>$date2,'exit'=>$cliCode2,'stdout'=>trim($cliOut2),'stderr'=>trim($cliErr2)]).PHP_EOL;
+if($cliCode2!==0||(json_decode($cliOut2,true)['status']??null)!=='EXECUTED')throw new RuntimeException('SECOND_CLI_EXECUTION_FAILED');
+$runCliFor=static function(int $workerId,string $workDate)use($command,$date,$station):array {
+    $args=$command;
+    foreach($args as &$argument){if($argument==='--date='.$date)$argument='--date='.$workDate;if($argument==='--worker=990001')$argument='--worker='.$workerId;}
+    unset($argument);
+    $proc=proc_open($args,[1=>['pipe','w'],2=>['pipe','w']],$pipes,getenv('E2E_API_ROOT'));
+    if(!is_resource($proc))throw new RuntimeException('SCENARIO_CLI_START_FAILED');
+    $stdout=stream_get_contents($pipes[1]);fclose($pipes[1]);$stderr=stream_get_contents($pipes[2]);fclose($pipes[2]);$exit=proc_close($proc);
+    $payload=json_decode($stdout,true);
+    echo 'SCENARIO_CLI '.json_encode(['worker'=>$workerId,'date'=>$workDate,'exit'=>$exit,'status'=>$payload['status']??null,'p2'=>$payload['p2_status']??null,'level2'=>$payload['level2']??null]).PHP_EOL;
+    if($exit!==0||($payload['status']??null)!=='EXECUTED')throw new RuntimeException('SCENARIO_CLI_FAILED '.json_encode(['worker'=>$workerId,'date'=>$workDate,'stderr'=>trim($stderr),'response'=>trim($stdout)]));
+    return $payload;
+};
+$deltaCli=$runCliFor(990006,$date2);
+$nightCli=$runCliFor(990004,$date2);
+$partialCli=$runCliFor(990005,$date);
+$absenceCli=$runCliFor(990007,$date);
+$absenceDateSql=$db->real_escape_string($date);
+$absenceMembershipCount=(int)$db->query("SELECT COUNT(*) n FROM op_rh_personal_localidad_version m
+    WHERE m.worker_id=990007 AND m.workplace_id=$station AND m.valid_from_utc<='$absenceDateSql 00:00:00'
+      AND (m.valid_to_utc IS NULL OR m.valid_to_utc>'$absenceDateSql 00:00:00') AND m.recorded_at_utc<=UTC_TIMESTAMP(6)
+      AND NOT EXISTS (SELECT 1 FROM op_rh_personal_localidad_version successor WHERE successor.supersedes_id=m.id)")->fetch_assoc()['n'];
+$absenceProfile=$db->query("SELECT id_estacion,estado FROM op_rh_personal WHERE id=990007")->fetch_assoc();
+if($absenceMembershipCount!==1||!$absenceProfile||(int)$absenceProfile['id_estacion']!==$station||(int)$absenceProfile['estado']!==1)
+    throw new RuntimeException('P3G_D_SYNTHETIC_MEMBERSHIP_INVALID '.json_encode(['membership_count'=>$absenceMembershipCount,'profile'=>$absenceProfile]));
+echo 'P3G_D_MEMBERSHIP_DATA_VALID '.json_encode(['worker'=>990007,'workplace'=>$station,'effective_date'=>$date,'history_rows'=>$absenceMembershipCount]).PHP_EOL;
+if ($service->calcularAcceptedThrough($db,$device,$gen)!==9) throw new RuntimeException('WATERMARK_NOT_COMPLETE');
+
+$eval=$db->query("SELECT window_level2_status FROM op_rh_v2_level2_window_evaluations ORDER BY id DESC LIMIT 1")->fetch_assoc();
+$dateSql=$db->real_escape_string($date);$worked=$db->query("SELECT p.estado_pareo,c.estado_calculo,c.segundos_trabajados_totales,MAX(CASE WHEN a.rol_marcacion='ENTRY' THEN m.ocurrido_at_utc END) entry_utc,MAX(CASE WHEN a.rol_marcacion='EXIT' THEN m.ocurrido_at_utc END) exit_utc FROM op_rh_v2_pareos_jornada p JOIN op_rh_v2_calculos_jornada c ON c.id_pareo_jornada=p.id JOIN op_rh_v2_pareos_marcaciones_asociadas a ON a.id_pareo_jornada=p.id JOIN op_rh_v2_marcaciones_crudas m ON m.id=a.id_marcacion_cruda WHERE p.id_jornada_programada=(SELECT id FROM op_rh_v2_jornadas_programadas WHERE id_personal=990001 AND fecha_jornada_local='$dateSql' ORDER BY id DESC LIMIT 1) GROUP BY p.id,c.id ORDER BY c.id DESC LIMIT 1")->fetch_assoc();
+echo 'READBACK '.json_encode(['level2'=>$eval,'worked'=>$worked,'samples'=>$fixture['samples']]).PHP_EOL;
+if (($eval['window_level2_status']??null)!=='VERIFIED' || ($worked['estado_pareo']??null)!=='EXACT_PAIR' || ($worked['estado_calculo']??null)!=='CALCULATED' || (int)($worked['segundos_trabajados_totales']??-1)!==28800 || ($worked['entry_utc']??'')!=="$date 14:00:00" || ($worked['exit_utc']??'')!=="$date 22:00:00") throw new RuntimeException('EIGHT_HOUR_READBACK_FAILED');
+echo "EIGHT_HOUR_API_SQL_PASS\n";
+$day2Sql=$db->real_escape_string($date2);$day2Worked=$db->query("SELECT p.estado_pareo,c.estado_calculo,c.segundos_trabajados_totales,MAX(CASE WHEN a.rol_marcacion='ENTRY' THEN m.ocurrido_at_utc END) entry_utc,MAX(CASE WHEN a.rol_marcacion='EXIT' THEN m.ocurrido_at_utc END) exit_utc FROM op_rh_v2_pareos_jornada p JOIN op_rh_v2_calculos_jornada c ON c.id_pareo_jornada=p.id JOIN op_rh_v2_pareos_marcaciones_asociadas a ON a.id_pareo_jornada=p.id JOIN op_rh_v2_marcaciones_crudas m ON m.id=a.id_marcacion_cruda WHERE p.id_jornada_programada=(SELECT id FROM op_rh_v2_jornadas_programadas WHERE id_personal=990001 AND fecha_jornada_local='$day2Sql' ORDER BY id DESC LIMIT 1) GROUP BY p.id,c.id ORDER BY c.id DESC LIMIT 1")->fetch_assoc();
+if(($day2Worked['estado_pareo']??'')!=='EXACT_PAIR'||($day2Worked['estado_calculo']??'')!=='CALCULATED'||(int)($day2Worked['segundos_trabajados_totales']??-1)!==28800||($day2Worked['entry_utc']??'')!=="$date2 14:00:00"||($day2Worked['exit_utc']??'')!=="$date2 22:00:00")throw new RuntimeException('SECOND_DAY_PERSISTED_READBACK_FAILED');
+echo 'SECOND_DAY_API_SQL_PASS '.json_encode(['date'=>$date2,'p1'=>$day2Worked['estado_pareo'],'p2'=>$day2Worked['estado_calculo'],'seconds'=>(int)$day2Worked['segundos_trabajados_totales']]).PHP_EOL;
+$readPersistedJourney=static function(int $workerId,string $workDate)use($db,$station):?array {
+    $safeDate=$db->real_escape_string($workDate);
+    return $db->query("SELECT p.id AS pairing_id,p.estado_pareo,c.id AS calculation_id,c.estado_calculo,c.segundos_trabajados_totales,
+        MAX(CASE WHEN a.rol_marcacion='ENTRY' THEN m.ocurrido_at_utc END) AS entry_utc,
+        MAX(CASE WHEN a.rol_marcacion='EXIT' THEN m.ocurrido_at_utc END) AS exit_utc
+        FROM op_rh_v2_jornadas_programadas j JOIN op_rh_v2_pareos_jornada p ON p.id_jornada_programada=j.id
+        JOIN op_rh_v2_calculos_jornada c ON c.id_pareo_jornada=p.id
+        LEFT JOIN op_rh_v2_pareos_marcaciones_asociadas a ON a.id_pareo_jornada=p.id
+        LEFT JOIN op_rh_v2_marcaciones_crudas m ON m.id=a.id_marcacion_cruda
+        WHERE j.id_personal=$workerId AND j.id_estacion=$station AND j.fecha_jornada_local='$safeDate'
+        GROUP BY p.id,c.id ORDER BY c.revision_numero DESC,c.id DESC LIMIT 1")->fetch_assoc()?:null;
+};
+$deltaJourney=$readPersistedJourney(990006,$date2);$nightJourney=$readPersistedJourney(990004,$date2);$partialJourney=$readPersistedJourney(990005,$date);$absenceJourney=$readPersistedJourney(990007,$date);
+if(($deltaJourney['estado_pareo']??'')!=='EXACT_PAIR'||($deltaJourney['estado_calculo']??'')!=='CALCULATED'||(int)($deltaJourney['segundos_trabajados_totales']??-1)!==27300)throw new RuntimeException('DELTA_JOURNEY_READBACK_FAILED');
+$deltaRows=$db->query('SELECT delta_llegada_segundos,delta_salida_segundos FROM op_rh_v2_calculos_segmentos WHERE id_calculo_jornada='.(int)$deltaJourney['calculation_id'].' ORDER BY ordinal_segmento')->fetch_all(MYSQLI_ASSOC);
+if((int)($deltaRows[0]['delta_llegada_segundos']??PHP_INT_MIN)!==600||(int)($deltaRows[0]['delta_salida_segundos']??PHP_INT_MIN)!==-900)throw new RuntimeException('PERSISTED_TIME_DELTAS_FAILED');
+if(($nightJourney['estado_pareo']??'')!=='EXACT_PAIR'||($nightJourney['estado_calculo']??'')!=='CALCULATED'||(int)($nightJourney['segundos_trabajados_totales']??-1)!==28800)throw new RuntimeException('NIGHT_JOURNEY_READBACK_FAILED');
+$nightEntryUtc=$nightEntryLocal->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');$nightExitUtc=$nightExitLocal->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
+if(($nightJourney['entry_utc']??'')!==$nightEntryUtc||($nightJourney['exit_utc']??'')!==$nightExitUtc)throw new RuntimeException('NIGHT_SHIFT_UTC_READBACK_FAILED');
+if(($partialJourney['estado_pareo']??'')!=='PARTIAL_MISSING_OUT'||($partialJourney['estado_calculo']??'')!=='PARTIAL_DATA'||$partialJourney['segundos_trabajados_totales']!==null)throw new RuntimeException('PROVISIONAL_NULL_DURATION_NOT_PRESERVED');
+if(($absenceJourney['estado_pareo']??'')!=='UNMATCHED_NO_PUNCHES'||($absenceJourney['estado_calculo']??'')!=='UNMATCHED_NO_PUNCHES'||$absenceJourney['segundos_trabajados_totales']!==null)throw new RuntimeException('ABSENCE_INPUT_NOT_CANONICAL');
+echo 'WEEKLY_CANONICAL_STATES_PASS '.json_encode(['rest'=>'persisted explicit DAY_OFF schedule','provisional'=>$partialJourney['estado_pareo'].'/'.$partialJourney['estado_calculo'],'night_seconds'=>(int)$nightJourney['segundos_trabajados_totales'],'entry_delta_seconds'=>(int)$deltaRows[0]['delta_llegada_segundos'],'exit_delta_seconds'=>(int)$deltaRows[0]['delta_salida_segundos']]).PHP_EOL;
+require_once getenv('E2E_PORTAL_ROOT').'/vendor/autoload.php';
+$identity=$db->query('SELECT DATABASE() AS schema_name, @@hostname AS server_hostname, @@port AS server_port, CURRENT_USER() AS principal')->fetch_object();
+$method=new ReflectionMethod(\App\Services\ChecadorDailyAttendanceSqlReadService::class,'approvedRuntimeProfile');
+$approved=$method->invoke(null,'local',['driver'=>'mysql','database'=>'checador_batch_isolated_v1','host'=>'localhost','port'=>3306],$identity);
+if ($approved !== null) throw new RuntimeException('UNEXPECTED_M01_CONNECTION_ACCEPTANCE');
+echo 'PORTAL3_INSTITUTIONAL_PROFILE_REJECTS_FIXTURE '.json_encode(['schema'=>$identity->schema_name,'server_port'=>(int)$identity->server_port,'reason'=>'outside approved Fedora/preproduction profiles']).PHP_EOL;
+
+$row=$db->query('SELECT DATABASE() AS db, @@socket AS socket, @@datadir AS datadir, @@port AS port, @@skip_networking AS skip_networking, @@pid_file AS pid_file, CURRENT_USER() AS principal')->fetch_assoc();
+if (!\App\Services\ChecadorE2EIsolation::verify($row,$socket)) throw new RuntimeException('E2E_IDENTITY_REJECTED');
+$bad=$row; $bad['db']='bd_admongas';
+if (\App\Services\ChecadorE2EIsolation::verify($bad,$socket)) throw new RuntimeException('OPERATIONAL_SCHEMA_ACCEPTED');
+$bad=$row; $bad['skip_networking']=0;
+if (\App\Services\ChecadorE2EIsolation::verify($bad,$socket)) throw new RuntimeException('NETWORK_ENABLED_ACCEPTED');
+echo "E2E_IDENTITY_AND_NEGATIVE_CASES_PASS\n";
+$capsule=new \Illuminate\Database\Capsule\Manager();
+$capsule->addConnection(['driver'=>'mysql','host'=>'localhost','database'=>'checador_batch_isolated_v1','username'=>'root','password'=>'','unix_socket'=>$socket,'charset'=>'utf8mb4','collation'=>'utf8mb4_unicode_ci','prefix'=>'']);
+$capsule->setAsGlobal(); $capsule->bootEloquent();
+$reader=new \App\Services\ChecadorDailyAttendanceSqlReadService();
+$readConnection=new ReflectionMethod($reader,'readConnection');
+$actual=$readConnection->invoke($reader);
+if ($actual->getDatabaseName()!=='checador_batch_isolated_v1') throw new RuntimeException('M01_WRONG_DATABASE');
+echo "M01_REAL_READ_CONNECTION_PASS\n";
+
+putenv('CHECADOR_E2E_ISOLATED=0');
+try { $readConnection->invoke($reader); throw new RuntimeException('M01_PROFILE_ENABLED_BY_DEFAULT'); }
+catch (RuntimeException $e) { if ($e->getMessage() !== 'M01 SQL connection identity is outside the approved Fedora/preproduction targets.') throw $e; }
+$proc=proc_open($command,[1=>['pipe','w'],2=>['pipe','w']],$pipes,getenv('E2E_API_ROOT'));
+if (!is_resource($proc)) throw new RuntimeException('NEGATIVE_CLI_START_FAILED');
+stream_get_contents($pipes[1]); fclose($pipes[1]); $error=trim(stream_get_contents($pipes[2])); fclose($pipes[2]);
+if (proc_close($proc)!==2 || $error!=='DATABASE_SCOPE_DENIED') throw new RuntimeException('CLI_PROFILE_ENABLED_BY_DEFAULT');
+putenv('CHECADOR_E2E_ISOLATED=1');
+echo "DEFAULT_DISABLED_M01_AND_CLI_PASS\n";
+$format=new ReflectionMethod(\App\Services\ChecadorDailyAttendanceSqlReadService::class,'formatLocalTime');
+$entry=$format->invoke(null,$worked['entry_utc'],'America/Mexico_City');
+$exit=$format->invoke(null,$worked['exit_utc'],'America/Mexico_City');
+if (($entry['time']??'')!=='08:00' || ($exit['time']??'')!=='16:00') throw new RuntimeException('LOCAL_TIME_CONVERSION_FAILED');
+echo "PORTAL_LOCAL_TIME_FORMAT_PASS 08:00 16:00 America/Mexico_City\n";
+// Synthetic institutional catalog and grants, created only after guard attestation.
+foreach ([
+ 'CREATE TABLE tb_puestos (id INT PRIMARY KEY,tipo_puesto VARCHAR(80),estatus INT NOT NULL DEFAULT 0)',
+ 'CREATE TABLE modulos_sub_dpto_operativo (id INT PRIMARY KEY,id_modulo INT,nombre VARCHAR(100),clave VARCHAR(100),ruta VARCHAR(255),icono VARCHAR(100),activo INT)',
+ 'CREATE TABLE modulos_sub_puestos_do (id INT AUTO_INCREMENT PRIMARY KEY,id_sub_modulo INT,id_puesto INT)',
+ 'CREATE TABLE modulos_sub_usuarios_do (id INT AUTO_INCREMENT PRIMARY KEY,id_sub_modulo INT,id_usuario INT)',
+ 'CREATE TABLE sgm_control_documental (id INT PRIMARY KEY,id_documento INT,id_estacion INT,fecha DATE,archivo VARCHAR(255))',
+ 'CREATE TABLE sgm_documentos (id INT PRIMARY KEY,nombre VARCHAR(255))',
+ "ALTER TABLE modulos_dpto_operativo ADD COLUMN ruta VARCHAR(255) NULL, ADD COLUMN icono VARCHAR(100) NULL",
+ "ALTER TABLE tb_modulos_config ADD COLUMN departamentos_soportados TEXT NULL, ADD COLUMN placeholder VARCHAR(100) NULL",
+ "INSERT INTO tb_puestos VALUES(6,'Encargado sintético',0)",
+ "INSERT INTO tb_usuarios(id,usuario,id_gas,id_puesto,estatus) VALUES(990001,'synthetic-e2e',$station,6,0),(990010,'synthetic-comodines-e2e',$coverageLocality,6,0)",
+ "INSERT INTO modulos_dpto_operativo(id,nombre,clave,activo,ruta) VALUES(1,'Recursos Humanos','recursos-humanos',1,'/departamento-operativo/recursos-humanos')",
+ "INSERT INTO modulos_puestos_do(id_modulo,id_puesto,leer,editar,descargar) VALUES(1,6,1,1,1)",
+ "INSERT INTO modulos_sub_dpto_operativo VALUES(1,1,'Checador','checador','/departamento-operativo/recursos-humanos/checador','ti ti-clock',1)",
+ "INSERT INTO modulos_sub_puestos_do(id_sub_modulo,id_puesto) VALUES(1,6)",
+ "INSERT INTO tb_modulos_config(modulo_key,tipo,estaciones_soportadas,tipo_departamento,allow_all,activo) VALUES('checador','stations_only','".$db->real_escape_string(json_encode([$station,$coverageLocality],JSON_THROW_ON_ERROR))."','puestos',0,1)",
+ "INSERT INTO op_rh_v2_permission_grants(permission_key,principal_type,principal_id,active,granted,reason,source_task) VALUES('checador.jornadas.leer','POSITION',6,1,1,'synthetic','e2e')"
+] as $sql) $db->query($sql);
+function portalHttp(string $path,string $method='GET',?string $body=null,array $headers=[],bool $followRedirect=true): array {
+    $h=['Connection: close']; foreach($headers as $header)$h[]=$header;
+    $ctx=stream_context_create(['http'=>['method'=>$method,'header'=>implode("\r\n",$h),'content'=>$body??'','ignore_errors'=>true,'timeout'=>20,
+        'follow_location'=>$followRedirect?1:0,'max_redirects'=>$followRedirect?5:0]]);
+    $data=file_get_contents(getenv('E2E_PORTAL_URL').$path,false,$ctx);$code=0;
+    foreach(($http_response_header??[]) as $line) if(preg_match('~^HTTP/\S+ (\d+)~',$line,$m))$code=(int)$m[1];
+    return [$code,(string)$data,$http_response_header??[]];
+}
+[$code,$login,$headers]=portalHttp('/__fixture/login');
+if($code!==200) throw new RuntimeException('PORTAL_LOGIN_HTTP_FAILED '.json_encode([$code,$login]));
+$cookies=[];foreach($headers as $h) if(preg_match('/^Set-Cookie:\s*([^;]+)/i',$h,$m))$cookies[]=$m[1]; $cookie=implode('; ',$cookies);
+$csrf=json_decode($login,true)['csrf']??'';if($cookie===''||$csrf==='')throw new RuntimeException('PORTAL_SESSION_MISSING');
+$base='/departamento-operativo/recursos-humanos/checador';
+[$code,$daily]=portalHttp($base.'/asistencia','POST',json_encode(['date'=>$date,'worker_id'=>990001]),['Cookie: '.$cookie,'Content-Type: application/json','X-Requested-With: XMLHttpRequest','X-CSRF-TOKEN: '.$csrf]);
+echo 'PORTAL_DAILY_HTTP '.json_encode(['code'=>$code,'body'=>substr($daily,0,1000)]).PHP_EOL;
+if($code!==200)throw new RuntimeException('PORTAL_DAILY_FAILED');
+$monday=gmdate('Y-m-d',strtotime($date.' UTC')-(((int)gmdate('N',strtotime($date.' UTC'))-1)*86400));
+[$code,$weekly]=portalHttp($base.'/asistencia-semanal?'.http_build_query(['workplace_id'=>$station,'week_start'=>$monday]),'GET',null,['Cookie: '.$cookie]);
+echo 'PORTAL_WEEKLY_HTTP '.json_encode(['code'=>$code,'body'=>substr($weekly,0,1000)]).PHP_EOL;
+if($code!==200)throw new RuntimeException('PORTAL_WEEKLY_FAILED');
+$debugActor=\App\Models\Usuario::query()->whereKey(990001)->first();
+$debugRead=(new \App\Services\ChecadorWeeklyScheduleSqlReadService(static fn($user,int $id):bool=>true))->readWeek($debugActor,$station,$monday,array_map(static fn(int $id):array=>['worker_id'=>$id],[990001,990003,990004,990005,990006]));
+if(($debugRead['ok']??false)===true){$debugMatrix=\App\Services\ChecadorWeeklyScheduleService::matrix(array_map(static fn(int $id):array=>['worker_id'=>$id],[990001,990003,990004,990005,990006]),$debugRead['data']['assignments_by_worker'],$debugRead['data']['templates_by_id'],$monday);$debugCells=[];foreach($debugMatrix['workers'] as $debugWorker)$debugCells[(int)$debugWorker['worker_id']]=$debugWorker['cells'][$date2]??null;echo 'WEEKLY_SCHEDULE_SQL_DIAGNOSTIC '.json_encode(['ok'=>true,'rest'=>$debugCells[990003]??null,'night'=>$debugCells[990004]??null,'assignments'=>count($debugRead['data']['assignments_by_worker'][990003]??[])]).PHP_EOL;}else echo 'WEEKLY_SCHEDULE_SQL_DIAGNOSTIC '.json_encode(['ok'=>false,'error'=>$debugRead['error']??null]).PHP_EOL;
+$dailyHtml=json_decode($daily,true)['html']??'';
+if ((json_decode($daily,true)['success']??false)!==true
+    || !str_contains($dailyHtml,'Synthetic worker') || !str_contains($dailyHtml,'Synthetic T01')
+    || !str_contains($dailyHtml,$date.' 08:00:00') || !str_contains($dailyHtml,$date.' 16:00:00')
+    || !str_contains($dailyHtml,'Tiempo trabajado: 8 h 00 min') || !str_contains($dailyHtml,'Evaluación disponible'))
+    throw new RuntimeException('DAILY_PERSISTED_JOURNEY_NOT_DISPLAYED');
+[$nightDailyCode,$nightDailyBody]=portalHttp($base.'/asistencia','POST',json_encode(['date'=>$date2,'worker_id'=>990004]),['Cookie: '.$cookie,'Content-Type: application/json','X-Requested-With: XMLHttpRequest','X-CSRF-TOKEN: '.$csrf]);
+$nightDailyHtml=json_decode($nightDailyBody,true)['html']??'';$nightNextDate=(new DateTimeImmutable($date2,new DateTimeZone('UTC')))->modify('+1 day')->format('Y-m-d');
+if($nightDailyCode!==200||!str_contains($nightDailyHtml,$date2.' 22:00:00')||!str_contains($nightDailyHtml,$nightNextDate.' 06:00:00')||!str_contains($nightDailyHtml,'Tiempo trabajado: 8 h 00 min'))throw new RuntimeException('NIGHT_SHIFT_DAILY_LOCAL_DISPLAY_FAILED');
+$weeklyChecks=[
+    'base_worker'=>str_contains($weekly,'Synthetic worker'), 'first_date'=>str_contains($weekly,$date),
+    'eight_hour_cells'=>substr_count($weekly,'<div class="fw-semibold">8 h 00 min</div>'),
+    'partial_total'=>str_contains($weekly,'Parcial: 16 h 00 min'), 'rest_worker'=>str_contains($weekly,'Synthetic rest worker'),
+    'rest_label'=>str_contains($weekly,'Descanso'), 'partial_worker'=>str_contains($weekly,'Synthetic partial worker'),
+    'provisional_label'=>str_contains($weekly,'Resultado provisional'),
+    'arrival_delta'=>str_contains($weekly,'Llegada +10 min'), 'departure_delta'=>str_contains($weekly,'Salida −15 min'),
+];
+$nightRow=[];$nightRowVisible=preg_match('~<tr><th scope="row">Synthetic night worker</th>(.*?)</tr>~su',$weekly,$nightRow)===1;
+$weeklyChecks['night_work_date_once']=$nightRowVisible
+    && substr_count($nightRow[1],'<div class="fw-semibold">8 h 00 min</div>')===1
+    && str_contains($nightRow[1],'Evaluación disponible');
+$absenceRowBefore=[];$absenceRowBeforeVisible=preg_match('~<tr><th scope="row">Synthetic authorized absence worker</th>(.*?)</tr>~su',$weekly,$absenceRowBefore)===1;
+$weeklyChecks['absence_not_inferred_before_authorization']=$absenceRowBeforeVisible&&!str_contains($absenceRowBefore[1],'Falta registrada');
+echo 'WEEKLY_HTML_CHECKS '.json_encode($weeklyChecks).PHP_EOL;
+if (!$weeklyChecks['base_worker'] || !$weeklyChecks['first_date'] || !$weeklyChecks['partial_total']
+    || !$weeklyChecks['rest_worker'] || !$weeklyChecks['rest_label'] || !$weeklyChecks['partial_worker']
+    || !$weeklyChecks['provisional_label'] || !$weeklyChecks['night_work_date_once'] || !$weeklyChecks['arrival_delta']
+    || !$weeklyChecks['departure_delta'] || !$weeklyChecks['absence_not_inferred_before_authorization']
+    || $weeklyChecks['eight_hour_cells']<2) throw new RuntimeException('WEEKLY_MULTI_DAY_PERSISTED_JOURNEYS_NOT_DISPLAYED');
+echo "DAILY_AND_WEEKLY_PERSISTED_JOURNEYS_DISPLAYED 2x(08:00 16:00 8h) REST PROVISIONAL NIGHT DELTAS PARTIAL=16h\n";
+[$denyCode,$denyHtml]=portalHttp($base.'/asistencia-semanal?workplace_id=999999&week_start='.$monday,'GET',null,['Cookie: '.$cookie]);
+echo 'DENIED_STATION_HTTP '.json_encode(['code'=>$denyCode]).PHP_EOL;
+if ($denyCode!==403) throw new RuntimeException('STATION_DENIAL_NOT_CONFIRMED');
+
+// M06/PIN integration uses ordinary Portal3 routes, sessions, CSRF and the
+// real database-backed institutional permission tables. These role grants are
+// fixture records in this disposable schema; no authorization callbacks are mocked.
+$db->query("INSERT INTO tb_puestos VALUES(13,'Dirección de operaciones sintética',0)");
+$db->query("INSERT INTO tb_usuarios(id,usuario,id_gas,id_puesto,estatus) VALUES(990002,'synthetic-e2e-no-write',1,13,0)");
+$db->query('INSERT INTO modulos_puestos_do(id_modulo,id_puesto,leer,descargar) VALUES(1,13,1,0)');
+$db->query('INSERT INTO modulos_sub_puestos_do(id_sub_modulo,id_puesto) VALUES(1,13)');
+$db->query("INSERT INTO modulos_dpto_operativo(id,nombre,clave,activo) VALUES(2,'Resolución M06','checador-v2-incidencias-resolucion',1),(3,'Autorización M06','checador-v2-incidencias-autorizacion',1)");
+$db->query('INSERT INTO modulos_puestos_do(id_modulo,id_puesto,leer,crear,editar,eliminar,descargar) VALUES(2,6,1,0,1,0,0),(3,6,1,0,1,1,0)');
+$db->query("INSERT INTO tb_modulos_config(modulo_key,tipo,estaciones_soportadas,tipo_departamento,allow_all,activo) VALUES('checador-v2-incidencias-resolucion','stations_only','[1]','puestos',0,1),('checador-v2-incidencias-autorizacion','stations_only','[1]','puestos',0,1)");
+$today=(new DateTimeImmutable('now',new DateTimeZone('America/Mexico_City')))->format('Y-m-d');
+$todayWeekday=['LUNES','MARTES','MIERCOLES','JUEVES','VIERNES','SABADO','DOMINGO'][(int)(new DateTimeImmutable($today,new DateTimeZone('UTC')))->format('N')-1];
+$schedulePin=$db->prepare("INSERT INTO op_rh_v2_turnos_asignaciones(id_personal,id_estacion,id_plantilla,tipo_asignacion,dia_semana,valido_desde,es_activo) VALUES(990001,?,?, 'HABITUAL',?,?,1)");
+$schedulePin->bind_param('iiss',$template,$station,$todayWeekday,$today);$schedulePin->execute();$schedulePin->close();
+
+$uuid4=static function():string{$b=random_bytes(16);$b[6]=chr((ord($b[6])&0x0f)|0x40);$b[8]=chr((ord($b[8])&0x3f)|0x80);$h=bin2hex($b);return substr($h,0,8).'-'.substr($h,8,4).'-'.substr($h,12,4).'-'.substr($h,16,4).'-'.substr($h,20);};
+$loginFixture=static function(int $id):array {
+    [$status,$body,$headers]=portalHttp('/__fixture/login?user='.$id);
+    if($status!==200)throw new RuntimeException('PORTAL_FIXTURE_LOGIN_FAILED '.$id.' '.$status);
+    $cookies=[];foreach($headers as $header)if(preg_match('/^Set-Cookie:\s*([^;]+)/i',$header,$m))$cookies[]=$m[1];
+    $result=json_decode($body,true);$session=implode('; ',$cookies);$csrf=(string)($result['csrf']??'');
+    if($session===''||$csrf==='')throw new RuntimeException('PORTAL_FIXTURE_SESSION_MISSING '.$id);
+    return [$session,$csrf];
+};
+$portalForm=static function(string $path,array $values,string $session,string $token):array {
+    return portalHttp($path,'POST',http_build_query($values),[
+        'Cookie: '.$session,'Content-Type: application/x-www-form-urlencoded','X-CSRF-TOKEN: '.$token,
+    ],false);
+};
+$managerPath=$base.'/incidencias';
+$incidenceKey='m06-e2e-active-'.$uuid4();
+$activeUuid=\App\Services\ChecadorAdministrativeIncidenceSqlService::uuidV5ForIdempotencyKey($incidenceKey);
+$m06Before=(int)$db->query('SELECT COUNT(*) n FROM op_rh_v2_incidencias_maestro')->fetch_assoc()['n'];
+[$status,$response,$headers]=$portalForm($managerPath.'/crear',[
+    'workplace_id'=>$station,'worker_id'=>990001,'category'=>'PERMISSION','start_date'=>$date,'end_date'=>$date,
+    'reason'=>'Permiso sintético E2E','evidence_reference'=>'E2E-M06-ACTIVE','idempotency_key'=>$incidenceKey,
+    'confirm_create'=>'1','_csrf_token'=>$csrf,
+],$cookie,$csrf);
+$master=$db->query("SELECT id,estado_actual,revision_actual FROM op_rh_v2_incidencias_maestro WHERE uuid_incidencia='".$db->real_escape_string($activeUuid)."'")->fetch_assoc();
+if(!in_array($status,[302,303],true)||!$master||(string)$master['estado_actual']!=='PENDING_APPROVAL'||(int)$master['revision_actual']!==1)
+    throw new RuntimeException('M06_CREATE_FAILED '.json_encode(['http'=>$status,'row'=>$master]));
+echo "M06_CREATE_HTTP ".json_encode(['http'=>$status,'persisted'=>'PENDING_APPROVAL','revision'=>1]).PHP_EOL;
+
+[$status]=$portalForm($managerPath.'/'.$activeUuid.'/revisiones',[
+    'workplace_id'=>$station,'expected_current_revision'=>1,'reason'=>'Revisión sintética E2E',
+    'evidence_reference'=>'E2E-M06-REV2','confirm_action'=>'1','_csrf_token'=>$csrf,
+],$cookie,$csrf);
+$master=$db->query("SELECT estado_actual,revision_actual FROM op_rh_v2_incidencias_maestro WHERE uuid_incidencia='".$db->real_escape_string($activeUuid)."'")->fetch_assoc();
+if(!in_array($status,[302,303],true)||(int)$master['revision_actual']!==2)throw new RuntimeException('M06_REVISION_FAILED');
+
+[$status]=$portalForm($managerPath.'/'.$activeUuid.'/resolver',[
+    'workplace_id'=>$station,'expected_current_revision'=>2,'resolution_notes'=>'Revisada para E2E',
+    'confirm_action'=>'1','_csrf_token'=>$csrf,
+],$cookie,$csrf);
+$master=$db->query("SELECT estado_actual,revision_actual FROM op_rh_v2_incidencias_maestro WHERE uuid_incidencia='".$db->real_escape_string($activeUuid)."'")->fetch_assoc();
+if(!in_array($status,[302,303],true)||(string)$master['estado_actual']!=='RESOLVED_PENDING_AUTHORIZATION'||(int)$master['revision_actual']!==3)
+    throw new RuntimeException('M06_RESOLUTION_FAILED');
+
+[$status]=$portalForm($managerPath.'/'.$activeUuid.'/autorizar',[
+    'workplace_id'=>$station,'expected_current_revision'=>3,'action_notes'=>'Autorización sintética E2E',
+    'confirm_action'=>'1','_csrf_token'=>$csrf,
+],$cookie,$csrf);
+$master=$db->query("SELECT id,estado_actual,revision_actual FROM op_rh_v2_incidencias_maestro WHERE uuid_incidencia='".$db->real_escape_string($activeUuid)."'")->fetch_assoc();
+if(!in_array($status,[302,303],true)||(string)$master['estado_actual']!=='ACTIVE'||(int)$master['revision_actual']!==4)
+    throw new RuntimeException('M06_AUTHORIZATION_FAILED');
+$historyCount=(int)$db->query('SELECT COUNT(*) n FROM op_rh_v2_incidencias_revisiones WHERE id_incidencia_maestro='.(int)$master['id'])->fetch_assoc()['n'];
+if($historyCount!==4)throw new RuntimeException('M06_HISTORY_COUNT_FAILED');
+
+$rejectedKey='m06-e2e-reject-'.$uuid4();$rejectedUuid=\App\Services\ChecadorAdministrativeIncidenceSqlService::uuidV5ForIdempotencyKey($rejectedKey);
+[$status]=$portalForm($managerPath.'/crear',[
+    'workplace_id'=>$station,'worker_id'=>990001,'category'=>'VACATION','start_date'=>gmdate('Y-m-d',strtotime($date.' UTC')+86400),
+    'end_date'=>gmdate('Y-m-d',strtotime($date.' UTC')+86400),'reason'=>'Rechazo sintético E2E','idempotency_key'=>$rejectedKey,
+    'confirm_create'=>'1','_csrf_token'=>$csrf,
+],$cookie,$csrf);
+$rejectRecord=$db->query("SELECT id,revision_actual FROM op_rh_v2_incidencias_maestro WHERE uuid_incidencia='".$db->real_escape_string($rejectedUuid)."'")->fetch_assoc();
+if(!in_array($status,[302,303],true)||!$rejectRecord)throw new RuntimeException('M06_REJECT_CREATE_FAILED');
+[$status]=$portalForm($managerPath.'/'.$rejectedUuid.'/rechazar',[
+    'workplace_id'=>$station,'expected_current_revision'=>1,'rejection_reason'=>'Rechazada por prueba E2E',
+    'confirm_action'=>'1','_csrf_token'=>$csrf,
+],$cookie,$csrf);
+$rejected=$db->query("SELECT estado_actual,revision_actual FROM op_rh_v2_incidencias_maestro WHERE uuid_incidencia='".$db->real_escape_string($rejectedUuid)."'")->fetch_assoc();
+if(!in_array($status,[302,303],true)||(string)$rejected['estado_actual']!=='REJECTED'||(int)$rejected['revision_actual']!==2)
+    throw new RuntimeException('M06_REJECTION_FAILED');
+
+$revokedKey='m06-e2e-revoke-'.$uuid4();$revokedUuid=\App\Services\ChecadorAdministrativeIncidenceSqlService::uuidV5ForIdempotencyKey($revokedKey);
+$revokedDate=gmdate('Y-m-d',strtotime($date.' UTC')+2*86400);
+[$status]=$portalForm($managerPath.'/crear',[
+    'workplace_id'=>$station,'worker_id'=>990001,'category'=>'PERMISSION','start_date'=>$revokedDate,'end_date'=>$revokedDate,
+    'reason'=>'Revocación sintética E2E','idempotency_key'=>$revokedKey,'confirm_create'=>'1','_csrf_token'=>$csrf,
+],$cookie,$csrf);
+$revoked=$db->query("SELECT id FROM op_rh_v2_incidencias_maestro WHERE uuid_incidencia='".$db->real_escape_string($revokedUuid)."'")->fetch_assoc();
+if(!in_array($status,[302,303],true)||!$revoked)throw new RuntimeException('M06_REVOKE_CREATE_FAILED');
+[$status]=$portalForm($managerPath.'/'.$revokedUuid.'/autorizar',[
+    'workplace_id'=>$station,'expected_current_revision'=>1,'action_notes'=>'Autorización para revocar E2E',
+    'confirm_action'=>'1','_csrf_token'=>$csrf,
+],$cookie,$csrf);
+if(!in_array($status,[302,303],true))throw new RuntimeException('M06_REVOKE_AUTHORIZE_FAILED');
+[$status]=$portalForm($managerPath.'/'.$revokedUuid.'/revocar',[
+    'workplace_id'=>$station,'expected_current_revision'=>2,'revocation_reason'=>'Revocada por prueba E2E',
+    'confirm_action'=>'1','_csrf_token'=>$csrf,
+],$cookie,$csrf);
+$revoked=$db->query("SELECT estado_actual,revision_actual FROM op_rh_v2_incidencias_maestro WHERE uuid_incidencia='".$db->real_escape_string($revokedUuid)."'")->fetch_assoc();
+if(!in_array($status,[302,303],true)||(string)$revoked['estado_actual']!=='CANCELLED'||(int)$revoked['revision_actual']!==3)
+    throw new RuntimeException('M06_REVOCATION_FAILED');
+echo "M06_ALL_LIFECYCLE_WRITES_READBACK_PASS ".json_encode(['active_revision_history'=>$historyCount,'rejected'=>'REJECTED','revoked'=>'CANCELLED']).PHP_EOL;
+
+// The existing authorized API evaluation endpoint consumes persisted J2 and
+// materializes the active incidence-to-shift relation. Portal3 does not apply it.
+$jwtEncode=static fn(string $value):string=>rtrim(strtr(base64_encode($value),'+/','-_'),'=');
+$jwtHeader=$jwtEncode(json_encode(['alg'=>'HS256','typ'=>'JWT'],JSON_THROW_ON_ERROR));
+$jwtPayload=$jwtEncode(json_encode(['iss'=>'portal3_auth','sub'=>990001,'type'=>'access','exp'=>time()+900],JSON_THROW_ON_ERROR));
+$apiToken=$jwtHeader.'.'.$jwtPayload.'.'.$jwtEncode(hash_hmac('sha256',$jwtHeader.'.'.$jwtPayload,(string)getenv('JWT_SECRET'),true));
+$shiftId=(int)$db->query("SELECT id FROM op_rh_v2_jornadas_programadas WHERE id_personal=990001 AND fecha_jornada_local='".$db->real_escape_string($date)."' ORDER BY id DESC LIMIT 1")->fetch_assoc()['id'];
+$calcId=(int)$db->query("SELECT id FROM op_rh_v2_calculos_jornada WHERE id_jornada_programada=".(int)$shiftId." ORDER BY revision_numero DESC LIMIT 1")->fetch_assoc()['id'];
+$evalBody=['worker_id'=>990001,'workplace_id'=>$station,'work_date'=>$date,'expected_calculation_revision_id'=>$calcId];
+$evalContext=stream_context_create(['http'=>['method'=>'POST','header'=>"Content-Type: application/json\r\nAuthorization: Bearer $apiToken\r\nIdempotency-Key: m06-e2e-eval-".$uuid4()."\r\n",
+    'content'=>json_encode($evalBody,JSON_THROW_ON_ERROR),'ignore_errors'=>true,'timeout'=>20]]);
+$evalResponse=file_get_contents(str_replace('/api/v2/punch-events','/api/v2/administrative-evaluations/evaluate',$url),false,$evalContext);$evalStatus=0;
+foreach(($http_response_header??[]) as $header)if(preg_match('~^HTTP/\S+ (\d+)~',$header,$match))$evalStatus=(int)$match[1];
+$evalPayload=json_decode((string)$evalResponse,true);
+echo 'M06_CANONICAL_EVALUATION_RESULT '.json_encode(['http'=>$evalStatus,'status'=>$evalPayload['status']??null,'code'=>$evalPayload['code']??null,'message'=>$evalPayload['message']??$evalPayload['mensaje']??null]).PHP_EOL;
+if($evalStatus!==200||($evalPayload['status']??'')!=='success')throw new RuntimeException('M06_CANONICAL_API_EVALUATION_FAILED');
+$strictFailures=[];
+$evalRowsBeforeReplay=(int)$db->query('SELECT COUNT(*) n FROM op_rh_v2_evaluaciones_administrativas WHERE id_jornada_programada='.$shiftId)->fetch_assoc()['n'];
+$absenceShiftId=(int)$db->query("SELECT id FROM op_rh_v2_jornadas_programadas WHERE id_personal=990007 AND id_estacion=$station AND fecha_jornada_local='".$db->real_escape_string($date)."' ORDER BY id DESC LIMIT 1")->fetch_assoc()['id'];
+$absenceCalcId=(int)($absenceJourney['calculation_id']??0);
+if($absenceShiftId<1||$absenceCalcId<1)throw new RuntimeException('FALTA_E2E_JOURNEY_NOT_FOUND');
+$absenceEvalBefore=(int)$db->query('SELECT COUNT(*) n FROM op_rh_v2_evaluaciones_administrativas WHERE id_jornada_programada='.$absenceShiftId)->fetch_assoc()['n'];
+if($absenceEvalBefore!==0)throw new RuntimeException('FALTA_WAS_PREEXISTING_OR_INFERRED');
+$absenceEvalBody=['worker_id'=>990007,'workplace_id'=>$station,'work_date'=>$date,'expected_calculation_revision_id'=>$absenceCalcId,'authorize_falta'=>true];
+$absenceEvalContext=stream_context_create(['http'=>['method'=>'POST','header'=>"Content-Type: application/json\r\nAuthorization: Bearer $apiToken\r\nIdempotency-Key: p3g-d-falta-e2e-".$uuid4()."\r\n",
+    'content'=>json_encode($absenceEvalBody,JSON_THROW_ON_ERROR),'ignore_errors'=>true,'timeout'=>20]]);
+$absenceEvalResponse=file_get_contents(str_replace('/api/v2/punch-events','/api/v2/administrative-evaluations/evaluate',$url),false,$absenceEvalContext);$absenceEvalStatus=0;
+foreach(($http_response_header??[]) as $header)if(preg_match('~^HTTP/\\S+ (\\d+)~',$header,$match))$absenceEvalStatus=(int)$match[1];
+$absenceEvalPayload=json_decode((string)$absenceEvalResponse,true);
+$persistedAbsenceEval=$db->query('SELECT id,id_calculo_jornada,estado_evaluacion,estado_revision_humana FROM op_rh_v2_evaluaciones_administrativas WHERE id_jornada_programada='.$absenceShiftId.' ORDER BY revision_numero DESC LIMIT 1')->fetch_assoc();
+if($absenceEvalStatus!==200||($absenceEvalPayload['data']['administrative_status']??'')!=='FALTA'
+    ||!$persistedAbsenceEval||(string)$persistedAbsenceEval['estado_evaluacion']!=='FALTA'
+    ||(string)$persistedAbsenceEval['estado_revision_humana']!=='NOT_REQUIRED'
+    ||(int)$persistedAbsenceEval['id_calculo_jornada']!==$absenceCalcId)
+    throw new RuntimeException('AUTHORIZED_FALTA_EVALUATION_FAILED '.json_encode(['http'=>$absenceEvalStatus,'response'=>$absenceEvalPayload,'persisted'=>$persistedAbsenceEval]));
+echo 'P3G_D_AUTHORIZED_FALTA_PERSISTED '.json_encode(['worker'=>990007,'date'=>$date,'http'=>$absenceEvalStatus,'evaluation_id'=>(int)$persistedAbsenceEval['id']]).PHP_EOL;
+$absenceWeekUrl=$base.'/asistencia-semanal?'.http_build_query(['workplace_id'=>$station,'week_start'=>$monday]);
+[$absenceWeekStatus,$absenceWeekHtml]=portalHttp($absenceWeekUrl,'GET',null,['Cookie: '.$cookie]);
+$absenceRowAfter=[];$absenceRowAfterVisible=preg_match('~<tr><th scope="row">Synthetic authorized absence worker</th>(.*?)</tr>~su',$absenceWeekHtml,$absenceRowAfter)===1;
+$absenceCells=[];if($absenceRowAfterVisible)preg_match_all('~<td\\b[^>]*>(.*?)</td>~su',$absenceRowAfter[1],$absenceCells);
+$absenceWeekDates=array_column(\App\Services\ChecadorWeeklyScheduleService::dates($monday),'date');
+$absenceDayIndex=array_search($date,$absenceWeekDates,true);
+$absenceCellHtml=is_int($absenceDayIndex)?($absenceCells[1][$absenceDayIndex]??''):'';
+if($absenceWeekStatus!==200||!$absenceRowAfterVisible||!str_contains($absenceCellHtml,'Falta registrada'))
+    $strictFailures[]='AUTHORIZED_FALTA_NOT_DISPLAYED_IN_WEEKLY';
+else echo 'P3G_D_FALTA_WEEKLY_PRESENTATION_PASS '.json_encode(['worker'=>990007,'date'=>$date,'cell'=>'Falta registrada']).PHP_EOL;
+$activeRevision=(int)$db->query('SELECT id FROM op_rh_v2_incidencias_revisiones WHERE id_incidencia_maestro='.(int)$master['id'].' AND revision_numero=4')->fetch_assoc()['id'];
+$application=$db->query('SELECT id,estado_aplicacion FROM op_rh_v2_incidencias_aplicaciones WHERE id_incidencia_revision='.$activeRevision.' AND id_jornada_programada='.$shiftId)->fetch_assoc();
+$applicationCount=(int)$db->query('SELECT COUNT(*) n FROM op_rh_v2_incidencias_aplicaciones WHERE id_incidencia_revision='.$activeRevision.' AND id_jornada_programada='.$shiftId)->fetch_assoc()['n'];
+if(!$application||$applicationCount!==1||(string)$application['estado_aplicacion']!=='APPLIED')
+    $strictFailures[]='M06_CANONICAL_APPLICATION_READBACK_FAILED';
+$replayContext=stream_context_create(['http'=>['method'=>'POST','header'=>"Content-Type: application/json\r\nAuthorization: Bearer $apiToken\r\nIdempotency-Key: m06-e2e-eval-replay-".$uuid4()."\r\n",
+    'content'=>json_encode($evalBody,JSON_THROW_ON_ERROR),'ignore_errors'=>true,'timeout'=>20]]);
+$replayResponse=file_get_contents(str_replace('/api/v2/punch-events','/api/v2/administrative-evaluations/evaluate',$url),false,$replayContext);$replayStatus=0;
+foreach(($http_response_header??[]) as $header)if(preg_match('~^HTTP/\S+ (\d+)~',$header,$match))$replayStatus=(int)$match[1];
+$replayPayload=json_decode((string)$replayResponse,true);
+$applicationAfterReplay=$db->query('SELECT id,estado_aplicacion FROM op_rh_v2_incidencias_aplicaciones WHERE id_incidencia_revision='.$activeRevision.' AND id_jornada_programada='.$shiftId)->fetch_assoc();
+$applicationCountAfterReplay=(int)$db->query('SELECT COUNT(*) n FROM op_rh_v2_incidencias_aplicaciones WHERE id_incidencia_revision='.$activeRevision.' AND id_jornada_programada='.$shiftId)->fetch_assoc()['n'];
+$evalRowsAfterReplay=(int)$db->query('SELECT COUNT(*) n FROM op_rh_v2_evaluaciones_administrativas WHERE id_jornada_programada='.$shiftId)->fetch_assoc()['n'];
+if($replayStatus!==200||($replayPayload['status']??'')!=='success'||$applicationCountAfterReplay!==1
+    ||(int)($applicationAfterReplay['id']??0)!==(int)($application['id']??0)
+    ||$evalRowsAfterReplay!==$evalRowsBeforeReplay)
+    $strictFailures[]='M06_CANONICAL_APPLICATION_REPLAY_DUPLICATED';
+$revokedMasterId=(int)$db->query("SELECT id FROM op_rh_v2_incidencias_maestro WHERE uuid_incidencia='".$db->real_escape_string($revokedUuid)."'")->fetch_assoc()['id'];
+$revokedRevisionId=(int)$db->query('SELECT id FROM op_rh_v2_incidencias_revisiones WHERE id_incidencia_maestro='.$revokedMasterId.' AND revision_numero=3')->fetch_assoc()['id'];
+$revokedApplicationCount=(int)$db->query('SELECT COUNT(*) n FROM op_rh_v2_incidencias_aplicaciones WHERE id_incidencia_revision='.$revokedRevisionId.' AND id_jornada_programada='.$shiftId)->fetch_assoc()['n'];
+if($revokedApplicationCount!==0)$strictFailures[]='CANCELLED_INCIDENCE_WAS_APPLIED';
+echo 'M06_APPLICATION_STRICT_READBACK '.json_encode(['application_id'=>(int)($application['id']??0),'status'=>$application['estado_aplicacion']??null,'replay_count'=>$applicationCountAfterReplay,'cancelled_revision_applications'=>$revokedApplicationCount]).PHP_EOL;
+[$applicationWeekStatus,$applicationWeekHtml]=portalHttp($base.'/asistencia-semanal?'.http_build_query(['workplace_id'=>$station,'week_start'=>$monday]),'GET',null,['Cookie: '.$cookie]);
+$applicationRow=[];$applicationRowVisible=preg_match('~<tr><th scope="row">Synthetic worker</th>(.*?)</tr>~su',$applicationWeekHtml,$applicationRow)===1;
+$applicationCells=[];if($applicationRowVisible)preg_match_all('~<td\b[^>]*>(.*?)</td>~su',$applicationRow[1],$applicationCells);
+$applicationCellHtml=is_int($absenceDayIndex)?($applicationCells[1][$absenceDayIndex]??''):'';
+if($applicationWeekStatus!==200||!$applicationRowVisible||!str_contains($applicationCellHtml,'1 incidencia'))
+    $strictFailures[]='APPLIED_INCIDENCE_NOT_DISPLAYED_IN_WEEKLY';
+else echo 'M06_APPLIED_INCIDENCE_WEEKLY_DISPLAY_PASS '.json_encode(['application_id'=>(int)($application['id']??0),'worker'=>990001,'date'=>$date,'cell'=>'1 incidencia']).PHP_EOL;
+[$dataStatus,$incidenceData]=portalHttp($managerPath.'/data','POST',json_encode([
+    'draw'=>1,'start'=>0,'length'=>25,'workplace_id'=>$station,
+]),['Cookie: '.$cookie,'Content-Type: application/json','X-CSRF-TOKEN: '.$csrf,'X-Requested-With: XMLHttpRequest']);
+$incidencePayload=json_decode($incidenceData,true);
+if($dataStatus!==200||empty($incidencePayload['success'])||(int)($incidencePayload['recordsTotal']??0)<3)
+    throw new RuntimeException('M06_HISTORY_ROUTE_READBACK_FAILED '.json_encode(['http'=>$dataStatus,'payload'=>$incidencePayload]));
+[$dailyAfterStatus,$dailyAfterBody]=portalHttp($base.'/asistencia','POST',json_encode(['date'=>$date,'worker_id'=>990001]),[
+    'Cookie: '.$cookie,'Content-Type: application/json','X-Requested-With: XMLHttpRequest','X-CSRF-TOKEN: '.$csrf,
+]);
+$dailyAfterHtml=json_decode($dailyAfterBody,true)['html']??'';
+if($dailyAfterStatus!==200)throw new RuntimeException('M06_DAILY_READ_AFTER_LIFECYCLE_FAILED');
+echo "M06_APPLIED_INCIDENCE_PRESENTATION ".json_encode(['application'=>$application['estado_aplicacion']??'NOT_CREATED','active_incidence_displayed'=>($application!==null&&str_contains($dailyAfterHtml,$activeUuid)),'history_records'=>$incidencePayload['recordsTotal']]).PHP_EOL;
+
+// Dirección can read M06 but does not inherit the Encargado create capability.
+[$directorCookie,$directorCsrf]=$loginFixture(990002);
+$unauthorizedKey='m06-e2e-denied-'.$uuid4();$unauthorizedUuid=\App\Services\ChecadorAdministrativeIncidenceSqlService::uuidV5ForIdempotencyKey($unauthorizedKey);
+$m06CountBeforeDenied=(int)$db->query('SELECT COUNT(*) n FROM op_rh_v2_incidencias_maestro')->fetch_assoc()['n'];
+[$denyWriteStatus]=$portalForm($managerPath.'/crear',[
+    'workplace_id'=>$station,'worker_id'=>990001,'category'=>'PERMISSION','start_date'=>$date,'end_date'=>$date,
+    'reason'=>'Debe rechazarse','idempotency_key'=>$unauthorizedKey,'confirm_create'=>'1','_csrf_token'=>$directorCsrf,
+],$directorCookie,$directorCsrf);
+$m06CountAfterDenied=(int)$db->query('SELECT COUNT(*) n FROM op_rh_v2_incidencias_maestro')->fetch_assoc()['n'];
+$deniedRow=(int)$db->query("SELECT COUNT(*) n FROM op_rh_v2_incidencias_maestro WHERE uuid_incidencia='".$db->real_escape_string($unauthorizedUuid)."'")->fetch_assoc()['n'];
+if(!in_array($denyWriteStatus,[302,303],true)||$m06CountAfterDenied!==$m06CountBeforeDenied||$deniedRow!==0)
+    throw new RuntimeException('M06_UNAUTHORIZED_WRITE_NOT_REJECTED');
+echo "M06_UNAUTHORIZED_CREATE_REJECTED_WITHOUT_WRITE\n";
+
+// Portal3 emits the PIN by SQL. The real API is used only to validate it,
+// consume it and accept/link the subsequent TEMPORARY_CODE PunchEvent.
+$pinPath=$base.'/acceso-temporal/generar';$pinEndpoint=$url;
+$issuePin=static function(string $requestUuid,string $session,string $token) use ($portalForm,$pinPath,$station,$device):array {
+    [$status,$body]=$portalForm($pinPath,[
+        'workplace_id'=>$station,'candidate'=>'990001:'.$device,'request_uuid'=>$requestUuid,
+        'reason'=>'FINGERPRINT_NOT_RECOGNIZED','_csrf_token'=>$token,
+    ],$session,$token);
+    $reply=json_decode($body,true);
+    $pin=$reply['data']['temporary_pin']??null;
+    if($status!==201||empty($reply['ok'])||!is_string($pin)||!preg_match('/\A[0-9]{6}\z/D',$pin))
+        throw new RuntimeException('PORTAL3_SQL_PIN_ISSUE_FAILED '.json_encode(['http'=>$status,'ok'=>$reply['ok']??false]));
+    return [$pin,(string)($reply['data']['request_uuid']??''),(string)($reply['data']['pin_expires_at_utc']??'')];
+};
+$pinRequestUuid=$uuid4();[$pin,$pinRequest,$pinExpiry]=$issuePin($pinRequestUuid,$cookie,$csrf);
+if($pinRequest!==$pinRequestUuid||$pinExpiry==='')throw new RuntimeException('PORTAL3_PIN_READBACK_SHAPE_FAILED');
+$pinRow=$db->query("SELECT status,request_origin,id_personal_resuelto,pin_expires_at_utc FROM op_rh_v2_solicitudes_acceso_temporal WHERE request_uuid='".$db->real_escape_string($pinRequestUuid)."'")->fetch_assoc();
+$pinTtl=(int)$db->query("SELECT TIMESTAMPDIFF(SECOND,UTC_TIMESTAMP(6),pin_expires_at_utc) s FROM op_rh_v2_solicitudes_acceso_temporal WHERE request_uuid='".$db->real_escape_string($pinRequestUuid)."'")->fetch_assoc()['s'];
+if(!$pinRow||$pinRow['status']!=='AUTHORIZED'||$pinRow['request_origin']!=='MANAGER_DIRECT'||(int)$pinRow['id_personal_resuelto']!==990001||$pinTtl<1||$pinTtl>900)
+    throw new RuntimeException('PORTAL3_PIN_SQL_PERSISTENCE_OR_TTL_FAILED');
+echo "PORTAL3_SQL_PIN_ISSUED_WITH_VALID_TTL\n";
+
+$apiHttp=static function(string $path,array $payload,array $headers) use ($pinEndpoint):array {
+    $all="Content-Type: application/json\r\n";foreach($headers as $name=>$value)$all.=$name.': '.$value."\r\n";
+    $context=stream_context_create(['http'=>['method'=>'POST','header'=>$all,'content'=>json_encode($payload,JSON_THROW_ON_ERROR),'ignore_errors'=>true,'timeout'=>15]]);
+    $reply=file_get_contents(str_replace('/api/v2/punch-events',$path,$pinEndpoint),false,$context);$code=0;
+    foreach(($http_response_header??[]) as $line)if(preg_match('~^HTTP/\S+ (\d+)~',$line,$match))$code=(int)$match[1];
+    return [$code,json_decode((string)$reply,true)?:[]];
+};
+$deviceHeaders=['X-Device-Id'=>$uuid,'X-Credential-Key'=>$key,'Authorization'=>'Bearer '.$secret];
+$validationUuid=$uuid4();[$validationStatus,$validationReply]=$apiHttp('/api/v2/temporary-access/validate',[
+    'temporary_pin'=>$pin,'validation_uuid'=>$validationUuid,
+],$deviceHeaders);
+if($validationStatus!==200||($validationReply['status']??'')!=='VALID'||($validationReply['request_uuid']??'')!==$pinRequestUuid)
+    throw new RuntimeException('REAL_API_PIN_VALIDATION_FAILED '.json_encode(['http'=>$validationStatus,'status'=>$validationReply['status']??null]));
+$pinUsed=$db->query("SELECT status,punch_binding_state,pin_lookup_hmac FROM op_rh_v2_solicitudes_acceso_temporal WHERE request_uuid='".$db->real_escape_string($pinRequestUuid)."'")->fetch_assoc();
+if(!$pinUsed||$pinUsed['status']!=='USED'||$pinUsed['punch_binding_state']!=='PENDING'||$pinUsed['pin_lookup_hmac']!==null)
+    throw new RuntimeException('PIN_SINGLE_USE_NOT_PERSISTED');
+$secondValidation=$apiHttp('/api/v2/temporary-access/validate',['temporary_pin'=>$pin,'validation_uuid'=>$uuid4()],$deviceHeaders);
+if($secondValidation[0]!==400||($secondValidation[1]['status']??'')!=='INVALID_OR_UNAVAILABLE_PIN')
+    throw new RuntimeException('PIN_REUSE_NOT_REJECTED');
+$punchEventUuid=$uuid4();$temporaryPunch=[
+    'event_uuid'=>$punchEventUuid,'external_worker_reference'=>'synthetic-worker-1',
+    'source_timestamp'=>gmdate('Y-m-d\\TH:i:s\\Z'),'source_timezone'=>'UTC','capture_method'=>'TEMPORARY_CODE',
+    'metadata'=>['request_uuid'=>$pinRequestUuid,'validation_uuid'=>$validationUuid],
+];
+[$punchStatus,$punchReply]=$apiHttp('/api/v2/punch-events',$temporaryPunch,$deviceHeaders);
+$linked=$db->query("SELECT punch_binding_state,linked_punch_event_uuid FROM op_rh_v2_solicitudes_acceso_temporal WHERE request_uuid='".$db->real_escape_string($pinRequestUuid)."'")->fetch_assoc();
+$rawPunch=$db->query("SELECT metodo_captura,event_uuid,id_personal_resuelto FROM op_rh_v2_marcaciones_crudas WHERE event_uuid='".$db->real_escape_string($punchEventUuid)."'")->fetch_assoc();
+if($punchStatus!==201||($punchReply['status']??'')!=='ACCEPTED'||!$linked||$linked['punch_binding_state']!=='LINKED'
+    ||$linked['linked_punch_event_uuid']!==$punchEventUuid||!$rawPunch||(int)$rawPunch['id_personal_resuelto']!==990001)
+    throw new RuntimeException('TEMPORARY_CODE_PUNCH_LINK_FAILED '.json_encode(['http'=>$punchStatus,'status'=>$punchReply['status']??null]));
+echo "REAL_API_PIN_CONSUMED_TEMPORARY_PUNCH_LINKED\n";
+
+// Consecutive generation in the same browser session works after the first
+// authorization has been consumed; never print either plaintext PIN.
+$secondRequestUuid=$uuid4();[$secondPin,$secondRequest]=$issuePin($secondRequestUuid,$cookie,$csrf);
+if($secondRequest!==$secondRequestUuid||!preg_match('/\A[0-9]{6}\z/D',$secondPin))throw new RuntimeException('CONSECUTIVE_PIN_ISSUE_FAILED');
+$historyQuery=http_build_query(['draw'=>1,'start'=>0,'length'=>25,'table'=>'attendance','workplace_id'=>$station,
+    'history_status'=>'','history_search'=>'','history_worker_id'=>'990001','history_from'=>'','history_to'=>'',
+    'search'=>['value'=>'','regex'=>'false'],'order'=>[['column'=>3,'dir'=>'desc']]]);
+[$historyStatus,$historyBody]=portalHttp($base.'/acceso-temporal?'.$historyQuery,'GET',null,['Cookie: '.$cookie]);
+$pinHistory=json_decode($historyBody,true);
+if($historyStatus!==200||(int)($pinHistory['recordsTotal']??0)<2||count($pinHistory['data']??[])<2)
+    throw new RuntimeException('PORTAL3_PIN_HISTORY_NOT_UPDATED '.json_encode(['http'=>$historyStatus,'total'=>$pinHistory['recordsTotal']??null]));
+$historyHasUsed=false;foreach($pinHistory['data'] as $row)if(($row['status_display']['label']??'')==='Utilizado')$historyHasUsed=true;
+if(!$historyHasUsed)throw new RuntimeException('PORTAL3_PIN_HISTORY_USED_STATUS_MISSING');
+echo "PORTAL3_PIN_CONSECUTIVE_ISSUANCE_AND_HISTORY_PASS\n";
+
+// Comodines are a mandatory E2E assertion. The isolated fixture must contain
+// an effective, canonically authorized coverage and its API-produced J1/J2;
+// a schedule row or a visual-only coverage badge does not satisfy this check.
+$coverageWeekdayNames=['LUNES','MARTES','MIERCOLES','JUEVES','VIERNES','SABADO','DOMINGO'];
+$coverageMembership=(int)$db->query("SELECT id FROM op_rh_personal_localidad_version WHERE worker_id=990008 AND workplace_id=$station ORDER BY id DESC LIMIT 1")->fetch_assoc()['id'];
+if($coverageMembership<1)throw new RuntimeException('COMODINES_HOME_MEMBERSHIP_MISSING');
+$coverageNow=(new DateTimeImmutable('now',new DateTimeZone('UTC')))->format('Y-m-d H:i:s.u');
+$coverageUuid=$uuid4();$coverageHash=hash('sha256','coverage-fixture-'.$coverageUuid);$coverageFingerprint=hash('sha256','coverage-payload-'.$coverageUuid);
+$db->query("INSERT INTO op_rh_v2_localidades_zonas_horarias(id_localidad,timezone_iana,valido_desde) VALUES($coverageLocality,'UTC','2026-01-01')");
+$db->query("INSERT INTO op_rh_v2_attendance_policy_versions(workplace_id,policy_version,effective_from_local_date,timezone_id,retardo_tolerance_minutes,incidence_deadline_days,actor_portal_user_id,source,idempotency_key,early_entry_allowed_minutes,duplicate_punch_window_minutes,exit_priority_window_minutes) VALUES($coverageLocality,1,'2026-01-01','UTC',5,1,990002,'TEST','synthetic-coverage-e2e',10,5,60)");
+$db->query("INSERT INTO op_rh_v2_turnos_plantillas(clave,version,nombre,tipo_turno) VALUES('F05-COVERAGE',1,'Synthetic F05 coverage','REGULAR')");$coverageTemplate=(int)$db->insert_id;
+$db->query("INSERT INTO op_rh_v2_turnos_segmentos(id_plantilla,ordinal,tipo_segmento,hora_inicio_local,hora_fin_local,dia_offset_inicio,dia_offset_fin) VALUES($coverageTemplate,1,'WORK','08:00:00','09:00:00',0,0)");
+$coverageSchedule=[];
+foreach($coverageWeekdayNames as $coverageDay){$isCoverageWorkday=$coverageDay==='VIERNES';$coverageSchedule[]=[
+    'dia_semana'=>$coverageDay,'tipo'=>$isCoverageWorkday?'WORK':'DAY_OFF',
+    'id_plantilla'=>$isCoverageWorkday?$coverageTemplate:null,
+    'version_plantilla'=>$isCoverageWorkday?1:null,
+];}
+$coverageScheduleJson=$db->real_escape_string(json_encode($coverageSchedule,JSON_THROW_ON_ERROR));
+$coverageUuidSql=$db->real_escape_string($coverageUuid);
+$db->query("INSERT INTO op_rh_v2_worker_workplace_coverage_versions(coverage_uuid,revision_no,id_personal,id_home_workplace,id_home_membership_version,id_coverage_workplace,id_home_physical_station,id_coverage_physical_station,fecha_desde_local,fecha_hasta_local_exclusiva,timezone_iana,proposed_schedule_json,status,requested_by_usuario_id,requested_at_utc,approved_by_usuario_id,approved_at_utc,transition_actor_usuario_id,transition_action,motivo_solicitud,idempotency_key_hash,payload_fingerprint,recorded_at_utc) VALUES('$coverageUuidSql',1,990008,$station,$coverageMembership,$coverageLocality,$physical,$coveragePhysical,'$coverageWeekStart','$coverageWeekEnd','UTC','$coverageScheduleJson','AUTHORIZED',990002,'$coverageNow',990002,'$coverageNow',990002,'AUTHORIZE','Cobertura sintética E2E','$coverageHash','$coverageFingerprint','$coverageNow')");
+$coverageRevisionId=(int)$db->insert_id;
+foreach($coverageSchedule as $coverageAssignmentIndex=>$coverageEntry){
+    $coverageAssignmentDay=$db->real_escape_string($coverageEntry['dia_semana']);
+    $coverageAssignmentTemplate=$coverageEntry['id_plantilla']===null?'NULL':(string)$coverageEntry['id_plantilla'];
+    $coverageAssignmentIdUser=990002;
+    $db->query("INSERT INTO op_rh_v2_turnos_asignaciones(id_personal,id_estacion,id_plantilla,tipo_asignacion,dia_semana,valido_desde,valido_hasta,es_activo,creado_por_usuario_id,id_cobertura_version) VALUES(990008,$coverageLocality,$coverageAssignmentTemplate,'TEMPORAL','$coverageAssignmentDay','$coverageWeekStart','$coverageWeekEnd',1,$coverageAssignmentIdUser,$coverageRevisionId)");
+    $coverageAssignmentId=(int)$db->insert_id;
+    $coverageAssignmentDetails=$db->real_escape_string(json_encode([
+        'coverage_revision_id'=>$coverageRevisionId,'coverage_uuid'=>$coverageUuid,
+        'assignment_id'=>$coverageAssignmentId,'source'=>'WORKPLACE_COVERAGE',
+    ],JSON_THROW_ON_ERROR));
+    $coverageAuditVersion=$coverageEntry['id_plantilla']===null?'NULL':'1';
+    $db->query("INSERT INTO op_rh_v2_turnos_audit_log(entity_type,entity_id,operacion,id_usuario_actor,id_estacion,id_personal,tipo_asignacion,valido_desde,valido_hasta,id_plantilla,version_plantilla,detalle_json,recorded_at_utc) VALUES('WORKPLACE_COVERAGE',$coverageRevisionId,'COVERAGE_ASSIGN',990002,$coverageLocality,990008,'TEMPORAL','$coverageWeekStart','$coverageWeekEnd',$coverageAssignmentTemplate,$coverageAuditVersion,'$coverageAssignmentDetails','$coverageNow')");
+}
+$coverageFrom="$coverageDate 04:00:00";$coverageTo="$coverageDate 13:00:00";
+$coverageEvidence=evidence($service,$db,$coveragePhysical,$coverageFrom,$coverageTo,'COMODINES');
+$coverageDevice=(int)$coverageEvidence['device'];$coverageDeviceUuid='SYNTH_COMODINES';$coverageDeviceGeneration='GEN_COMODINES';
+$coverageCredentialKey='T09-COMODINES-CREDENTIAL';$coverageCredentialSecret=bin2hex(random_bytes(24));
+$coverageCredentialHash=password_hash($coverageCredentialSecret,PASSWORD_BCRYPT);$coverageCreatedAt=gmdate('Y-m-d H:i:s');
+$coverageCredential=$db->prepare("INSERT INTO op_rh_v2_dispositivo_credenciales(id_dispositivo,credential_key,secret_hash,valido_desde,valido_hasta,estado,creado_at) VALUES(?,?,?,'2020-01-01',NULL,'ACTIVE',?)");
+$coverageCredential->bind_param('isss',$coverageDevice,$coverageCredentialKey,$coverageCredentialHash,$coverageCreatedAt);$coverageCredential->execute();$coverageCredential->close();
+$db->query("UPDATE op_rh_v2_dispositivos SET timezone='UTC' WHERE id=$coverageDevice");
+$db->query("INSERT INTO op_rh_v2_dispositivo_identidad_personal(id_dispositivo,referencia_externa_personal,id_personal,valido_desde,valido_hasta,es_activo) VALUES($coverageDevice,'synthetic-comodines-worker',990008,'2020-01-01',NULL,1)");
+ingestT09ForDate(1,$coverageDate,$coverageDeviceUuid,$coverageCredentialKey,$coverageCredentialSecret,$coverageDeviceGeneration,'T09-COMODINES',true,'synthetic-comodines-worker',$coverageDate.'T08:00:00Z');
+ingestT09ForDate(2,$coverageDate,$coverageDeviceUuid,$coverageCredentialKey,$coverageCredentialSecret,$coverageDeviceGeneration,'T09-COMODINES',false,'synthetic-comodines-worker',$coverageDate.'T09:00:00Z');
+$coverageScopeJson=$db->real_escape_string(json_encode([$physical,$coveragePhysical],JSON_THROW_ON_ERROR));
+$db->query("INSERT INTO tb_modulos_config(modulo_key,tipo,estaciones_soportadas,tipo_departamento,allow_all,activo) VALUES('biometricos','stations_only','$coverageScopeJson','localidades',0,1)");
+$db->query("INSERT INTO op_rh_v2_permission_grants(permission_key,principal_type,principal_id,granted,active,reason,source_task) VALUES('checador.comodines.leer','USER',990002,1,1,'Dirección autorizada para lectura de cobertura sintética','PORTAL3_E2E')");
+$coverageLevel2Evaluation=null;
+$coverageActorContext=['user_id'=>990002,'id_puesto'=>13,'id_gas'=>$station];
+$coverageExecutionResult=(new JourneySharedExecutionService($db))->evaluate(
+    990008,$coverageLocality,$coverageDate,false,
+    static function(int $workerId,int $workplaceId,string $workDate)use($db,&$coverageLevel2Evaluation):void{
+        $coverageLevel2Evaluation=JourneyBatchProcessor::validateLevel2BeforeExecution(journeyBatchEvaluateLevel2($db,$workerId,$workplaceId,$workDate));
+    },
+    $coverageActorContext
+);
+$coverageExecution=['status'=>'EXECUTED','level2'=>JourneyBatchProcessor::level2Status($coverageLevel2Evaluation),
+    'j1_algorithm'=>$coverageExecutionResult['pairing']['algorithm_version']??$coverageExecutionResult['pairing']['algorithm']??null,
+    'p2_status'=>$coverageExecutionResult['calculation']['estado_calculo']??null];
+echo 'COMODINES_API_CANONICAL_EXECUTION '.json_encode($coverageExecution).PHP_EOL;
+if(($coverageExecution['level2']??'')!=='VERIFIED'||($coverageExecution['p2_status']??'')!=='CALCULATED')throw new RuntimeException('COMODINES_CANONICAL_EXECUTION_FAILED '.json_encode($coverageExecution));
+$coverageDateSql=$db->real_escape_string($coverageDate);
+$coverageJourney=$db->query("SELECT j.id shift_id,j.id_personal,j.id_estacion,j.fecha_jornada_local,j.id_asignacion_origen,p.estado_pareo,c.estado_calculo,c.segundos_trabajados_totales
+    FROM op_rh_v2_jornadas_programadas j JOIN op_rh_v2_pareos_jornada p ON p.id_jornada_programada=j.id
+    JOIN op_rh_v2_calculos_jornada c ON c.id_jornada_programada=j.id
+    WHERE j.id_personal=990008 AND j.id_estacion=$coverageLocality AND j.fecha_jornada_local='$coverageDateSql'
+    ORDER BY p.revision_numero DESC,c.revision_numero DESC LIMIT 1")->fetch_assoc();
+if(!$coverageJourney||(string)$coverageJourney['estado_pareo']!=='EXACT_PAIR'||(string)$coverageJourney['estado_calculo']!=='CALCULATED'||(int)$coverageJourney['segundos_trabajados_totales']!==3600||(int)$coverageJourney['id_asignacion_origen']<1)
+    throw new RuntimeException('COMODINES_API_PERSISTED_J1_J2_INVALID '.json_encode($coverageJourney));
+echo 'COMODINES_API_JOURNEY_READBACK '.json_encode($coverageJourney).PHP_EOL;
+$coverageDisplayCookie=$cookie;$coverageDisplayCsrf=$csrf;
+[$coverageLoginCookie,$coverageLoginCsrf]=$loginFixture(990010);$coverageDisplayCookie=$coverageLoginCookie;$coverageDisplayCsrf=$coverageLoginCsrf;
+[$coverageWeekHttp,$coverageWeekHtml]=portalHttp($base.'/asistencia-semanal?'.http_build_query(['workplace_id'=>$coverageLocality,'week_start'=>$coverageWeekStart]),'GET',null,['Cookie: '.$coverageDisplayCookie]);
+$coverageRow=[];$coverageRowVisible=preg_match('~<tr><th scope="row">Synthetic comodines worker</th>(.*?)</tr>~su',$coverageWeekHtml,$coverageRow)===1;
+$coverageCells=[];if($coverageRowVisible)preg_match_all('~<td\\b[^>]*>(.*?)</td>~su',$coverageRow[1],$coverageCells);
+$coverageWeekDates=array_column(\App\Services\ChecadorWeeklyScheduleService::dates($coverageWeekStart),'date');
+$coverageDayIndex=array_search($coverageDate,$coverageWeekDates,true);$coverageCellHtml=is_int($coverageDayIndex)?($coverageCells[1][$coverageDayIndex]??''):'';
+$coverageDisplayed=$coverageWeekHttp===200&&$coverageRowVisible&&str_contains($coverageCellHtml,'Evaluación disponible')
+    &&str_contains($coverageCellHtml,'1 h 00 min')&&str_contains($coverageCellHtml,'Ver detalle');
+if(!$coverageDisplayed)$strictFailures[]='COMODINES_JOURNEY_NOT_DISPLAYED_AT_AUTHORIZED_STATION';
+[$coverageOutsideStatus]=portalHttp($base.'/asistencia-semanal?'.http_build_query(['workplace_id'=>$station,'week_start'=>$coverageWeekStart]),'GET',null,['Cookie: '.$coverageDisplayCookie]);
+if($coverageOutsideStatus!==403)$strictFailures[]='COMODINES_OUTSIDE_SCOPE_NOT_REJECTED';
+echo 'COMODINES_PORTAL_WEEKLY_ASSERTION '.json_encode(['http'=>$coverageWeekHttp,'worker_visible'=>$coverageRowVisible,'work_date'=>$coverageDate,'cell_contains_journey'=>$coverageDisplayed,'outside_scope_http'=>$coverageOutsideStatus]).PHP_EOL;
+$effectiveCoverageCount=(int)$db->query("SELECT COUNT(*) n FROM op_rh_v2_worker_workplace_coverage_versions c
+    WHERE c.id=$coverageRevisionId AND c.id_personal=990008 AND c.id_coverage_workplace=$coverageLocality AND c.status='AUTHORIZED'
+      AND c.fecha_desde_local<='$coverageDateSql' AND c.fecha_hasta_local_exclusiva>'$coverageDateSql'
+      AND NOT EXISTS (SELECT 1 FROM op_rh_v2_worker_workplace_coverage_versions newer WHERE newer.supersedes_id=c.id)")->fetch_assoc()['n'];
+$coverageJourneyCount=(int)$db->query("SELECT COUNT(DISTINCT j.id) n FROM op_rh_v2_jornadas_programadas j
+    JOIN op_rh_v2_worker_workplace_coverage_versions c ON c.id=$coverageRevisionId AND c.id_personal=j.id_personal AND c.id_coverage_workplace=j.id_estacion
+      AND c.status='AUTHORIZED' AND c.fecha_desde_local<=j.fecha_jornada_local AND c.fecha_hasta_local_exclusiva>j.fecha_jornada_local
+      AND NOT EXISTS (SELECT 1 FROM op_rh_v2_worker_workplace_coverage_versions newer WHERE newer.supersedes_id=c.id)
+    JOIN op_rh_v2_turnos_asignaciones a ON a.id=j.id_asignacion_origen AND a.id_cobertura_version=c.id
+    JOIN op_rh_v2_pareos_jornada p ON p.id_jornada_programada=j.id AND p.estado_pareo='EXACT_PAIR'
+    JOIN op_rh_v2_calculos_jornada calc ON calc.id_jornada_programada=j.id AND calc.estado_calculo='CALCULATED'
+    WHERE j.id_personal=990008 AND j.id_estacion=$coverageLocality AND j.fecha_jornada_local='$coverageDateSql'")->fetch_assoc()['n'];
+$level2CoverageCount=(string)($coverageExecution['level2']??'')==='VERIFIED'?1:0;
+if($effectiveCoverageCount!==1||$coverageJourneyCount!==1||$level2CoverageCount!==1)$strictFailures[]='COMODINES_EFFECTIVE_COVERAGE_JOURNEY_NOT_VERIFIED';
+echo 'WEEKLY_COMODINES_STRICT_ASSERTION '.json_encode(['authorized_coverage'=>$effectiveCoverageCount,'level2_verified'=>$level2CoverageCount,'api_j1_j2_journeys'=>$coverageJourneyCount,'result'=>($effectiveCoverageCount===1&&$coverageJourneyCount===1&&$coverageDisplayed&&$coverageOutsideStatus===403)?'PASS':'FAIL','station_out_of_scope_http'=>$coverageOutsideStatus]).PHP_EOL;
+echo 'STRICT_E2E_ASSERTIONS '.json_encode(['failures'=>$strictFailures]).PHP_EOL;
+if($strictFailures!==[])throw new RuntimeException('STRICT_E2E_ASSERTIONS_FAILED '.json_encode($strictFailures));

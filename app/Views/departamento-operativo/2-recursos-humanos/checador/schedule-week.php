@@ -112,7 +112,7 @@
     <?php if (($demoMode ?? false) === true): ?>
         <div class="alert alert-info py-2" role="status">Demostración local; esta información no modifica la programación operativa.</div>
     <?php endif; ?>
-    <?php if ($matrixIncomplete && trim((string) ($errorMessage ?? '')) === ''): ?><div class="alert alert-warning py-2" role="status">Algunos horarios de esta semana no pudieron confirmarse. Sólo se habilitan cambios para fechas y trabajadores con información verificada.</div><?php endif; ?>
+    <?php if ($matrixIncomplete && trim((string) ($errorMessage ?? '')) === ''): ?><div class="alert alert-warning py-2" role="status"><?= htmlspecialchars(trim((string) ($rosterMessage ?? '')) !== '' ? (string) $rosterMessage : 'No se pudo confirmar toda la información de esta semana.', ENT_QUOTES, 'UTF-8') ?> Los cambios sólo están disponibles para las fechas y personas con adscripción verificada.</div><?php endif; ?>
 
     <div data-schedule-week-ui data-workplace-id="<?= (int) ($selectedWorkplaceId ?? 0) ?>">
         <ul class="nav nav-tabs" role="tablist" data-schedule-tabs>
@@ -135,9 +135,9 @@
                     <p class="mb-0 text-muted">No hay trabajadores disponibles para consultar en esta estación.</p>
                 <?php else: ?>
                     <div class="table-responsive" data-schedule-matrix-panel>
-                        <table class="table table-striped table-bordered align-middle mb-0 w-100 portal-table" style="font-size: .82rem;" aria-describedby="habitual-schedule-heading">
+                        <table class="table table-striped table-bordered align-middle mb-0 w-100 portal-table" style="font-size: .82rem;" data-portal-table-selection="false" aria-describedby="habitual-schedule-heading">
                             <caption class="visually-hidden">Horario habitual de lunes a domingo para el personal de la estación seleccionada</caption>
-                            <thead class="table-light"><tr><th scope="col" class="py-2">Colaborador</th><?php foreach ($weekDates as $weekday): ?><th scope="col" class="py-2"><span><?= htmlspecialchars((string) $weekday['label'], ENT_QUOTES, 'UTF-8') ?></span><div class="small text-muted fw-normal"><?= htmlspecialchars((string) $weekday['date'], ENT_QUOTES, 'UTF-8') ?></div></th><?php endforeach; ?><th scope="col" class="py-2">Cobertura habitual</th><th scope="col" class="text-center text-nowrap py-2"><span class="visually-hidden">Acciones</span><i class="ti ti-dots-vertical fs-6" aria-hidden="true"></i></th></tr></thead>
+                            <thead><tr><th scope="col" class="py-2">Colaborador</th><?php foreach ($weekDates as $weekday): ?><th scope="col" class="text-center py-2"><span><?= htmlspecialchars((string) $weekday['label'], ENT_QUOTES, 'UTF-8') ?></span><div class="small text-muted fw-normal"><?= htmlspecialchars((string) $weekday['date'], ENT_QUOTES, 'UTF-8') ?></div></th><?php endforeach; ?><th scope="col" class="py-2">Cobertura habitual</th><th scope="col" class="text-center text-nowrap py-2"><span class="visually-hidden">Acciones</span><i class="ti ti-dots-vertical fs-6" aria-hidden="true"></i></th></tr></thead>
                             <tbody>
                             <?php foreach ($habitualScheduleRows as $row): ?>
                                 <?php
@@ -372,9 +372,9 @@
                 <?php endif; ?>
             <?php else: ?>
                     <div class="table-responsive" data-schedule-matrix-panel>
-                    <table class="table table-striped table-bordered align-middle mb-0 w-100 portal-table" style="font-size: .82rem;">
+                    <table class="table table-striped table-bordered align-middle mb-0 w-100 portal-table" style="font-size: .82rem;" data-portal-table-selection="false">
                         <caption class="visually-hidden">Horario vigente de lunes a domingo; los cambios temporales se indican en su fecha</caption>
-                        <thead class="table-light"><tr><th scope="col" class="py-2">Colaborador</th><?php foreach ($weekDates as $weekday): ?><th scope="col" class="py-2"><span><?= htmlspecialchars((string) $weekday['label'], ENT_QUOTES, 'UTF-8') ?></span><div class="small text-muted fw-normal"><?= htmlspecialchars((string) $weekday['date'], ENT_QUOTES, 'UTF-8') ?></div></th><?php endforeach; ?><th scope="col" class="py-2">Historial</th></tr></thead>
+                        <thead><tr><th scope="col" class="py-2">Colaborador</th><?php foreach ($weekDates as $weekday): ?><th scope="col" class="text-center py-2"><span><?= htmlspecialchars((string) $weekday['label'], ENT_QUOTES, 'UTF-8') ?></span><div class="small text-muted fw-normal"><?= htmlspecialchars((string) $weekday['date'], ENT_QUOTES, 'UTF-8') ?></div></th><?php endforeach; ?><th scope="col" class="py-2">Historial</th></tr></thead>
                         <tbody>
                         <?php foreach ($scheduleRows as $row): ?>
                             <tr data-worker-name="<?= htmlspecialchars(trim((string) ($row['full_name'] ?? '') . ' ' . (string) ($row['employee_number'] ?? '')), ENT_QUOTES, 'UTF-8') ?>">

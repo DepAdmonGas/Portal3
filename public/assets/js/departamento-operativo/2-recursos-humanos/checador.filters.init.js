@@ -45,6 +45,15 @@ document.addEventListener('DOMContentLoaded', function () {
             errorElement.classList.remove('d-none');
         }
 
+        function showDetailError(message) {
+            if (!root) return;
+            var notice = document.createElement('div');
+            notice.className = 'alert alert-warning py-2';
+            notice.setAttribute('role', 'status');
+            notice.textContent = message;
+            root.prepend(notice);
+        }
+
         function resetDraft() {
             if (dateInput) dateInput.value = appliedDate;
             setWorkerValue(appliedWorker);
@@ -82,7 +91,7 @@ document.addEventListener('DOMContentLoaded', function () {
             }
         }
 
-        async function search(clearRequested) {
+        async function search(clearRequested, detailRequest) {
             if (busy || !root) return;
             if (!clearRequested && (!dateInput || !dateInput.value || !dateInput.checkValidity())) {
                 if (dateInput && typeof dateInput.reportValidity === 'function') dateInput.reportValidity();
@@ -108,7 +117,7 @@ document.addEventListener('DOMContentLoaded', function () {
             try {
                 var response = await window.axios.post(form.action, {
                     date: clearRequested ? null : dateInput.value,
-                    worker_id: clearRequested || !workerInput || workerInput.value === '' ? null : workerInput.value
+                    worker_id: detailRequest ? detailRequest.worker : (clearRequested || !workerInput || workerInput.value === '' ? null : workerInput.value)
                 }, {
                     headers: {
                         'Accept': 'application/json',
@@ -196,6 +205,14 @@ document.addEventListener('DOMContentLoaded', function () {
                     var modalInstance = window.bootstrap.Modal.getInstance(modal);
                     if (modalInstance) modalInstance.hide();
                 }
+                if (detailRequest && window.bootstrap && window.bootstrap.Modal) {
+                    var detailRow = nextResults.querySelector('tr[data-worker-id="' + detailRequest.worker + '"]');
+                    var detailTrigger = detailRow && detailRow.querySelector('button[data-bs-target^="#daily-attendance-detail-"]');
+                    var detailTarget = detailTrigger && detailTrigger.getAttribute('data-bs-target');
+                    var detailModal = detailTarget && nextResults.querySelector(detailTarget);
+                    if (detailModal) window.bootstrap.Modal.getOrCreateInstance(detailModal).show();
+                    else showDetailError('No se pudo confirmar el detalle para ese colaborador y fecha.');
+                }
             } catch (error) {
                 var status = error && error.response ? Number(error.response.status || 0) : 0;
                 if (status === 401 || status === 403 || status === 419
@@ -209,6 +226,7 @@ document.addEventListener('DOMContentLoaded', function () {
                     message = 'No se pudo confirmar la sesión. Recarga la página antes de volver a consultar.';
                 }
                 showError(message);
+                if (detailRequest) showDetailError(message);
             } finally {
                 buttons.forEach(function (button) { button.disabled = false; });
                 busy = false;
@@ -235,6 +253,19 @@ document.addEventListener('DOMContentLoaded', function () {
                 search(button.getAttribute('data-checador-search-action') === 'clear');
             });
         });
+        var detailParams = new URLSearchParams(window.location.hash.slice(1));
+        var detailWorker = detailParams.get('detalle');
+        var detailDate = detailParams.get('fecha');
+        var detailWorkplace = detailParams.get('centro');
+        var currentResults = root && root.querySelector('[data-checador-attendance-results]');
+        if (detailWorker && /^[1-9]\d*$/.test(detailWorker) && /^\d{4}-\d{2}-\d{2}$/.test(detailDate || '')
+            && /^[1-9]\d*$/.test(detailWorkplace || '') && currentResults
+            && currentResults.dataset.workplaceId === detailWorkplace && dateInput) {
+            dateInput.value = detailDate;
+            search(false, {worker: detailWorker});
+        } else if (detailWorker) {
+            showDetailError('El centro seleccionado cambió o la información del enlace no es válida.');
+        }
     }
 
     var punchReportFilterModal = document.getElementById('punch-report-filter-modal');

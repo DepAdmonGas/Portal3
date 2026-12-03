@@ -136,11 +136,15 @@ $assert(str_contains($mainTable, 'Pendiente de clasificación')
     && str_contains($html, '19:06') && str_contains($html, '20:11'),
     'unclassified events remain in detail without repetitive times in the main status');
 $assert(str_contains($mainTable, 'badge checador-attendance-status-badge rounded-pill fw-semibold d-inline-flex align-items-center gap-1 bg-info-subtle')
-    && str_contains($mainTable, 'badge bg-transparent border text-body-secondary')
+    && str_contains($mainTable, 'badge rounded-pill text-bg-primary">1</span>')
     && !str_contains($mainTable, 'text-bg-light')
     && str_contains($portalTableStyles, 'tr.selected > * *:not(.dropdown-menu)')
     && str_contains($portalTableStyles, '--portal-table-selection-color: #fff'),
     'status uses existing badge utilities and the shared selection rule remains present');
+$zeroIncidenceVars = $vars;
+$zeroIncidenceVars['attendanceRows'][0]['incidence_count'] = 0;
+$zeroIncidenceHtml = $render($zeroIncidenceVars);
+$assert(str_contains($zeroIncidenceHtml, 'badge rounded-pill text-bg-secondary">0</span>'), 'zero incidences use the neutral institutional counter');
 $assert(str_contains($portalTableStyles, 'table.table#checador-daily-attendance-table > tbody > tr.selected .checador-attendance-status-badge .ti')
     && str_contains($portalTableStyles, '-webkit-text-fill-color: var(--bs-emphasis-color) !important;'),
     'selected M01 status badge and icon retain the theme emphasis color');

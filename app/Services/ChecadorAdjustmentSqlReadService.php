@@ -53,7 +53,9 @@ final class ChecadorAdjustmentSqlReadService
         try {
             $connection = Capsule::connection('default');
             return $connection->transaction(function () use ($connection, $actor, $workplaceId, $normalized, $page, $perPage, $search): array {
-                $recordedAsOf = ($this->clock)()->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s.u');
+                $recordedAtInstant = ($this->clock)()->setTimezone(new DateTimeZone('UTC'));
+                $recordedAsOf = $recordedAtInstant->format('Y-m-d H:i:s.u');
+                $membershipRecordedAsOf = $recordedAtInstant->format('Y-m-d\\TH:i:s.u\\Z');
                 $query = $this->baseQuery($connection, $workplaceId, $normalized['start_date'], $normalized['end_date']);
                 if ($normalized['worker_id'] !== null) $query->where('j.id_personal', $normalized['worker_id']);
                 if ($normalized['type'] !== null) $query->where('a.tipo_ajuste', $normalized['type']);
@@ -86,7 +88,7 @@ final class ChecadorAdjustmentSqlReadService
                 $evaluationLinks = $this->readEvaluationLinks($connection, $historyRows->pluck('adjustment_id')->map(static fn($id): int => (int) $id)->all());
                 foreach ($candidateGroups as $logicalId => $candidateGroup) {
                     $fullGroup = $historyGroups[$logicalId] ?? [];
-                    $projected = $this->projectLogicalGroup($fullGroup, $workplaceId, $recordedAsOf, $evaluationLinks);
+                    $projected = $this->projectLogicalGroup($fullGroup, $workplaceId, $membershipRecordedAsOf, $evaluationLinks);
                     if ($projected === null) {
                         $excluded++;
                         continue;
@@ -137,7 +139,9 @@ final class ChecadorAdjustmentSqlReadService
         try {
             $connection = Capsule::connection('default');
             return $connection->transaction(function () use ($connection, $actor, $workplaceId, $workerId, $startDate, $endDate): array {
-                $recordedAsOf = ($this->clock)()->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s.u');
+                $recordedAtInstant = ($this->clock)()->setTimezone(new DateTimeZone('UTC'));
+                $recordedAsOf = $recordedAtInstant->format('Y-m-d H:i:s.u');
+                $membershipRecordedAsOf = $recordedAtInstant->format('Y-m-d\\TH:i:s.u\\Z');
                 $rows = $connection->table('op_rh_v2_evaluaciones_administrativas as e')
                     ->join('op_rh_v2_jornadas_programadas as j', 'j.id', '=', 'e.id_jornada_programada')
                     ->join('op_rh_v2_calculos_jornada as c', 'c.id', '=', 'e.id_calculo_jornada')
@@ -181,7 +185,7 @@ final class ChecadorAdjustmentSqlReadService
                         $excluded++;
                         continue;
                     }
-                    $membership = ($this->resolveMembership)($workerId, $effectiveAt, $recordedAsOf);
+                    $membership = ($this->resolveMembership)($workerId, $effectiveAt, $membershipRecordedAsOf);
                     if (!self::membershipMatches($membership, $workplaceId)) {
                         $excluded++;
                         continue;

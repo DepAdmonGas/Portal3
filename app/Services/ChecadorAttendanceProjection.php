@@ -11,6 +11,45 @@ use Throwable;
 /** Projects only the API's explicit P3-H role and segment metadata. */
 final class ChecadorAttendanceProjection
 {
+    /** Present signed persisted J2 segment deltas without applying attendance policy. */
+    public static function factualScheduleDifferences(?array $journey): array
+    {
+        $facts = [];
+        foreach (is_array($journey['calculation']['segments'] ?? null) ? $journey['calculation']['segments'] : [] as $segment) {
+            if (!is_array($segment)) continue;
+            foreach (['delta_llegada_segundos' => 'Llegada', 'delta_salida_segundos' => 'Salida'] as $field => $label) {
+                $value = $segment[$field] ?? null;
+                if (!is_int($value) && !(is_string($value) && preg_match('/^-?\d+$/D', $value))) continue;
+                $seconds = (int) $value;
+                if (($field === 'delta_llegada_segundos' && $seconds <= 0)
+                    || ($field === 'delta_salida_segundos' && $seconds >= 0)) continue;
+                $absolute = abs($seconds);
+                $duration = intdiv($absolute, 60) . ' min';
+                if ($absolute % 60 !== 0) $duration .= ' ' . ($absolute % 60) . ' s';
+                $facts[] = $label . ' ' . ($seconds > 0 ? '+' : '−') . $duration;
+            }
+        }
+        return $facts;
+    }
+
+    /** Select the latest authorized evaluation only when it consumed the current J2. */
+    public static function currentAdministrativeEvaluation(array $items, array $journey): ?array
+    {
+        $journeyId = (int) ($journey['id'] ?? 0);
+        $calculationId = (int) ($journey['calculation']['id'] ?? 0);
+        if ($journeyId < 1 || $calculationId < 1) return null;
+        $latest = null;
+        $seen = [];
+        foreach ($items as $item) {
+            if (!is_array($item) || (int) ($item['journey_id'] ?? 0) !== $journeyId) continue;
+            $revision = (int) ($item['revision'] ?? 0);
+            if ($revision < 1 || isset($seen[$revision])) return null;
+            $seen[$revision] = true;
+            if ($latest === null || $revision > (int) $latest['revision']) $latest = $item;
+        }
+        return $latest !== null && (int) ($latest['calculation_id'] ?? 0) === $calculationId ? $latest : null;
+    }
+
     /**
      * Present only the persisted P1/P2 outcome. P1 completeness/review states
      * take precedence over a calculated P2 row so a partial pairing is never

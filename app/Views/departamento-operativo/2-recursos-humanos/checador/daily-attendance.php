@@ -262,8 +262,14 @@ foreach ($attendanceRows as $rowIndex => $attendanceRow) {
         'employee_number' => trim((string) ($attendanceRow['employee_number'] ?? '')),
         'schedule' => $scheduleText,
         'schedule_detail' => $scheduleDetail,
+        'worked_seconds' => ($attendanceRow['p1_status'] ?? '') === 'EXACT_PAIR'
+            && ($attendanceRow['p2_status'] ?? '') === 'CALCULATED'
+            && is_int($attendanceRow['worked_seconds'] ?? null) && $attendanceRow['worked_seconds'] >= 0
+            ? $attendanceRow['worked_seconds'] : null,
         'provisional' => in_array((string) ($attendanceRow['p1_status'] ?? ''), ['PENDING_SYNC_COMPLETION'], true)
             || in_array((string) ($attendanceRow['p2_status'] ?? ''), ['PENDING_SYNC', 'PENDING_SYNC_COMPLETION'], true),
+        'schedule_differences' => is_array($attendanceRow['schedule_differences'] ?? null) ? $attendanceRow['schedule_differences'] : [],
+        'administrative_evaluation' => is_array($attendanceRow['administrative_evaluation'] ?? null) ? $attendanceRow['administrative_evaluation'] : null,
         'slots' => $slots,
         'evidence' => $evidence,
         'persisted_pairing_subset' => ($attendanceRow['persisted_pairing_subset'] ?? false) === true,
@@ -391,11 +397,16 @@ if ($rosterFallbackDisplayed) {
                                     <?php endforeach; ?>
                                     <td>
                                         <span class="badge checador-attendance-status-badge rounded-pill fw-semibold d-inline-flex align-items-center gap-1 <?= $esc($viewRow['status'][1]) ?>"><i class="ti <?= $esc($viewRow['status'][2]) ?>" aria-hidden="true"></i><?= $esc($viewRow['status'][0]) ?></span>
-                                        <?php if ($viewRow['provisional']): ?><span class="d-block small text-body-secondary mt-1">Resultado provisional</span><?php endif; ?>
+                                        <?php if ($viewRow['provisional']): ?><span class="d-block small text-muted mt-1"><i class="ti ti-clock me-1" aria-hidden="true"></i>Resultado provisional</span><?php endif; ?>
+                                        <?php foreach ($viewRow['schedule_differences'] as $difference): ?><span class="d-block small text-muted mt-1"><?= $esc($difference) ?></span><?php endforeach; ?>
+                                        <?php $evaluation = $viewRow['administrative_evaluation']; if (is_array($evaluation)): ?>
+                                            <?php if (($evaluation['human_review_status'] ?? '') === 'PENDING_REVIEW' || ($evaluation['status'] ?? '') === 'REVIEW_REQUIRED'): ?><span class="d-block small text-muted mt-1">Pendiente de revisión</span>
+                                            <?php elseif (($evaluation['status'] ?? '') === 'FALTA' && ($evaluation['human_review_status'] ?? '') !== 'REVIEWED_REJECTED'): ?><span class="d-block small text-muted mt-1">Falta registrada</span><?php endif; ?>
+                                        <?php endif; ?>
                                     </td>
                                     <td>
                                         <?php if ($viewRow['incidence_count'] !== null): ?>
-                                            <span class="badge bg-transparent border text-body-secondary"><?= (int) $viewRow['incidence_count'] ?></span>
+                                            <span class="badge rounded-pill <?= $viewRow['incidence_count'] > 0 ? 'text-bg-primary' : 'text-bg-secondary' ?>"><?= (int) $viewRow['incidence_count'] ?></span>
                                             <span class="visually-hidden"><?= $viewRow['incidence_count'] === 1 ? 'incidencia registrada' : 'incidencias registradas' ?></span>
                                         <?php else: ?><span class="text-muted">No disponible</span><?php endif; ?>
                                     </td>
@@ -451,6 +462,9 @@ if ($rosterFallbackDisplayed) {
                         <section class="mb-3" aria-labelledby="<?= $esc($viewRow['modal_id']) ?>-schedule-title">
                             <h3 class="h6 mb-1" id="<?= $esc($viewRow['modal_id']) ?>-schedule-title">Horario</h3>
                             <p class="mb-0"><?= $esc($viewRow['schedule_detail']) ?></p>
+                            <?php if (is_int($viewRow['worked_seconds'])): ?>
+                                <p class="mb-0">Tiempo trabajado: <?= intdiv($viewRow['worked_seconds'], 3600) ?> h <?= str_pad((string) intdiv($viewRow['worked_seconds'] % 3600, 60), 2, '0', STR_PAD_LEFT) ?> min</p>
+                            <?php endif; ?>
                         </section>
 
                         <section class="border rounded p-3" aria-labelledby="<?= $esc($viewRow['modal_id']) ?>-incidences-title">
@@ -511,7 +525,7 @@ if ($rosterFallbackDisplayed) {
                                                 <td class="text-nowrap"><?= $esc(\App\Services\ChecadorPresentationFormatter::processingStatusLabel($event['estado_procesamiento'] ?? $event['processing_status'] ?? null)) ?></td>
                                                 <td class="text-nowrap">
                                                     <?php if (array_key_exists('integrity_seal_present', $event)): ?>
-                                                        <?= !empty($event['integrity_seal_present']) ? 'Sello almacenado' : 'Sello no disponible' ?>; formato y verificación criptográfica no confirmados por Portal3
+                                                        <?= !empty($event['integrity_seal_present']) ? 'Marcación recibida. Evidencia almacenada; verificación no confirmada.' : 'Marcación recibida. Evidencia no disponible.' ?>
                                                     <?php else: ?><?= $esc(\App\Services\ChecadorPresentationFormatter::integrityLabel()) ?><?php endif; ?>
                                                 </td>
                                                 <td><?= $referenceDisclosure((string) ($event['event_uuid'] ?? $event['id_evento'] ?? $event['id'] ?? 'No disponible')) ?></td>

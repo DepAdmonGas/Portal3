@@ -88,6 +88,97 @@ final class ChecadorController extends BaseController
         $this->renderDashboardWorkspace('schedule-week');
     }
 
+    public function weeklyAttendance(): void
+    {
+        $access = ChecadorAccessService::authorize(null);
+        if (empty($access['allowed'])) {
+            self::renderAccessDenied((string) ($access['reason'] ?? 'authorization_lookup_failed'), null);
+            return;
+        }
+        $workplaces = is_array($access['workplaces'] ?? null) ? $access['workplaces'] : [];
+        $authorizedIds = array_values(array_filter(array_map('intval', array_column($workplaces, 'id'))));
+        $query = Request::query();
+        $requested = $query['workplace_id'] ?? null;
+        $workplaceId = $requested === null || $requested === '' ? $this->sessionWorkplaceId($access) : self::positiveInteger($requested);
+        if (($requested !== null && $requested !== '' && $workplaceId === null)
+            || ($workplaceId !== null && (!in_array($workplaceId, $authorizedIds, true)
+                || empty(ChecadorAccessService::authorize($workplaceId)['allowed'])
+                || !ModuleStationService::setChecadorWorkplaceContext($workplaceId)))) {
+            self::renderAccessDenied('requested_station_out_of_scope', $workplaceId);
+            return;
+        }
+        $message = '';
+        $rows = [];
+        $weekStart = is_string($query['week_start'] ?? null) ? trim($query['week_start']) : '';
+        if ($workplaceId !== null && $weekStart === '') {
+            $today = (new ChecadorDailyAttendanceSqlReadService())->resolveCurrentLocalDay($workplaceId, $authorizedIds);
+            if (($today['ok'] ?? false) === true) $weekStart = \App\Services\ChecadorWeeklyScheduleService::monday((string) $today['data']['local_date']);
+            else $message = 'No fue posible confirmar la fecha local de la estación.';
+        }
+        $dates = $weekStart !== '' && self::isCivilDate($weekStart)
+            && \App\Services\ChecadorWeeklyScheduleService::monday($weekStart) === $weekStart
+            ? \App\Services\ChecadorWeeklyScheduleService::dates($weekStart) : [];
+        if ($workplaceId === null) $message = 'Selecciona una estación autorizada.';
+        elseif ($dates === [] && $message === '') $message = 'Selecciona una semana que comience en lunes.';
+        if ($workplaceId !== null && $dates !== []) {
+            $days = [];
+            foreach ($dates as $day) {
+                $date = (string) $day['date'];
+                $result = self::readDailySqlAttendance($workplaceId, $date, null, false, $authorizedIds, ['workers'=>[]], null);
+                if (($result['state'] ?? '') !== 'success') {
+                    $message = 'No fue posible confirmar la información de todos los días. Vuelve a consultar.';
+                    $days = [];
+                    break;
+                }
+                $days[$date] = $result;
+                if (!in_array(($result['coverage_read_status'] ?? ''), ['ready', 'none'], true)
+                    || ($result['weekly_journeys_complete'] ?? false) !== true
+                    || ($result['attendance_roster']['status'] ?? '') !== 'ready') {
+                    $message = 'Algunos datos de la semana no pudieron confirmarse. Los totales quedan pendientes.';
+                }
+                foreach ($result['attendance_rows'] ?? [] as $workerId => $row) {
+                    if (!is_array($row)) continue;
+                    $id = (int) $workerId;
+                    $rows[$id]['worker_id'] = $id;
+                    $rows[$id]['name'] = (string) ($row['full_name'] ?? 'Nombre no disponible');
+                    $rows[$id]['days'][$date] = $row;
+                }
+            }
+            foreach ($rows as $id => &$row) {
+                $journeys = [];
+                $confirmedRestDates = [];
+                $safe = count($days) === 7;
+                foreach ($dates as $day) {
+                    $date = (string) $day['date'];
+                    $result = $days[$date] ?? [];
+                    if (!in_array(($result['coverage_read_status'] ?? ''), ['ready', 'none'], true)
+                        || ($result['weekly_journeys_complete'] ?? false) !== true
+                        || ($result['attendance_roster']['status'] ?? '') !== 'ready') $safe = false;
+                    if (isset($result['weekly_journeys'][$id])) $journeys[] = $result['weekly_journeys'][$id];
+                    $dailyRow = $row['days'][$date] ?? null;
+                    if (is_array($dailyRow) && !isset($result['weekly_journeys'][$id])
+                        && ($result['attendance_coverage']['complete'] ?? false) === true
+                        && ($dailyRow['status'] ?? '') === 'no_observed_event'
+                        && ($dailyRow['schedule']['estado_jornada'] ?? '') === 'DAY_OFF'
+                        && empty($dailyRow['schedule_error'])) $confirmedRestDates[] = $date;
+                }
+                $projection = \App\Services\ChecadorWeeklyAttendanceProjection::summarize($weekStart, $journeys, $confirmedRestDates);
+                $row['total_seconds'] = $safe ? $projection['total_seconds'] : null;
+                $row['projection'] = $projection;
+            }
+            unset($row);
+            if ($days === []) $rows = [];
+        }
+        View::render('departamento-operativo/2-recursos-humanos/checador/weekly-attendance', [
+            'title'=>'Asistencia semanal', 'moduleStationKey'=>ChecadorAccessService::MODULE_KEY,
+            'moduleStationForceSelector'=>(int) ($access['position_id'] ?? 0) === 13,
+            'selectedWorkplaceId'=>$workplaceId, 'weekStart'=>$weekStart, 'weekDates'=>$dates,
+            'weeklyRows'=>$rows, 'stateMessage'=>$message,
+            'scripts'=>['/assets/js/core/module-station-selector.js', '/assets/js/departamento-operativo/2-recursos-humanos/checador.module-station.init.js?v=20261120-journeys-1'],
+            'links'=>[], 'help'=>false,
+        ], 'departamento-operativo');
+    }
+
     public function dailyAttendance(): void
     {
         if (Request::method() === 'POST') {
@@ -1345,6 +1436,15 @@ final class ChecadorController extends BaseController
                 'available' => true,
             ],
             [
+                'label' => 'Asistencia semanal',
+                'description' => 'Consulta la asistencia registrada por colaborador durante la semana.',
+                'utility' => 'Semana · Horarios · Resultados',
+                'action' => 'Ver semana',
+                'icon' => 'ti-calendar-week',
+                'href' => $base . '/asistencia-semanal',
+                'available' => true,
+            ],
+            [
                 'label' => 'Rol de comodines',
                 'description' => 'Consulta las programaciones registradas y su estado para la estación autorizada.',
                 'utility' => 'Periodo · Estado · Estación · Consulta',
@@ -2514,7 +2614,7 @@ final class ChecadorController extends BaseController
                     ] : []),
                     '/assets/js/core/module-station-selector.js',
                     '/assets/js/departamento-operativo/2-recursos-humanos/checador.module-station.init.js?v=20261116-1',
-                    ...(($workspace === null || $workspace === 'daily-attendance') ? ['/assets/js/departamento-operativo/2-recursos-humanos/checador.filters.init.js?v=20261116-6'] : []),
+                    ...(($workspace === null || $workspace === 'daily-attendance') ? ['/assets/js/departamento-operativo/2-recursos-humanos/checador.filters.init.js?v=20261202-weekly-1'] : []),
                 ],
                 'help' => false,
                 'moduleStationKey' => ChecadorAccessService::MODULE_KEY,
@@ -4469,7 +4569,7 @@ final class ChecadorController extends BaseController
                     '/assets/libs/select2/dist/js/select2.full.min.js',
                     '/assets/js/core/module-station-selector.js',
                     '/assets/js/departamento-operativo/2-recursos-humanos/checador.module-station.init.js?v=20261113-2',
-                    '/assets/js/departamento-operativo/2-recursos-humanos/checador.filters.init.js?v=20261116-6',
+                    '/assets/js/departamento-operativo/2-recursos-humanos/checador.filters.init.js?v=20261202-weekly-1',
                     '/assets/libs/datatables.net/js/jquery.dataTables.min.js',
                     '/assets/js/departamento-operativo/2-recursos-humanos/checador.datatable.init.js?v=20261201-9',
                 ],
@@ -6857,6 +6957,9 @@ final class ChecadorController extends BaseController
             }
         }
         $attendanceRows = [];
+        $evaluationActor = Auth::user();
+        $canReadEvaluations = $evaluationActor !== null && (ChecadorAccessService::authorizeEvaluation($workplaceId)['allowed'] ?? false) === true;
+        $evaluationReader = $canReadEvaluations ? new \App\Services\ChecadorAdjustmentSqlReadService() : null;
         foreach ($rosterById as $workerId => $profile) {
             if ($requestedWorkerId !== null && $requestedWorkerId !== $workerId) continue;
             $journey = $journeysByWorker[$workerId] ?? null;
@@ -6921,6 +7024,16 @@ final class ChecadorController extends BaseController
                 ? $journey['calculation']['segundos_trabajados_totales']
                 : null;
             $row['worked_time_source'] = $row['worked_seconds'] !== null ? 'persisted_p2' : null;
+            $row['schedule_differences'] = \App\Services\ChecadorAttendanceProjection::factualScheduleDifferences($journey);
+            $row['administrative_evaluation'] = null;
+            if ($evaluationReader !== null && is_array($journey)) {
+                $evaluationRead = $evaluationReader->evaluationsForWorkerPeriod($evaluationActor, $workplaceId, (int) $workerId, $date, $date);
+                if (($evaluationRead['ok'] ?? false) === true && ($evaluationRead['data']['excluded_unverified_count'] ?? -1) === 0) {
+                    $row['administrative_evaluation'] = \App\Services\ChecadorAttendanceProjection::currentAdministrativeEvaluation(
+                        $evaluationRead['data']['items'] ?? [], $journey
+                    );
+                }
+            }
             $row['incidence_count'] = null;
             $attendanceRows[$workerId] = $row;
         }
@@ -6984,6 +7097,9 @@ final class ChecadorController extends BaseController
         $empty['selected_worker_id'] = $requestedWorkerId;
         $empty['scheduled_comodines'] = $scheduledComodines;
         $empty['attendance_rows'] = $attendanceRows;
+        $empty['weekly_journeys'] = $journeysByWorker;
+        $empty['weekly_journeys_complete'] = ($persistedJourneyRead['ok'] ?? false) === true
+            && ($persistedJourneyRead['excluded_unverified_count'] ?? 0) === 0;
         $empty['coverage_read_status'] = $coverageReadStatus;
         $empty['coverage_by_worker'] = $coverageByWorker;
         $empty['administrative_incidences'] = $administrativeIncidences;

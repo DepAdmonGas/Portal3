@@ -106,6 +106,14 @@ final class ChecadorJourneySqlReadService
                 }
                 $membership = $assignmentCache[$membershipKey];
                 $matchesLocality = self::membershipConfirmsWorkplace($membership, $workplaceId);
+                if (!$matchesLocality && $row->id_asignacion_origen !== null) {
+                    $coverage = (new ChecadorDailyAttendanceSqlReadService())->readPersistedCoverageForDate(
+                        $workplaceId, $date, [$workplaceId], $worker
+                    );
+                    $effective = $coverage['data']['by_worker'][$worker] ?? null;
+                    $matchesLocality = ($coverage['ok'] ?? false) === true
+                        && self::coverageConfirmsJourney($effective, $worker, $workplaceId, (int) $row->id_asignacion_origen);
+                }
                 if (!$matchesLocality) {
                     $excludedUnverified++;
                     continue;
@@ -244,6 +252,15 @@ final class ChecadorJourneySqlReadService
     }
 
     /** A historical assignment is usable only when exactly one workplace is resolved. */
+    public static function coverageConfirmsJourney(mixed $coverage, int $workerId, int $workplaceId, int $assignmentId): bool
+    {
+        return $workerId > 0 && $workplaceId > 0 && $assignmentId > 0 && is_array($coverage)
+            && ($coverage['status'] ?? '') === 'authorized'
+            && (int) ($coverage['worker_id'] ?? 0) === $workerId
+            && (int) ($coverage['effective_workplace_id'] ?? 0) === $workplaceId
+            && (int) ($coverage['assignment_id'] ?? 0) === $assignmentId;
+    }
+
     public static function membershipConfirmsWorkplace(mixed $membership, int $workplaceId): bool
     {
         if (!is_array($membership) || $workplaceId < 1 || ($membership['status'] ?? '') !== 'RESOLVED_SINGLE') return false;

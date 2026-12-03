@@ -465,7 +465,7 @@ final class ChecadorTemporaryAccessSqlService
         $limits = ['active_authorizations' => 5, 'issuances' => 10, 'challenge_rate' => 10, 'alert_rate' => 10];
         foreach (['active_authorizations' => 'CHECADOR_TEMPORARY_MAX_ACTIVE', 'issuances' => 'CHECADOR_TEMPORARY_MAX_ISSUANCES',
             'challenge_rate' => 'CHECADOR_TEMPORARY_CHALLENGE_RATE_LIMIT', 'alert_rate' => 'CHECADOR_TEMPORARY_ALERT_RATE_LIMIT'] as $key => $name) {
-            $raw = getenv($name);
+            $raw = $_ENV[$name] ?? getenv($name);
             if ($raw === false) continue;
             if (!is_string($raw) || preg_match('/\\A[1-9][0-9]*\\z/D', $raw) !== 1 || (int) $raw > $limits[$key]) {
                 throw new DirectTemporaryPinIssuanceDenied('issuance_unavailable');
@@ -478,8 +478,8 @@ final class ChecadorTemporaryAccessSqlService
     /** Resolve the same purpose-separated lookup-key ring used by the API validator. */
     private static function directLookupKeyRing(): array
     {
-        $active = getenv('CHECADOR_TEMPORARY_PIN_LOOKUP_ACTIVE_KEY_ID');
-        $encodedRing = getenv('CHECADOR_TEMPORARY_PIN_LOOKUP_HMAC_KEY_RING');
+        $active = $_ENV['CHECADOR_TEMPORARY_PIN_LOOKUP_ACTIVE_KEY_ID'] ?? getenv('CHECADOR_TEMPORARY_PIN_LOOKUP_ACTIVE_KEY_ID');
+        $encodedRing = $_ENV['CHECADOR_TEMPORARY_PIN_LOOKUP_HMAC_KEY_RING'] ?? getenv('CHECADOR_TEMPORARY_PIN_LOOKUP_HMAC_KEY_RING');
         $values = is_string($encodedRing) ? json_decode($encodedRing, true) : null;
         if (!is_string($active) || !is_array($values) || $values === [] || !isset($values[$active])) {
             throw new DirectTemporaryPinIssuanceDenied('issuance_unavailable');
@@ -495,7 +495,7 @@ final class ChecadorTemporaryAccessSqlService
         }
         $otherKeys = [];
         foreach (['JWT_SECRET', 'CHECADOR_ADMIN_PIN_HMAC_SECRET'] as $name) {
-            $value = getenv($name);
+            $value = $_ENV[$name] ?? getenv($name);
             if (is_string($value) && $value !== '') {
                 $otherKeys[] = $value;
                 $decoded = base64_decode($value, true);
@@ -503,7 +503,7 @@ final class ChecadorTemporaryAccessSqlService
             }
         }
         foreach (['RAW_PUNCH_KEY_RING', 'CHECADOR_DEVICE_OPERATION_HMAC_KEY_RING', 'CHECADOR_TEMPORARY_ALERT_HMAC_KEY_RING', 'CHECADOR_TEMPORARY_ALERT_PAYLOAD_HMAC_KEY_RING'] as $name) {
-            $raw = getenv($name);
+            $raw = $_ENV[$name] ?? getenv($name);
             if ($raw === false || $raw === '') continue;
             $ring = json_decode($raw, true);
             if (!is_array($ring) || $ring === []) throw new DirectTemporaryPinIssuanceDenied('issuance_unavailable');

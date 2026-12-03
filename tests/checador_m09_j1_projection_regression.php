@@ -36,6 +36,7 @@ $assert($run([$stale],[$old,$head]) === 'pending','superseded association is not
 $assert($run([],[]) === 'pending','absence remains pending');
 $assert($run([$assoc,$exit],[$old,$head]) === 'ambiguous','duplicate conflicting associations are ambiguous');
 $assert($run([array_replace($assoc,['journey_locality'=>2])],[$old,$head]) === 'ambiguous','cross locality relation is rejected');
-$assert($run([$assoc],[$old,array_replace($head,['supercedido_por_id'=>9])]) === 'ambiguous','invalid revision chain remains ambiguous');
+$assert($run([$assoc],[$old,array_replace($head,['supercedido_por_id'=>9])]) === 'entry','maximum revision remains authoritative when optional supersession metadata is inconsistent');
+$assert($run([$assoc],[$old,array_replace($head,['revision_numero'=>1])]) === 'ambiguous','duplicate revision numbers remain ambiguous');
 $assert($run([array_replace($assoc,['id_marcacion_entrada'=>44])],[$old,$head]) === 'ambiguous','segment must reference the entry event');
-echo "RESULT: 9 PASS / 0 FAIL\n";
+echo "RESULT: 10 PASS / 0 FAIL\n";

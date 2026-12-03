@@ -500,6 +500,7 @@ final class ChecadorDailyAttendanceSqlReadService
             // M01 needs only the effective locality and rendered schedule.
             // Source identifiers stay internal to this verification.
             'effective_workplace_id' => $localityId,
+            'assignment_id' => $assignmentId,
             'schedule_kind' => $entryType, 'template' => $template,
         ];
     }
@@ -662,7 +663,19 @@ final class ChecadorDailyAttendanceSqlReadService
             'SELECT DATABASE() AS schema_name, @@hostname AS server_hostname, @@port AS server_port, CURRENT_USER() AS principal'
         );
         if (self::approvedRuntimeProfile(self::environment(), $config, $identity) === null) {
-            throw new \RuntimeException('M01 SQL connection identity is outside the approved Fedora/preproduction targets.');
+            if (getenv('CHECADOR_E2E_ISOLATED') !== '1' || getenv('APP_ENV') !== 'test'
+                || ($config['driver'] ?? '') !== 'mysql' || ($config['database'] ?? '') !== 'checador_batch_isolated_v1') {
+                throw new \RuntimeException('M01 SQL connection identity is outside the approved Fedora/preproduction targets.');
+            }
+            $fixtureIdentity = $connection->selectOne(
+                'SELECT DATABASE() AS db, @@socket AS socket, @@datadir AS datadir, @@port AS port, @@skip_networking AS skip_networking, @@pid_file AS pid_file, CURRENT_USER() AS principal'
+            );
+            $socket = (string) ($fixtureIdentity->socket ?? '');
+            if (($config['host'] ?? '') !== 'localhost'
+                || (!empty($config['unix_socket']) && $config['unix_socket'] !== $socket)
+                || !ChecadorE2EIsolation::verify((array) $fixtureIdentity, $socket)) {
+                throw new \RuntimeException('M01 SQL connection identity is outside the approved Fedora/preproduction targets.');
+            }
         }
         self::verifySelectPermissions($connection);
         return $connection;

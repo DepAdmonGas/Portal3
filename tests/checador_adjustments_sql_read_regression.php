@@ -56,10 +56,24 @@ Capsule::table('op_rh_v2_ajustes_administrativos')->insert([
 Capsule::table('op_rh_v2_evaluaciones_administrativas')->insert(['id' => 71, 'id_jornada_programada' => 41, 'id_calculo_jornada' => 51, 'id_personal' => 23, 'id_estacion' => 1, 'fecha_jornada_local' => '2026-11-19', 'revision_numero' => 1, 'version_algoritmo_admin' => 'j1-v1.1', 'version_politica' => 'policy-v7', 'estado_evaluacion' => 'REVIEW_REQUIRED', 'estado_revision_humana' => 'PENDING', 'creado_at_utc' => '2026-11-19 19:00:00']);
 Capsule::table('op_rh_v2_evaluaciones_ajustes')->insert(['id_evaluacion_administrativa' => 71, 'id_ajuste_administrativo' => 62, 'creado_at_utc' => '2026-11-19 19:00:00']);
 $actor = new Usuario(); $actor->id = 7;
-$resolver = static fn(int $workerId, string $effectiveAt, string $recordedAsOf): array => [
-    'status' => 'RESOLVED_SINGLE', 'assignments' => [['workplace_id' => 1]],
-];
+$membershipRecordedAsOf = null;
+$resolver = static function (int $workerId, string $effectiveAt, string $recordedAsOf) use (&$membershipRecordedAsOf): array {
+    $membershipRecordedAsOf = $recordedAsOf;
+    return ['status' => 'RESOLVED_SINGLE', 'assignments' => [['workplace_id' => 1]]];
+};
 $service = new ChecadorAdjustmentSqlReadService(static fn(Usuario $user, int $workplace): bool => $user->id === 7 && $workplace === 1, $resolver);
+$evaluations = $service->evaluationsForWorkerPeriod($actor, 1, 23, '2026-11-19', '2026-11-19');
+$assert(is_string($membershipRecordedAsOf)
+    && preg_match('/\\A\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{6}Z\\z/D', $membershipRecordedAsOf) === 1,
+    'membership as-of timestamp uses the RFC3339 contract required by the canonical resolver');
+$evaluation = \App\Services\ChecadorAttendanceProjection::currentAdministrativeEvaluation(
+    $evaluations['data']['items'] ?? [], ['id'=>41, 'calculation'=>['id'=>51]]
+);
+$assert(($evaluations['ok'] ?? false) === true && ($evaluation['status'] ?? '') === 'REVIEW_REQUIRED',
+    'authorized persisted administrative evaluation is read and linked to the current J2');
+$assert(\App\Services\ChecadorAttendanceProjection::currentAdministrativeEvaluation(
+    $evaluations['data']['items'] ?? [], ['id'=>41, 'calculation'=>['id'=>52]]
+) === null, 'an evaluation linked to an older J2 is not presented as current');
 $read = $service->listForWorkplace($actor, 1, ['start_date' => '2026-11-19', 'end_date' => '2026-11-20'], 1, 25);
 $assert(($read['ok'] ?? false) === true && count($read['data']['items'] ?? []) === 1, 'authorized SQL list returns a persisted logical adjustment in the selected date window');
 $group = $read['data']['items'][0] ?? [];
