@@ -394,9 +394,15 @@ final class ChecadorController extends BaseController
     }
 
 
-    public function journeys(): void
+    public function journeys(?string $workerIdPath = null, ?string $datePath = null): void
     {
         $query = Request::query();
+        if ($workerIdPath !== null || $datePath !== null) {
+            if (self::positiveInteger($workerIdPath) === null || !is_string($datePath) || !self::isCivilDate($datePath)) {
+                self::renderAccessDenied('invalid_station_selection', null); return;
+            }
+            $query = ['worker_id' => $workerIdPath, 'start_date' => $datePath, 'end_date' => $datePath];
+        }
         $access = ChecadorAccessService::authorize(null);
         if (!($access['allowed'] ?? false)) {
             self::renderAccessDenied((string) ($access['reason'] ?? 'authorization_lookup_failed'), null);
@@ -645,12 +651,16 @@ final class ChecadorController extends BaseController
         return ['workers' => $workersById, 'message' => $message];
     }
 
-    public function incidences(): void
+    public function incidences(?string $workerIdPath = null, ?string $datePath = null): void
     {
         $query = Request::query();
         if ($query !== []) {
             self::redirect('/departamento-operativo/recursos-humanos/checador/incidencias');
             return;
+        }
+        if (($workerIdPath !== null || $datePath !== null)
+            && (self::positiveInteger($workerIdPath) === null || !is_string($datePath) || !self::isCivilDate($datePath))) {
+            self::renderAccessDenied('invalid_station_selection', null); return;
         }
         $access = ChecadorAccessService::authorize(null);
         if (!($access['allowed'] ?? false)) {
@@ -708,7 +718,14 @@ final class ChecadorController extends BaseController
         $policyRead = (new ChecadorAttendancePolicyStoreService())->readCurrent($workplaceId);
         $timezone = (string) ($policyRead['data']['timezone_id'] ?? '');
         $today = (string) ($policyRead['data']['current_local_date'] ?? gmdate('Y-m-d'));
-        $rosterDate = $today;
+        $rosterDate = $datePath ?? $today;
+        if ($datePath !== null) {
+            $historicalPolicy = (new ChecadorAttendancePolicyStoreService())->readForEffectiveDate($workplaceId, $datePath);
+            $timezone = (string) ($historicalPolicy['data']['timezone_id'] ?? '');
+            if (!($historicalPolicy['ok'] ?? false) || !ChecadorOperationalPeriod::isIanaTimezone($timezone)) {
+                self::renderAccessDenied('authorization_lookup_failed', $workplaceId); return;
+            }
+        }
         $roster = (new \App\Services\ChecadorAttendanceRosterService())->workersForAttendanceFilter(
             $workplaceId,
             $rosterDate,
@@ -718,6 +735,19 @@ final class ChecadorController extends BaseController
         $workers = in_array((string) ($roster['status'] ?? ''), ['ready', 'partial', 'current_roster_only'], true)
             ? (is_array($roster['workers'] ?? null) ? $roster['workers'] : [])
             : [];
+        if ($workerIdPath !== null) {
+            $pathWorker = (int) $workerIdPath;
+            $matches = array_filter($workers, static fn(array $worker): bool => (int) ($worker['worker_id'] ?? 0) === $pathWorker);
+            if ($matches === []) {
+                $coverage = (new \App\Services\ChecadorDailyAttendanceSqlReadService())->readPersistedCoverageForDate($workplaceId, $datePath, [$workplaceId], $pathWorker);
+                $effective = $coverage['data']['by_worker'][$pathWorker] ?? null;
+                if (!($coverage['ok'] ?? false) || !is_array($effective) || ($effective['status'] ?? '') !== 'authorized'
+                    || (int) ($effective['effective_workplace_id'] ?? 0) !== $workplaceId || !is_array($effective['worker_profile'] ?? null)) {
+                    self::renderAccessDenied('requested_station_out_of_scope', $workplaceId); return;
+                }
+                $workers[] = $effective['worker_profile'];
+            }
+        }
         $createAuthorization = ChecadorAccessService::authorizeIncidenceCreate($workplaceId);
         $canCreate = (bool) ($createAuthorization['allowed'] ?? false);
         $revisionAuthorization = ChecadorAccessService::authorizeIncidenceRevision($workplaceId);
@@ -745,6 +775,12 @@ final class ChecadorController extends BaseController
             ? (string) $feedback['idempotency_key']
             : bin2hex(random_bytes(24));
         $formValues = is_array($feedback['form_values'] ?? null) ? $feedback['form_values'] : [];
+        if ($workerIdPath !== null && ((int) ($formValues['worker_id'] ?? 0) !== (int) $workerIdPath
+            || ($formValues['start_date'] ?? null) !== $datePath || ($formValues['end_date'] ?? null) !== $datePath)) {
+            $formValues = ['worker_id' => (int) $workerIdPath, 'start_date' => $datePath, 'end_date' => $datePath];
+            $feedback = null;
+            $retryKey = bin2hex(random_bytes(24));
+        }
 
         $selectedWorkplaceName = trim((string) ($selectedWorkplace['nombre'] ?? ''));
         Breadcrumb::add('Home', '/home');
@@ -773,6 +809,8 @@ final class ChecadorController extends BaseController
                 'incidenceWriterBlockReason' => (string) ($writeReadiness['reason'] ?? 'schema_preflight_failed'),
                 'incidenceFeedback' => $feedback,
                 'incidenceFormValues' => $formValues,
+                'incidencePathWorkerId' => $workerIdPath === null ? null : (int) $workerIdPath,
+                'incidencePathDate' => $datePath,
                 'incidenceIdempotencyKey' => $retryKey,
                 'incidenceCategories' => [
                     'VACATION' => 'Vacaciones',
@@ -794,7 +832,7 @@ final class ChecadorController extends BaseController
                     '/assets/libs/datatables.net/js/jquery.dataTables.min.js',
                     '/assets/js/core/module-station-selector.js',
                     '/assets/js/departamento-operativo/2-recursos-humanos/checador.module-station.init.js?v=20261027-1',
-                    '/assets/js/departamento-operativo/2-recursos-humanos/checador.incidences.datatable.init.js?v=20261201-9',
+                    '/assets/js/departamento-operativo/2-recursos-humanos/checador.incidences.datatable.init.js?v=20261202-1',
                 ],
                 'help' => false,
             ],
@@ -806,6 +844,28 @@ final class ChecadorController extends BaseController
     public function incidencesData(): void
     {
         $payload = Request::json();
+        if (($payload['operation'] ?? '') === 'registration_deadline') {
+            $actor = Auth::user();
+            if (!$actor) JsonResponse::custom(['success' => false, 'message' => 'La sesión ya no está disponible.'], 401);
+            $csrf = trim((string) ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? ''));
+            if (!\App\Core\CsrfToken::validate($csrf)) JsonResponse::custom(['success' => false, 'message' => 'La sesión del formulario venció.'], 419);
+            $workplaceId = self::positiveInteger($payload['workplace_id'] ?? null);
+            $workerId = self::positiveInteger($payload['worker_id'] ?? null);
+            $start = is_string($payload['start_date'] ?? null) ? $payload['start_date'] : '';
+            $end = is_string($payload['end_date'] ?? null) ? $payload['end_date'] : '';
+            if ($workplaceId === null || $workerId === null) JsonResponse::custom(['success' => false, 'message' => 'Selecciona al trabajador y el periodo.'], 422);
+            $context = ModuleStationService::getContext(ChecadorAccessService::MODULE_KEY);
+            $contextId = self::positiveInteger($context['id_depto'] ?? $context['id_estacion'] ?? null);
+            if ($contextId !== $workplaceId || !(ChecadorAccessService::authorizeIncidenceCreate($workplaceId)['allowed'] ?? false)) {
+                JsonResponse::custom(['success' => false, 'message' => 'La localidad cambió o no tienes permiso para registrar incidencias.'], 403);
+            }
+            $decision = self::m06AdministrativeIncidenceSqlService()->registrationDeadline($actor, $workplaceId, $workerId, $start, $end);
+            if (!($decision['ok'] ?? false)) {
+                $error = (string) ($decision['error'] ?? 'policy_unavailable');
+                JsonResponse::custom(['success' => false, 'message' => self::m06WriteErrorMessage($error)], $error === 'permission_denied' ? 403 : 422);
+            }
+            JsonResponse::custom(['success' => true, 'deadline_date' => $decision['deadline_date'], 'expired' => $decision['expired']]);
+        }
         $request = self::normalizeM06IncidenceDataPayload($payload);
         $draw = (int) ($request['draw'] ?? 0);
         $empty = ['draw' => $draw, 'recordsTotal' => 0, 'recordsFiltered' => 0, 'data' => []];
@@ -4208,7 +4268,7 @@ final class ChecadorController extends BaseController
     }
 
     /** Read-only MVP report of raw V2 punch events. */
-    public function punchReport(): void
+    public function punchReport(?string $workerIdPath = null, ?string $datePath = null): void
     {
         $this->normalizeLegacyWorkplaceUrl();
         Breadcrumb::add('Home', '/home');
@@ -4218,6 +4278,13 @@ final class ChecadorController extends BaseController
         Breadcrumb::add('Reporte de marcaciones', '');
 
         $query = Request::query();
+        if ($workerIdPath !== null || $datePath !== null) {
+            if (self::positiveInteger($workerIdPath) === null || !is_string($datePath) || !self::isCivilDate($datePath)) {
+                self::renderAccessDenied('invalid_station_selection', null); return;
+            }
+            $query = ['worker_id' => $workerIdPath, 'from_date' => $datePath, 'to_date' => $datePath,
+                'source_work_date' => $datePath, 'source_worker_id' => $workerIdPath];
+        }
         $requestedWorkplace = null;
         $fromDate = is_string($query['from_date'] ?? null) ? trim($query['from_date']) : '';
         $toDate = is_string($query['to_date'] ?? null) ? trim($query['to_date']) : '';
@@ -4374,7 +4441,7 @@ final class ChecadorController extends BaseController
             if ($selectedWorkerId === null || $requestedWorkplace === null) {
                 $selectedWorkerError = 'worker_scope_mismatch';
             } else {
-                $roster = self::punchReportAuthorizedRoster($requestedWorkplace);
+                $roster = self::punchReportAuthorizedRoster($requestedWorkplace, $selectedWorkerId, $fromDate === $toDate ? $fromDate : null);
                 $selectedWorkerLookup = ($roster['ok'] ?? false)
                     ? (new ChecadorRawPunchReadService())->findReportWorker(
                         $requestedWorkplace,
@@ -4726,7 +4793,7 @@ final class ChecadorController extends BaseController
         $toUtc = $localIntervals[count($localIntervals)-1][1];
 
         if ($workerId !== null) {
-            $roster = self::punchReportAuthorizedRoster($requestedWorkplace);
+            $roster = self::punchReportAuthorizedRoster($requestedWorkplace, $workerId, $fromDate === $toDate ? $fromDate : null);
             $workerScope = ($roster['ok'] ?? false)
                 ? (new ChecadorRawPunchReadService())->findReportWorker(
                     $requestedWorkplace,
@@ -4820,7 +4887,7 @@ final class ChecadorController extends BaseController
      *
      * @return array{ok:bool,worker_ids?:list<int>,status?:string}
      */
-    private static function punchReportAuthorizedRoster(int $localityId): array
+    private static function punchReportAuthorizedRoster(int $localityId, ?int $candidateWorker = null, ?string $date = null): array
     {
         $timezone = trim((string) ($_ENV['APP_TIMEZONE'] ?? getenv('APP_TIMEZONE') ?: ''));
         if (!ChecadorOperationalPeriod::isIanaTimezone($timezone)) {
@@ -4841,6 +4908,14 @@ final class ChecadorController extends BaseController
             if ($workerId > 0) {
                 $workerIds[] = $workerId;
             }
+        }
+        if ($candidateWorker !== null && $candidateWorker > 0 && is_string($date) && self::isCivilDate($date)
+            && !in_array($candidateWorker, $workerIds, true)) {
+            $coverage = (new \App\Services\ChecadorDailyAttendanceSqlReadService())->readPersistedCoverageForDate($localityId, $date, [$localityId], $candidateWorker);
+            $effective = $coverage['data']['by_worker'][$candidateWorker] ?? null;
+            if (($coverage['ok'] ?? false) && is_array($effective) && ($effective['status'] ?? '') === 'authorized'
+                && (int) ($effective['effective_workplace_id'] ?? 0) === $localityId
+                && (int) ($effective['worker_id'] ?? 0) === $candidateWorker) $workerIds[] = $candidateWorker;
         }
         return ['ok' => true, 'worker_ids' => array_values(array_unique($workerIds)), 'status' => $status];
     }
@@ -7010,6 +7085,8 @@ final class ChecadorController extends BaseController
                 $row['schedule_error'] = $row['schedule'] === null ? 'persisted_schedule_details_unavailable' : null;
                 $row['p1_status'] = $journey['p1_status'] ?? null;
                 $row['p2_status'] = $journey['p2_status'] ?? null;
+                $row['automatic_lateness'] = is_array($journey['automatic_lateness'] ?? null)
+                    ? $journey['automatic_lateness'] : null;
                 $row['journey_trace'] = [
                     'journey_id' => $journey['id'] ?? null,
                     'pairing_id' => $journey['pairing']['id'] ?? null,

@@ -2,6 +2,7 @@
 set -Eeuo pipefail
 PORTAL3_E2E_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "${CHECADOR_API_ROOT:-/home/silvinol/Proyectos/portal-api-v.1.0.1}"
+php "$PORTAL3_E2E_ROOT/tests/checador_m11_portal_read_regression.php"
 TROOT="$(mktemp -d /tmp/checador-batch-validation-XXXXXXXX)"
 chmod 700 "$TROOT"
 mkdir -m 700 "$TROOT/data" "$TROOT/tmp" "$TROOT/sessions"
@@ -22,8 +23,12 @@ identity="$(mariadb --no-defaults -uroot --socket="$TROOT/mysql.sock" -N -B -e '
 expected="$(printf '%s/data/\t%s/mysql.sock\t0\t1' "$TROOT" "$TROOT")"
 [[ "$identity" == "$expected" ]]
 mariadb --no-defaults -uroot --socket="$TROOT/mysql.sock" -e 'CREATE DATABASE checador_batch_isolated_v1 CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
-files=(migraciones/bootstrap/preprod_baseline_legacy_schema.sql tests/fixtures/op_rh_personal_localidad_version.sql migraciones/v2/2026_09_28_000001_create_v2_raw_punch_tables.sql migraciones/v2/2026_10_02_000002_add_integrity_seal_to_raw_punches.sql migraciones/v2/2026_10_02_000003_add_raw_punch_immutability_triggers.sql migraciones/v2/2026_10_05_000002_create_v2_level2_server_tables.sql migraciones/v2/2026_10_06_000001_create_v2_shift_scheduling_tables.sql migraciones/v2/2026_10_12_000001_create_v2_workplace_timezone_authority.sql migraciones/v2/2026_11_03_000001_create_attendance_policy_versions.sql migraciones/v2/2026_11_02_000001_create_v2_shift_scheduling_permission_grants.sql migraciones/v2/2026_11_03_000004_m11_complete_configuration.sql migraciones/v2/2026_11_03_000005_m03_m04_local_templates_and_habitual_temporary_schedules.sql migraciones/v2/2026_11_02_000002_allow_explicit_day_off_assignments.sql migraciones/v2/2026_11_04_000001_create_v2_shift_template_station_lineage.sql docs/v2/CHECADOR_V2_J1_V11_M11_MIGRATION_20261126.sql migraciones/v2/2026_10_07_000001_create_v2_journey_pairing_tables.sql migraciones/v2/2026_10_07_000002_create_v2_journey_calculation_tables.sql migraciones/v2/2026_10_07_000003_create_v2_administrative_incidences_tables.sql migraciones/v2/2026_10_07_000004_create_v2_administrative_provenance_tables.sql)
+files=(migraciones/bootstrap/preprod_baseline_legacy_schema.sql tests/fixtures/op_rh_personal_localidad_version.sql migraciones/v2/2026_09_28_000001_create_v2_raw_punch_tables.sql migraciones/v2/2026_10_02_000002_add_integrity_seal_to_raw_punches.sql migraciones/v2/2026_10_02_000003_add_raw_punch_immutability_triggers.sql migraciones/v2/2026_10_05_000002_create_v2_level2_server_tables.sql migraciones/v2/2026_10_06_000001_create_v2_shift_scheduling_tables.sql migraciones/v2/2026_10_12_000001_create_v2_workplace_timezone_authority.sql migraciones/v2/2026_11_03_000001_create_attendance_policy_versions.sql migraciones/v2/2026_11_02_000001_create_v2_shift_scheduling_permission_grants.sql migraciones/v2/2026_11_03_000004_m11_complete_configuration.sql migraciones/v2/2026_11_03_000005_m03_m04_local_templates_and_habitual_temporary_schedules.sql migraciones/v2/2026_11_02_000002_allow_explicit_day_off_assignments.sql migraciones/v2/2026_11_04_000001_create_v2_shift_template_station_lineage.sql docs/v2/CHECADOR_V2_J1_V11_M11_MIGRATION_20261126.sql migraciones/v2/2026_10_07_000001_create_v2_journey_pairing_tables.sql migraciones/v2/2026_10_07_000002_create_v2_journey_calculation_tables.sql migraciones/v2/2026_10_07_000003_create_v2_administrative_incidences_tables.sql migraciones/v2/2026_10_07_000004_create_v2_administrative_provenance_tables.sql migraciones/v2/2026_12_02_000001_add_administrative_lateness_provenance.sql)
 for f in "${files[@]}"; do mariadb --no-defaults -uroot --socket="$TROOT/mysql.sock" checador_batch_isolated_v1 < "$f" >/dev/null; done
+# Match the canonical SERVICE principal schema used by the existing isolated
+# Comodines CLI acceptance runner. This DDL applies only to the disposable DB.
+mariadb --no-defaults -uroot --socket="$TROOT/mysql.sock" checador_batch_isolated_v1 \
+  -e "ALTER TABLE tb_modulos_config ADD COLUMN departamentos_soportados TEXT NULL; ALTER TABLE op_rh_v2_permission_grants MODIFY principal_type ENUM('POSITION','USER','SERVICE') NOT NULL, ADD valid_from_utc DATETIME(6) NULL, ADD valid_until_utc DATETIME(6) NULL"
 for f in \
   migraciones/v2/2026_10_01_000001_create_v2_temporary_access_tables.sql \
   migraciones/v2/2026_11_30_000001_add_v2_temporary_access_punch_binding.sql \
@@ -35,7 +40,7 @@ sed -n '/^CREATE TABLE op_rh_v2_worker_workplace_coverage_versions/,/^-- =======
   | mariadb --no-defaults -uroot --socket="$TROOT/mysql.sock" checador_batch_isolated_v1
 mariadb --no-defaults -uroot --socket="$TROOT/mysql.sock" checador_batch_isolated_v1 \
   -e 'ALTER TABLE op_rh_v2_incidencias_maestro ADD COLUMN id_localidad INT NULL'
-export CHECADOR_DESTRUCTIVE_TESTS=1 JOURNEY_BATCH_TEST_SOCKET="$TROOT/mysql.sock" DB_HOST=localhost DB_PORT=3306 DB_USER=root DB_PASS='' DB_NAME=checador_batch_isolated_v1 CHECADOR_V2_WORKPLACE_COVERAGE_ENABLED=1 CHECADOR_J1_V11_PERSISTENCE_ENABLED=1 CHECADOR_JOURNEY_CLI_EXECUTION_ENABLED=1
+export CHECADOR_DESTRUCTIVE_TESTS=1 JOURNEY_BATCH_TEST_SOCKET="$TROOT/mysql.sock" DB_HOST=localhost DB_PORT=3306 DB_USER=root DB_PASS='' DB_NAME=checador_batch_isolated_v1 CHECADOR_V2_WORKPLACE_COVERAGE_ENABLED=1 CHECADOR_J1_V11_PERSISTENCE_ENABLED=1 CHECADOR_JOURNEY_CLI_EXECUTION_ENABLED=1 CHECADOR_JOURNEY_BATCH_EXECUTION_ENABLED=1
 export JWT_SECRET='synthetic-portal-e2e-only-secret'
 export E2E_PORTAL_ROOT="$PORTAL3_E2E_ROOT" E2E_API_ROOT="$PWD" T09_TEST_URL='http://127.0.0.1:18091/api/v2/punch-events'
 export CHECADOR_E2E_ISOLATED=1 APP_ENV=test CHECADOR_DEPLOYMENT_PROFILE=testing RAW_PUNCH_INTEGRITY_MANDATORY=true RAW_PUNCH_ACTIVE_KEY_ID=test-key-v1
@@ -54,4 +59,5 @@ for i in {1..50}; do status=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 
 if ss -ltn | grep -Eq ':18093[[:space:]]'; then echo 'BLOCKED: Portal HTTP test port already occupied'; exit 2; fi
 php -d mysqli.default_socket="$TROOT/mysql.sock" -d pdo_mysql.default_socket="$TROOT/mysql.sock" -S 127.0.0.1:18093 -t "$PORTAL3_E2E_ROOT/public" "$PORTAL3_E2E_ROOT/tests/checador_e2e_portal_router.php" >"$TROOT/portal-http.log" 2>&1 & PORTAL_PID=$!
 export E2E_PORTAL_URL='http://127.0.0.1:18093'
-php "$PORTAL3_E2E_ROOT/tests/checador_e2e_eight_hours_fixture.php" || { cat "$TROOT/http.log" "$TROOT/portal-http.log"; exit 1; }
+php -d "mysqli.default_socket=$TROOT/mysql.sock" -d "pdo_mysql.default_socket=$TROOT/mysql.sock" \
+  "$PORTAL3_E2E_ROOT/tests/checador_e2e_eight_hours_fixture.php" || { cat "$TROOT/http.log" "$TROOT/portal-http.log"; exit 1; }

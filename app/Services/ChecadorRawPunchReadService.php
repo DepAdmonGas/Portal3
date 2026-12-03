@@ -87,7 +87,7 @@ final class ChecadorRawPunchReadService
         }
 
         try {
-            $connection = $this->authorizedReadConnection();
+            $connection = $this->authorizedReadConnection(true);
             $canonicalLocalityId = self::resolveCanonicalLocalityId($connection, $authorizedLocalityId);
             if ($canonicalLocalityId === null) {
                 return self::failure('station_mapping_unavailable');
@@ -225,7 +225,7 @@ final class ChecadorRawPunchReadService
         }
 
         try {
-            $connection = $this->authorizedReadConnection();
+            $connection = $this->authorizedReadConnection(true);
             $localityId = self::resolveCanonicalLocalityId($connection, $authorizedLocalityId);
             if ($localityId === null) {
                 return self::failure('station_mapping_unavailable');
@@ -297,7 +297,7 @@ final class ChecadorRawPunchReadService
         }
 
         try {
-            $connection = $this->authorizedReadConnection();
+            $connection = $this->authorizedReadConnection(true);
             $localityId = self::resolveCanonicalLocalityId($connection, $authorizedLocalityId);
             if ($localityId === null) {
                 return self::failure('station_mapping_unavailable');
@@ -349,7 +349,7 @@ final class ChecadorRawPunchReadService
             return self::failure('bad_request');
         }
         try {
-            $connection = $this->authorizedReadConnection();
+            $connection = $this->authorizedReadConnection(true);
             $localityId = self::resolveCanonicalLocalityId($connection, $authorizedLocalityId);
             if ($localityId === null) {
                 return self::failure('station_mapping_unavailable');
@@ -405,7 +405,7 @@ final class ChecadorRawPunchReadService
             return self::failure('bad_request');
         }
         try {
-            $connection = $this->authorizedReadConnection();
+            $connection = $this->authorizedReadConnection(true);
             $localityId = self::resolveCanonicalLocalityId($connection, $authorizedLocalityId);
             if ($localityId === null) {
                 return self::failure('station_mapping_unavailable');
@@ -549,7 +549,7 @@ final class ChecadorRawPunchReadService
     public function localReportContext(int $locality, string $from, string $to): array
     {
         try {
-            $connection = $this->authorizedReadConnection();
+            $connection = $this->authorizedReadConnection(true);
             if (self::resolveCanonicalLocalityId($connection, $locality) === null) return self::failure('station_mapping_unavailable');
             $rows = $connection->select('SELECT timezone_iana, valido_desde, valido_hasta FROM op_rh_v2_localidades_zonas_horarias WHERE id_localidad = ?', [$locality]);
             $resolved = ChecadorPunchReportProjection::localIntervals($from, $to, array_map(static fn(object $row): array => (array)$row, $rows));
@@ -565,7 +565,7 @@ final class ChecadorRawPunchReadService
     public function currentLocalDate(int $locality): array
     {
         try {
-            $connection = $this->authorizedReadConnection();
+            $connection = $this->authorizedReadConnection(true);
             if (self::resolveCanonicalLocalityId($connection, $locality) === null) return self::failure('station_mapping_unavailable');
             $rows = $connection->select('SELECT timezone_iana, valido_desde, valido_hasta FROM op_rh_v2_localidades_zonas_horarias WHERE id_localidad = ?', [$locality]);
             $resolved = ChecadorPunchReportProjection::localCapture(gmdate('Y-m-d H:i:s'), array_map(static fn(object $row): array => (array)$row, $rows));
@@ -644,33 +644,93 @@ final class ChecadorRawPunchReadService
         }
     }
 
-    /** Select the default Portal3 connection only for local development checks. */
-    private function authorizedReadConnection(): Connection
+    /** Select the approved target; the Plesk profile is granted only to M01 report methods. */
+    private function authorizedReadConnection(bool $m01Report = false): Connection
     {
         $environment = strtolower(trim((string) ($_ENV['APP_ENV'] ?? getenv('APP_ENV') ?: '')));
-        if (!in_array($environment, ['dev', 'development', 'local'], true)) {
-            throw new \RuntimeException('Raw SQL reads are restricted to local development checks.');
-        }
-
-        $connection = Capsule::connection();
+        $connection = Capsule::connection('default');
         $config = $connection->getConfig();
         $host = strtolower(trim((string) ($config['host'] ?? '')));
-        if (!in_array($host, ['localhost', '127.0.0.1', '::1'], true)
-            || ($config['database'] ?? null) !== 'bd_admongas'
-            || (int) ($config['port'] ?? 3306) !== 3306) {
-            throw new \RuntimeException('Raw read target is not the approved local development database.');
+
+        if ($environment === 'test') {
+            $socket = (string) (getenv('JOURNEY_BATCH_TEST_SOCKET') ?: '');
+            $configuredSocket = (string) ini_get('pdo_mysql.default_socket');
+            if (getenv('CHECADOR_E2E_ISOLATED') !== '1'
+                || ($config['driver'] ?? '') !== 'mysql'
+                || ($config['database'] ?? null) !== 'checador_batch_isolated_v1'
+                || ($config['username'] ?? null) !== 'root'
+                || ($config['password'] ?? null) !== ''
+                || $host !== 'localhost'
+                || (int) ($config['port'] ?? 3306) !== 3306
+                || $socket === ''
+                || $configuredSocket !== $socket) {
+                throw new \RuntimeException('Raw read E2E target is not the explicitly authorized isolated profile.');
+            }
+
+            $identity = $connection->selectOne(
+                'SELECT DATABASE() AS db, @@socket AS socket, @@datadir AS datadir, @@port AS port, '
+                . '@@skip_networking AS skip_networking, @@pid_file AS pid_file, CURRENT_USER() AS principal'
+            );
+            if (!ChecadorE2EIsolation::verify((array) $identity, $socket)) {
+                throw new \RuntimeException('Raw read E2E instance identity was not verified.');
+            }
+            return $connection;
+        }
+
+        if (in_array($environment, ['dev', 'development', 'local'], true)
+            && in_array($host, ['localhost', '127.0.0.1', '::1'], true)
+            && ($config['database'] ?? null) === 'bd_admongas'
+            && (int) ($config['port'] ?? 3306) === 3306) {
+            $identity = $connection->selectOne(
+                'SELECT DATABASE() AS schema_name, @@hostname AS server_hostname, @@port AS server_port'
+            );
+            if (($identity->schema_name ?? null) !== 'bd_admongas'
+                || strtolower((string) ($identity->server_hostname ?? '')) !== 'fedora'
+                || (int) ($identity->server_port ?? 0) !== 3306) {
+                throw new \RuntimeException('Raw read server identity did not match the approved local target.');
+            }
+            return $connection;
+        }
+
+        if (!$m01Report || !in_array($environment, ['preprod', 'preproduction', 'staging', 'prod', 'production'], true)
+            || ($config['driver'] ?? '') !== 'mysql'
+            || ($config['database'] ?? null) !== 'bd_admongas_v2_preprod'
+            || (int) ($config['port'] ?? 0) < 1) {
+            throw new \RuntimeException('Raw read target is not an approved M01 report profile.');
         }
 
         $identity = $connection->selectOne(
-            'SELECT DATABASE() AS schema_name, @@hostname AS server_hostname, @@port AS server_port'
+            'SELECT DATABASE() AS schema_name, @@hostname AS server_hostname, @@port AS server_port, CURRENT_USER() AS principal'
         );
-        if (($identity->schema_name ?? null) !== 'bd_admongas'
-            || strtolower((string) ($identity->server_hostname ?? '')) !== 'fedora'
-            || (int) ($identity->server_port ?? 0) !== 3306) {
-            throw new \RuntimeException('Raw read server identity did not match the approved local target.');
+        if (($identity->schema_name ?? null) !== 'bd_admongas_v2_preprod'
+            || trim((string) ($identity->server_hostname ?? '')) === ''
+            || trim((string) ($identity->principal ?? '')) === ''
+            || (int) ($identity->server_port ?? 0) !== (int) $config['port']) {
+            throw new \RuntimeException('Raw report SQL identity did not match the approved preproduction profile.');
         }
 
+        self::verifyReportSelectPermissions($connection);
         return $connection;
+    }
+
+    /** Check effective column-level SELECT on the exact M01 raw report sources. */
+    private static function verifyReportSelectPermissions(Connection $connection): void
+    {
+        $columns = [
+            'op_rh_v2_marcaciones_crudas' => ['id','event_uuid','id_dispositivo','id_estacion_resuelta','id_personal_resuelto','source_timestamp_raw','source_timezone_reported','ocurrido_at_utc','recibido_at_utc','metodo_captura','processing_status'],
+            'op_rh_localidades' => ['id'],
+            'op_rh_v2_localidades_zonas_horarias' => ['id_localidad','timezone_iana','valido_desde','valido_hasta'],
+            'op_rh_personal' => ['id','nombre_completo'],
+            'op_rh_v2_dispositivos' => ['id','nombre'],
+            'op_rh_v2_pareos_marcaciones_asociadas' => ['id_marcacion_cruda','id_pareo_jornada','id_pareo_segmento','rol_marcacion'],
+            'op_rh_v2_pareos_jornada' => ['id','id_jornada_programada','id_personal','id_estacion','fecha_jornada_local','revision_numero','supercedido_por_id'],
+            'op_rh_v2_pareos_segmentos' => ['id','id_pareo_jornada','id_marcacion_entrada','id_marcacion_salida'],
+            'op_rh_v2_jornadas_programadas' => ['id','id_personal','id_estacion','fecha_jornada_local'],
+        ];
+        foreach ($columns as $table => $required) {
+            $quoted = implode(', ', array_map(static fn(string $column): string => '`' . $column . '`', $required));
+            $connection->select('SELECT ' . $quoted . ' FROM `' . $table . '` LIMIT 0');
+        }
     }
 
     /** @return array{0:string,1:array<int,int|string>} */

@@ -289,6 +289,14 @@ final class ChecadorAdministrativeIncidenceSqlService
                     return ['uuid' => $uuid, 'replayed' => true];
                 }
 
+                // Recheck at the point of insertion; an earlier preview or a
+                // request that crossed local midnight cannot authorize a late write.
+                $currentPolicy = $this->policyForPeriod($workplaceId, $startDate, $endDate);
+                if (!($currentPolicy['ok'] ?? false)) throw new DomainException((string) ($currentPolicy['error'] ?? 'policy_unavailable'));
+                if (!(($this->workerCoversPeriod)($workerId, $workplaceId, $startDate, $endDate, (string) $currentPolicy['timezone']))) {
+                    throw new DomainException('worker_scope_unverified');
+                }
+
                 $createdAt = ($this->clock)()->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
                 $masterId = (int) Capsule::connection('default')->table('op_rh_v2_incidencias_maestro')->insertGetId([
                     'uuid_incidencia' => $uuid,
@@ -466,8 +474,16 @@ final class ChecadorAdministrativeIncidenceSqlService
                 }
 
                 if ($effectiveStart !== (string) $master->fecha_inicio_local || $effectiveEnd !== (string) $master->fecha_fin_local) {
-                    $timezone = $this->timezoneForPeriod($workplaceId, $effectiveStart, $effectiveEnd);
-                    if ($timezone === null) throw new DomainException('policy_unavailable');
+                    $originalTimestamp = (string) $master->creado_at_utc;
+                    $timestampFormat = str_contains($originalTimestamp, '.') ? 'Y-m-d H:i:s.u' : 'Y-m-d H:i:s';
+                    $originalCreatedAt = DateTimeImmutable::createFromFormat('!' . $timestampFormat, $originalTimestamp, new DateTimeZone('UTC'));
+                    if (!$originalCreatedAt || $originalCreatedAt->format('Y-m-d H:i:s') !== substr($originalTimestamp, 0, 19)
+                        || !preg_match('/\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d{1,6})?\z/D', $originalTimestamp)) {
+                        throw new DomainException('persisted_data_inconsistent');
+                    }
+                    $periodPolicy = $this->policyForPeriod($workplaceId, $effectiveStart, $effectiveEnd, $originalCreatedAt);
+                    if (!($periodPolicy['ok'] ?? false)) throw new DomainException((string) ($periodPolicy['error'] ?? 'policy_unavailable'));
+                    $timezone = (string) $periodPolicy['timezone'];
                     if (!(($this->workerCoversPeriod)(
                         (int) $master->id_personal, $workplaceId, $effectiveStart, $effectiveEnd, $timezone
                     ))) throw new DomainException('worker_scope_unverified');
@@ -680,8 +696,24 @@ final class ChecadorAdministrativeIncidenceSqlService
         }
     }
 
-    /** @return array{ok:bool,timezone?:string,error?:string} */
-    private function policyForPeriod(int $workplaceId, string $startDate, string $endDate): array
+    /** Preview the same historical policy and worker scope enforced on creation. */
+    public function registrationDeadline(Usuario $actor, int $workplaceId, int $workerId, string $startDate, string $endDate): array
+    {
+        if ($workplaceId < 1 || $workerId < 1 || !self::isCivilDate($startDate)
+            || !self::isCivilDate($endDate) || $endDate < $startDate) {
+            return ['ok' => false, 'error' => 'invalid_request'];
+        }
+        if (!(($this->authorizeCreate)($actor, $workplaceId))) return ['ok' => false, 'error' => 'permission_denied'];
+        $policy = $this->policyForPeriod($workplaceId, $startDate, $endDate);
+        if (!($policy['ok'] ?? false) && ($policy['error'] ?? '') !== 'registration_deadline_expired') return $policy;
+        if (!(($this->workerCoversPeriod)($workerId, $workplaceId, $startDate, $endDate, (string) $policy['timezone']))) {
+            return ['ok' => false, 'error' => 'worker_scope_unverified'];
+        }
+        return ['ok' => true, 'deadline_date' => $policy['deadline_date'], 'expired' => !($policy['ok'] ?? false)];
+    }
+
+    /** @return array{ok:bool,timezone?:string,deadline_date?:string,error?:string} */
+    private function policyForPeriod(int $workplaceId, string $startDate, string $endDate, ?DateTimeImmutable $asOf = null): array
     {
         try {
             $start = ($this->readPolicy)($workplaceId, $startDate);
@@ -705,9 +737,9 @@ final class ChecadorAdministrativeIncidenceSqlService
             $deadlineDays = $endData['policy']['incidence_deadline_days'];
             $cutoffDate = (new DateTimeImmutable($endDate, new DateTimeZone($timezone)))
                 ->modify('+' . $deadlineDays . ' days')->format('Y-m-d');
-            $today = ($this->clock)()->setTimezone(new DateTimeZone($timezone))->format('Y-m-d');
-            if ($today > $endDate && $today > $cutoffDate) return ['ok' => false, 'error' => 'registration_deadline_expired'];
-            return ['ok' => true, 'timezone' => $timezone];
+            $today = ($asOf ?? ($this->clock)())->setTimezone(new DateTimeZone($timezone))->format('Y-m-d');
+            if ($today > $endDate && $today > $cutoffDate) return ['ok' => false, 'error' => 'registration_deadline_expired', 'timezone' => $timezone, 'deadline_date' => $cutoffDate];
+            return ['ok' => true, 'timezone' => $timezone, 'deadline_date' => $cutoffDate];
         } catch (Throwable) {
             return ['ok' => false, 'error' => 'policy_unavailable'];
         }

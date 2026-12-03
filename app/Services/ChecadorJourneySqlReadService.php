@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Core\Logger;
 use DateTimeImmutable;
 use DateTimeZone;
 use Illuminate\Database\Capsule\Manager as Capsule;
@@ -173,6 +174,7 @@ final class ChecadorJourneySqlReadService
                 if ($journey === null) return self::failure('persisted_data_inconsistent');
                 $journeys[$item['journey_id']] = $journey;
             }
+            $this->attachAutomaticLateness($journeys, $pageRows);
             return ['ok' => true, 'data' => [
                 'journeys' => $journeys,
                 'worker_options' => $workerOptions,
@@ -186,6 +188,140 @@ final class ChecadorJourneySqlReadService
             if (in_array($sqlState, ['42S02', '42S22'], true)) return self::failure('schema_unavailable');
             return self::failure('sql_unavailable');
         }
+    }
+
+    /** Attach only the API's current M11 result, preserving old schemas and real SQL errors. */
+    private function attachAutomaticLateness(array &$journeys, array $pageRows): void
+    {
+        if ($journeys === []) return;
+        $connection = Capsule::connection('default');
+        $requiredLatenessColumns = [
+            'id', 'id_jornada_programada', 'id_calculo_jornada', 'revision_numero',
+            'estado_retardo_automatico', 'id_politica_m11', 'tolerancia_retardo_segundos',
+            'id_calculo_segmento_entrada', 'id_marcacion_entrada',
+        ];
+        if (!$connection->getSchemaBuilder()->hasColumns('op_rh_v2_evaluaciones_administrativas', $requiredLatenessColumns)) {
+            Logger::warning('Checador M11 read unavailable: additive lateness schema is not installed.', [
+                'service' => 'ChecadorJourneySqlReadService', 'reason' => 'lateness_schema_unavailable',
+            ]);
+            foreach ($journeys as &$journey) $journey['automatic_lateness'] = ['availability' => 'schema_unavailable'];
+            unset($journey);
+            return;
+        }
+
+        $justificationSchemas = [
+            'op_rh_v2_evaluaciones_incidencias' => ['id_evaluacion_administrativa', 'id_incidencia_aplicacion'],
+            'op_rh_v2_incidencias_aplicaciones' => ['id', 'id_incidencia_revision', 'id_jornada_programada', 'fecha_jornada_local', 'estado_aplicacion'],
+            'op_rh_v2_incidencias_revisiones' => ['id', 'id_incidencia_maestro', 'revision_numero', 'estado_revision', 'aprobado_por_usuario_id'],
+            'op_rh_v2_incidencias_maestro' => ['id', 'id_personal', 'id_estacion', 'tipo_incidencia', 'alcance_incidencia', 'fecha_inicio_local', 'fecha_fin_local', 'estado_actual', 'revision_actual'],
+            'op_rh_v2_evaluaciones_ajustes' => ['id_evaluacion_administrativa', 'id_ajuste_administrativo'],
+            'op_rh_v2_ajustes_administrativos' => ['id', 'uuid_ajuste_logico', 'revision_numero', 'estado_ajuste', 'id_jornada_programada', 'id_calculo_jornada', 'tipo_ajuste', 'aprobado_por_usuario_id'],
+        ];
+        $justificationAvailable = true;
+        foreach ($justificationSchemas as $table => $columns) {
+            if (!$connection->getSchemaBuilder()->hasColumns($table, $columns)) {
+                $justificationAvailable = false;
+                break;
+            }
+        }
+
+        $ids = array_values(array_map('intval', array_keys($journeys)));
+        if ($ids === []) return;
+        $justificationExpression = $justificationAvailable
+            ? "CASE WHEN (\n"
+                . " EXISTS (SELECT 1 FROM op_rh_v2_evaluaciones_incidencias ei\n"
+                . " JOIN op_rh_v2_incidencias_aplicaciones ia ON ia.id=ei.id_incidencia_aplicacion\n"
+                . " JOIN op_rh_v2_incidencias_revisiones ir ON ir.id=ia.id_incidencia_revision\n"
+                . " JOIN op_rh_v2_incidencias_maestro im ON im.id=ir.id_incidencia_maestro\n"
+                . " WHERE ei.id_evaluacion_administrativa=e.id AND ia.id_jornada_programada=j.id\n"
+                . " AND ia.fecha_jornada_local=j.fecha_jornada_local AND ia.estado_aplicacion='APPLIED'\n"
+                . " AND im.id_personal=j.id_personal AND im.tipo_incidencia='AUTHORIZED_LATENESS'\n"
+                . " AND im.estado_actual='ACTIVE' AND im.revision_actual=ir.revision_numero\n"
+                . " AND ir.estado_revision='ACTIVE' AND ir.aprobado_por_usuario_id IS NOT NULL\n"
+                . " AND im.fecha_inicio_local<=j.fecha_jornada_local AND im.fecha_fin_local>=j.fecha_jornada_local\n"
+                . " AND ((im.alcance_incidencia='WORKER' AND im.id_estacion IS NULL)\n"
+                . " OR (im.alcance_incidencia='WORKPLACE' AND im.id_estacion=j.id_estacion)))\n"
+                . " OR EXISTS (SELECT 1 FROM op_rh_v2_evaluaciones_ajustes ea\n"
+                . " JOIN op_rh_v2_ajustes_administrativos aj ON aj.id=ea.id_ajuste_administrativo\n"
+                . " WHERE ea.id_evaluacion_administrativa=e.id AND aj.id_jornada_programada=j.id\n"
+                . " AND aj.id_calculo_jornada=c.id AND aj.tipo_ajuste='JUSTIFY_LATENESS'\n"
+                . " AND aj.estado_ajuste='ACTIVE' AND aj.aprobado_por_usuario_id IS NOT NULL\n"
+                . " AND aj.revision_numero=(SELECT MAX(aj2.revision_numero) FROM op_rh_v2_ajustes_administrativos aj2\n"
+                . " WHERE aj2.uuid_ajuste_logico=aj.uuid_ajuste_logico))) THEN 1 ELSE 0 END"
+            : 'NULL';
+        $placeholders = implode(',', array_fill(0, count($ids), '?'));
+        $sql = "SELECT j.id AS journey_id,j.id_personal,j.id_estacion,j.fecha_jornada_local,j.scheduled_start_utc,j.timezone_local,\n"
+            . " p.id AS pairing_id,p.revision_numero AS pairing_revision,p.estado_pareo,\n"
+            . " c.id AS calculation_id,c.revision_numero AS calculation_revision,c.estado_calculo,c.segundos_trabajados_totales,\n"
+            . " e.id AS evaluation_id,e.revision_numero AS evaluation_revision,e.estado_evaluacion,e.estado_revision_humana,\n"
+            . " e.estado_retardo_automatico,e.id_politica_m11,e.tolerancia_retardo_segundos,e.id_marcacion_entrada,\n"
+            . " pol.policy_version,pol.effective_from_local_date,m.event_uuid,m.ocurrido_at_utc AS entry_occurred_at_utc,\n"
+            . " seg.id AS calculation_segment_id,seg.delta_llegada_segundos,{$justificationExpression} AS authorized_justification,\n"
+            . " CASE WHEN e.estado_retardo_automatico='PROVISIONAL' AND e.id_politica_m11 IS NOT NULL\n"
+            . " AND e.id_marcacion_entrada IS NOT NULL AND e.tolerancia_retardo_segundos IS NOT NULL\n"
+            . " AND seg.delta_llegada_segundos IS NOT NULL AND seg.delta_llegada_segundos>e.tolerancia_retardo_segundos THEN 'POSIBLE_RETARDO'\n"
+            . " WHEN e.estado_retardo_automatico='PROVISIONAL' AND e.id_politica_m11 IS NOT NULL\n"
+            . " AND e.id_marcacion_entrada IS NOT NULL AND e.tolerancia_retardo_segundos IS NOT NULL\n"
+            . " AND seg.delta_llegada_segundos IS NOT NULL AND seg.delta_llegada_segundos<=e.tolerancia_retardo_segundos THEN 'SIN_POSIBLE_RETARDO'\n"
+            . " ELSE NULL END AS indicacion_retardo_provisional\n"
+            . " FROM op_rh_v2_jornadas_programadas j\n"
+            . " JOIN op_rh_v2_pareos_jornada p ON p.id_jornada_programada=j.id AND p.revision_numero=(\n"
+            . " SELECT MAX(p2.revision_numero) FROM op_rh_v2_pareos_jornada p2 WHERE p2.id_jornada_programada=j.id)\n"
+            . " JOIN op_rh_v2_calculos_jornada c ON c.id_pareo_jornada=p.id AND c.revision_numero=(\n"
+            . " SELECT MAX(c2.revision_numero) FROM op_rh_v2_calculos_jornada c2 WHERE c2.id_pareo_jornada=p.id)\n"
+            . " LEFT JOIN op_rh_v2_evaluaciones_administrativas e ON e.id_jornada_programada=j.id AND e.id_calculo_jornada=c.id\n"
+            . " AND e.revision_numero=(SELECT MAX(e2.revision_numero) FROM op_rh_v2_evaluaciones_administrativas e2 WHERE e2.id_jornada_programada=j.id)\n"
+            . " LEFT JOIN op_rh_v2_attendance_policy_versions pol ON pol.id=e.id_politica_m11\n"
+            . " LEFT JOIN op_rh_v2_calculos_segmentos seg ON seg.id=e.id_calculo_segmento_entrada AND seg.id_calculo_jornada=c.id\n"
+            . " LEFT JOIN op_rh_v2_marcaciones_crudas m ON m.id=e.id_marcacion_entrada\n"
+            . " WHERE j.id IN ({$placeholders})";
+        $rows = $connection->select($sql, $ids);
+        $byId = [];
+        foreach ($rows as $row) {
+            $value = (array) $row;
+            $id = (int) ($value['journey_id'] ?? 0);
+            if ($id < 1 || isset($byId[$id])) {
+                throw new \RuntimeException('Current M11 read returned duplicate or invalid journey identity.');
+            }
+            $byId[$id] = $value;
+        }
+        foreach ($journeys as $journeyId => &$journey) {
+            $row = $byId[(int) $journeyId] ?? null;
+            if ($row === null) {
+                $journey['automatic_lateness'] = ['availability' => 'not_classified'];
+                continue;
+            }
+            $expectedCalculation = (int) ($journey['calculation']['id'] ?? 0);
+            $expectedPairing = (int) ($journey['pairing']['id'] ?? 0);
+            if ((int) ($row['id_personal'] ?? 0) !== (int) ($journey['worker_id'] ?? 0)
+                || (int) ($row['id_estacion'] ?? 0) !== (int) ($journey['context']['id_estacion'] ?? 0)
+                || (string) ($row['fecha_jornada_local'] ?? '') !== (string) ($journey['context']['fecha_local'] ?? '')
+                || (int) ($row['calculation_id'] ?? 0) !== $expectedCalculation
+                || (int) ($row['pairing_id'] ?? 0) !== $expectedPairing) {
+                Logger::warning('Checador M11 read ignored a result that does not match the projected current J1/J2.', [
+                    'service' => 'ChecadorJourneySqlReadService', 'reason' => 'lateness_revision_mismatch',
+                ]);
+                $journey['automatic_lateness'] = ['availability' => 'revision_mismatch'];
+                continue;
+            }
+            $status = strtoupper(trim((string) ($row['estado_retardo_automatico'] ?? '')));
+            $indicator = strtoupper(trim((string) ($row['indicacion_retardo_provisional'] ?? '')));
+            $journey['automatic_lateness'] = [
+                'availability' => 'available',
+                'status' => in_array($status, ['RETARDO','SIN_RETARDO','INDETERMINADO','PROVISIONAL'], true) ? $status : null,
+                'provisional_indicator' => in_array($indicator, ['POSIBLE_RETARDO','SIN_POSIBLE_RETARDO'], true) ? $indicator : null,
+                'tolerance_seconds' => $row['tolerancia_retardo_segundos'] === null ? null : (int) $row['tolerancia_retardo_segundos'],
+                'delta_seconds' => $row['delta_llegada_segundos'] === null ? null : (int) $row['delta_llegada_segundos'],
+                'scheduled_start_utc' => $row['scheduled_start_utc'] === null ? null : (string) $row['scheduled_start_utc'],
+                'entry_occurred_at_utc' => $row['entry_occurred_at_utc'] === null ? null : (string) $row['entry_occurred_at_utc'],
+                'timezone' => (string) ($row['timezone_local'] ?? ''),
+                'policy_version' => $row['policy_version'] === null ? null : (string) $row['policy_version'],
+                'policy_effective_from' => $row['effective_from_local_date'] === null ? null : (string) $row['effective_from_local_date'],
+                'justified' => $justificationAvailable && (int) ($row['authorized_justification'] ?? 0) === 1,
+                'justification_available' => $justificationAvailable,
+            ];
+        }
+        unset($journey);
     }
 
     /** @return array{status:string,revision:?array,reason:?string} */

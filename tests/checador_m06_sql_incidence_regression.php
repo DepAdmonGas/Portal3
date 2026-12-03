@@ -487,7 +487,7 @@ $assert(str_contains($view, 'card-header bg-primary text-white')
     && str_contains($view, 'btn btn-success')
     && str_contains($view, 'btn btn-primary'),
     'card, icon dropdown, modal headers and modal footer buttons reuse the referenced Portal3 components');
-$select2MethodStart = strpos($controller, 'public function incidences(): void');
+$select2MethodStart = strpos($controller, 'public function incidences(?string $workerIdPath = null, ?string $datePath = null): void');
 $select2MethodEnd = strpos($controller, 'public function adjustments(): void', $select2MethodStart ?: 0);
 $incidencesMethod = $select2MethodStart !== false && $select2MethodEnd !== false
     ? substr($controller, $select2MethodStart, $select2MethodEnd - $select2MethodStart)
@@ -524,7 +524,7 @@ $assert(str_contains($view, 'x-data="m06IncidenceFilters"')
     && !str_contains($view, 'method="get" action="/departamento-operativo/recursos-humanos/checador/incidencias"')
     && !str_contains($view, '?workplace_id='),
     'M06 filters use Alpine state and Axios JSON POST with CSRF, server-side DataTables, stale-response protection, and no query-string filters');
-$incidenceGetStart = strpos($controller, 'public function incidences(): void');
+$incidenceGetStart = strpos($controller, 'public function incidences(?string $workerIdPath = null, ?string $datePath = null): void');
 $incidenceDataStart = strpos($controller, 'public function incidencesData(): void', $incidenceGetStart ?: 0);
 $incidenceCreateStart = strpos($controller, 'public function createIncidence(): void');
 $incidenceCreateEnd = $incidenceCreateStart === false ? false : strpos($controller, 'public function ', $incidenceCreateStart + 20);
@@ -603,6 +603,53 @@ $assert(str_contains($serviceSource, "connection('default')")
     && str_contains($serviceSource, "nullableMap['op_rh_v2_incidencias_revisiones.aprobado_por_usuario_id']")
     && str_contains($serviceSource, 'readback_unconfirmed'),
     'writer uses default SQL connection, transaction, canonical locality and readback');
+
+$lateService = new ChecadorAdministrativeIncidenceSqlService(
+    authorizeRead: static fn(Usuario $user, int $workplace): bool => (int) $user->id === 7 && $workplace === 1,
+    authorizeCreate: static fn(Usuario $user, int $workplace): bool => (int) $user->id === 7 && $workplace === 1,
+    workerCoversPeriod: static fn(int $worker, int $workplace, string $start, string $end, string $timezone): bool => $worker === 23 && $workplace === 1,
+    readPolicy: $policy, schemaPreflight: static fn(): bool => true,
+    clock: static fn(): DateTimeImmutable => new DateTimeImmutable('2026-11-30 18:00:00', new DateTimeZone('UTC')),
+    authorizeRevision: static fn(Usuario $user, int $workplace): bool => (int) $user->id === 7 && $workplace === 1,
+    authorizeLifecycle: static fn(Usuario $user, int $workplace, string $action): bool => (int) $user->id === 7 && $workplace === 1
+);
+$preview = $lateService->registrationDeadline($actor, 1, 23, '2026-11-19', '2026-11-19');
+$previewTimely = $service->registrationDeadline($actor, 1, 23, '2026-11-19', '2026-11-19');
+$assert(($preview['ok'] ?? false) && ($preview['expired'] ?? false) && ($preview['deadline_date'] ?? '') === '2026-11-26'
+    && ($previewTimely['ok'] ?? false) && ($previewTimely['expired'] ?? true) === false
+    && ($service->registrationDeadline($actor, 2, 23, '2026-11-19', '2026-11-19')['error'] ?? '') === 'permission_denied'
+    && ($service->registrationDeadline($actor, 1, 41, '2026-11-19', '2026-11-19')['error'] ?? '') === 'worker_scope_unverified',
+    'deadline preview returns the server decision and enforces locality and worker scope');
+$beforeExpired = Capsule::table('op_rh_v2_incidencias_maestro')->count();
+$expiredCreate = $lateService->create($actor, 1, 23, 'PERMISSION', '2026-11-19', '2026-11-19', 'Vencida', null, 'm06-expired-test');
+$assert(($expiredCreate['error'] ?? '') === 'registration_deadline_expired'
+    && Capsule::table('op_rh_v2_incidencias_maestro')->count() === $beforeExpired,
+    'expired create is rejected before persistence');
+$clockCalls = 0;
+$crossMidnightService = new ChecadorAdministrativeIncidenceSqlService(
+    authorizeCreate: static fn(): bool => true,
+    workerCoversPeriod: static fn(): bool => true,
+    readPolicy: $policy, schemaPreflight: static fn(): bool => true,
+    clock: static function () use (&$clockCalls): DateTimeImmutable {
+        return new DateTimeImmutable(++$clockCalls === 1 ? '2026-11-27 05:59:59 UTC' : '2026-11-27 06:00:00 UTC');
+    }
+);
+$crossMidnight = $crossMidnightService->create($actor, 1, 23, 'PERMISSION', '2026-11-19', '2026-11-19', 'Medianoche', null, 'm06-midnight-test');
+$assert(($crossMidnight['error'] ?? '') === 'registration_deadline_expired'
+    && Capsule::table('op_rh_v2_incidencias_maestro')->count() === $beforeExpired,
+    'deadline is rechecked inside the transaction when local midnight passes');
+$timely = $service->create($actor, 1, 23, 'PERMISSION', '2026-11-19', '2026-11-19', 'Registrada a tiempo', null, 'm06-timely-test');
+$timelyUuid = (string) ($timely['data']['incidence']['uuid_incidencia'] ?? '');
+$beforeRevision = Capsule::table('op_rh_v2_incidencias_revisiones')->count();
+$backdate = $lateService->appendRevision($actor, 1, $timelyUuid, 1, 'Cambiar fechas', null, '2026-11-01', '2026-11-01');
+$assert(($timely['ok'] ?? false) && ($backdate['error'] ?? '') === 'registration_deadline_expired'
+    && Capsule::table('op_rh_v2_incidencias_revisiones')->count() === $beforeRevision,
+    'revision cannot backdate an incidence to a period already expired at original registration');
+$lateRevision = $lateService->appendRevision($actor, 1, $timelyUuid, 1, 'Revisión posterior');
+$lateResolve = $lateService->transition($actor, 1, $timelyUuid, 'resolve', 2, 'Revisión completa');
+$lateAuthorize = $lateService->transition($actor, 1, $timelyUuid, 'authorize', 3, 'Autorizada');
+$assert(($lateRevision['ok'] ?? false) && ($lateResolve['ok'] ?? false) && ($lateAuthorize['ok'] ?? false),
+    'timely incidence remains reviewable and authorizable after the deadline');
 
 printf("\nM06_SQL_INCIDENCE_ISOLATED: %d PASS / %d FAIL\n", $passes, $fails);
 exit($fails === 0 ? 0 : 1);

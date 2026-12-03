@@ -637,7 +637,9 @@ $r->addRoute('GET', '/recursos-humanos/checador/asistencia', Route::auth(['Checa
 $r->addRoute('GET', '/recursos-humanos/checador/asistencia-semanal', Route::auth(['ChecadorController', 'weeklyAttendance']));
 $r->addRoute('POST', '/recursos-humanos/checador/asistencia', Route::auth(['ChecadorController', 'dailyAttendance']));
 $r->addRoute('GET', '/recursos-humanos/checador/jornadas', Route::auth(['ChecadorController', 'journeys']));
+$r->addRoute('GET', '/recursos-humanos/checador/jornadas/{workerId:\d+}/{date:\d{4}-\d{2}-\d{2}}', Route::auth(['ChecadorController', 'journeys']));
 $r->addRoute('GET', '/recursos-humanos/checador/incidencias', Route::auth(['ChecadorController', 'incidences']));
+$r->addRoute('GET', '/recursos-humanos/checador/incidencias/{workerId:\d+}/{date:\d{4}-\d{2}-\d{2}}', Route::auth(['ChecadorController', 'incidences']));
 $r->addRoute('POST', '/recursos-humanos/checador/incidencias/data', Route::auth(['ChecadorController', 'incidencesData']));
 $r->addRoute('GET', '/recursos-humanos/checador/ajustes', Route::auth(['ChecadorController', 'adjustments']));
 $r->addRoute('GET', '/recursos-humanos/checador/acceso-temporal', Route::auth(['ChecadorController', 'temporaryAccess']));
@@ -663,6 +665,7 @@ $r->addRoute('POST', '/recursos-humanos/checador/asignaciones/reemplazar', Route
 $r->addRoute('POST', '/recursos-humanos/checador/programacion-semanal/asignaciones/cerrar', Route::auth(['ChecadorController', 'closeScheduleAssignment']));
 $r->addRoute('POST', '/recursos-humanos/checador/programacion-semanal/asignaciones/reemplazar', Route::auth(['ChecadorController', 'replaceScheduleAssignment']));
 $r->addRoute('GET', '/recursos-humanos/checador/reporte', Route::auth(['ChecadorController', 'punchReport']));
+$r->addRoute('GET', '/recursos-humanos/checador/reporte/{workerId:\d+}/{date:\d{4}-\d{2}-\d{2}}', Route::auth(['ChecadorController', 'punchReport']));
 $r->addRoute('GET', '/recursos-humanos/checador/reporte/colaboradores', Route::auth(['ChecadorController', 'punchReportWorkers']));
 $r->addRoute('GET', '/recursos-humanos/checador/reporte/data', Route::auth(['ChecadorController', 'punchReportData']));
 $r->addRoute('GET', '/recursos-humanos/checador/comparacion-nomina', Route::auth(['ChecadorController', 'payrollComparison']));

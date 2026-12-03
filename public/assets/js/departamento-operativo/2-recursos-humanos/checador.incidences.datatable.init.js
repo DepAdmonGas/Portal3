@@ -14,6 +14,12 @@
                 filters: { worker_id: '', category: '', status: '', start_date: '', end_date: '' },
                 cargando: false,
                 init: function () {
+                    const table = document.querySelector('[data-checador-m06-incidences]');
+                    if (table && /^[1-9]\d*$/.test(table.dataset.m06InitialWorker || '')
+                        && /^\d{4}-\d{2}-\d{2}$/.test(table.dataset.m06InitialDate || '')) {
+                        this.filters = Object.assign({}, this.filters, { worker_id: table.dataset.m06InitialWorker,
+                            start_date: table.dataset.m06InitialDate, end_date: table.dataset.m06InitialDate });
+                    }
                     window.addEventListener('m06-incidences:loading', (event) => {
                         this.cargando = Boolean(event.detail && event.detail.loading);
                     });
@@ -216,6 +222,11 @@
 
     function initializeM06Incidences() {
         const table = document.querySelector('[data-checador-m06-incidences]');
+        if (table && /^[1-9]\d*$/.test(table.dataset.m06InitialWorker || '')
+            && /^\d{4}-\d{2}-\d{2}$/.test(table.dataset.m06InitialDate || '')) {
+            activeFilters = { worker_id: table.dataset.m06InitialWorker, category: '', status: '',
+                start_date: table.dataset.m06InitialDate, end_date: table.dataset.m06InitialDate };
+        }
         if (table && window.jQuery && window.jQuery.fn && window.jQuery.fn.DataTable
             && !window.jQuery.fn.DataTable.isDataTable(table)) {
             const $ = window.jQuery;
@@ -328,6 +339,50 @@
         }
 
         document.querySelectorAll('[data-m06-select2-modal]').forEach(bindModalWorkerSelect2);
+
+        const createForm = document.querySelector('[data-m06-create-form]');
+        if (createForm && createForm.dataset.m06DeadlineBound !== '1') {
+            createForm.dataset.m06DeadlineBound = '1';
+            const notice = createForm.querySelector('[data-m06-deadline]');
+            const submit = createForm.querySelector('[data-m06-create-submit]');
+            const worker = createForm.elements.worker_id;
+            let requestNumber = 0;
+            const refreshDeadline = async function () {
+                const request = ++requestNumber;
+                submit.disabled = true;
+                const start = createForm.elements.start_date.value;
+                const end = createForm.elements.end_date.value;
+                if (!worker.value || !start || !end || end < start) {
+                    notice.textContent = 'Selecciona al trabajador y un periodo válido para consultar la fecha límite.';
+                    return;
+                }
+                notice.textContent = 'Consultando la fecha límite…';
+                try {
+                    const response = await window.axios.post(createForm.dataset.m06DeadlineUrl, {
+                        operation: 'registration_deadline', workplace_id: createForm.elements.workplace_id.value,
+                        worker_id: worker.value, start_date: start, end_date: end
+                    }, { headers: { 'X-CSRF-TOKEN': createForm.elements._csrf_token.value, 'Accept': 'application/json' } });
+                    if (request !== requestNumber) return;
+                    const data = response.data;
+                    if (!data || data.success !== true || typeof data.expired !== 'boolean'
+                        || !/^\d{4}-\d{2}-\d{2}$/.test(data.deadline_date || '')) throw new Error();
+                    const parts = data.deadline_date.split('-');
+                    notice.textContent = 'Fecha límite de registro: ' + parts[2] + '/' + parts[1] + '/' + parts[0] + '. '
+                        + (data.expired ? 'Plazo vencido. Ya no es posible registrar este periodo.' : 'Dentro del plazo.');
+                    submit.disabled = data.expired || createForm.dataset.m06CreateReady !== '1';
+                } catch (error) {
+                    if (request !== requestNumber) return;
+                    notice.textContent = error.response?.data?.message || 'No se pudo confirmar la fecha límite. Intenta nuevamente.';
+                }
+            };
+            createForm.elements.start_date.addEventListener('change', refreshDeadline);
+            createForm.elements.end_date.addEventListener('change', refreshDeadline);
+            createForm.elements.start_date.addEventListener('input', refreshDeadline);
+            createForm.elements.end_date.addEventListener('input', refreshDeadline);
+            if (window.jQuery) window.jQuery(worker).on('change.m06Deadline', refreshDeadline);
+            else worker.addEventListener('change', refreshDeadline);
+            createForm.closest('.modal')?.addEventListener('shown.bs.modal', refreshDeadline);
+        }
 
         const actionModal = document.querySelector('[data-m06-action-modal]');
         if (actionModal && actionModal.dataset.m06Bound !== '1') {

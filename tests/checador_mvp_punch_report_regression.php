@@ -36,7 +36,7 @@ $legacyView = (string) file_get_contents($legacyViewPath);
 $datatableJs = (string) file_get_contents($datatablePath);
 $route = (string) file_get_contents($routePath);
 
-$start = strpos($controller, 'public function punchReport(): void');
+$start = strpos($controller, 'public function punchReport(');
 $end = strpos($controller, 'public function punchReportWorkers(): void', $start === false ? 0 : $start);
 if ($end === false) $end = strpos($controller, 'public function punchReportData(): void', $start === false ? 0 : $start);
 $reportMethod = $start !== false && $end !== false ? substr($controller, $start, $end - $start) : '';
@@ -60,7 +60,21 @@ $assert(str_contains($reader, 'SELECT COUNT(*)') && str_contains($reader, 'SELEC
 $assert(str_contains($reader, 'id_estacion_resuelta = ?') && str_contains($reader, 'ocurrido_at_utc >= ?') && str_contains($reader, 'ocurrido_at_utc < ?') && str_contains($reader, 'id_personal_resuelto = ?'), 'SQL has mandatory station, half-open UTC, and canonical identity filters');
 $assert(!str_contains($reader, 'integrity_seal') && !str_contains($reader, 'integrity_key_id') && !str_contains($reader, 'metadata_json'), 'SQL projection excludes integrity secrets and unneeded metadata');
 $assert(str_contains($reader, 'LIMIT ? OFFSET ?') && str_contains($reader, 'MAX_PAGE_SIZE = 200') && str_contains($reader, 'MAX_OFFSET = 100000'), 'SQL pagination is parameterized, capped, and deterministic');
-$assert(str_contains($reader, "'bd_admongas'") && str_contains($reader, "'fedora'") && str_contains($reader, "['dev', 'development', 'local']"), 'raw database connection is blocked outside approved local development target');
+$assert(str_contains($reader, "'bd_admongas'") && str_contains($reader, "'fedora'")
+    && str_contains($reader, "['dev', 'development', 'local']")
+    && str_contains($reader, "'checador_batch_isolated_v1'")
+    && str_contains($reader, 'ChecadorE2EIsolation::verify')
+    && str_contains($reader, "getenv('CHECADOR_E2E_ISOLATED') !== '1'"), 'raw database connection keeps approved local targets and admits only an explicit verified isolated E2E profile');
+$readPageStart = strpos($reader, 'public function readPage(');
+$readPageEnd = strpos($reader, 'public function localReportContext(', $readPageStart === false ? 0 : $readPageStart);
+$payrollReadPage = $readPageStart !== false && $readPageEnd !== false ? substr($reader, $readPageStart, $readPageEnd - $readPageStart) : '';
+$assert(str_contains($reader, "['preprod', 'preproduction', 'staging', 'prod', 'production']")
+    && str_contains($reader, "'bd_admongas_v2_preprod'")
+    && str_contains($reader, 'CURRENT_USER() AS principal')
+    && str_contains($reader, 'verifyReportSelectPermissions($connection)')
+    && str_contains($reader, 'M01 report profile'), 'preproduction M01 profile verifies environment, configured/effective schema, SQL principal, port and report column SELECTs');
+$assert(str_contains($payrollReadPage, '$this->authorizedReadConnection()')
+    && !str_contains($payrollReadPage, '$this->authorizedReadConnection(true)'), 'M02 readPage remains on its prior profile and does not inherit the M01 Plesk allowance');
 $assert(str_contains($reader, 'NOT_VERIFIED_BY_PORTAL3') && str_contains($reader, 'OCCURRENCE_TIME_UNRESOLVED'), 'reader marks integrity and unresolved occurrence without asserting validity');
 
 $reflection = new ReflectionMethod(App\Services\ChecadorRawPunchReadService::class, 'readPage');

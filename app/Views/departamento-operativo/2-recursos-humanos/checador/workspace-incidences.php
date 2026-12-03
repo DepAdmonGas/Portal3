@@ -59,6 +59,8 @@ $canManageIncidences = ($incidenceCanCreate ?? false) === true || $canReviseInci
                     <table id="m06-incidences-table" class="table table-striped table-bordered align-middle w-100 portal-table" style="font-size: .82rem;"
                            data-checador-m06-incidences
                            data-m06-workplace-id="<?= (int) ($selectedWorkplaceId ?? 0) ?>"
+                           data-m06-initial-worker="<?= (int) ($incidencePathWorkerId ?? 0) ?>"
+                           data-m06-initial-date="<?= $esc($incidencePathDate ?? '') ?>"
                            data-m06-workplace-name="<?= $esc($selectedWorkplaceName ?? 'Localidad') ?>"
                            data-m06-can-revise="<?= $canReviseIncidences ? '1' : '0' ?>"
                            data-m06-can-resolve="<?= !empty($lifecyclePermissions['resolve']) ? '1' : '0' ?>"
@@ -140,7 +142,7 @@ $canManageIncidences = ($incidenceCanCreate ?? false) === true || $canReviseInci
         <form method="post" action="/departamento-operativo/recursos-humanos/checador/incidencias/data" data-m06-filter-form x-data="m06IncidenceFilters" @submit.prevent="buscar">
             <div class="modal-body row g-3">
                 <input type="hidden" name="_csrf_token" value="<?= $esc(\App\Core\CsrfToken::token()) ?>">
-                <div class="col-12"><label class="form-label" for="m06-filter-worker">Trabajador</label><div class="select2-modal-field w-100"><select class="form-select w-100" id="m06-filter-worker" name="worker_id" x-model="filters.worker_id" data-m06-worker-select="filter"><option value="">Todos</option><?php foreach ($workers as $worker): ?><option value="<?= (int) ($worker['worker_id'] ?? 0) ?>"><?= $esc($worker['full_name'] ?? 'Nombre no disponible') ?> · <?= (int) ($worker['worker_id'] ?? 0) ?></option><?php endforeach; ?></select></div></div>
+                <div class="col-12"><label class="form-label" for="m06-filter-worker">Trabajador</label><div class="select2-modal-field w-100"><select class="form-select w-100" id="m06-filter-worker" name="worker_id" x-model="filters.worker_id" data-m06-worker-select="filter"><option value="">Todos</option><?php foreach ($workers as $worker): ?><option value="<?= (int) ($worker['worker_id'] ?? 0) ?>" <?= (int) ($incidencePathWorkerId ?? 0) === (int) ($worker['worker_id'] ?? 0) ? 'selected' : '' ?>><?= $esc($worker['full_name'] ?? 'Nombre no disponible') ?> · <?= (int) ($worker['worker_id'] ?? 0) ?></option><?php endforeach; ?></select></div></div>
                 <div class="col-12"><label class="form-label" for="m06-filter-category">Tipo de incidencia</label><select class="form-select" id="m06-filter-category" name="category" x-model="filters.category"><option value="">Todos</option><?php foreach ($categories as $code => $label): ?><option value="<?= $esc($code) ?>"><?= $esc($label) ?></option><?php endforeach; ?></select></div>
                 <div class="col-sm-6"><label class="form-label" for="m06-filter-start">Desde</label><input class="form-control" type="date" id="m06-filter-start" name="start_date" x-model="filters.start_date"></div>
                 <div class="col-sm-6"><label class="form-label" for="m06-filter-end">Hasta</label><input class="form-control" type="date" id="m06-filter-end" name="end_date" x-model="filters.end_date"></div>
@@ -160,7 +162,7 @@ $canManageIncidences = ($incidenceCanCreate ?? false) === true || $canReviseInci
 <div class="modal fade" id="m06-incidence-create-modal" tabindex="-1" aria-labelledby="m06-incidence-create-title" aria-hidden="true" data-m06-auto-open="<?= $feedback !== null && ($feedback['type'] ?? '') === 'error' ? '1' : '0' ?>" data-m06-select2-modal>
     <div class="modal-dialog modal-dialog-centered modal-lg modal-dialog-scrollable"><div class="modal-content">
         <div class="modal-header modal-colored-header bg-primary text-white"><h2 class="modal-title text-white h5" id="m06-incidence-create-title"><i class="ti ti-plus me-1" aria-hidden="true"></i>Nueva incidencia</h2><button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Cerrar"></button></div>
-        <form method="post" action="/departamento-operativo/recursos-humanos/checador/incidencias/crear">
+        <form method="post" action="/departamento-operativo/recursos-humanos/checador/incidencias/crear" data-m06-create-form data-m06-deadline-url="/departamento-operativo/recursos-humanos/checador/incidencias/data" data-m06-create-ready="<?= (($incidenceWriterReady ?? false) === true && ($incidenceRosterAvailable ?? false) === true) ? '1' : '0' ?>">
             <div class="modal-body row g-3">
                 <input type="hidden" name="_csrf_token" value="<?= $esc(\App\Core\CsrfToken::token()) ?>">
                 <input type="hidden" name="workplace_id" value="<?= (int) ($selectedWorkplaceId ?? 0) ?>">
@@ -170,13 +172,14 @@ $canManageIncidences = ($incidenceCanCreate ?? false) === true || $canReviseInci
                 <div class="col-12 col-md-6"><label class="form-label" for="m06-create-category">Tipo</label><select class="form-select" id="m06-create-category" name="category" required><option value="">Selecciona</option><?php foreach ($categories as $code => $label): ?><option value="<?= $esc($code) ?>" <?= ($formValues['category'] ?? '') === $code ? 'selected' : '' ?>><?= $esc($label) ?></option><?php endforeach; ?></select></div>
                 <div class="col-12 col-md-6"><label class="form-label" for="m06-create-start">Fecha de inicio</label><input class="form-control" type="date" id="m06-create-start" name="start_date" value="<?= $esc($formValues['start_date'] ?? '') ?>" required></div>
                 <div class="col-12 col-md-6"><label class="form-label" for="m06-create-end">Fecha de término</label><input class="form-control" type="date" id="m06-create-end" name="end_date" value="<?= $esc($formValues['end_date'] ?? '') ?>" required></div>
+                <div class="col-12"><div class="alert alert-secondary mb-0" role="status" aria-live="polite" data-m06-deadline>Selecciona al trabajador y el periodo para consultar la fecha límite.</div></div>
                 <div class="col-12"><label class="form-label" for="m06-create-reason">Motivo o descripción</label><textarea class="form-control" id="m06-create-reason" name="reason" rows="3" maxlength="5000" required><?= $esc($formValues['reason'] ?? '') ?></textarea></div>
                 <div class="col-12"><label class="form-label" for="m06-create-evidence">Referencia de evidencia (opcional)</label><input class="form-control" id="m06-create-evidence" name="evidence_reference" maxlength="100" value="<?= $esc($formValues['evidence_reference'] ?? '') ?>"></div>
                 <div class="col-12"><div class="form-check"><input class="form-check-input" type="checkbox" id="m06-confirm-create" name="confirm_create" value="1" required><label class="form-check-label" for="m06-confirm-create">Confirmo el registro de esta incidencia para la persona y periodo seleccionados.</label></div></div>
             </div>
             <div class="modal-footer">
                 <div class="row g-0 ms-auto w-100 justify-content-end">
-                    <div class="col-12 col-md-auto d-grid"><button type="submit" class="btn btn-success" <?= (($incidenceWriterReady ?? false) !== true || ($incidenceRosterAvailable ?? false) !== true) ? 'disabled' : '' ?>><i class="ti ti-check me-1" aria-hidden="true"></i>Guardar incidencia</button></div>
+                    <div class="col-12 col-md-auto d-grid"><button type="submit" class="btn btn-success" data-m06-create-submit disabled><i class="ti ti-check me-1" aria-hidden="true"></i>Guardar incidencia</button></div>
                 </div>
             </div>
         </form>

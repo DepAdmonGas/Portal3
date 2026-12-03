@@ -117,7 +117,7 @@ $assert(str_contains($html, 'data-bs-target="#checador-filter-modal"')
     && str_contains($html, 'id="date" name="date" type="date"')
     && str_contains($html, 'id="worker_id" name="worker_id" class="form-select"')
     && str_contains($html, 'select2-modal-field is-select2-pending')
-    && str_contains($html, '<option value="900001">Ana García · N.º EMP-009</option>')
+    && str_contains($html, '<option value="900001">Ana García</option>')
     && str_contains($html, 'data-checador-ajax')
     && !str_contains($html, 'name="workplace_id"')
     && str_contains($html, 'data-checador-search-action="search"')
@@ -127,10 +127,30 @@ $assert(str_contains($html, 'data-bs-target="#checador-filter-modal"')
     && !str_contains($html, 'Limpiar filtros'), 'filter modal retains only Cancel and Search, with server-derived station scope');
 $assert(count(array_filter($renderedIds, static fn(int $count): bool => $count > 1)) === 0
     && substr_count($html, 'style="font-size: .82rem;"') === 1, 'rendered daily view has unique control IDs and the institutional table typography');
-$assert(str_contains($mainTable, 'Ana García') && str_contains($mainTable, 'EMP-009')
-    && str_contains($mainTable, '08:00') && str_contains($mainTable, '1.ª entrada')
-    && str_contains($mainTable, '1.ª salida') && str_contains($mainTable, '2.ª entrada') && str_contains($mainTable, '2.ª salida')
-    && str_contains($mainTable, 'Horario efectivo') && str_contains($mainTable, 'Estado'), 'main row retains the prior column layout with current schedule and status labels');
+$assert(str_contains($mainTable, 'Ana García') && !str_contains($mainTable, 'EMP-009')
+    && str_contains($mainTable, '08:00') && str_contains($mainTable, '>Entrada</th>')
+    && str_contains($mainTable, 'Salida a comida') && str_contains($mainTable, '>Regreso</th>') && str_contains($mainTable, '>Salida</th>')
+    && str_contains($mainTable, 'Horario efectivo') && str_contains($mainTable, 'Estado'), 'main row shows the requested names and attendance columns');
+$singleVars = $vars;
+$singleVars['attendanceRows'][0]['schedule']['horario_local']['segmentos'][0]['tipo_segmento'] = 'WORK';
+$singleVars['attendanceRows'][0]['schedule']['horario_local']['segmentos'][0]['ordinal'] = 1;
+$singleHtml = $render($singleVars);
+preg_match('/<tr data-worker-id="900001">([\s\S]*?)<\/tr>/', $singleHtml, $singleRow);
+preg_match_all('/<td(?:\s[^>]*)?>([\s\S]*?)<\/td>/', $singleRow[1] ?? '', $singleCells);
+$assert(str_contains($singleCells[1][1] ?? '', '08:00') && !str_contains($singleCells[1][2] ?? '', '12:00')
+    && !str_contains($singleCells[1][3] ?? '', '12:00') && str_contains($singleCells[1][4] ?? '', '12:00'),
+    'a single persisted work segment places its exit in the final column, not lunch');
+$splitVars = $singleVars;
+$splitVars['attendanceRows'][0]['schedule']['horario_local']['segmentos'][] = [
+    'ordinal' => 2, 'tipo_segmento' => 'WORK', 'hora_inicio_local' => '13:00:00', 'hora_fin_local' => '17:00:00', 'dia_offset_fin' => 0,
+];
+$splitVars['attendanceRows'][0]['slots']['ENTRY:2'] = ['event' => $entry, 'time_local' => ['date' => '2026-10-23', 'time' => '13:00'], 'ambiguous' => false];
+$splitVars['attendanceRows'][0]['slots']['EXIT:2'] = ['event' => $exit, 'time_local' => ['date' => '2026-10-23', 'time' => '17:00'], 'ambiguous' => false];
+$splitHtml = $render($splitVars);
+preg_match('/<tr data-worker-id="900001">([\s\S]*?)<\/tr>/', $splitHtml, $splitRow);
+preg_match_all('/<td(?:\s[^>]*)?>([\s\S]*?)<\/td>/', $splitRow[1] ?? '', $splitCells);
+$assert(str_contains($splitCells[1][2] ?? '', '12:00') && str_contains($splitCells[1][3] ?? '', '13:00')
+    && str_contains($splitCells[1][4] ?? '', '17:00'), 'two persisted work segments retain their exact associations');
 $assert(str_contains($mainTable, 'Pendiente de clasificación')
     && !str_contains($mainTable, 'Marcaciones observadas: 19:06, 20:11')
     && str_contains($html, '19:06') && str_contains($html, '20:11'),
@@ -208,8 +228,53 @@ $assert(str_contains($partialTable[0] ?? '', '10:57') && str_contains($partialTa
     && !str_contains($partialTable[0] ?? '', 'Jornada pendiente de evaluación')
     && !str_contains($partialTable[0] ?? '', 'Marcación observada:'),
     'persisted partial ENTRY renders local time with a single provisional status');
-$assert(str_contains($partialHtml, '10:57:04') && str_contains($partialHtml, 'Resultado provisional')
+$assert(str_contains($partialHtml, '10:57:04') && str_contains($partialTable[0] ?? '', 'Salida pendiente · provisional')
+    && !str_contains($partialHtml, 'Resultado provisional')
     && !str_contains($partialTable[0] ?? '', '10:57:04'), 'modal shows recorded seconds and provisional status while compact slots keep HH:mm');
+
+$latenessVars = $vars;
+$latenessVars['attendanceRows'][0]['status'] = 'evaluated';
+$latenessVars['attendanceRows'][0]['p1_status'] = 'EXACT_PAIR';
+$latenessVars['attendanceRows'][0]['p2_status'] = 'CALCULATED';
+$latenessVars['attendanceRows'][0]['automatic_lateness'] = [
+    'availability' => 'available', 'status' => 'RETARDO', 'provisional_indicator' => null,
+    'tolerance_seconds' => 1200, 'delta_seconds' => 1800,
+    'scheduled_start_utc' => '2026-10-23 14:00:00', 'entry_occurred_at_utc' => '2026-10-23 14:30:00',
+    'timezone' => 'America/Mexico_City', 'policy_version' => '7', 'policy_effective_from' => '2026-01-01',
+    'justified' => false, 'justification_available' => true,
+];
+$latenessHtml = $render($latenessVars);
+preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $latenessHtml, $latenessRow);
+$assert(str_contains($latenessRow[1] ?? '', 'Retardo')
+    && str_contains($latenessRow[1] ?? '', 'bg-danger-subtle')
+    && substr_count($latenessRow[1] ?? '', 'checador-attendance-status-badge') === 1,
+    'definitive lateness replaces only the single operational status badge');
+$assert(str_contains($latenessHtml, 'Hora programada') && str_contains($latenessHtml, '2026-10-23 08:00:00')
+    && str_contains($latenessHtml, '2026-10-23 08:30:00') && str_contains($latenessHtml, '20 min')
+    && str_contains($latenessHtml, '+30 min') && str_contains($latenessHtml, 'Puntualidad'),
+    'lateness detail shows local scheduled/recorded times, applied tolerance, factual delta and policy detail');
+$possibleVars = $latenessVars;
+$possibleVars['attendanceRows'][0]['status'] = 'incomplete';
+$possibleVars['attendanceRows'][0]['p2_status'] = 'PENDING_SYNC';
+$possibleVars['attendanceRows'][0]['automatic_lateness'] = [...$latenessVars['attendanceRows'][0]['automatic_lateness'],
+    'status' => 'PROVISIONAL', 'provisional_indicator' => 'POSIBLE_RETARDO', 'justified' => false];
+$possibleHtml = $render($possibleVars);
+preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $possibleHtml, $possibleRow);
+$assert(str_contains($possibleRow[1] ?? '', 'Posible retardo') && str_contains($possibleRow[1] ?? '', 'bg-warning-subtle')
+    && substr_count($possibleRow[1] ?? '', 'checador-attendance-status-badge') === 1,
+    'persisted provisional positive indicator uses one amber badge');
+$justifiedVars = $latenessVars;
+$justifiedVars['attendanceRows'][0]['automatic_lateness']['justified'] = true;
+$justifiedHtml = $render($justifiedVars);
+preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $justifiedHtml, $justifiedRow);
+$assert(str_contains($justifiedRow[1] ?? '', 'Retardo justificado') && str_contains($justifiedHtml, 'Autorizada y vinculada a esta jornada'),
+    'authorized linked justification has a distinct badge and user-facing detail');
+$absenceVars = $latenessVars;
+$absenceVars['attendanceRows'][0]['administrative_evaluation'] = ['status' => 'FALTA', 'human_review_status' => 'REVIEWED_APPROVED'];
+$absenceHtml = $render($absenceVars);
+preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $absenceHtml, $absenceRow);
+$assert(str_contains($absenceRow[1] ?? '', 'Falta registrada') && !str_contains($absenceRow[1] ?? '', 'Retardo</span>'),
+    'authorized administrative absence keeps precedence over lateness');
 $crossDateVars = $vars;
 $crossDateVars['attendanceRows'][0]['additional_events'][0]['local_time'] = ['date' => '2026-10-24', 'time' => '00:06', 'time_seconds' => '00:06:42'];
 $crossDateHtml = $render($crossDateVars);
@@ -222,7 +287,7 @@ $assert(str_contains($operationalPunchTable, 'table-responsive')
 $assert(str_contains($crossDateSection[0] ?? '', '00:06:42')
     && preg_match('/<td class="text-nowrap">2026-10-24 00:06:42<\/td>/', $crossDateSection[0] ?? '') === 1,
     'operational punches show the stored local time including seconds and the different local date');
-$assert(str_contains($mainTable, 'Horario guardado para la fecha: 08:00–17:00')
+$assert(str_contains($mainTable, '08:00–17:00') && !str_contains($mainTable, 'Horario guardado para la fecha:')
     && str_contains($html, 'Horario guardado para la fecha: 08:00–17:00')
     && !str_contains($html, 'Información técnica'), 'table stays compact and the detail uses a plain schedule description');
 $scheduleStateVars = $vars;
@@ -243,7 +308,7 @@ $assert(str_contains($html, '<div class="datatables">') && str_contains($html, '
 $incompleteVars = $vars;
 $incompleteVars['attendanceCoverage'] = ['complete' => false];
 $incompleteHtml = $render($incompleteVars);
-$assert(str_contains($incompleteHtml, 'Cobertura no confirmada')
+$assert(str_contains($incompleteHtml, 'No se puede confirmar que estén todas las marcaciones')
     && str_contains($incompleteHtml, 'Una celda vacía no confirma una ausencia.'), 'incomplete attendance coverage remains explicitly uncertain');
 $errorVars = $vars;
 $errorVars['state'] = 'error';
@@ -345,8 +410,8 @@ $assert(!str_contains($authorizedHtml, 'Registrar incidencia')
     && !str_contains($authorizedHtml, 'idempotency_key'), 'synthetic M01 menu exposes only detail preview and no administrative actions');
 $vars['demoMode'] = false;
 $authorizedHtml = $render($vars);
-$assert(substr_count($authorizedHtml, 'href="/departamento-operativo/recursos-humanos/checador/incidencias?workplace_id=14&amp;date=2026-10-23&amp;snapshot_ref=snapshot%2Fref-1&amp;worker_id=900001"') === 1
-    && str_contains($authorizedHtml, 'href="/departamento-operativo/recursos-humanos/checador/incidencias?workplace_id=14&amp;date=2026-10-23&amp;snapshot_ref=snapshot%2Fref-1&amp;worker_id=900001"')
+$assert(substr_count($authorizedHtml, 'href="/departamento-operativo/recursos-humanos/checador/incidencias/900001/2026-10-23"') === 1
+    && str_contains($authorizedHtml, 'href="/departamento-operativo/recursos-humanos/checador/incidencias/900001/2026-10-23"')
     && !str_contains($authorizedHtml, 'action="/departamento-operativo/recursos-humanos/checador/incidencias/crear"')
     && !str_contains($authorizedHtml, 'name="idempotency_key"'), 'incidence entry link appears only with existing server-provided permission and key and does not submit a write');
 
