@@ -247,14 +247,18 @@ $latenessVars['attendanceRows'][0]['automatic_lateness'] = [
 ];
 $latenessHtml = $render($latenessVars);
 preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $latenessHtml, $latenessRow);
-$assert(str_contains($latenessRow[1] ?? '', 'Entrada y salida registradas')
-    && str_contains($latenessRow[1] ?? '', 'Puntualidad: Retardo')
+$latenessBadge = [];
+preg_match('/<span\\b[^>]*class="[^"]*checador-attendance-status-badge[^"]*"[^>]*>(.*?)<\\/span>/su', $latenessRow[1] ?? '', $latenessBadge);
+$latenessBadgeText = trim(preg_replace('/\\s+/u', ' ', strip_tags($latenessBadge[1] ?? '')) ?? '');
+$assert($latenessBadgeText === 'Retardo'
+    && !str_contains($latenessRow[1] ?? '', 'Puntualidad:')
+    && !str_contains($latenessRow[1] ?? '', 'Falta registrada')
     && substr_count($latenessRow[1] ?? '', 'bg-danger-subtle') === 0
     && substr_count($latenessRow[1] ?? '', 'checador-attendance-status-badge') === 1,
-    'definitive lateness remains separate from the single attendance status badge');
+    'confirmed persisted lateness is the single primary attendance status');
 $assert(str_contains($latenessHtml, 'Hora programada') && str_contains($latenessHtml, '2026-10-23 08:00:00')
     && str_contains($latenessHtml, '2026-10-23 08:30:00') && str_contains($latenessHtml, '20 min')
-    && str_contains($latenessHtml, '+30 min') && str_contains($latenessHtml, 'Puntualidad'),
+    && str_contains($latenessHtml, '+30 min') && str_contains($latenessHtml, 'Retardo'),
     'lateness detail shows local scheduled/recorded times, applied tolerance, factual delta and policy detail');
 $possibleVars = $latenessVars;
 $possibleVars['attendanceRows'][0]['status'] = 'incomplete';
@@ -265,7 +269,8 @@ $possibleVars['attendanceRows'][0]['automatic_lateness'] = [...$latenessVars['at
 $possibleHtml = $render($possibleVars);
 preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $possibleHtml, $possibleRow);
 $assert(str_contains($possibleRow[1] ?? '', 'Entrada y salida registradas')
-    && str_contains($possibleRow[1] ?? '', 'Puntualidad: Posible retardo')
+    && str_contains($possibleRow[1] ?? '', 'Posible retardo')
+    && !str_contains($possibleRow[1] ?? '', 'Puntualidad:')
     && substr_count($possibleRow[1] ?? '', 'bg-warning-subtle') === 0
     && substr_count($possibleRow[1] ?? '', 'checador-attendance-status-badge') === 1,
     'persisted possible lateness is a secondary label and does not replace the attendance status');
@@ -278,7 +283,7 @@ $pendingRetardoVars['attendanceRows'][0]['slots']['EXIT:1']['time_local'] = null
 $pendingRetardoHtml = $render($pendingRetardoVars);
 preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $pendingRetardoHtml, $pendingRetardoRow);
 $assert(str_contains($pendingRetardoRow[1] ?? '', 'Salida pendiente')
-    && str_contains($pendingRetardoRow[1] ?? '', 'Puntualidad: Posible retardo')
+    && str_contains($pendingRetardoRow[1] ?? '', 'Posible retardo')
     && substr_count($pendingRetardoRow[1] ?? '', 'checador-attendance-status-badge') === 1,
     'persisted provisional lateness remains visible alongside a pending exit without claiming a final retardo');
 $confirmedPendingRetardoVars = $pendingRetardoVars;
@@ -286,10 +291,15 @@ $confirmedPendingRetardoVars['attendanceRows'][0]['automatic_lateness'] = [...$l
     'status' => 'RETARDO', 'provisional_indicator' => null, 'justified' => false];
 $confirmedPendingRetardoHtml = $render($confirmedPendingRetardoVars);
 preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $confirmedPendingRetardoHtml, $confirmedPendingRetardoRow);
-$assert(str_contains($confirmedPendingRetardoRow[1] ?? '', 'Salida pendiente')
-    && str_contains($confirmedPendingRetardoRow[1] ?? '', 'Puntualidad: Retardo')
+$confirmedPendingRetardoBadge = [];
+preg_match('/<span\\b[^>]*class="[^"]*checador-attendance-status-badge[^"]*"[^>]*>(.*?)<\\/span>/su', $confirmedPendingRetardoRow[1] ?? '', $confirmedPendingRetardoBadge);
+$confirmedPendingRetardoBadgeText = trim(preg_replace('/\\s+/u', ' ', strip_tags($confirmedPendingRetardoBadge[1] ?? '')) ?? '');
+$assert($confirmedPendingRetardoBadgeText === 'Retardo'
+    && str_contains($confirmedPendingRetardoRow[1] ?? '', 'Sincronización pendiente')
+    && !str_contains($confirmedPendingRetardoRow[1] ?? '', 'Salida pendiente')
+    && !str_contains($confirmedPendingRetardoRow[1] ?? '', 'Puntualidad:')
     && substr_count($confirmedPendingRetardoRow[1] ?? '', 'checador-attendance-status-badge') === 1,
-    'persisted definitive retardo remains visible alongside a pending exit');
+    'confirmed retardo leads when exit is pending while incomplete calculation remains visible');
 $justifiedVars = $latenessVars;
 $justifiedVars['attendanceRows'][0]['automatic_lateness']['justified'] = true;
 $justifiedHtml = $render($justifiedVars);
@@ -301,7 +311,8 @@ $absenceVars['attendanceRows'][0]['administrative_evaluation'] = ['status' => 'F
 $absenceHtml = $render($absenceVars);
 preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $absenceHtml, $absenceRow);
 $assert(str_contains($absenceRow[1] ?? '', 'Falta registrada')
-    && str_contains($absenceRow[1] ?? '', 'Puntualidad: Retardo')
+    && str_contains($absenceRow[1] ?? '', 'Retardo')
+    && !str_contains($absenceRow[1] ?? '', 'Puntualidad:')
     && substr_count($absenceRow[1] ?? '', 'checador-attendance-status-badge') === 1,
     'authorized administrative absence remains the main attendance status while punctuality stays separate');
 $temporaryCases = [
@@ -658,8 +669,9 @@ $unclassifiedCells = [];
 preg_match_all('/<td(?:\\s[^>]*)?>([\\s\\S]*?)<\\/td>/', $unclassifiedRowMatch[1] ?? '', $unclassifiedCells);
 $assert(($unclassifiedRow['first_observed_event']['event']['event_uuid'] ?? '') === 'UNSCHEDULED-OBSERVED-1'
     && str_contains($unclassifiedCells[1][1] ?? '', '08:29')
-    && str_contains($unclassifiedCells[1][1] ?? '', 'Observada')
-    && str_contains($unclassifiedRowMatch[1] ?? '', 'Pendiente de clasificación')
+    && !str_contains($unclassifiedCells[1][1] ?? '', 'Observada')
+    && !str_contains($unclassifiedRowMatch[1] ?? '', 'Primera marcación observada')
+    && str_contains($unclassifiedRowMatch[1] ?? '', 'Sin horario asignado')
     && !str_contains($unclassifiedCells[1][2] ?? '', 'Entrada registrada'),
     'an unscheduled persisted event appears as the first observed time without being classified as an entry');
 
@@ -679,7 +691,7 @@ preg_match('/<tr data-worker-id="900014">([\\s\\S]*?)<\\/tr>/', $dayOffHtml, $da
 $dayOffCells = [];
 preg_match_all('/<td(?:\\s[^>]*)?>([\\s\\S]*?)<\\/td>/', $dayOffRowMatch[1] ?? '', $dayOffCells);
 $assert(str_contains($dayOffCells[1][1] ?? '', '08:28')
-    && str_contains($dayOffCells[1][1] ?? '', 'Observada')
+    && !str_contains($dayOffCells[1][1] ?? '', 'Observada')
     && str_contains($dayOffRowMatch[1] ?? '', 'Marcación en descanso')
     && ($dayOffRow['worked_seconds'] ?? null) === null
     && !str_contains(strip_tags($dayOffRowMatch[1] ?? ''), 'Tiempo trabajado:'),

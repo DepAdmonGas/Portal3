@@ -1157,8 +1157,8 @@ if(preg_match('~<tr data-worker-id="990008">(.*?)</tr>~su',$coverageDailyHtml,$c
     &&preg_match('~<span\b[^>]*class="[^"]*checador-attendance-status-badge[^"]*"[^>]*>(.*?)</span>~su',$coverageDailyRow[1],$coverageDailyBadge)===1)
     $coverageDailyStatusBadgeText=trim(preg_replace('/\s+/u',' ',strip_tags($coverageDailyBadge[1]))??'');
 $coverageM11Displayed=$coverageDailyHttp===200&&str_contains($coverageDailyHtml,'Synthetic comodines worker')
-    &&$coverageDailyStatusBadgeText==='Entrada y salida registradas'
-    &&str_contains($coverageDailyRow[1]??'','Puntualidad: Retardo')
+    &&$coverageDailyStatusBadgeText==='Retardo'
+    &&!str_contains($coverageDailyRow[1]??'','Puntualidad:')
     &&substr_count($coverageDailyRow[1]??'','checador-attendance-status-badge')===1
     &&str_contains($coverageDailyHtml,'Retardo')&&str_contains($coverageDailyHtml,'Hora programada')
     &&str_contains($coverageDailyHtml,'Hora registrada')&&str_contains($coverageDailyHtml,'Tolerancia aplicada')
@@ -1418,7 +1418,8 @@ $p02LateChecks=[
         &&$p02LateSql['id_marcacion_entrada']!==null&&$p02LateSql['id_marcacion_salida']===null
         &&$p02LateSql['segundos_trabajados_totales']===null,
     'portal_displays_open_journey_and_provisional_lateness'=>$p02LateHttp===200
-        &&str_contains($p02LateRow,'Pendiente de revisión')&&str_contains($p02LateRow,'Puntualidad: Posible retardo')
+        &&str_contains($p02LateRow,'Pendiente de revisión')&&str_contains($p02LateRow,'Posible retardo')
+        &&!str_contains($p02LateRow,'Puntualidad:')
         &&str_contains($p02LateRow,$p02LateEntryLocal->format('H:i'))&&!str_contains($p02LateRow,'Falta')
         &&!str_contains($p02LateRow,'Sincronización pendiente'),
 ];
@@ -1505,7 +1506,7 @@ $observedIdentity->bind_param('isiisi',$observedDevice,$observedWorkerRest,$obse
 ingestT09ForDate(1,$date,$observedUuid,$observedKey,$observedSecret,$observedGeneration,'T09-DAY-OFF',true,$observedWorkerRest,"$date".'T14:28:55Z');
 ingestT09ForDate(2,$date,$observedUuid,$observedKey,$observedSecret,$observedGeneration,'T09-UNSCHEDULED',true,$observedWorkerUnscheduled,"$date".'T14:29:11Z');
 $observedScenarios=[
-    990015=>['uuid'=>'T09-UNSCHEDULED-2','local'=>'08:29','utc'=>$date.' 14:29:11','schedule'=>'UNSCHEDULED','badge'=>'Pendiente de clasificación'],
+    990015=>['uuid'=>'T09-UNSCHEDULED-2','local'=>'08:29','utc'=>$date.' 14:29:11','schedule'=>'UNSCHEDULED','badge'=>'Sin horario asignado'],
     990016=>['uuid'=>'T09-DAY-OFF-1','local'=>'08:28','utc'=>$date.' 14:28:55','schedule'=>'DAY_OFF','badge'=>'Marcación en descanso'],
 ];
 $observedFailures=[];$observedResults=[];
@@ -1528,7 +1529,8 @@ foreach($observedScenarios as $workerId=>$expected){
         'schedule_resolution'=>$schedule['estado_jornada']===$expected['schedule'],
         'no_manufactured_journey'=>$scheduleCount===0&&$pairingCount===0&&$calculationCount===0&&$associatedCount===0,
         'portal_http_200'=>$http===200,
-        'observed_local_time'=>str_contains($entryCell,$expected['local'])&&str_contains($entryCell,'Observada'),
+        'observed_local_time'=>str_contains($entryCell,$expected['local'])
+            &&!str_contains($entryCell,'Observada')&&!str_contains($entryCell,'Primera marcación observada'),
         'clear_operational_status'=>$badge===$expected['badge'],
         'no_absence_or_sync_claim'=>!str_contains($row,'Falta')&&!str_contains($row,'Sincronización pendiente'),
     ];

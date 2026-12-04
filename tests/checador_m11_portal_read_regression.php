@@ -57,7 +57,8 @@ $assert(str_contains($controller, "\$row['automatic_lateness']")
     && str_contains($controller, "\$row['temporary_attendance']")
     && str_contains($view, "'Posible retardo'") && str_contains($view, "'Retardo justificado'")
     && str_contains($view, "'ENTRADA_PENDIENTE'") && str_contains($view, "'ENTRADA_VENCIDA'") && str_contains($view, "'POSIBLE_FALTA'")
-    && str_contains($view, 'Puntualidad: <?=')
+    && str_contains($view, "\$viewRow['punctuality_label']")
+    && !str_contains($view, 'Puntualidad: <?=')
     && str_contains($view, 'Diferencia de llegada')
     && !str_contains($view, 'Retardo automático:'), 'daily controller and view present M11 in plain language without a second business rule');
 

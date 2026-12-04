@@ -95,7 +95,10 @@ $statusPresentation = static fn(string $status): array => match ($status) {
     'exit_pending' => ['Salida pendiente', 'bg-warning-subtle border border-warning-subtle text-body-emphasis', 'ti-clock'],
     'classification_pending' => ['Pendiente de clasificación', 'bg-info-subtle border border-info-subtle text-body-emphasis', 'ti-clock'],
     'no_observed_event' => ['Sin marcación', 'bg-body-secondary border text-body-emphasis', 'ti-minus'],
+    'unscheduled_marked' => ['Sin horario asignado', 'bg-info-subtle border border-info-subtle text-body-emphasis', 'ti-calendar-off'],
     'day_off_marked' => ['Marcación en descanso', 'bg-primary-subtle border border-primary-subtle text-body-emphasis', 'ti-info-circle'],
+    'automatic_lateness' => ['Retardo', 'bg-warning-subtle border border-warning-subtle text-body-emphasis', 'ti-clock-exclamation'],
+    'justified_lateness' => ['Retardo justificado', 'bg-warning-subtle border border-warning-subtle text-body-emphasis', 'ti-circle-check'],
     'punches_unavailable' => ['Marcaciones no disponibles', 'bg-danger-subtle border border-danger-subtle text-body-emphasis', 'ti-alert-triangle'],
     'journey_unavailable' => ['Resultado de asistencia no disponible', 'bg-danger-subtle border border-danger-subtle text-body-emphasis', 'ti-alert-triangle'],
     'journey_not_evaluated' => ['Pendiente de evaluación', 'bg-info-subtle border border-info-subtle text-body-emphasis', 'ti-clock'],
@@ -266,8 +269,9 @@ foreach ($attendanceRows as $rowIndex => $attendanceRow) {
     $firstObserved = is_array($attendanceRow['first_observed_event'] ?? null)
         ? $attendanceRow['first_observed_event'] : null;
     $entryObservedOnly = false;
-    $observedScheduleContext = in_array($scheduleStatus, ['DAY_OFF', 'UNSCHEDULED', 'UNSCHEDULED_DAY'], true)
+    $noScheduleAssigned = in_array($scheduleStatus, ['UNSCHEDULED', 'UNSCHEDULED_DAY'], true)
         || ($schedule === null && ($attendanceRow['schedule_error'] ?? null) === 'unassigned');
+    $observedScheduleContext = $scheduleStatus === 'DAY_OFF' || $noScheduleAssigned;
     $protectedObservedState = in_array($rowStatus, [
         'ambiguous', 'review', 'pending_review', 'journey_unavailable', 'punches_unavailable', 'calculation_unavailable',
     ], true);
@@ -280,6 +284,9 @@ foreach ($attendanceRows as $rowIndex => $attendanceRow) {
     if ($scheduleStatus === 'DAY_OFF' && $firstObserved !== null && $entry === null && $exit === null
         && !$protectedObservedState) {
         $rowStatus = 'day_off_marked';
+    } elseif ($noScheduleAssigned && $firstObserved !== null && $entry === null && $exit === null
+        && !$protectedObservedState) {
+        $rowStatus = 'unscheduled_marked';
     }
     $status = $statusPresentation($rowStatus);
     if (in_array($rowStatus, ['incomplete', 'journey_not_evaluated', 'classification_pending'], true)) {
@@ -301,6 +308,7 @@ foreach ($attendanceRows as $rowIndex => $attendanceRow) {
         ? $attendanceRow['temporary_attendance'] : null;
     $temporaryAttendanceStatus = strtoupper(trim((string) ($temporaryAttendance['status'] ?? '')));
     $temporaryAttendanceAvailable = ($temporaryAttendance['availability'] ?? '') === 'available';
+    $officialCalculationPending = in_array((string) ($attendanceRow['p2_status'] ?? ''), ['PENDING_SYNC', 'PENDING_SYNC_COMPLETION'], true);
     $persistedProvisional = $latenessStatus === 'PROVISIONAL'
         || in_array((string) ($attendanceRow['p1_status'] ?? ''), ['PENDING_SYNC_COMPLETION'], true)
         || in_array((string) ($attendanceRow['p2_status'] ?? ''), ['PENDING_SYNC', 'PENDING_SYNC_COMPLETION'], true);
@@ -340,6 +348,20 @@ foreach ($attendanceRows as $rowIndex => $attendanceRow) {
         $latenessStatus === 'PROVISIONAL' && $latenessIndicator === 'SIN_POSIBLE_RETARDO' => 'Dentro de tolerancia',
         default => null,
     };
+    $criticalSyncStatusLabel = null;
+    $confirmedAbsence = $evaluationStatus === 'FALTA' && $humanReviewStatus !== 'REVIEWED_REJECTED';
+    $criticalAttendanceState = $protectedAttendanceStatus
+        || $rowStatus === 'unscheduled_marked'
+        || $humanReviewStatus === 'PENDING_REVIEW'
+        || $evaluationStatus === 'REVIEW_REQUIRED'
+        || $confirmedAbsence;
+    if ($latenessStatus === 'RETARDO' && !$criticalAttendanceState && !$temporalWithoutPunches) {
+        $status = $statusPresentation(!empty($lateness['justified']) ? 'justified_lateness' : 'automatic_lateness');
+        $punctualityLabel = null;
+        if ($officialCalculationPending) {
+            $criticalSyncStatusLabel = 'Sincronización pendiente';
+        }
+    }
     $latenessDetailState = match (true) {
         $latenessStatus === 'RETARDO' && !empty($lateness['justified']) => 'Retardo justificado',
         $latenessStatus === 'RETARDO' => 'Retardo',
@@ -398,6 +420,7 @@ foreach ($attendanceRows as $rowIndex => $attendanceRow) {
         'automatic_lateness' => $lateness,
         'temporary_attendance' => $temporaryAttendance,
         'punctuality_label' => $punctualityLabel,
+        'critical_sync_status_label' => $criticalSyncStatusLabel,
         'lateness_detail_state' => $latenessDetailState,
         'lateness_scheduled_local' => $latenessScheduledLocal,
         'lateness_entry_local' => $latenessEntryLocal,
@@ -408,7 +431,7 @@ foreach ($attendanceRows as $rowIndex => $attendanceRow) {
         'evidence' => $evidence,
         'persisted_pairing_subset' => ($attendanceRow['persisted_pairing_subset'] ?? false) === true,
         'p1_coverage_status' => strtoupper((string) ($attendanceRow['p1_coverage_status'] ?? '')),
-        'official_calculation_pending' => in_array((string) ($attendanceRow['p2_status'] ?? ''), ['PENDING_SYNC', 'PENDING_SYNC_COMPLETION'], true),
+        'official_calculation_pending' => $officialCalculationPending,
         'evaluation_incomplete' => !$evaluatedRawEventsComplete
             && ($evaluatedRawEventCount !== null || $evaluatedRawEvents !== null),
         'status' => $status,
@@ -521,10 +544,9 @@ if ($rosterFallbackDisplayed) {
                                             <?php if (($slotValue['ambiguous'] ?? false) === true): ?>
                                                 <span class="text-warning-emphasis">Requiere revisión</span>
                                             <?php elseif ($time !== null): ?>
-                                                <time class="fw-semibold" datetime="<?= $esc((string) ($time['utc'] ?? '')) ?>" title="<?= $viewRow['entry_observed_only'] && $slotKey === 'ENTRY:1' ? 'Primera marcación observada; pendiente de clasificación.' : 'Hora local' ?><?= (($time['date'] ?? $selectedDate) !== $selectedDate) ? ' · ' . $esc((string) ($time['date'] ?? '')) : '' ?>">
+                                                <time class="fw-semibold" datetime="<?= $esc((string) ($time['utc'] ?? '')) ?>">
                                                     <?= $esc(substr((string) ($time['time'] ?? '—'), 0, 5)) ?>
                                                     <?php if (($time['date'] ?? $selectedDate) !== $selectedDate): ?><span class="d-block small text-muted">Fecha local: <?= $esc((string) $time['date']) ?></span><?php endif; ?>
-                                                    <?php if ($viewRow['entry_observed_only'] && $slotKey === 'ENTRY:1'): ?><span class="d-block small text-muted">Observada</span><?php endif; ?>
                                                 </time>
                                             <?php elseif (is_array($slot['event'])): ?>
                                                 <span class="text-muted">Hora local no disponible</span>
@@ -533,7 +555,7 @@ if ($rosterFallbackDisplayed) {
                                     <?php endforeach; ?>
                                     <td>
                                         <span class="badge checador-attendance-status-badge rounded-pill fw-semibold d-inline-flex align-items-center gap-1 <?= $esc($viewRow['status'][1]) ?>"><i class="ti <?= $esc($viewRow['status'][2]) ?>" aria-hidden="true"></i><?= $esc($viewRow['status'][0]) ?></span>
-                                        <?php if (is_string($viewRow['punctuality_label'] ?? null)): ?><span class="d-block small text-muted mt-1">Puntualidad: <?= $esc($viewRow['punctuality_label']) ?></span><?php endif; ?>
+                                        <?php if (is_string($viewRow['critical_sync_status_label'] ?? null)): ?><span class="d-block small text-muted mt-1"><?= $esc($viewRow['critical_sync_status_label']) ?></span><?php elseif (is_string($viewRow['punctuality_label'] ?? null)): ?><span class="d-block small text-muted mt-1"><?= $esc($viewRow['punctuality_label']) ?></span><?php endif; ?>
                                     </td>
                                     <td class="text-center">
                                         <?php if ($viewRow['incidence_count'] !== null): ?>
