@@ -2798,7 +2798,9 @@ final class ChecadorController extends BaseController
                 'administrativePinFeedback' => $administrativePinFeedback,
                 'demoMode' => $demoMode,
                 'configurationFeedback' => Session::pull('checador_configuration_feedback', null),
-                'attendancePolicyWritesEnabled' => !$demoMode && !empty($configuration['permissions']['policy_edit']),
+                'attendancePolicyWritesEnabled' => !$demoMode
+                    && !empty($configuration['permissions']['policy_edit'])
+                    && \App\Services\ChecadorDailyReadService::attendancePolicyApiPostOperationsEnabled(),
                 'm11ConfigurationWritesEnabled' => !$demoMode && (
                     !empty($configuration['permissions']['positions_edit'])
                     || !empty($configuration['permissions']['reader_profile_edit'])
@@ -2816,7 +2818,7 @@ final class ChecadorController extends BaseController
                     '/assets/js/vendor.min.js',
                     '/assets/libs/datatables.net/js/jquery.dataTables.min.js',
                     '/assets/js/core/module-station-selector.js',
-                    '/assets/js/departamento-operativo/2-recursos-humanos/checador.attendance-policy.init.js?v=20261126-1',
+                    '/assets/js/departamento-operativo/2-recursos-humanos/checador.attendance-policy.init.js?v=20261203-1',
                     '/assets/js/departamento-operativo/2-recursos-humanos/checador.m11-positions.init.js?v=20261201-9',
                     '/assets/js/departamento-operativo/2-recursos-humanos/checador.m11-reader-profile.init.js?v=20261103-2',
                     '/assets/js/departamento-operativo/2-recursos-humanos/checador.m11-device-link.init.js?v=20261124-2',
@@ -3556,6 +3558,18 @@ final class ChecadorController extends BaseController
         $effectiveDate = is_string($input['effective_from_local_date'] ?? null) ? trim($input['effective_from_local_date']) : '';
         $tolerance = $input['retardo_tolerance_minutes'] ?? null;
         $deadline = $input['incidence_deadline_days'] ?? null;
+        $thresholdFieldPresent = array_key_exists('possible_absence_threshold_minutes', $input);
+        $thresholdRaw = $input['possible_absence_threshold_minutes'] ?? null;
+        $thresholdText = is_scalar($thresholdRaw) ? trim((string) $thresholdRaw) : '';
+        $thresholdProvided = $thresholdFieldPresent && $thresholdText !== '';
+        $toleranceText = is_scalar($tolerance) ? trim((string) $tolerance) : '';
+        $toleranceInteger = preg_match('/\A(?:0|[1-9][0-9]*)\z/D', $toleranceText) === 1
+            ? filter_var($toleranceText, FILTER_VALIDATE_INT) : false;
+        $thresholdInteger = $thresholdProvided && preg_match('/\A(?:0|[1-9][0-9]*)\z/D', $thresholdText) === 1
+            ? filter_var($thresholdText, FILTER_VALIDATE_INT) : false;
+        $thresholdValid = !$thresholdFieldPresent
+            || (is_scalar($thresholdRaw) && ($thresholdText === ''
+                || ($toleranceInteger !== false && $thresholdInteger !== false && (int) $thresholdInteger > (int) $toleranceInteger)));
         $approvedClassification = ['early_entry_allowed_minutes' => '10', 'duplicate_punch_window_minutes' => '5', 'exit_priority_window_minutes' => '60'];
         $classificationValid = true;
         foreach ($approvedClassification as $field => $expected) {
@@ -3580,10 +3594,14 @@ final class ChecadorController extends BaseController
         }
         if ($workplaceId === null || !self::isCivilDate($effectiveDate)
             || !is_scalar($tolerance) || !is_scalar($deadline)
+            || !$thresholdValid
             || !preg_match('/\A[A-Za-z0-9._:-]{1,64}\z/', $idempotencyKey)
             || (string) ($input['confirm_policy'] ?? '') !== '1') {
-            if ($wantsJson) $jsonFail(422, 'invalid_input', 'Completa los valores y la fecha de vigencia solicitados.');
-            self::configurationFeedback('error', 'Completa los valores y la fecha de vigencia solicitados. No se guardó ningún cambio.', $workplaceId);
+            $message = !$thresholdValid
+                ? 'El umbral de posible falta debe ser un número entero mayor que la tolerancia.'
+                : 'Completa los valores y la fecha de vigencia solicitados.';
+            if ($wantsJson) $jsonFail(422, 'invalid_input', $message);
+            self::configurationFeedback('error', $message . ' No se guardó ningún cambio.', $workplaceId);
             self::redirect($redirect);
         }
 
@@ -3599,43 +3617,58 @@ final class ChecadorController extends BaseController
             self::configurationFeedback('error', 'El modo demostración no permite guardar políticas operativas.', $workplaceId);
             self::redirect($redirect);
         }
+        if (!ChecadorDailyReadService::attendancePolicyApiPostOperationsEnabled()) {
+            if ($wantsJson) $jsonFail(403, 'api_post_disabled', 'La edición de políticas M11 no está habilitada en este entorno.');
+            self::configurationFeedback('error', 'La edición de políticas M11 no está habilitada en este entorno.', $workplaceId);
+            self::redirect($redirect);
+        }
         $user = Auth::user();
         if (!$user) {
             if ($wantsJson) $jsonFail(401, 'unauthenticated', 'La sesión ya no es válida. Inicia sesión nuevamente.');
             self::configurationFeedback('error', 'La sesión ya no es válida. Inicia sesión nuevamente.', $workplaceId);
             self::redirect($redirect);
         }
-        $saved = (new ChecadorAttendancePolicyStoreService())->create(
-            $user, $workplaceId, $effectiveDate, $tolerance, $deadline, $idempotencyKey
+        $saved = (new ChecadorDailyReadService())->createAttendancePolicy(
+            $user, $workplaceId, $effectiveDate, $tolerance, $deadline,
+            $thresholdProvided ? $thresholdText : null, $thresholdProvided, $idempotencyKey
         );
         if (!($saved['ok'] ?? false)) {
-            $error = (string) ($saved['error'] ?? 'attendance_policy_write_failed');
+            $errorData = is_array($saved['error'] ?? null) ? $saved['error'] : [];
+            $error = (string) ($errorData['kind'] ?? $saved['error'] ?? 'attendance_policy_write_failed');
+            $apiCode = (string) ($errorData['api_code'] ?? '');
+            $apiHttpStatus = (int) ($errorData['status'] ?? 0);
             $status = match ($error) {
-                'permission_denied' => 403,
-                'idempotency_conflict', 'policy_date_conflict', 'policy_version_date_conflict' => 409,
-                'policy_must_be_prospective' => 422,
-                'invalid_policy_input' => 422,
-                'demo_mode' => 403,
+                'api_authorization', 'permission_denied', 'api_post_disabled', 'demo_operation_blocked' => 403,
+                'idempotency_conflict', 'administrative_conflict' => 409,
+                'bad_request', 'policy_validation' => 422,
+                'api_authentication' => 401,
                 default => 503,
             };
             $message = match ($error) {
                 'permission_denied' => 'No tienes autorización efectiva para editar la política de esta localidad.',
-                'idempotency_conflict' => 'La clave de solicitud ya está asociada a otros valores; conserva la clave sólo para reintentar los mismos datos.',
-                'policy_date_conflict', 'policy_version_date_conflict' => 'Ya existe una versión para esa fecha o la vigencia no sigue la secuencia persistida.',
-                'policy_must_be_prospective' => 'La fecha debe ser posterior al día local vigente.',
-                'invalid_policy_input' => 'Revisa la fecha, los valores y la clave de solicitud.',
-                'demo_mode' => 'El modo demostración no permite guardar políticas operativas.',
-                'workplace_timezone_unresolved' => 'No se pudo confirmar la zona horaria persistida de esta localidad.',
-                default => 'No fue posible guardar y confirmar la política en la base de datos.',
+                'api_authorization' => 'El API no autorizó la localidad o la edición de esta política.',
+                'api_post_disabled' => 'La edición de políticas M11 no está habilitada en este entorno.',
+                'demo_operation_blocked' => 'El modo demostración no permite guardar políticas operativas.',
+                'api_authentication' => 'La autenticación para consultar el escritor de asistencia no está disponible.',
+                'idempotency_conflict', 'administrative_conflict' => 'La solicitud entra en conflicto con una versión existente. Conserva la clave sólo para reintentar los mismos valores.',
+                'bad_request', 'policy_validation' => 'El API rechazó la fecha o los valores de la nueva versión. Revisa la tolerancia y el umbral.',
+                'attendance_policy_readback_mismatch' => 'El API aceptó la solicitud, pero la lectura posterior no confirmó los mismos valores.',
+                default => 'No fue posible confirmar la política mediante el escritor de asistencia. Consulta el estado antes de reintentar.',
             };
-            if ($wantsJson) $jsonFail($status, $error, $message, ['retry_idempotency_key' => $idempotencyKey]);
+            $metadata = ['retry_idempotency_key' => $idempotencyKey];
+            if ($apiCode !== '') $metadata['api_error_code'] = $apiCode;
+            if ($apiHttpStatus > 0) $metadata['api_http_status'] = $apiHttpStatus;
+            if (in_array($error, ['api_unavailable', 'timeout', 'connectivity', 'attendance_policy_readback_mismatch'], true)) {
+                $metadata['consult_url'] = $redirect;
+            }
+            if ($wantsJson) $jsonFail($status, $error, $message, $metadata);
             self::configurationFeedback('error', $message, $workplaceId);
             self::redirect($redirect);
         }
 
         $message = !empty($saved['created'])
-            ? 'La nueva vigencia se guardó en la base de datos y se confirmó mediante lectura posterior.'
-            : 'La vigencia ya existía con esos valores y se confirmó mediante lectura SQL; no se creó otra versión.';
+            ? 'La nueva vigencia se guardó y se confirmó mediante una consulta posterior.'
+            : 'La vigencia ya existía con esos valores y se confirmó mediante una consulta posterior; no se creó otra versión.';
         if ($wantsJson) JsonResponse::send([
             'ok' => true,
             'message' => $message,
@@ -7087,6 +7120,8 @@ final class ChecadorController extends BaseController
                 $row['p2_status'] = $journey['p2_status'] ?? null;
                 $row['automatic_lateness'] = is_array($journey['automatic_lateness'] ?? null)
                     ? $journey['automatic_lateness'] : null;
+                $row['temporary_attendance'] = is_array($journey['temporary_attendance'] ?? null)
+                    ? $journey['temporary_attendance'] : null;
                 $row['journey_trace'] = [
                     'journey_id' => $journey['id'] ?? null,
                     'pairing_id' => $journey['pairing']['id'] ?? null,

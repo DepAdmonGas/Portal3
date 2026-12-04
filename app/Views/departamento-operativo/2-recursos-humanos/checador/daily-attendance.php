@@ -278,6 +278,10 @@ foreach ($attendanceRows as $rowIndex => $attendanceRow) {
     $humanReviewStatus = strtoupper(trim((string) ($evaluation['human_review_status'] ?? '')));
     $latenessStatus = strtoupper(trim((string) ($lateness['status'] ?? '')));
     $latenessIndicator = strtoupper(trim((string) ($lateness['provisional_indicator'] ?? '')));
+    $temporaryAttendance = is_array($attendanceRow['temporary_attendance'] ?? null)
+        ? $attendanceRow['temporary_attendance'] : null;
+    $temporaryAttendanceStatus = strtoupper(trim((string) ($temporaryAttendance['status'] ?? '')));
+    $temporaryAttendanceAvailable = ($temporaryAttendance['availability'] ?? '') === 'available';
     $persistedProvisional = $latenessStatus === 'PROVISIONAL'
         || in_array((string) ($attendanceRow['p1_status'] ?? ''), ['PENDING_SYNC_COMPLETION'], true)
         || in_array((string) ($attendanceRow['p2_status'] ?? ''), ['PENDING_SYNC', 'PENDING_SYNC_COMPLETION'], true);
@@ -285,17 +289,38 @@ foreach ($attendanceRows as $rowIndex => $attendanceRow) {
         'review', 'ambiguous', 'pending_review', 'journey_unavailable', 'punches_unavailable',
         'calculation_unavailable', 'day_off_recorded',
     ], true);
-    if ($humanReviewStatus === 'PENDING_REVIEW' || $evaluationStatus === 'REVIEW_REQUIRED') {
+    // An automatic pending evaluation is not a human decision. A canonical
+    // temporal status may describe a no-punch journey even while J1 is open.
+    $temporalWithoutPunches = $temporaryAttendanceAvailable
+        && in_array($temporaryAttendanceStatus, ['ENTRADA_PENDIENTE', 'ENTRADA_VENCIDA', 'POSIBLE_FALTA'], true)
+        && ($attendanceRow['observed_count'] ?? null) === 0
+        && ($attendanceRow['p1_status'] ?? '') === 'PENDING_SYNC_COMPLETION'
+        && !$hasUnclassifiedEvent && $ambiguousSlots === []
+        && !in_array($rowStatus, ['ambiguous', 'review', 'journey_unavailable', 'punches_unavailable', 'calculation_unavailable', 'day_off_recorded'], true)
+        && !in_array($humanReviewStatus, ['REVIEWED_APPROVED', 'REVIEWED_REJECTED'], true)
+        && $evaluationStatus !== 'FALTA';
+    if ($temporalWithoutPunches) {
+        $protectedAttendanceStatus = false;
+    }
+    if (($humanReviewStatus === 'PENDING_REVIEW' || $evaluationStatus === 'REVIEW_REQUIRED') && !$temporalWithoutPunches) {
         $status = $statusPresentation('pending_review');
     } elseif ($evaluationStatus === 'FALTA' && $humanReviewStatus !== 'REVIEWED_REJECTED') {
         $status = $statusPresentation('authorized_absence');
-    } elseif (!$protectedAttendanceStatus && $latenessIndicator === 'POSIBLE_RETARDO') {
-        $status = ['Posible retardo', 'bg-warning-subtle border border-warning-subtle text-body-emphasis', 'ti-clock-exclamation'];
-    } elseif (!$protectedAttendanceStatus && $latenessStatus === 'RETARDO') {
-        $status = !empty($lateness['justified'])
-            ? ['Retardo justificado', 'bg-info-subtle border border-info-subtle text-body-emphasis', 'ti-circle-check']
-            : ['Retardo', 'bg-danger-subtle border border-danger-subtle text-body-emphasis', 'ti-clock-exclamation'];
+    } elseif (!$protectedAttendanceStatus && $temporaryAttendanceAvailable && $temporaryAttendanceStatus === 'ENTRADA_PENDIENTE') {
+        $status = ['Entrada pendiente', 'bg-info-subtle border border-info-subtle text-body-emphasis', 'ti-clock'];
+    } elseif (!$protectedAttendanceStatus && $temporaryAttendanceAvailable && $temporaryAttendanceStatus === 'ENTRADA_VENCIDA') {
+        $status = ['Entrada vencida', 'bg-warning-subtle border border-warning-subtle text-body-emphasis', 'ti-clock-exclamation'];
+    } elseif (!$protectedAttendanceStatus && $temporaryAttendanceAvailable && $temporaryAttendanceStatus === 'POSIBLE_FALTA') {
+        $status = ['Posible falta', 'bg-warning-subtle border border-warning-subtle text-body-emphasis', 'ti-alert-triangle'];
     }
+    $punctualityLabel = match (true) {
+        $latenessStatus === 'RETARDO' && !empty($lateness['justified']) => 'Retardo justificado',
+        $latenessStatus === 'RETARDO' => 'Retardo',
+        $latenessStatus === 'SIN_RETARDO' => 'Sin retardo',
+        $latenessStatus === 'PROVISIONAL' && $latenessIndicator === 'POSIBLE_RETARDO' => 'Posible retardo',
+        $latenessStatus === 'PROVISIONAL' && $latenessIndicator === 'SIN_POSIBLE_RETARDO' => 'Dentro de tolerancia',
+        default => null,
+    };
     $latenessDetailState = match (true) {
         $latenessStatus === 'RETARDO' && !empty($lateness['justified']) => 'Retardo justificado',
         $latenessStatus === 'RETARDO' => 'Retardo',
@@ -347,6 +372,8 @@ foreach ($attendanceRows as $rowIndex => $attendanceRow) {
         'schedule_differences' => is_array($attendanceRow['schedule_differences'] ?? null) ? $attendanceRow['schedule_differences'] : [],
         'administrative_evaluation' => $evaluation,
         'automatic_lateness' => $lateness,
+        'temporary_attendance' => $temporaryAttendance,
+        'punctuality_label' => $punctualityLabel,
         'lateness_detail_state' => $latenessDetailState,
         'lateness_scheduled_local' => $latenessScheduledLocal,
         'lateness_entry_local' => $latenessEntryLocal,
@@ -480,6 +507,7 @@ if ($rosterFallbackDisplayed) {
                                     <?php endforeach; ?>
                                     <td>
                                         <span class="badge checador-attendance-status-badge rounded-pill fw-semibold d-inline-flex align-items-center gap-1 <?= $esc($viewRow['status'][1]) ?>"><i class="ti <?= $esc($viewRow['status'][2]) ?>" aria-hidden="true"></i><?= $esc($viewRow['status'][0]) ?></span>
+                                        <?php if (is_string($viewRow['punctuality_label'] ?? null)): ?><span class="d-block small text-muted mt-1">Puntualidad: <?= $esc($viewRow['punctuality_label']) ?></span><?php endif; ?>
                                     </td>
                                     <td class="text-center">
                                         <?php if ($viewRow['incidence_count'] !== null): ?>

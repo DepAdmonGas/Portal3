@@ -367,10 +367,10 @@ $assert(str_contains($readService, '$detailsComplete = false') && str_contains($
     && str_contains($readService, "'partial' : 'ready'"), 'template-detail failures are reported as partial instead of appearing complete');
 
 $policyReaderPath = $methodSlice($readService, "} elseif (\$policyRead['allowed'] ?? false) {", "if (\$workerId !== null && self::isCivilDate(\$date)) {");
-$assert(str_contains($readService, 'authorizeAttendancePolicy') && str_contains($policyReaderPath, 'ChecadorAttendancePolicyStoreService')
-    && str_contains($policyReaderPath, 'readCurrent($workplaceId)')
-    && !str_contains($policyReaderPath, 'readCurrentAttendancePolicy')
-    && !str_contains($policyReaderPath, '/api/v2/attendance-policies'), 'policy reading uses the Checador V2 permission and direct SQL store');
+$assert(str_contains($readService, 'authorizeAttendancePolicy') && str_contains($policyReaderPath, 'readCurrentAttendancePolicy($user, $workplaceId)')
+    && !str_contains($policyReaderPath, 'ChecadorAttendancePolicyStoreService')
+    && str_contains(file_get_contents(dirname(__DIR__) . '/app/Services/ChecadorDailyReadService.php') ?: '', "'api/v2/attendance-policies'"),
+    'policy reading uses the existing authorized M11 endpoint and never substitutes a Portal3 SQL read');
 $assert(str_contains($readService, 'getShiftTemplates($user, $page, $pageSize, $workplaceId)')
     && str_contains($readService, 'getShiftTemplateVersion($user, (string) $template[\'clave\'], (int) $template[\'version\'], $workplaceId)')
     && str_contains($readService, "['GLOBAL', 'STATION']")
@@ -400,6 +400,8 @@ $scheduleHeaderStart = strpos($templateAdminHtml, 'id="m04-template-catalog-head
 $scheduleTableStart = strpos($templateAdminHtml, 'caption class="visually-hidden">Horarios disponibles');
 $readOnlyAdminHtml = $renderTemplateAdmin($adminCatalog, false);
 $assert(str_contains($writeHtml, 'id="attendance-policy-edit-button"')
+    && str_contains($writeHtml, 'name="possible_absence_threshold_minutes"')
+    && str_contains($writeHtml, 'Sin configurar')
     && !str_contains($writeHtml, 'openHistoryModal()')
     && str_contains($writeHtml, 'href="/departamento-operativo/recursos-humanos/checador/horarios-turnos"'), 'policy edit action and schedule shortcut retain their independent targets');
 $assert(substr_count($templateAdminHtml, 'id="m04-btn-new-template"') === 1

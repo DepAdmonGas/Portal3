@@ -235,6 +235,7 @@ $assert(str_contains($partialHtml, '10:57:04') && str_contains($partialTable[0] 
 
 $latenessVars = $vars;
 $latenessVars['attendanceRows'][0]['status'] = 'evaluated';
+$latenessVars['attendanceRows'][0]['recognized_attendance'] = 'entry_exit_recorded';
 $latenessVars['attendanceRows'][0]['p1_status'] = 'EXACT_PAIR';
 $latenessVars['attendanceRows'][0]['p2_status'] = 'CALCULATED';
 $latenessVars['attendanceRows'][0]['automatic_lateness'] = [
@@ -246,24 +247,28 @@ $latenessVars['attendanceRows'][0]['automatic_lateness'] = [
 ];
 $latenessHtml = $render($latenessVars);
 preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $latenessHtml, $latenessRow);
-$assert(str_contains($latenessRow[1] ?? '', 'Retardo')
-    && str_contains($latenessRow[1] ?? '', 'bg-danger-subtle')
+$assert(str_contains($latenessRow[1] ?? '', 'Entrada y salida registradas')
+    && str_contains($latenessRow[1] ?? '', 'Puntualidad: Retardo')
+    && substr_count($latenessRow[1] ?? '', 'bg-danger-subtle') === 0
     && substr_count($latenessRow[1] ?? '', 'checador-attendance-status-badge') === 1,
-    'definitive lateness replaces only the single operational status badge');
+    'definitive lateness remains separate from the single attendance status badge');
 $assert(str_contains($latenessHtml, 'Hora programada') && str_contains($latenessHtml, '2026-10-23 08:00:00')
     && str_contains($latenessHtml, '2026-10-23 08:30:00') && str_contains($latenessHtml, '20 min')
     && str_contains($latenessHtml, '+30 min') && str_contains($latenessHtml, 'Puntualidad'),
     'lateness detail shows local scheduled/recorded times, applied tolerance, factual delta and policy detail');
 $possibleVars = $latenessVars;
 $possibleVars['attendanceRows'][0]['status'] = 'incomplete';
+$possibleVars['attendanceRows'][0]['recognized_attendance'] = 'entry_exit_recorded';
 $possibleVars['attendanceRows'][0]['p2_status'] = 'PENDING_SYNC';
 $possibleVars['attendanceRows'][0]['automatic_lateness'] = [...$latenessVars['attendanceRows'][0]['automatic_lateness'],
     'status' => 'PROVISIONAL', 'provisional_indicator' => 'POSIBLE_RETARDO', 'justified' => false];
 $possibleHtml = $render($possibleVars);
 preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $possibleHtml, $possibleRow);
-$assert(str_contains($possibleRow[1] ?? '', 'Posible retardo') && str_contains($possibleRow[1] ?? '', 'bg-warning-subtle')
+$assert(str_contains($possibleRow[1] ?? '', 'Entrada y salida registradas')
+    && str_contains($possibleRow[1] ?? '', 'Puntualidad: Posible retardo')
+    && substr_count($possibleRow[1] ?? '', 'bg-warning-subtle') === 0
     && substr_count($possibleRow[1] ?? '', 'checador-attendance-status-badge') === 1,
-    'persisted provisional positive indicator uses one amber badge');
+    'persisted possible lateness is a secondary label and does not replace the attendance status');
 $justifiedVars = $latenessVars;
 $justifiedVars['attendanceRows'][0]['automatic_lateness']['justified'] = true;
 $justifiedHtml = $render($justifiedVars);
@@ -274,8 +279,66 @@ $absenceVars = $latenessVars;
 $absenceVars['attendanceRows'][0]['administrative_evaluation'] = ['status' => 'FALTA', 'human_review_status' => 'REVIEWED_APPROVED'];
 $absenceHtml = $render($absenceVars);
 preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $absenceHtml, $absenceRow);
-$assert(str_contains($absenceRow[1] ?? '', 'Falta registrada') && !str_contains($absenceRow[1] ?? '', 'Retardo</span>'),
-    'authorized administrative absence keeps precedence over lateness');
+$assert(str_contains($absenceRow[1] ?? '', 'Falta registrada')
+    && str_contains($absenceRow[1] ?? '', 'Puntualidad: Retardo')
+    && substr_count($absenceRow[1] ?? '', 'checador-attendance-status-badge') === 1,
+    'authorized administrative absence remains the main attendance status while punctuality stays separate');
+$temporaryCases = [
+    ['ENTRADA_PENDIENTE', 'Entrada pendiente'],
+    ['ENTRADA_VENCIDA', 'Entrada vencida'],
+    ['POSIBLE_FALTA', 'Posible falta'],
+];
+foreach ($temporaryCases as [$temporaryStatus, $expectedLabel]) {
+    $temporaryVars = $vars;
+    $temporaryVars['attendanceRows'][0]['status'] = 'incomplete';
+    $temporaryVars['attendanceRows'][0]['temporary_attendance'] = [
+        'availability' => 'available', 'status' => $temporaryStatus, 'threshold_seconds' => 3600,
+    ];
+    $temporaryHtml = $render($temporaryVars);
+    preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $temporaryHtml, $temporaryRow);
+    preg_match('/<span\\b[^>]*class="[^"]*checador-attendance-status-badge[^"]*"[^>]*>(.*?)<\\/span>/su', $temporaryRow[1] ?? '', $temporaryBadge);
+    $temporaryLabel = trim(preg_replace('/\\s+/u', ' ', strip_tags($temporaryBadge[1] ?? '')) ?? '');
+    $assert($temporaryLabel === $expectedLabel
+        && substr_count($temporaryRow[1] ?? '', 'checador-attendance-status-badge') === 1
+        && ($temporaryStatus !== 'POSIBLE_FALTA' || !str_contains($temporaryRow[1] ?? '', 'Falta registrada')),
+        "persisted {$temporaryStatus} maps to {$expectedLabel} without creating an administrative absence");
+}
+$recognizedVars = $vars;
+$recognizedVars['attendanceRows'][0]['recognized_attendance'] = 'entry_exit_recorded';
+$recognizedVars['attendanceRows'][0]['temporary_attendance'] = ['availability' => 'available', 'status' => 'ENTRADA_RECONOCIDA'];
+$recognizedHtml = $render($recognizedVars);
+preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $recognizedHtml, $recognizedRow);
+$assert(str_contains($recognizedRow[1] ?? '', 'Entrada y salida registradas'),
+    'ENTRADA_RECONOCIDA retains the M01 status derived from its recognized marks');
+$notApplicableVars = $recognizedVars;
+$notApplicableVars['attendanceRows'][0]['temporary_attendance']['status'] = 'NO_APLICA';
+$notApplicableHtml = $render($notApplicableVars);
+preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $notApplicableHtml, $notApplicableRow);
+$assert(str_contains($notApplicableRow[1] ?? '', 'Entrada y salida registradas'),
+    'NO_APLICA does not replace the contractual attendance status');
+$indeterminateVars = $vars;
+$indeterminateVars['attendanceRows'][0]['status'] = 'pending_review';
+$indeterminateVars['attendanceRows'][0]['temporary_attendance'] = ['availability' => 'available', 'status' => 'INDETERMINADO'];
+$indeterminateHtml = $render($indeterminateVars);
+preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $indeterminateHtml, $indeterminateRow);
+$assert(str_contains($indeterminateRow[1] ?? '', 'Pendiente de revisión')
+    && !str_contains($indeterminateRow[1] ?? '', 'Posible falta') && !str_contains($indeterminateRow[1] ?? '', 'Falta registrada'),
+    'INDETERMINADO leaves the M01 review state without inventing an absence');
+$ambiguousTemporaryVars = $vars;
+$ambiguousTemporaryVars['attendanceRows'][0]['status'] = 'ambiguous';
+$ambiguousTemporaryVars['attendanceRows'][0]['temporary_attendance'] = ['availability' => 'available', 'status' => 'POSIBLE_FALTA'];
+$ambiguousTemporaryHtml = $render($ambiguousTemporaryVars);
+preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $ambiguousTemporaryHtml, $ambiguousTemporaryRow);
+$assert(str_contains($ambiguousTemporaryRow[1] ?? '', 'Pendiente de revisión')
+    && !str_contains($ambiguousTemporaryRow[1] ?? '', 'Posible falta'),
+    'an ambiguous M01 journey is not overwritten by a temporary M11 status');
+$absenceWithTemporaryVars = $absenceVars;
+$absenceWithTemporaryVars['attendanceRows'][0]['temporary_attendance'] = ['availability' => 'available', 'status' => 'POSIBLE_FALTA'];
+$absenceWithTemporaryHtml = $render($absenceWithTemporaryVars);
+preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $absenceWithTemporaryHtml, $absenceWithTemporaryRow);
+$assert(str_contains($absenceWithTemporaryRow[1] ?? '', 'Falta registrada')
+    && !str_contains($absenceWithTemporaryRow[1] ?? '', 'Posible falta'),
+    'an authorized human absence decision is not replaced by a temporary status');
 $crossDateVars = $vars;
 $crossDateVars['attendanceRows'][0]['additional_events'][0]['local_time'] = ['date' => '2026-10-24', 'time' => '00:06', 'time_seconds' => '00:06:42'];
 $crossDateHtml = $render($crossDateVars);

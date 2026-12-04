@@ -48,6 +48,7 @@ document.addEventListener('alpine:init', () => {
                 effective_from_local_date: form.elements.effective_from_local_date.value,
                 retardo_tolerance_minutes: form.elements.retardo_tolerance_minutes.value,
                 incidence_deadline_days: form.elements.incidence_deadline_days.value,
+                possible_absence_threshold_minutes: form.elements.possible_absence_threshold_minutes.value,
                 early_entry_allowed_minutes: form.elements.early_entry_allowed_minutes.value,
                 duplicate_punch_window_minutes: form.elements.duplicate_punch_window_minutes.value,
                 exit_priority_window_minutes: form.elements.exit_priority_window_minutes.value,
@@ -83,6 +84,8 @@ document.addEventListener('alpine:init', () => {
                 effective_from_local_date: effectiveFrom,
                 retardo_tolerance_minutes: String(policy.retardo_tolerance_minutes ?? ''),
                 incidence_deadline_days: String(policy.incidence_deadline_days ?? ''),
+                possible_absence_threshold_minutes: policy.possible_absence_threshold_minutes == null
+                    ? '' : String(policy.possible_absence_threshold_minutes),
                 early_entry_allowed_minutes: '10',
                 duplicate_punch_window_minutes: '5',
                 exit_priority_window_minutes: '60',
@@ -92,6 +95,7 @@ document.addEventListener('alpine:init', () => {
             date.value = effectiveFrom;
             form.elements.retardo_tolerance_minutes.value = this.editorDefaults.retardo_tolerance_minutes;
             form.elements.incidence_deadline_days.value = this.editorDefaults.incidence_deadline_days;
+            form.elements.possible_absence_threshold_minutes.value = this.editorDefaults.possible_absence_threshold_minutes;
             for (const field of ['early_entry_allowed_minutes', 'duplicate_punch_window_minutes', 'exit_priority_window_minutes']) form.elements[field].value = this.editorDefaults[field];
             form.elements.confirm_policy.checked = false;
         },
@@ -110,6 +114,7 @@ document.addEventListener('alpine:init', () => {
                 form.elements.effective_from_local_date.value = this.editorDefaults.effective_from_local_date;
                 form.elements.retardo_tolerance_minutes.value = this.editorDefaults.retardo_tolerance_minutes;
                 form.elements.incidence_deadline_days.value = this.editorDefaults.incidence_deadline_days;
+                form.elements.possible_absence_threshold_minutes.value = this.editorDefaults.possible_absence_threshold_minutes;
                 for (const field of ['early_entry_allowed_minutes', 'duplicate_punch_window_minutes', 'exit_priority_window_minutes']) form.elements[field].value = this.editorDefaults[field];
             }
             form.elements.confirm_policy.checked = false;
@@ -145,8 +150,11 @@ document.addEventListener('alpine:init', () => {
                 const date = form.elements.effective_from_local_date;
                 const toleranceInput = form.elements.retardo_tolerance_minutes;
                 const deadlineInput = form.elements.incidence_deadline_days;
+                const thresholdInput = form.elements.possible_absence_threshold_minutes;
                 const tolerance = Number(toleranceInput.value);
                 const deadline = Number(deadlineInput.value);
+                const thresholdText = thresholdInput.value.trim();
+                const threshold = thresholdText === '' ? null : Number(thresholdText);
                 if (!date.value || date.validity.rangeUnderflow) {
                     this.fieldErrors.effective_from_local_date = 'Selecciona una fecha de vigencia permitida.';
                 }
@@ -156,10 +164,21 @@ document.addEventListener('alpine:init', () => {
                 if (!Number.isInteger(deadline) || deadline < 0 || deadline > 30) {
                     this.fieldErrors.incidence_deadline_days = 'Usa un número entero de 0 a 30 días.';
                 }
+                if (thresholdText !== '' && (!Number.isSafeInteger(threshold) || threshold <= tolerance)) {
+                    this.fieldErrors.possible_absence_threshold_minutes = 'Usa un número entero mayor que la tolerancia.';
+                }
                 if (!form.elements.confirm_policy.checked) {
                     this.fieldErrors.confirm_policy = 'Confirma los valores para continuar.';
                 }
                 form.reportValidity();
+                return;
+            }
+            const thresholdText = form.elements.possible_absence_threshold_minutes.value.trim();
+            const toleranceValue = Number(form.elements.retardo_tolerance_minutes.value);
+            const thresholdValue = thresholdText === '' ? null : Number(thresholdText);
+            if (thresholdText !== '' && (!Number.isSafeInteger(thresholdValue) || thresholdValue <= toleranceValue)) {
+                this.fieldErrors.possible_absence_threshold_minutes = 'Usa un número entero mayor que la tolerancia.';
+                form.elements.possible_absence_threshold_minutes.classList.add('is-invalid');
                 return;
             }
             const approved = { early_entry_allowed_minutes: '10', duplicate_punch_window_minutes: '5', exit_priority_window_minutes: '60' };

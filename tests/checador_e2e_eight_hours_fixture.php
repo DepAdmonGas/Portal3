@@ -26,7 +26,7 @@ $p02Timezone=new DateTimeZone('America/Mexico_City');$p02NowRaw=new DateTimeImmu
 $coverageDate=(new DateTimeImmutable($date,new DateTimeZone('UTC')))->modify('last friday')->format('Y-m-d');
 $coverageWeekStart=(new DateTimeImmutable($coverageDate,new DateTimeZone('UTC')))->modify('monday this week')->format('Y-m-d');
 $coverageWeekEnd=(new DateTimeImmutable($coverageWeekStart,new DateTimeZone('UTC')))->modify('+7 days')->format('Y-m-d');
-$db->query("INSERT INTO tb_estaciones(numlista,nombre,estatus) VALUES(991001,'Synthetic T01',0)");
+$db->query("INSERT INTO tb_estaciones(numlista,nombre,estatus) VALUES(991001,'Synthetic T01',0)");$homePhysical=(int)$db->insert_id;
 $db->query("INSERT INTO op_rh_localidades(numlista,localidad,recuperacion_vapores) VALUES(991001,'Synthetic T01','')");$station=(int)$db->insert_id;
 $db->query("INSERT INTO tb_estaciones(numlista,nombre,estatus) VALUES(991002,'Synthetic coverage station',0)");$coveragePhysical=(int)$db->insert_id;
 $db->query("INSERT INTO op_rh_localidades(numlista,localidad,recuperacion_vapores) VALUES(991002,'Synthetic coverage station','')");$coverageLocality=(int)$db->insert_id;
@@ -62,9 +62,6 @@ $db->query("INSERT INTO op_rh_v2_turnos_asignaciones(id_personal,id_estacion,id_
     (990005,$station,$template,'HABITUAL','$weekday','$date2',1),
     (990006,$station,$template,'HABITUAL','$weekday2','$date2',1),
     (990007,$station,$template,'HABITUAL','$weekday','$date2',1)");
-$db->query("INSERT INTO op_rh_v2_turnos_plantillas(clave,version,nombre,tipo_turno) VALUES('T03',1,'Synthetic interrupted coverage 20 to 06','NOCTURNO')");$p01Template=(int)$db->insert_id;
-$db->query("INSERT INTO op_rh_v2_turnos_segmentos(id_plantilla,ordinal,tipo_segmento,hora_inicio_local,hora_fin_local,dia_offset_inicio,dia_offset_fin) VALUES($p01Template,1,'WORK','20:00:00','06:00:00',0,1)");
-$db->query("INSERT INTO op_rh_v2_turnos_asignaciones(id_personal,id_estacion,id_plantilla,tipo_asignacion,dia_semana,valido_desde,es_activo) VALUES(990009,$station,$p01Template,'HABITUAL','$p01Weekday','$p01Date',1)");
 $p02TemplateStart=$p02StartLocal->format('H:i:s');$p02TemplateEnd=$p02EndLocal->format('H:i:s');$p02EndOffset=$p02EndLocal->format('Y-m-d')!==$p02Date?1:0;
 $db->query("INSERT INTO op_rh_v2_turnos_plantillas(clave,version,nombre,tipo_turno) VALUES('T04',1,'Synthetic open shift','NOCTURNO')");$p02Template=(int)$db->insert_id;
 $db->query("INSERT INTO op_rh_v2_turnos_segmentos(id_plantilla,ordinal,tipo_segmento,hora_inicio_local,hora_fin_local,dia_offset_inicio,dia_offset_fin) VALUES($p02Template,1,'WORK','$p02TemplateStart','$p02TemplateEnd',0,$p02EndOffset)");
@@ -260,12 +257,14 @@ foreach ([
  "ALTER TABLE modulos_dpto_operativo ADD COLUMN ruta VARCHAR(255) NULL, ADD COLUMN icono VARCHAR(100) NULL",
  "ALTER TABLE tb_modulos_config ADD COLUMN placeholder VARCHAR(100) NULL",
  "INSERT INTO tb_puestos VALUES(6,'Encargado sintético',0)",
- "INSERT INTO tb_usuarios(id,usuario,id_gas,id_puesto,estatus) VALUES(990001,'synthetic-e2e',$station,6,0),(990010,'synthetic-comodines-e2e',$coverageLocality,6,0)",
+ "INSERT INTO tb_usuarios(id,usuario,id_gas,id_puesto,estatus) VALUES(990001,'synthetic-e2e',$homePhysical,6,0),(990010,'synthetic-comodines-e2e',$coveragePhysical,6,0)",
  "INSERT INTO modulos_dpto_operativo(id,nombre,clave,activo,ruta) VALUES(1,'Recursos Humanos','recursos-humanos',1,'/departamento-operativo/recursos-humanos')",
  "INSERT INTO modulos_puestos_do(id_modulo,id_puesto,leer,editar,descargar) VALUES(1,6,1,1,1)",
  "INSERT INTO modulos_sub_dpto_operativo VALUES(1,1,'Checador','checador','/departamento-operativo/recursos-humanos/checador','ti ti-clock',1)",
  "INSERT INTO modulos_sub_puestos_do(id_sub_modulo,id_puesto) VALUES(1,6)",
- "INSERT INTO tb_modulos_config(modulo_key,tipo,estaciones_soportadas,tipo_departamento,allow_all,activo) VALUES('checador','stations_only','".$db->real_escape_string(json_encode([$station,$coverageLocality],JSON_THROW_ON_ERROR))."','puestos',0,1)",
+ "INSERT INTO modulos_dpto_operativo(id,nombre,clave,activo,ruta) VALUES(10,'Biométricos sintético','biometricos',1,'/biometricos')",
+ "INSERT INTO modulos_puestos_do(id_modulo,id_puesto,leer,editar,descargar) VALUES(10,6,1,1,0)",
+ "INSERT INTO tb_modulos_config(modulo_key,tipo,estaciones_soportadas,tipo_departamento,allow_all,activo) VALUES('checador','stations_only','".$db->real_escape_string(json_encode([$homePhysical,$coveragePhysical],JSON_THROW_ON_ERROR))."','puestos',0,1)",
  "INSERT INTO op_rh_v2_permission_grants(permission_key,principal_type,principal_id,active,granted,reason,source_task) VALUES('checador.jornadas.leer','POSITION',6,1,1,'synthetic','e2e')"
 ] as $sql) $db->query($sql);
 function portalHttp(string $path,string $method='GET',?string $body=null,array $headers=[],bool $followRedirect=true): array {
@@ -783,6 +782,52 @@ ingestT09ForDate(1,$coverageDate,$coverageDeviceUuid,$coverageCredentialKey,$cov
 ingestT09ForDate(2,$coverageDate,$coverageDeviceUuid,$coverageCredentialKey,$coverageCredentialSecret,$coverageDeviceGeneration,'T09-COMODINES',false,'synthetic-comodines-worker',$coverageDate.'T09:00:00Z');
 $coverageScopeJson=$db->real_escape_string(json_encode([$physical,$coveragePhysical],JSON_THROW_ON_ERROR));
 $db->query("INSERT INTO tb_modulos_config(modulo_key,tipo,estaciones_soportadas,tipo_departamento,allow_all,activo) VALUES('biometricos','stations_only','$coverageScopeJson','localidades',0,1)");
+$policyEffectiveDate=(new DateTimeImmutable('now',new DateTimeZone('America/Mexico_City')))->modify('+3 days')->format('Y-m-d');
+$policyIdempotencyKey='portal3-m11-e2e-'.str_replace('-','',$policyEffectiveDate);
+$policyPost=[
+    'workplace_id'=>$station,'effective_from_local_date'=>$policyEffectiveDate,
+    'retardo_tolerance_minutes'=>'20','possible_absence_threshold_minutes'=>'45',
+    'incidence_deadline_days'=>'3','early_entry_allowed_minutes'=>'10',
+    'duplicate_punch_window_minutes'=>'5','exit_priority_window_minutes'=>'60',
+    'confirm_policy'=>'1','idempotency_key'=>$policyIdempotencyKey,'_csrf_token'=>$csrf,
+];
+[$policyHttp,$policyBody]=portalHttp(
+    $base.'/configuracion/politica-asistencia','POST',http_build_query($policyPost,'','&',PHP_QUERY_RFC3986),
+    ['Cookie: '.$cookie,'Content-Type: application/x-www-form-urlencoded','Accept: application/json','X-CSRF-TOKEN: '.$csrf]
+);
+$policyResponse=json_decode($policyBody,true);
+$policyRecord=is_array($policyResponse['policy']??null)?$policyResponse['policy']:[];
+$safePolicyKey=$db->real_escape_string($policyIdempotencyKey);
+$policySql=$db->query("SELECT id,workplace_id,policy_version,effective_from_local_date,timezone_id,retardo_tolerance_minutes,incidence_deadline_days,possible_absence_threshold_minutes,actor_portal_user_id,source,idempotency_key FROM op_rh_v2_attendance_policy_versions WHERE workplace_id=$station AND idempotency_key='$safePolicyKey' LIMIT 1")->fetch_assoc();
+if($policyHttp!==200||($policyResponse['ok']??false)!==true||(int)($policyRecord['possible_absence_threshold_minutes']??0)!==45
+    ||(int)($policyRecord['retardo_tolerance_minutes']??-1)!==20||(int)($policyRecord['incidence_deadline_days']??-1)!==3
+    ||!$policySql||(int)$policySql['actor_portal_user_id']!==990001||$policySql['source']!=='PORTAL3_ADMIN'
+    ||(int)$policySql['possible_absence_threshold_minutes']!==45||$policySql['effective_from_local_date']!==$policyEffectiveDate)
+    throw new RuntimeException('M11_PORTAL_ROUTE_POLICY_WRITE_READBACK_FAILED '.json_encode(['http'=>$policyHttp,'response'=>$policyResponse,'sql'=>$policySql]));
+echo 'M11_PORTAL_ROUTE_POLICY_WRITE_READBACK_PASS '.json_encode(['http'=>$policyHttp,'workplace'=>$station,'policy_version'=>(int)$policySql['policy_version'],'effective_date'=>$policyEffectiveDate,'tolerance'=>20,'threshold'=>45,'incidence_deadline'=>3,'source'=>$policySql['source'],'actor'=>(int)$policySql['actor_portal_user_id']]).PHP_EOL;
+[$policyPageHttp,$policyPage]=portalHttp(
+    $base.'/configuracion?'.http_build_query(['workplace_id'=>$station]),'GET',null,['Cookie: '.$cookie]
+);
+$policyPageDecoded=html_entity_decode($policyPage,ENT_QUOTES|ENT_HTML5,'UTF-8');
+if($policyPageHttp!==200||!str_contains($policyPage,'Umbral de posible falta')
+    ||!str_contains($policyPageDecoded,'"possible_absence_threshold_minutes":45')
+    ||!str_contains($policyPageDecoded,$policyEffectiveDate))
+    throw new RuntimeException('M11_PORTAL_CONFIGURATION_HTTP_READBACK_FAILED '.json_encode(['http'=>$policyPageHttp,'threshold_label'=>str_contains($policyPage,'Umbral de posible falta'),'scheduled_policy_readback'=>str_contains($policyPageDecoded,'"possible_absence_threshold_minutes":45')]));
+echo 'M11_PORTAL_CONFIGURATION_HTTP_READBACK_PASS '.json_encode(['http'=>$policyPageHttp,'threshold'=>45,'effective_date'=>$policyEffectiveDate]).PHP_EOL;
+$outOfScopePolicyPost=$policyPost;
+$outOfScopePolicyPost['workplace_id']=$coverageLocality;
+$outOfScopePolicyPost['idempotency_key']=$policyIdempotencyKey.'-out-of-scope';
+[$outOfScopePolicyHttp,$outOfScopePolicyBody]=portalHttp(
+    $base.'/configuracion/politica-asistencia','POST',http_build_query($outOfScopePolicyPost,'','&',PHP_QUERY_RFC3986),
+    ['Cookie: '.$cookie,'Content-Type: application/x-www-form-urlencoded','Accept: application/json','X-CSRF-TOKEN: '.$csrf]
+);
+$outOfScopePolicy=json_decode($outOfScopePolicyBody,true);
+if($outOfScopePolicyHttp!==403||($outOfScopePolicy['code']??'')!=='permission_denied')
+    throw new RuntimeException('M11_PORTAL_POLICY_OUT_OF_SCOPE_NOT_REJECTED '.json_encode(['http'=>$outOfScopePolicyHttp,'body'=>$outOfScopePolicy]));
+$outOfScopeKey=$db->real_escape_string($outOfScopePolicyPost['idempotency_key']);
+if((int)$db->query("SELECT COUNT(*) n FROM op_rh_v2_attendance_policy_versions WHERE idempotency_key='$outOfScopeKey'")->fetch_assoc()['n']!==0)
+    throw new RuntimeException('M11_OUT_OF_SCOPE_POLICY_WROTE_ROW');
+echo 'M11_PORTAL_POLICY_OUT_OF_SCOPE_REJECTED_PASS '.json_encode(['http'=>$outOfScopePolicyHttp,'wrote'=>false]).PHP_EOL;
 $servicePhysicalScope='[1,2,3,4,5,6,7,8,14]';
 $db->query("INSERT INTO tb_modulos_config(modulo_key,tipo,tipo_departamento,estaciones_soportadas,allow_all,activo) VALUES('checador_journey_service','stations_only','localidades','$servicePhysicalScope',0,1)");
 $db->query("INSERT INTO op_rh_v2_permission_grants(permission_key,principal_type,principal_id,granted,active,reason,source_task,valid_from_utc,valid_until_utc) VALUES('checador.comodines.leer','SERVICE',1,1,1,'Synthetic E2E read-only service scope','PORTAL3_E2E_M11_COMODINES',UTC_TIMESTAMP(6)-INTERVAL 1 DAY,UTC_TIMESTAMP(6)+INTERVAL 1 DAY)");
@@ -848,6 +893,53 @@ $coverageRunBatchAt=static function(int $epoch)use($socket,$coverageM11ConfigPat
     if(!is_array($data))throw new RuntimeException('COMODINES_M11_BATCH_INVALID_JSON '.trim($stderr.' '.$stdout));
     return ['exit'=>$exit,'data'=>$data,'stdout'=>trim($stdout),'stderr'=>trim($stderr)];
 };
+// I02/I03: a policy created through the real Portal3 and API route is used by
+// the canonical API batch, with the API's test clock confined to its child process.
+$m11Worker=990013;$m11Date=$policyEffectiveDate;
+$m11Weekday=['LUNES','MARTES','MIERCOLES','JUEVES','VIERNES','SABADO','DOMINGO'][(int)(new DateTimeImmutable($m11Date,new DateTimeZone('UTC')))->format('N')-1];
+$db->query("INSERT INTO op_rh_personal(id,no_colaborador,id_estacion,nombre_completo,estado) VALUES($m11Worker,$m11Worker,$station,'Synthetic M11 temporal worker',1)");
+$db->query("INSERT INTO op_rh_personal_localidad_version(worker_id,workplace_id,valid_from_utc,recorded_at_utc) VALUES($m11Worker,$station,'2026-01-01 00:00:00','2026-01-01 00:00:00')");
+$db->query("INSERT INTO op_rh_v2_turnos_plantillas(clave,version,nombre,tipo_turno) VALUES('M11-E2E',1,'Synthetic M11 temporal','REGULAR')");$m11Template=(int)$db->insert_id;
+$db->query("INSERT INTO op_rh_v2_turnos_segmentos(id_plantilla,ordinal,tipo_segmento,hora_inicio_local,hora_fin_local,dia_offset_inicio,dia_offset_fin) VALUES($m11Template,1,'WORK','06:00:00','14:00:00',0,0)");
+$db->query("INSERT INTO op_rh_v2_turnos_asignaciones(id_personal,id_estacion,id_plantilla,tipo_asignacion,dia_semana,valido_desde,es_activo) VALUES($m11Worker,$station,$m11Template,'HABITUAL','$m11Weekday','$m11Date',1)");
+$runM11Temporal=static function(string $time,string $mode='run',string $source='-')use($coverageM11ClockLibrary,$socket,$m11Worker,$station,$m11Date,$device,$physical):array{
+    $env=getenv();$env['LD_PRELOAD']=$coverageM11ClockLibrary;
+    $env['CHECADOR_TEST_CLOCK_EPOCH']=(string)(new DateTimeImmutable($m11Date.' '.$time,new DateTimeZone('America/Mexico_City')))->getTimestamp();
+    $args=[PHP_BINARY,'-d','mysqli.default_socket='.$socket,getenv('E2E_API_ROOT').'/tests/v2_m11_temporal_clock_worker.php',(string)$m11Worker,(string)$station,$m11Date,$mode,$source,'America/Mexico_City',(string)$device,(string)$physical];
+    $proc=proc_open($args,[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes,getenv('E2E_API_ROOT'),$env);
+    if(!is_resource($proc))throw new RuntimeException('I02_BATCH_START_FAILED');fclose($pipes[0]);$out=stream_get_contents($pipes[1]);$err=stream_get_contents($pipes[2]);fclose($pipes[1]);fclose($pipes[2]);$exit=proc_close($proc);$data=json_decode($out,true);
+    if($exit!==0||!is_array($data))throw new RuntimeException('I02_BATCH_FAILED '.json_encode(['exit'=>$exit,'stdout'=>$out,'stderr'=>$err]));return $data;
+};
+$readM11Temporal=static function()use($db,$m11Worker,$station,$m11Date):array{
+    $d=$db->real_escape_string($m11Date);
+    $row=$db->query("SELECT e.id,e.id_jornada_programada,e.id_calculo_jornada,e.id_politica_m11,e.tolerancia_retardo_segundos,e.umbral_posible_falta_segundos,e.estado_entrada_temporal,e.estado_retardo_automatico,e.estado_evaluacion,e.estado_revision_humana,e.id_marcacion_entrada,p.id AS pairing_id,p.estado_completitud_l2,c.estado_calculo FROM op_rh_v2_evaluaciones_administrativas e JOIN op_rh_v2_jornadas_programadas j ON j.id=e.id_jornada_programada JOIN op_rh_v2_calculos_jornada c ON c.id=e.id_calculo_jornada JOIN op_rh_v2_pareos_jornada p ON p.id=c.id_pareo_jornada WHERE j.id_personal=$m11Worker AND j.id_estacion=$station AND j.fecha_jornada_local='$d' ORDER BY e.revision_numero DESC,e.id DESC LIMIT 1")->fetch_assoc();
+    if(!$row)throw new RuntimeException('I02_SQL_EVALUATION_MISSING');return $row;
+};
+$readM11Http=static function()use($base,$cookie,$csrf,$m11Date,$m11Worker):array{
+    [$http,$body]=portalHttp($base.'/asistencia','POST',json_encode(['date'=>$m11Date,'worker_id'=>$m11Worker]),['Cookie: '.$cookie,'Content-Type: application/json','X-Requested-With: XMLHttpRequest','X-CSRF-TOKEN: '.$csrf]);
+    $response=json_decode($body,true);$html=(string)($response['html']??'');preg_match('~<tr data-worker-id="'.$m11Worker.'">(.*?)</tr>~su',$html,$match);
+    return ['http'=>$http,'success'=>$response['success']??false,'row'=>$match[1]??'','html'=>$html];
+};
+foreach([['06:00:00','ENTRADA_PENDIENTE','Entrada pendiente'],['06:21:00','ENTRADA_VENCIDA','Entrada vencida'],['06:45:00','POSIBLE_FALTA','Posible falta']] as [$time,$expected,$label]){
+    $batch=$runM11Temporal($time);$sql=$readM11Temporal();$http=$readM11Http();
+    if(($batch['batch']['automatic_lateness']['estado_entrada_temporal']??null)!==$expected||$sql['estado_entrada_temporal']!==$expected||(int)$sql['id_politica_m11']!==(int)$policySql['id']||(int)$sql['umbral_posible_falta_segundos']!==2700||$sql['estado_evaluacion']==='FALTA'||$sql['estado_completitud_l2']==='VERIFIED'||$http['http']!==200||!$http['success']||!str_contains($http['row'],$label))
+        throw new RuntimeException('I02_TEMPORAL_TRANSITION_FAILED '.json_encode(['expected'=>$expected,'batch'=>$batch,'sql'=>$sql,'http'=>$http['http'],'row'=>strip_tags($http['row'])]));
+    echo 'I02_SQL_HTTP_PASS '.json_encode(['state'=>$expected,'evaluation'=>$sql['id'],'http'=>$http['http']]).PHP_EOL;
+}
+$m11Evidence=evidence($service,$db,$physical,$m11Date.' 00:00:00',$m11Date.' 23:00:00','M11-RECOVERY',null,$m11Date.' 00:00:00');
+$m11Device=(int)$m11Evidence['device'];$m11DeviceUuid='SYNTH_M11-RECOVERY';$m11Generation='GEN_M11-RECOVERY';$m11Key='M11-RECOVERY-CREDENTIAL';$m11Secret=bin2hex(random_bytes(24));$m11Hash=password_hash($m11Secret,PASSWORD_BCRYPT);
+$m11Credential=$db->prepare("INSERT INTO op_rh_v2_dispositivo_credenciales(id_dispositivo,credential_key,secret_hash,valido_desde,valido_hasta,estado,creado_at) VALUES(?,?,?,'2020-01-01',NULL,'ACTIVE',?)");$m11Credential->bind_param('isss',$m11Device,$m11Key,$m11Hash,$now);$m11Credential->execute();$m11Credential->close();
+$db->query("UPDATE op_rh_v2_dispositivos SET timezone='UTC' WHERE id=$m11Device");
+$db->query("INSERT INTO op_rh_v2_dispositivo_identidad_personal(id_dispositivo,referencia_externa_personal,id_personal,valido_desde,valido_hasta,es_activo) VALUES($m11Device,'synthetic-m11-recovery',$m11Worker,'2026-01-01',NULL,1)");
+$m11Source=(new DateTimeImmutable($m11Date.' 06:10:00',new DateTimeZone('America/Mexico_City')))->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d\\TH:i:s\\Z');
+ingestT09ForDate(1,$m11Date,$m11DeviceUuid,$m11Key,$m11Secret,$m11Generation,'M11-RECOVERY',true,'synthetic-m11-recovery',$m11Source);
+$m11Recovery=$runM11Temporal('06:50:00');$m11RecoverySql=$readM11Temporal();$m11RecoveryHttp=$readM11Http();$m11PunchId=(int)($m11RecoverySql['id_marcacion_entrada']??0);
+$m11Punch=$db->query('SELECT id,event_uuid,source_timestamp_raw FROM op_rh_v2_marcaciones_crudas WHERE id='.$m11PunchId)->fetch_assoc();
+$m11Replay=$runM11Temporal('06:50:00');$m11ReplaySql=$readM11Temporal();
+$m11Count=(int)$db->query("SELECT COUNT(*) n FROM op_rh_v2_marcaciones_crudas WHERE id_dispositivo=$m11Device AND event_uuid='M11-RECOVERY-1'")->fetch_assoc()['n'];
+if(($m11Recovery['batch']['automatic_lateness']['estado_entrada_temporal']??null)!=='ENTRADA_RECONOCIDA'||$m11RecoverySql['estado_entrada_temporal']!=='ENTRADA_RECONOCIDA'||(int)$m11RecoverySql['id_marcacion_entrada']!==$m11PunchId||($m11Recovery['batch']['automatic_lateness']['indicacion_retardo_provisional']??null)!=='SIN_POSIBLE_RETARDO'||!$m11Punch||$m11Punch['event_uuid']!=='M11-RECOVERY-1'||$m11Punch['source_timestamp_raw']!==$m11Source||$m11RecoverySql['estado_evaluacion']==='FALTA'||$m11RecoveryHttp['http']!==200||!$m11RecoveryHttp['success']||str_contains($m11RecoveryHttp['row'],'Posible falta')||!str_contains($m11RecoveryHttp['row'],'06:10')||$m11Count!==1||($m11Replay['batch']['automatic_lateness']['is_existing']??false)!==true||$m11ReplaySql!==$m11RecoverySql)
+    throw new RuntimeException('I03_RECOVERY_FAILED '.json_encode(['batch'=>$m11Recovery,'sql'=>$m11RecoverySql,'punch'=>$m11Punch,'http'=>$m11RecoveryHttp['http'],'row'=>strip_tags($m11RecoveryHttp['row']),'replay'=>$m11Replay,'count'=>$m11Count]));
+echo 'I03_RECOVERY_SQL_HTTP_PASS '.json_encode(['punch_id'=>$m11PunchId,'uuid'=>$m11Punch['event_uuid'],'source'=>$m11Punch['source_timestamp_raw'],'http'=>$m11RecoveryHttp['http'],'count'=>$m11Count]).PHP_EOL;
 $coverageOpenEpoch=strtotime($coverageDate.' 12:00:00 UTC');
 $coverageOpenBatch=$coverageRunBatchAt($coverageOpenEpoch);
 $coverageOpenResult=null;
@@ -1004,7 +1096,9 @@ if(preg_match('~<tr data-worker-id="990008">(.*?)</tr>~su',$coverageDailyHtml,$c
     &&preg_match('~<span\b[^>]*class="[^"]*checador-attendance-status-badge[^"]*"[^>]*>(.*?)</span>~su',$coverageDailyRow[1],$coverageDailyBadge)===1)
     $coverageDailyStatusBadgeText=trim(preg_replace('/\s+/u',' ',strip_tags($coverageDailyBadge[1]))??'');
 $coverageM11Displayed=$coverageDailyHttp===200&&str_contains($coverageDailyHtml,'Synthetic comodines worker')
-    &&$coverageDailyStatusBadgeText==='Retardo'
+    &&$coverageDailyStatusBadgeText==='Entrada y salida registradas'
+    &&str_contains($coverageDailyRow[1]??'','Puntualidad: Retardo')
+    &&substr_count($coverageDailyRow[1]??'','checador-attendance-status-badge')===1
     &&str_contains($coverageDailyHtml,'Retardo')&&str_contains($coverageDailyHtml,'Hora programada')
     &&str_contains($coverageDailyHtml,'Hora registrada')&&str_contains($coverageDailyHtml,'Tolerancia aplicada')
     &&str_contains($coverageDailyHtml,'Diferencia de llegada');
@@ -1069,6 +1163,9 @@ echo 'P05_LATE_DELIVERY_REEVALUATION_PASS '.json_encode(['http'=>$p05Http,'retry
 // inside an overnight work window. PunchEvents still enter through the API and
 // J1/J2 are produced only by the canonical CLI processor.
 $p01Timezone=new DateTimeZone('America/Mexico_City');
+$db->query("INSERT INTO op_rh_v2_turnos_plantillas(clave,version,nombre,tipo_turno) VALUES('T03',1,'Synthetic interrupted coverage 20 to 06','NOCTURNO')");$p01Template=(int)$db->insert_id;
+$db->query("INSERT INTO op_rh_v2_turnos_segmentos(id_plantilla,ordinal,tipo_segmento,hora_inicio_local,hora_fin_local,dia_offset_inicio,dia_offset_fin) VALUES($p01Template,1,'WORK','20:00:00','06:00:00',0,1)");
+$db->query("INSERT INTO op_rh_v2_turnos_asignaciones(id_personal,id_estacion,id_plantilla,tipo_asignacion,dia_semana,valido_desde,es_activo) VALUES(990009,$station,$p01Template,'HABITUAL','$p01Weekday','$p01Date',1)");
 $p01EntryLocal=new DateTimeImmutable($p01Date.' 19:50:00',$p01Timezone);
 $p01ScheduledStartLocal=new DateTimeImmutable($p01Date.' 20:00:00',$p01Timezone);
 $p01ExitLocal=$p01ScheduledStartLocal->modify('+11 hours 45 minutes');

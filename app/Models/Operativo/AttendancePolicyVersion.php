@@ -24,6 +24,7 @@ final class AttendancePolicyVersion extends Model
     protected $casts = [
         'id' => 'integer', 'workplace_id' => 'integer', 'policy_version' => 'integer',
         'retardo_tolerance_minutes' => 'integer', 'incidence_deadline_days' => 'integer',
+        'possible_absence_threshold_minutes' => 'integer',
         'early_entry_allowed_minutes' => 'integer', 'duplicate_punch_window_minutes' => 'integer',
         'exit_priority_window_minutes' => 'integer',
         'actor_portal_user_id' => 'integer',
@@ -49,6 +50,8 @@ final class AttendancePolicyVersion extends Model
             'effective_from_local_date' => (string) $this->effective_from_local_date,
             'timezone_id' => (string) $this->timezone_id,
             'retardo_tolerance_minutes' => (int) $this->retardo_tolerance_minutes,
+            'possible_absence_threshold_minutes' => $this->possible_absence_threshold_minutes === null
+                ? null : (int) $this->possible_absence_threshold_minutes,
             'incidence_deadline_days' => (int) $this->incidence_deadline_days,
             'early_entry_allowed_minutes' => $this->early_entry_allowed_minutes,
             'duplicate_punch_window_minutes' => $this->duplicate_punch_window_minutes,

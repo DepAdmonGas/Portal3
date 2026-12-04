@@ -90,6 +90,16 @@ final class ChecadorDailyReadService
             && in_array($flag, ['1', 'true', 'yes', 'on'], true);
     }
 
+    /** Keep M11 policy creation behind its contract-specific, default-off opt-in. */
+    public static function attendancePolicyApiPostOperationsEnabled(): bool
+    {
+        $environment = strtolower(trim((string) ($_ENV['APP_ENV'] ?? getenv('APP_ENV') ?: '')));
+        $flag = (string) ($_ENV['CHECADOR_ATTENDANCE_POLICY_POSTS_ENABLED'] ?? getenv('CHECADOR_ATTENDANCE_POLICY_POSTS_ENABLED') ?: '');
+        return in_array($environment, ['dev', 'development', 'local'], true)
+            && $flag === '1'
+            && self::realApiPostOperationsEnabled();
+    }
+
     /** Dedicated, default-off gate for the three Temporary Access supervisor POSTs. */
     public static function temporaryAccessApiPostOperationsEnabled(): bool
     {
@@ -691,6 +701,65 @@ final class ChecadorDailyReadService
         return $local;
     }
 
+    /** Create a prospective M11 version through the API writer and confirm it with the canonical GET. */
+    public function createAttendancePolicy(
+        Usuario $user,
+        int $workplaceId,
+        string $effectiveDate,
+        mixed $tolerance,
+        mixed $deadlineDays,
+        mixed $possibleAbsenceThreshold,
+        bool $thresholdProvided,
+        string $idempotencyKey
+    ): array {
+        $toleranceValue = self::strictNonNegativeInt($tolerance);
+        $deadlineValue = self::strictNonNegativeInt($deadlineDays);
+        $thresholdValue = $thresholdProvided ? self::strictNonNegativeInt($possibleAbsenceThreshold) : null;
+        if ($workplaceId < 1 || !self::isCivilDate($effectiveDate)
+            || $toleranceValue === null || $toleranceValue > 120
+            || $deadlineValue === null || $deadlineValue > 30
+            || ($thresholdProvided && ($thresholdValue === null || $thresholdValue <= $toleranceValue))
+            || preg_match('/\\A[A-Za-z0-9._:-]{1,64}\\z/D', $idempotencyKey) !== 1) {
+            return ['ok' => false, 'error' => ['kind' => 'bad_request', 'status' => 422]];
+        }
+        if ($this->demoScenario !== null) return self::failure('demo_operation_blocked', 403);
+        if (!self::attendancePolicyApiPostOperationsEnabled()) return self::failure('api_post_disabled', 403);
+
+        $body = [
+            'workplace_id' => $workplaceId,
+            'effective_from_local_date' => $effectiveDate,
+            'retardo_tolerance_minutes' => $toleranceValue,
+            'incidence_deadline_days' => $deadlineValue,
+        ];
+        if ($thresholdProvided) $body['possible_absence_threshold_minutes'] = $thresholdValue;
+
+        $response = $this->requestJson($user, 'POST', 'api/v2/attendance-policies', $body, $idempotencyKey, $workplaceId);
+        if (!($response['ok'] ?? false)) return $response;
+        $created = $response['payload']['data'] ?? null;
+        if (!self::validCreatedAttendancePolicy($created, $workplaceId, $effectiveDate, $toleranceValue, $deadlineValue, $thresholdProvided, $thresholdValue)) {
+            return self::failure('attendance_policy_unavailable', 502);
+        }
+
+        $readback = $this->readAttendancePolicy($user, $workplaceId, $effectiveDate);
+        $persisted = $readback['data']['policy'] ?? null;
+        if (!($readback['ok'] ?? false)
+            || !is_array($persisted)
+            || (int) ($persisted['id'] ?? 0) !== (int) $created['id']
+            || (int) ($persisted['policy_version'] ?? 0) !== (int) $created['policy_version']
+            || !self::attendancePolicyValuesMatch($persisted, $workplaceId, $effectiveDate, $toleranceValue, $deadlineValue, $created['possible_absence_threshold_minutes'] ?? null)) {
+            return self::failure('attendance_policy_readback_mismatch', 502);
+        }
+
+        return [
+            'ok' => true,
+            'http_status' => (int) ($response['http_status'] ?? 0),
+            'policy' => $persisted,
+            'next_scheduled_policy' => $readback['data']['latest_scheduled_policy'] ?? null,
+            'current_local_date' => (string) ($readback['data']['current_local_date'] ?? ''),
+            'created' => !($created['idempotent_replay'] ?? false),
+        ];
+    }
+
     /** Read the API-owned, authorized administrative device inventory for one canonical locality. */
     public function readAdministrativeDevices(Usuario $user, int $workplaceId): array
     {
@@ -765,16 +834,73 @@ final class ChecadorDailyReadService
             || !ChecadorOperationalPeriod::isIanaTimezone($data['timezone_id'])
             || !in_array(($data['status'] ?? null), ['VERSIONED', 'LEGACY_UNVERSIONED'], true)
             || !array_key_exists('policy', $data)) return false;
-        if ($data['status'] === 'LEGACY_UNVERSIONED') return $data['policy'] === null;
-        $policy = $data['policy'];
-        return is_array($policy)
-            && (int) ($policy['workplace_id'] ?? 0) === $workplaceId
-            && self::isCivilDate((string) ($policy['effective_from_local_date'] ?? ''))
-            && (string) $policy['effective_from_local_date'] <= $date
-            && is_int($policy['retardo_tolerance_minutes'] ?? null)
-            && $policy['retardo_tolerance_minutes'] >= 0 && $policy['retardo_tolerance_minutes'] <= 120
-            && is_int($policy['incidence_deadline_days'] ?? null)
-            && $policy['incidence_deadline_days'] >= 0 && $policy['incidence_deadline_days'] <= 30;
+        if ($data['status'] === 'LEGACY_UNVERSIONED' && $data['policy'] !== null) return false;
+        if ($data['status'] === 'VERSIONED'
+            && !self::validAttendancePolicyRecord($data['policy'], $workplaceId, $date, true)) return false;
+        if (array_key_exists('latest_scheduled_policy', $data)
+            && $data['latest_scheduled_policy'] !== null
+            && !self::validAttendancePolicyRecord($data['latest_scheduled_policy'], $workplaceId, null, false)) return false;
+        return true;
+    }
+
+    private static function validAttendancePolicyRecord(mixed $policy, int $workplaceId, ?string $effectiveBy, bool $requireId): bool
+    {
+        if (!is_array($policy)
+            || ($requireId && self::positiveInt($policy['id'] ?? null) === null)
+            || (int) ($policy['workplace_id'] ?? 0) !== $workplaceId
+            || self::positiveInt($policy['policy_version'] ?? null) === null
+            || !self::isCivilDate((string) ($policy['effective_from_local_date'] ?? ''))
+            || ($effectiveBy !== null && (string) $policy['effective_from_local_date'] > $effectiveBy)
+            || !is_string($policy['timezone_id'] ?? null)
+            || !ChecadorOperationalPeriod::isIanaTimezone($policy['timezone_id'])
+            || !is_int($policy['retardo_tolerance_minutes'] ?? null)
+            || $policy['retardo_tolerance_minutes'] < 0 || $policy['retardo_tolerance_minutes'] > 120
+            || !is_int($policy['incidence_deadline_days'] ?? null)
+            || $policy['incidence_deadline_days'] < 0 || $policy['incidence_deadline_days'] > 30) return false;
+
+        $threshold = $policy['possible_absence_threshold_minutes'] ?? null;
+        return $threshold === null
+            || (is_int($threshold) && $threshold > $policy['retardo_tolerance_minutes']);
+    }
+
+    private static function validCreatedAttendancePolicy(
+        mixed $policy,
+        int $workplaceId,
+        string $effectiveDate,
+        int $tolerance,
+        int $deadlineDays,
+        bool $thresholdProvided,
+        ?int $threshold
+    ): bool {
+        if (!self::validAttendancePolicyRecord($policy, $workplaceId, $effectiveDate, true)
+            || (string) ($policy['effective_from_local_date'] ?? '') !== $effectiveDate
+            || (int) ($policy['retardo_tolerance_minutes'] ?? -1) !== $tolerance
+            || (int) ($policy['incidence_deadline_days'] ?? -1) !== $deadlineDays) return false;
+        $persistedThreshold = $policy['possible_absence_threshold_minutes'] ?? null;
+        return !$thresholdProvided
+            ? ($persistedThreshold === null || (is_int($persistedThreshold) && $persistedThreshold > $tolerance))
+            : $persistedThreshold === $threshold;
+    }
+
+    private static function attendancePolicyValuesMatch(
+        array $policy,
+        int $workplaceId,
+        string $effectiveDate,
+        int $tolerance,
+        int $deadlineDays,
+        mixed $threshold
+    ): bool {
+        return self::validAttendancePolicyRecord($policy, $workplaceId, $effectiveDate, true)
+            && (string) ($policy['effective_from_local_date'] ?? '') === $effectiveDate
+            && (int) ($policy['retardo_tolerance_minutes'] ?? -1) === $tolerance
+            && (int) ($policy['incidence_deadline_days'] ?? -1) === $deadlineDays
+            && ($policy['possible_absence_threshold_minutes'] ?? null) === $threshold;
+    }
+
+    private static function strictNonNegativeInt(mixed $value): ?int
+    {
+        $normalized = self::strictInteger($value);
+        return $normalized !== null && $normalized >= 0 ? $normalized : null;
     }
 
     private static function strictInteger(mixed $value): ?int
@@ -4096,6 +4222,8 @@ final class ChecadorDailyReadService
             'WORKPLACE_TIMEZONE_AMBIGUOUS' => 'timezone_ambiguous',
             'WORKPLACE_TIMEZONE_INVALID' => 'timezone_invalid',
             'WORKPLACE_SCOPE_DENIED', 'STATION_SCOPE_DENIED' => 'api_authorization',
+            'DEVELOPMENT_ONLY' => 'api_post_disabled',
+            'POLICY_MUST_BE_PROSPECTIVE', 'POLICY_VERSION_DATE_CONFLICT', 'POLICY_THRESHOLD_INCOMPATIBLE' => 'policy_validation',
             'UNAUTHORIZED' => 'api_authentication',
             'SNAPSHOT_EXPIRED' => 'snapshot_expired',
             'SNAPSHOT_SCOPE_CHANGED', 'SNAPSHOT_ACCESS_DENIED' => 'snapshot_authorization',

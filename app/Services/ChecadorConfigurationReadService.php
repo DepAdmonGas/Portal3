@@ -88,10 +88,10 @@ final class ChecadorConfigurationReadService
             $result['policy'] = ['status' => 'not_applicable', 'data' => null];
         } elseif ($policyRead['allowed'] ?? false) {
             try {
-                $policy = (new ChecadorAttendancePolicyStoreService())->readCurrent($workplaceId);
+                $policy = (new ChecadorDailyReadService())->readCurrentAttendancePolicy($user, $workplaceId);
                 $result['policy'] = ($policy['ok'] ?? false)
                     ? ['status' => 'ready', 'data' => $policy['data']]
-                    : ['status' => (string) ($policy['error'] ?? 'unavailable'), 'data' => null];
+                    : ['status' => (string) (($policy['error']['kind'] ?? null) ?: 'unavailable'), 'data' => null];
             } catch (Throwable) {
                 $result['policy'] = ['status' => 'unavailable', 'data' => null];
             }

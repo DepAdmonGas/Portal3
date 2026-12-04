@@ -208,6 +208,12 @@ final class ChecadorJourneySqlReadService
             unset($journey);
             return;
         }
+        $temporaryAttendanceColumns = ['estado_entrada_temporal', 'umbral_posible_falta_segundos'];
+        $temporaryAttendanceAvailable = $connection->getSchemaBuilder()->hasColumns(
+            'op_rh_v2_evaluaciones_administrativas', $temporaryAttendanceColumns
+        );
+        $temporaryStateSelect = $temporaryAttendanceAvailable ? 'e.estado_entrada_temporal' : 'NULL';
+        $temporaryThresholdSelect = $temporaryAttendanceAvailable ? 'e.umbral_posible_falta_segundos' : 'NULL';
 
         $justificationSchemas = [
             'op_rh_v2_evaluaciones_incidencias' => ['id_evaluacion_administrativa', 'id_incidencia_aplicacion'],
@@ -251,9 +257,10 @@ final class ChecadorJourneySqlReadService
             : 'NULL';
         $placeholders = implode(',', array_fill(0, count($ids), '?'));
         $sql = "SELECT j.id AS journey_id,j.id_personal,j.id_estacion,j.fecha_jornada_local,j.scheduled_start_utc,j.timezone_local,\n"
-            . " p.id AS pairing_id,p.revision_numero AS pairing_revision,p.estado_pareo,\n"
+            . " p.id AS pairing_id,p.revision_numero AS pairing_revision,p.estado_pareo,p.estado_completitud_l2,\n"
             . " c.id AS calculation_id,c.revision_numero AS calculation_revision,c.estado_calculo,c.segundos_trabajados_totales,\n"
             . " e.id AS evaluation_id,e.revision_numero AS evaluation_revision,e.estado_evaluacion,e.estado_revision_humana,\n"
+            . " {$temporaryStateSelect} AS estado_entrada_temporal,{$temporaryThresholdSelect} AS umbral_posible_falta_segundos,\n"
             . " e.estado_retardo_automatico,e.id_politica_m11,e.tolerancia_retardo_segundos,e.id_marcacion_entrada,\n"
             . " pol.policy_version,pol.effective_from_local_date,m.event_uuid,m.ocurrido_at_utc AS entry_occurred_at_utc,\n"
             . " seg.id AS calculation_segment_id,seg.delta_llegada_segundos,{$justificationExpression} AS authorized_justification,\n"
@@ -269,8 +276,10 @@ final class ChecadorJourneySqlReadService
             . " SELECT MAX(p2.revision_numero) FROM op_rh_v2_pareos_jornada p2 WHERE p2.id_jornada_programada=j.id)\n"
             . " JOIN op_rh_v2_calculos_jornada c ON c.id_pareo_jornada=p.id AND c.revision_numero=(\n"
             . " SELECT MAX(c2.revision_numero) FROM op_rh_v2_calculos_jornada c2 WHERE c2.id_pareo_jornada=p.id)\n"
-            . " LEFT JOIN op_rh_v2_evaluaciones_administrativas e ON e.id_jornada_programada=j.id AND e.id_calculo_jornada=c.id\n"
-            . " AND e.revision_numero=(SELECT MAX(e2.revision_numero) FROM op_rh_v2_evaluaciones_administrativas e2 WHERE e2.id_jornada_programada=j.id)\n"
+            . " LEFT JOIN op_rh_v2_evaluaciones_administrativas e ON e.id=(SELECT e2.id\n"
+            . " FROM op_rh_v2_evaluaciones_administrativas e2 WHERE e2.id_jornada_programada=j.id\n"
+            . " ORDER BY e2.revision_numero DESC,e2.id DESC LIMIT 1)\n"
+            . " AND e.id_jornada_programada=j.id AND e.id_calculo_jornada=c.id\n"
             . " LEFT JOIN op_rh_v2_attendance_policy_versions pol ON pol.id=e.id_politica_m11\n"
             . " LEFT JOIN op_rh_v2_calculos_segmentos seg ON seg.id=e.id_calculo_segmento_entrada AND seg.id_calculo_jornada=c.id\n"
             . " LEFT JOIN op_rh_v2_marcaciones_crudas m ON m.id=e.id_marcacion_entrada\n"
@@ -289,6 +298,7 @@ final class ChecadorJourneySqlReadService
             $row = $byId[(int) $journeyId] ?? null;
             if ($row === null) {
                 $journey['automatic_lateness'] = ['availability' => 'not_classified'];
+                $journey['temporary_attendance'] = ['availability' => $temporaryAttendanceAvailable ? 'not_classified' : 'schema_unavailable', 'status' => null];
                 continue;
             }
             $expectedCalculation = (int) ($journey['calculation']['id'] ?? 0);
@@ -302,6 +312,7 @@ final class ChecadorJourneySqlReadService
                     'service' => 'ChecadorJourneySqlReadService', 'reason' => 'lateness_revision_mismatch',
                 ]);
                 $journey['automatic_lateness'] = ['availability' => 'revision_mismatch'];
+                $journey['temporary_attendance'] = ['availability' => 'revision_mismatch', 'status' => null];
                 continue;
             }
             $status = strtoupper(trim((string) ($row['estado_retardo_automatico'] ?? '')));
@@ -319,6 +330,25 @@ final class ChecadorJourneySqlReadService
                 'policy_effective_from' => $row['effective_from_local_date'] === null ? null : (string) $row['effective_from_local_date'],
                 'justified' => $justificationAvailable && (int) ($row['authorized_justification'] ?? 0) === 1,
                 'justification_available' => $justificationAvailable,
+            ];
+            $rawTemporaryStatus = strtoupper(trim((string) ($row['estado_entrada_temporal'] ?? '')));
+            $temporaryStatus = in_array($rawTemporaryStatus, [
+                'ENTRADA_PENDIENTE', 'ENTRADA_VENCIDA', 'POSIBLE_FALTA',
+                'ENTRADA_RECONOCIDA', 'NO_APLICA', 'INDETERMINADO',
+            ], true) ? $rawTemporaryStatus : null;
+            $journey['temporary_attendance'] = [
+                'availability' => !$temporaryAttendanceAvailable ? 'schema_unavailable'
+                    : ($row['evaluation_id'] === null || $temporaryStatus === null ? 'not_classified' : 'available'),
+                'status' => $temporaryStatus,
+                'threshold_seconds' => $row['umbral_posible_falta_segundos'] === null
+                    ? null : (int) $row['umbral_posible_falta_segundos'],
+                'evaluation_id' => $row['evaluation_id'] === null ? null : (int) $row['evaluation_id'],
+                'evaluation_revision' => $row['evaluation_revision'] === null ? null : (int) $row['evaluation_revision'],
+                'evaluation_status' => (string) ($row['estado_evaluacion'] ?? ''),
+                'human_review_status' => (string) ($row['estado_revision_humana'] ?? ''),
+                'calculation_id' => (int) $row['calculation_id'],
+                'pairing_id' => (int) $row['pairing_id'],
+                'level2_status' => strtoupper(trim((string) ($row['estado_completitud_l2'] ?? ''))),
             ];
         }
         unset($journey);

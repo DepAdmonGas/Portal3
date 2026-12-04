@@ -19,6 +19,8 @@ $latestAttendancePolicy = [];
 $attendancePolicyFormDefaults = [
     'retardo_tolerance_minutes' => isset($policyRecord['retardo_tolerance_minutes']) ? (string) $policyRecord['retardo_tolerance_minutes'] : '',
     'incidence_deadline_days' => isset($policyRecord['incidence_deadline_days']) ? (string) $policyRecord['incidence_deadline_days'] : '',
+    'possible_absence_threshold_minutes' => isset($policyRecord['possible_absence_threshold_minutes'])
+        ? (string) $policyRecord['possible_absence_threshold_minutes'] : '',
 ];
 $attendancePolicyFeedback = is_array($configurationFeedback ?? null) ? $configurationFeedback : null;
 $policyHistoryComplete = false;
@@ -234,10 +236,11 @@ $readerProfileItemsJson = htmlspecialchars(
                             <div class="border rounded p-3 h-100">
                                 <div class="d-flex justify-content-between align-items-start gap-2 mb-3">
                                     <div><span class="badge rounded-pill fw-semibold d-inline-flex align-items-center gap-1 bg-primary-subtle border border-primary-subtle text-body-emphasis"><i class="ti ti-info-circle" aria-hidden="true"></i>Configuración vigente</span>
-                                        <p class="small text-muted mt-2 mb-0">Vigente desde <span x-text="current?.effective_from_local_date || '—'"></span></p>
+                                        <p class="small text-muted mt-2 mb-0">Versión <span x-text="current?.policy_version || '—'"></span> · Vigente desde <span x-text="current?.effective_from_local_date || '—'"></span></p>
                                     </div>
                                     <i class="ti ti-circle-check text-primary fs-5" aria-hidden="true"></i>
                                 </div>
+                                <p class="small mb-2">Umbral de posible falta: <strong x-text="current?.possible_absence_threshold_minutes == null ? 'Sin configurar' : current.possible_absence_threshold_minutes + ' min'"></strong></p>
                                 <div class="row g-2">
                                     <div class="col-6">
                                         <div class="bg-primary-subtle rounded p-3 h-100"><span class="small text-primary">Tolerancia</span>
@@ -264,10 +267,11 @@ $readerProfileItemsJson = htmlspecialchars(
                             <div class="border rounded p-3 h-100">
                                 <div class="d-flex justify-content-between align-items-start gap-2 mb-3">
                                     <div><span class="badge rounded-pill fw-semibold d-inline-flex align-items-center gap-1 bg-info-subtle border border-info-subtle text-body-emphasis"><i class="ti ti-clock" aria-hidden="true"></i>Próxima configuración</span>
-                                        <p class="small text-muted mt-2 mb-0">Inicia el <span x-text="next?.effective_from_local_date || '—'"></span></p>
+                                        <p class="small text-muted mt-2 mb-0">Versión <span x-text="next?.policy_version || '—'"></span> · Inicia el <span x-text="next?.effective_from_local_date || '—'"></span></p>
                                     </div>
                                     <i class="ti ti-calendar-event text-primary fs-5" aria-hidden="true"></i>
                                 </div>
+                                <p class="small mb-2">Umbral de posible falta: <strong x-text="next?.possible_absence_threshold_minutes == null ? 'Sin configurar' : next.possible_absence_threshold_minutes + ' min'"></strong></p>
                                 <div class="row g-2">
                                     <div class="col-6">
                                         <div class="bg-primary-subtle rounded p-3 h-100"><span class="small text-primary">Tolerancia</span>
@@ -311,8 +315,8 @@ $readerProfileItemsJson = htmlspecialchars(
                         <span class="small text-muted align-self-center">La edición no está disponible en este entorno.</span>
                     <?php endif; ?>
                 </div>
-                <div class="table-responsive mt-3" x-show="history.length" x-cloak><h3 class="h6">Historial de versiones (hasta 200)</h3><table class="table table-striped table-bordered align-middle"><thead><tr><th>Versión</th><th>Vigencia</th><th>Tolerancia</th><th>Incidencias</th><th>Entrada anticipada</th><th>Repetición</th><th>Salida prioritaria</th></tr></thead><tbody>
-                    <template x-for="item in history" :key="item.id"><tr><td x-text="item.policy_version"></td><td x-text="item.effective_from_local_date"></td><td x-text="item.retardo_tolerance_minutes"></td><td x-text="item.incidence_deadline_days"></td><td x-text="item.early_entry_allowed_minutes ?? 'No configurado'"></td><td x-text="item.duplicate_punch_window_minutes ?? 'No configurado'"></td><td x-text="item.exit_priority_window_minutes ?? 'No configurado'"></td></tr></template>
+                <div class="table-responsive mt-3" x-show="history.length" x-cloak><h3 class="h6">Historial de versiones (hasta 200)</h3><table class="table table-striped table-bordered align-middle"><thead><tr><th>Versión</th><th>Vigencia</th><th>Tolerancia</th><th>Umbral posible falta</th><th>Incidencias</th><th>Entrada anticipada</th><th>Repetición</th><th>Salida prioritaria</th></tr></thead><tbody>
+                    <template x-for="item in history" :key="item.id"><tr><td x-text="item.policy_version"></td><td x-text="item.effective_from_local_date"></td><td x-text="item.retardo_tolerance_minutes"></td><td x-text="item.possible_absence_threshold_minutes ?? 'Sin configurar'"></td><td x-text="item.incidence_deadline_days"></td><td x-text="item.early_entry_allowed_minutes ?? 'No configurado'"></td><td x-text="item.duplicate_punch_window_minutes ?? 'No configurado'"></td><td x-text="item.exit_priority_window_minutes ?? 'No configurado'"></td></tr></template>
                 </tbody></table></div>
             <?php endif; ?>
 
@@ -343,6 +347,13 @@ $readerProfileItemsJson = htmlspecialchars(
                                             <label class="form-label" for="attendance-policy-tolerance">Tolerancia (minutos)</label>
                                             <input class="form-control" :class="fieldErrors.retardo_tolerance_minutes ? 'is-invalid' : ''" :aria-invalid="fieldErrors.retardo_tolerance_minutes ? 'true' : 'false'" type="number" id="attendance-policy-tolerance" name="retardo_tolerance_minutes" min="0" max="120" step="1" value="<?= $esc($attendancePolicyFormValues['retardo_tolerance_minutes'] ?? '') ?>" required>
                                             <div class="invalid-feedback" x-show="fieldErrors.retardo_tolerance_minutes" x-text="fieldErrors.retardo_tolerance_minutes" role="status"></div>
+                                        </div>
+                                        <div class="col-12">
+                                            <label class="form-label" for="attendance-policy-possible-absence">Umbral de posible falta (minutos)</label>
+                                            <input class="form-control" :class="fieldErrors.possible_absence_threshold_minutes ? 'is-invalid' : ''" :aria-invalid="fieldErrors.possible_absence_threshold_minutes ? 'true' : 'false'" type="number" id="attendance-policy-possible-absence" name="possible_absence_threshold_minutes" min="1" step="1" value="<?= $esc($attendancePolicyFormValues['possible_absence_threshold_minutes'] ?? '') ?>">
+                                            <div class="invalid-feedback" x-show="fieldErrors.possible_absence_threshold_minutes" x-text="fieldErrors.possible_absence_threshold_minutes" role="status"></div>
+                                            <p class="small text-muted mb-1">Tiempo contado desde la hora programada de entrada para mostrar una posible falta. No genera una falta administrativa.</p>
+                                            <p class="small text-muted mb-0">Si lo dejas vacío, se conserva el valor de la versión anterior; si no hay uno configurado, quedará Sin configurar.</p>
                                         </div>
                                         <div class="col-12">
                                             <label class="form-label" for="attendance-policy-deadline">Plazo de incidencias (días naturales)</label>
