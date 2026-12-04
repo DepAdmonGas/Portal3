@@ -95,6 +95,7 @@ $statusPresentation = static fn(string $status): array => match ($status) {
     'exit_pending' => ['Salida pendiente', 'bg-warning-subtle border border-warning-subtle text-body-emphasis', 'ti-clock'],
     'classification_pending' => ['Pendiente de clasificación', 'bg-info-subtle border border-info-subtle text-body-emphasis', 'ti-clock'],
     'no_observed_event' => ['Sin marcación', 'bg-body-secondary border text-body-emphasis', 'ti-minus'],
+    'day_off_marked' => ['Marcación en descanso', 'bg-primary-subtle border border-primary-subtle text-body-emphasis', 'ti-info-circle'],
     'punches_unavailable' => ['Marcaciones no disponibles', 'bg-danger-subtle border border-danger-subtle text-body-emphasis', 'ti-alert-triangle'],
     'journey_unavailable' => ['Resultado de asistencia no disponible', 'bg-danger-subtle border border-danger-subtle text-body-emphasis', 'ti-alert-triangle'],
     'journey_not_evaluated' => ['Pendiente de evaluación', 'bg-info-subtle border border-info-subtle text-body-emphasis', 'ti-clock'],
@@ -256,13 +257,31 @@ foreach ($attendanceRows as $rowIndex => $attendanceRow) {
         && ($attendanceRow['observed_count'] ?? null) === 0 && $rowStatus === 'incomplete') {
         $rowStatus = 'no_observed_event';
     }
-    $status = $statusPresentation($rowStatus);
     $hasUnclassifiedEvent = false;
     foreach (is_array($attendanceRow['additional_events'] ?? null) ? $attendanceRow['additional_events'] : [] as $event) {
         if (is_array($event) && trim((string) ($event['pairing_role'] ?? '')) === '') $hasUnclassifiedEvent = true;
     }
     $entry = $attendanceRow['slots']['ENTRY:1']['event'] ?? null;
     $exit = $attendanceRow['slots']['EXIT:1']['event'] ?? null;
+    $firstObserved = is_array($attendanceRow['first_observed_event'] ?? null)
+        ? $attendanceRow['first_observed_event'] : null;
+    $entryObservedOnly = false;
+    $observedScheduleContext = in_array($scheduleStatus, ['DAY_OFF', 'UNSCHEDULED', 'UNSCHEDULED_DAY'], true)
+        || ($schedule === null && ($attendanceRow['schedule_error'] ?? null) === 'unassigned');
+    $protectedObservedState = in_array($rowStatus, [
+        'ambiguous', 'review', 'pending_review', 'journey_unavailable', 'punches_unavailable', 'calculation_unavailable',
+    ], true);
+    if ($observedScheduleContext && !$protectedObservedState && $entry === null && $exit === null
+        && is_array($firstObserved['event'] ?? null) && is_array($firstObserved['time_local'] ?? null)) {
+        $slots['ENTRY:1']['event'] = $firstObserved['event'];
+        $slots['ENTRY:1']['time_local'] = $firstObserved['time_local'];
+        $entryObservedOnly = true;
+    }
+    if ($scheduleStatus === 'DAY_OFF' && $firstObserved !== null && $entry === null && $exit === null
+        && !$protectedObservedState) {
+        $rowStatus = 'day_off_marked';
+    }
+    $status = $statusPresentation($rowStatus);
     if (in_array($rowStatus, ['incomplete', 'journey_not_evaluated', 'classification_pending'], true)) {
         if ($hasUnclassifiedEvent) {
             $status = $statusPresentation('classification_pending');
@@ -287,7 +306,7 @@ foreach ($attendanceRows as $rowIndex => $attendanceRow) {
         || in_array((string) ($attendanceRow['p2_status'] ?? ''), ['PENDING_SYNC', 'PENDING_SYNC_COMPLETION'], true);
     $protectedAttendanceStatus = in_array($rowStatus, [
         'review', 'ambiguous', 'pending_review', 'journey_unavailable', 'punches_unavailable',
-        'calculation_unavailable', 'day_off_recorded',
+        'calculation_unavailable', 'day_off_recorded', 'day_off_marked',
     ], true);
     // An automatic pending evaluation is not a human decision. A canonical
     // temporal status may describe a no-punch journey even while J1 is open.
@@ -384,6 +403,7 @@ foreach ($attendanceRows as $rowIndex => $attendanceRow) {
         'lateness_entry_local' => $latenessEntryLocal,
         'lateness_difference' => $latenessDifference,
         'slots' => $slots,
+        'entry_observed_only' => $entryObservedOnly,
         'display_slots' => $displaySlots,
         'evidence' => $evidence,
         'persisted_pairing_subset' => ($attendanceRow['persisted_pairing_subset'] ?? false) === true,
@@ -501,9 +521,10 @@ if ($rosterFallbackDisplayed) {
                                             <?php if (($slotValue['ambiguous'] ?? false) === true): ?>
                                                 <span class="text-warning-emphasis">Requiere revisión</span>
                                             <?php elseif ($time !== null): ?>
-                                                <time class="fw-semibold" datetime="<?= $esc((string) ($time['utc'] ?? '')) ?>" title="Hora local<?= (($time['date'] ?? $selectedDate) !== $selectedDate) ? ' · ' . $esc((string) ($time['date'] ?? '')) : '' ?>">
+                                                <time class="fw-semibold" datetime="<?= $esc((string) ($time['utc'] ?? '')) ?>" title="<?= $viewRow['entry_observed_only'] && $slotKey === 'ENTRY:1' ? 'Primera marcación observada; pendiente de clasificación.' : 'Hora local' ?><?= (($time['date'] ?? $selectedDate) !== $selectedDate) ? ' · ' . $esc((string) ($time['date'] ?? '')) : '' ?>">
                                                     <?= $esc(substr((string) ($time['time'] ?? '—'), 0, 5)) ?>
                                                     <?php if (($time['date'] ?? $selectedDate) !== $selectedDate): ?><span class="d-block small text-muted">Fecha local: <?= $esc((string) $time['date']) ?></span><?php endif; ?>
+                                                    <?php if ($viewRow['entry_observed_only'] && $slotKey === 'ENTRY:1'): ?><span class="d-block small text-muted">Observada</span><?php endif; ?>
                                                 </time>
                                             <?php elseif (is_array($slot['event'])): ?>
                                                 <span class="text-muted">Hora local no disponible</span>

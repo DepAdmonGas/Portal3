@@ -173,6 +173,35 @@ final class ChecadorAttendanceProjection
             }
         }
 
+        // Keep the earliest persisted event available separately from J1 slot
+        // associations. Callers may show it as observed evidence when no
+        // schedule/association exists, without presenting it as a classified
+        // ENTRY or changing the canonical pairing.
+        $firstObserved = null;
+        $firstObservedTimestamp = null;
+        $ambiguousFirstObserved = false;
+        foreach ($sourceEvents as $event) {
+            $occurredAt = trim((string) ($event['ocurrido_at_utc'] ?? $event['captured_at_utc'] ?? ''));
+            if ($occurredAt === '') continue;
+            try {
+                $occurred = new DateTimeImmutable($occurredAt, new DateTimeZone('UTC'));
+                $local = self::localTime($event, $timezone);
+                if ($local === null) continue;
+                $event['local_time'] = is_array($event['local_time'] ?? null) ? $event['local_time'] : $local;
+                $timestamp = $occurred->getTimestamp();
+                if ($firstObservedTimestamp === null || $timestamp < $firstObservedTimestamp) {
+                    $firstObservedTimestamp = $timestamp;
+                    $firstObserved = ['event' => $event, 'local' => $local];
+                    $ambiguousFirstObserved = false;
+                } elseif ($timestamp === $firstObservedTimestamp) {
+                    $ambiguousFirstObserved = true;
+                }
+            } catch (Throwable) {
+                continue;
+            }
+        }
+        if ($ambiguousFirstObserved) $firstObserved = null;
+
         foreach ($ambiguousPersistedJourney ? [] : $slotEvents as $event) {
             if (!is_array($event)) {
                 continue;
@@ -196,7 +225,10 @@ final class ChecadorAttendanceProjection
             if (!isset($classifiedIds[$eventKey])) {
                 if (!is_array($event['local_time'] ?? null)) $event['local_time'] = self::localTime($event, $timezone);
                 if ($ambiguousPersistedJourney) {
-                    unset($event['pairing_role'], $event['segment_ordinal']);
+                    $nonDirectionalRole = strtoupper(trim((string) ($event['pairing_role'] ?? '')));
+                    if (!in_array($nonDirectionalRole, ['SURPLUS', 'UNMATCHED'], true)) {
+                        unset($event['pairing_role'], $event['segment_ordinal']);
+                    }
                 }
                 $extra[] = $event;
             }
@@ -244,6 +276,10 @@ final class ChecadorAttendanceProjection
             'full_name' => (string) ($profile['full_name'] ?? 'Nombre no disponible'),
             'employee_number' => $profile['employee_number'] ?? null,
             'observed_count' => $observedCount,
+            'first_observed_event' => $firstObserved === null ? null : [
+                'event' => $firstObserved['event'],
+                'time_local' => $firstObserved['local'],
+            ],
             'evaluated' => is_array($journey) && is_bool($journey['evaluated'] ?? null) ? $journey['evaluated'] : null,
             'evaluated_raw_event_count' => is_array($journey) && is_int($journey['evaluated_raw_event_count'] ?? null)
                 ? $journey['evaluated_raw_event_count'] : null,

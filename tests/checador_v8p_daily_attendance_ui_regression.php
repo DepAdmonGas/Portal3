@@ -269,6 +269,27 @@ $assert(str_contains($possibleRow[1] ?? '', 'Entrada y salida registradas')
     && substr_count($possibleRow[1] ?? '', 'bg-warning-subtle') === 0
     && substr_count($possibleRow[1] ?? '', 'checador-attendance-status-badge') === 1,
     'persisted possible lateness is a secondary label and does not replace the attendance status');
+$pendingRetardoVars = $possibleVars;
+$pendingRetardoVars['attendanceRows'][0]['status'] = 'incomplete';
+$pendingRetardoVars['attendanceRows'][0]['recognized_attendance'] = 'exit_pending';
+$pendingRetardoVars['attendanceRows'][0]['p1_status'] = 'INCOMPLETE';
+$pendingRetardoVars['attendanceRows'][0]['slots']['EXIT:1']['event'] = null;
+$pendingRetardoVars['attendanceRows'][0]['slots']['EXIT:1']['time_local'] = null;
+$pendingRetardoHtml = $render($pendingRetardoVars);
+preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $pendingRetardoHtml, $pendingRetardoRow);
+$assert(str_contains($pendingRetardoRow[1] ?? '', 'Salida pendiente')
+    && str_contains($pendingRetardoRow[1] ?? '', 'Puntualidad: Posible retardo')
+    && substr_count($pendingRetardoRow[1] ?? '', 'checador-attendance-status-badge') === 1,
+    'persisted provisional lateness remains visible alongside a pending exit without claiming a final retardo');
+$confirmedPendingRetardoVars = $pendingRetardoVars;
+$confirmedPendingRetardoVars['attendanceRows'][0]['automatic_lateness'] = [...$latenessVars['attendanceRows'][0]['automatic_lateness'],
+    'status' => 'RETARDO', 'provisional_indicator' => null, 'justified' => false];
+$confirmedPendingRetardoHtml = $render($confirmedPendingRetardoVars);
+preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $confirmedPendingRetardoHtml, $confirmedPendingRetardoRow);
+$assert(str_contains($confirmedPendingRetardoRow[1] ?? '', 'Salida pendiente')
+    && str_contains($confirmedPendingRetardoRow[1] ?? '', 'Puntualidad: Retardo')
+    && substr_count($confirmedPendingRetardoRow[1] ?? '', 'checador-attendance-status-badge') === 1,
+    'persisted definitive retardo remains visible alongside a pending exit');
 $justifiedVars = $latenessVars;
 $justifiedVars['attendanceRows'][0]['automatic_lateness']['justified'] = true;
 $justifiedHtml = $render($justifiedVars);
@@ -616,6 +637,53 @@ $assert(!str_contains($routesSource, 'asistencia/vista-previa')
     && str_contains($dashboardWorkspaceSource, "\$apiPostOperationsEnabled = \$m01DemoMode")
     && !str_contains($dashboardWorkspaceSource, 'm01SyntheticAttendanceRosterRows('),
     'normal M01 request revalidates and persists the selected locality before loading only its authorized roster; isolated fixtures cannot enter the operational path');
+
+$unclassifiedPunch = $event('UNSCHEDULED-OBSERVED-1', '2026-10-23T14:29:11Z', '', null);
+$unclassifiedRow = \App\Services\ChecadorAttendanceProjection::workerRow(
+    ['worker_id' => 900013, 'full_name' => 'Noel Mauricio Salinas Montoya', 'employee_number' => null],
+    [$unclassifiedPunch], null, 'America/Mexico_City'
+);
+$unclassifiedRow['schedule'] = ['estado_jornada' => 'UNSCHEDULED'];
+$unclassifiedRow['schedule_error'] = 'unassigned';
+$unclassifiedRow['incidence_count'] = 0;
+$unclassifiedVars = $vars;
+$unclassifiedVars['attendanceRows'] = [$unclassifiedRow];
+$unclassifiedVars['workerSelectOptions'] = [['worker_id' => 900013, 'full_name' => 'Noel Mauricio Salinas Montoya', 'employee_number' => null]];
+$unclassifiedVars['administrativeIncidences'] = [];
+$unclassifiedVars['selectedDate'] = '2026-10-23';
+$unclassifiedHtml = $render($unclassifiedVars);
+$unclassifiedRowMatch = [];
+preg_match('/<tr data-worker-id="900013">([\\s\\S]*?)<\\/tr>/', $unclassifiedHtml, $unclassifiedRowMatch);
+$unclassifiedCells = [];
+preg_match_all('/<td(?:\\s[^>]*)?>([\\s\\S]*?)<\\/td>/', $unclassifiedRowMatch[1] ?? '', $unclassifiedCells);
+$assert(($unclassifiedRow['first_observed_event']['event']['event_uuid'] ?? '') === 'UNSCHEDULED-OBSERVED-1'
+    && str_contains($unclassifiedCells[1][1] ?? '', '08:29')
+    && str_contains($unclassifiedCells[1][1] ?? '', 'Observada')
+    && str_contains($unclassifiedRowMatch[1] ?? '', 'Pendiente de clasificación')
+    && !str_contains($unclassifiedCells[1][2] ?? '', 'Entrada registrada'),
+    'an unscheduled persisted event appears as the first observed time without being classified as an entry');
+
+$dayOffRow = \App\Services\ChecadorAttendanceProjection::workerRow(
+    ['worker_id' => 900014, 'full_name' => 'Urbano Chino Varela', 'employee_number' => null],
+    [$event('DAY-OFF-OBSERVED-1', '2026-10-23T14:28:55Z', '', null)], null, 'America/Mexico_City'
+);
+$dayOffRow['schedule'] = ['estado_jornada' => 'DAY_OFF'];
+$dayOffRow['incidence_count'] = 0;
+$dayOffVars = $vars;
+$dayOffVars['attendanceRows'] = [$dayOffRow];
+$dayOffVars['workerSelectOptions'] = [['worker_id' => 900014, 'full_name' => 'Urbano Chino Varela', 'employee_number' => null]];
+$dayOffVars['administrativeIncidences'] = [];
+$dayOffHtml = $render($dayOffVars);
+$dayOffRowMatch = [];
+preg_match('/<tr data-worker-id="900014">([\\s\\S]*?)<\\/tr>/', $dayOffHtml, $dayOffRowMatch);
+$dayOffCells = [];
+preg_match_all('/<td(?:\\s[^>]*)?>([\\s\\S]*?)<\\/td>/', $dayOffRowMatch[1] ?? '', $dayOffCells);
+$assert(str_contains($dayOffCells[1][1] ?? '', '08:28')
+    && str_contains($dayOffCells[1][1] ?? '', 'Observada')
+    && str_contains($dayOffRowMatch[1] ?? '', 'Marcación en descanso')
+    && ($dayOffRow['worked_seconds'] ?? null) === null
+    && !str_contains(strip_tags($dayOffRowMatch[1] ?? ''), 'Tiempo trabajado:'),
+    'a day-off event is visible as observed evidence without creating regular attendance or worked time');
 
 printf("CHECADOR_V8P_DAILY_ATTENDANCE_UI: %d PASS / %d FAIL\n", $assertions - $failures, $failures);
 exit($failures === 0 ? 0 : 1);

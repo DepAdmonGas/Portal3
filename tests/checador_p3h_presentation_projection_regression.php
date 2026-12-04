@@ -129,10 +129,10 @@ $assert(is_file($portal3Contract) && hash_file('sha256', $portal3Contract) === $
 $assert(is_file($architectureFreeze) && hash_file('sha256', $architectureFreeze) === $expectedArchitectureHash, 'P3HP02 Architecture Freeze hash');
 $assert(str_contains($serviceSource, "'POST', 'api/v2/journeys/evaluate"), 'P3HP03 Portal3 uses the canonical journey evaluation route');
 $assert(($result['ok'] ?? false) === true, 'P3HP05 authoritative payload accepted');
-$assert(($projection['slots']['ENTRY:1']['event']['event_uuid'] ?? '') === 'p3h-1' && str_contains($viewSource, 'Entrada 1'), 'P3HP06 Entrada 1 uses ordinal 1 and ENTRY');
-$assert(($projection['slots']['EXIT:1']['event']['event_uuid'] ?? '') === 'p3h-3' && str_contains($viewSource, 'Salida 1'), 'P3HP07 Salida 1 uses ordinal 1 and EXIT');
-$assert(($projection['slots']['ENTRY:2']['event']['event_uuid'] ?? '') === 'p3h-4' && str_contains($viewSource, 'Entrada 2'), 'P3HP08 Entrada 2 uses ordinal 2 and ENTRY');
-$assert(($projection['slots']['EXIT:2']['event']['event_uuid'] ?? '') === 'p3h-5' && str_contains($viewSource, 'Salida 2'), 'P3HP09 Salida 2 uses ordinal 2 and EXIT');
+$assert(!is_array($projection['slots']['ENTRY:1']['event'] ?? null) && str_contains($viewSource, 'Entrada 1'), 'P3HP06 ambiguous P1 does not assert Entrada 1');
+$assert(!is_array($projection['slots']['EXIT:1']['event'] ?? null) && str_contains($viewSource, 'Salida 1'), 'P3HP07 ambiguous P1 does not assert Salida 1');
+$assert(!is_array($projection['slots']['ENTRY:2']['event'] ?? null) && str_contains($viewSource, 'Entrada 2'), 'P3HP08 journey-level ambiguity does not assert Entrada 2');
+$assert(!is_array($projection['slots']['EXIT:2']['event'] ?? null) && str_contains($viewSource, 'Salida 2'), 'P3HP09 journey-level ambiguity does not assert Salida 2');
 $assert(!preg_match('/usort|array_multisort|sort\\(\\$evaluatedEvents|array_slice\\(\\$evaluatedEvents/i', $projectionSource), 'P3HP10 chronology and first-four inference absent');
 $assert(in_array('p3h-2', $extraEventIds, true) && in_array('Marcación adicional', explode("\n", $viewSource), true) || str_contains($viewSource, "'SURPLUS' => 'Marcación adicional'"), 'P3HP11 SURPLUS remains in additional events and is labelled');
 $assert(in_array('p3h-7', $extraEventIds, true) && str_contains($attendanceHtml, 'Registro sin emparejar') && str_contains($attendanceHtml, 'p3h-7'), 'P3HP12 UNMATCHED remains additional and is labelled');
@@ -147,7 +147,7 @@ $assert(str_contains($viewSource, "'journey_href' => \$journeyHref")
     && str_contains($auditDetailSource, 'foreach ($auditEvents as $auditEvent)')
     && str_contains($auditDetailSource, 'Este conjunto no acredita por sí solo la completitud L2.'), 'P3HP14A journey-specific detail lists persisted associations without claiming full evaluation evidence');
 $assert(isset($data['evaluated_raw_events'][5]['segment_ordinal']) && $data['evaluated_raw_events'][5]['segment_ordinal'] === 3 && str_contains($journeyViewSource, 'Periodos adicionales registrados'), 'P3HP15 segment ordinal 3 and disclosure preserved');
-$assert(count($projection['slots']) === 4 && ($projection['slots']['ENTRY:1']['event']['event_uuid'] ?? '') === 'p3h-1' && str_contains($journeyViewSource, '$additionalSegments'), 'P3HP16 additional segments do not alter primary meanings');
+$assert(count($projection['slots']) === 4 && !is_array($projection['slots']['ENTRY:1']['event'] ?? null) && str_contains($journeyViewSource, '$additionalSegments'), 'P3HP16 ambiguous journey stays out of compact directional slots while additional segments remain available');
 $assert(!str_contains($projectionSource, "'AMBIGUOUS' =>") && str_contains($journeyViewSource, 'AMBIGUOUS_PAIRING'), 'P3HP17 AMBIGUOUS is not a pairing role');
 $assert(($projection['journey_status'] ?? '') === 'AMBIGUOUS_PAIRING' && str_contains($journeyViewSource, 'ambigüedad'), 'P3HP18 ambiguity remains segment/Journey scoped');
 $assert(str_contains($emptyAttendanceHtml, 'Una celda vacía no confirma una ausencia.')
@@ -161,8 +161,8 @@ $assert(!str_contains($viewSource, 'authorize_falta')
     && !str_contains($adjustmentViewSource, 'authorize_falta')
     && str_contains($controllerSource, "'authorize_falta'"), 'P3HP22 attendance and M07 views expose no FALTA action; the explicit P3-G handler remains separate');
 $assert(str_contains($projectionSource, "format('H:i')") && str_contains($contractSource, 'COMPACT_TIME_FORMAT: HH:mm'), 'P3HP23 compact time is HH:mm');
-$assert(($projection['slots']['ENTRY:1']['time_local']['time'] ?? '') === '08:00'
-    && ($projection['slots']['ENTRY:1']['time_local']['time_seconds'] ?? '') === '08:00:00', 'P3HP24 compact slots remain HH:mm while detail may show seconds');
+$assert(($projection['slots']['ENTRY:1']['time_local'] ?? null) === null
+    && str_contains($attendanceHtml, '08:00:00'), 'P3HP24 ambiguous events stay out of compact slots while their original local seconds remain in detail');
 $assert(str_contains($contractSource, 'COMPACT_TIMEZONE_ABBREVIATION: NO'), 'P3HP25 timezone abbreviation is absent');
 $assert(str_contains($viewSource, 'Fecha local:') && str_contains($contractSource, 'CROSS_CALENDAR_DATE_DISCLOSURE: YES'), 'P3HP26 cross-calendar date disclosed');
 $assert(str_contains($projectionSource, 'setTimezone') && !str_contains($projectionSource, 'modify('), 'P3HP27 timezone/workday ownership is not recalculated');
