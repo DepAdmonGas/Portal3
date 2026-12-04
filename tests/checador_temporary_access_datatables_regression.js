@@ -114,7 +114,7 @@ const syntheticRows = Array.from({ length: 153 }, (_, index) => ({ worker_name: 
 const pageRows = syntheticRows.slice(attendanceRequest.start, attendanceRequest.start + attendanceRequest.length);
 assert.equal(pageRows.length, 25, 'request at start 50 returns the third server-side page from a 153-row fixture');
 const rowAfterPaging = {
-    actions_html: '<form method="post"><input name="confirm_action" required><button>Cancelar PIN</button></form>',
+    actions_html: '<form method="post" data-temporary-pin-cancel><input name="_csrf_token"><button>Cancelar PIN</button></form>',
 };
 assert.equal(attendance.columns.at(-1).render(rowAfterPaging.actions_html, 'display'), rowAfterPaging.actions_html,
     'server-returned CSRF form actions remain present on a paged row');

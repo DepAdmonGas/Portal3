@@ -56,7 +56,7 @@ $temporaryAccessScriptPositions = array_map(static fn(string $resource): int|fal
     '/assets/libs/datatables.net/js/jquery.dataTables.min.js',
     '/assets/libs/select2/dist/js/select2.full.min.js',
     '/assets/libs/select2/dist/js/i18n/es.js',
-    '/assets/js/departamento-operativo/2-recursos-humanos/checador.temporary-access.init.js?v=20261201-10',
+    '/assets/js/departamento-operativo/2-recursos-humanos/checador.temporary-access.init.js?v=20261203-11',
 ]);
 $temporaryAccessLinksBlock = substr($controllerSource, strpos($controllerSource, "'links' => [", strpos($controllerSource, "'temporaryAccessPanel' =>")));
 $vendorBundle = file_get_contents(__DIR__ . '/../public/assets/js/vendor.min.js') ?: '';
@@ -162,12 +162,13 @@ $assert(str_contains($v11Html, 'id="temporary-access-history-table"')
 $assert(substr_count($v11Html, '<div class="datatables mt-3">') >= 2
     && substr_count($v11Html, '<div class="table-responsive">') >= 2
     && substr_count($v11Html, 'class="table table-striped table-bordered mb-0 align-middle w-100" style="font-size: .82rem;"') >= 2
-    && substr_count($v11Html, '<th scope="col" class="text-center"><span class="visually-hidden">Acciones</span><i class="ti ti-dots-vertical" aria-hidden="true"></i></th>') === 2
-    && substr_count($v11Html, 'dropdown dropstart') >= 2
+    && str_contains($v11Html, '<th scope="col" class="text-center">Acción</th>')
+    && substr_count($v11Html, '<th scope="col" class="text-center"><span class="visually-hidden">Acciones</span><i class="ti ti-dots-vertical" aria-hidden="true"></i></th>') === 1
+    && str_contains($v11Html, 'data-temporary-pin-cancel')
     && substr_count($v11Html, 'badge checador-status-badge rounded-pill fw-semibold d-inline-flex align-items-center gap-1 text-body-emphasis') >= 3
     && !str_contains($v11Html, 'Las fechas se muestran en la zona horaria histórica')
     && !str_contains($v11Html, 'El estado del PIN y el de la sesión administrativa se muestran por separado'),
-    'both history tables use the Solicitud de Vales DataTables containers and typography while retaining existing status badges and action menus');
+    'both history tables retain the institutional containers and badges, and attendance uses a direct action');
  $assert(str_contains($v11Html, 'Estado del PIN</th>')
     && str_contains($v11Html, 'Sesión administrativa</th>')
     && str_contains($v11Html, 'Vencimiento del PIN</th>')
@@ -193,6 +194,27 @@ $assert(str_contains($select2ModalCss, 'width: 100% !important')
     'existing Select2 modal styles constrain width and stacking without external dependencies');
 $assert(preg_match_all('/name="request_uuid" value="([0-9a-f-]+)"/', $v11Html,$issuedUuids)===2 && count(array_unique($issuedUuids[1]))===2 && preg_match('/\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\z/', $issuedUuids[1][0])===1, 'V11 unique UUIDv4 per form');
 $assert(str_contains($v11Html,'Cancelar PIN') && str_contains($v11Html,'Cancelar alerta'), 'V11 persisted active authorization and open alert have separate cancellation actions');
+$historyOnly = static function (string $html): string {
+    $start = strpos($html, 'id="temporary-access-history-table"');
+    $end = $start === false ? false : strpos($html, '</table>', $start);
+    return $start !== false && $end !== false ? substr($html, $start, $end - $start) : '';
+};
+$activeHistoryHtml = $historyOnly($v11Html);
+$assert(str_contains($activeHistoryHtml, '>Acción</th>')
+    && str_contains($activeHistoryHtml, 'data-temporary-pin-cancel')
+    && str_contains($activeHistoryHtml, 'name="_csrf_token"')
+    && !str_contains($activeHistoryHtml, 'type="checkbox"')
+    && !str_contains($activeHistoryHtml, 'dropdown'),
+    'authorized cancelable attendance PIN has a direct scoped CSRF form without a dropdown or checkbox');
+foreach (['USED', 'CANCELLED', 'EXPIRED'] as $terminalStatus) {
+    $temporaryAccessHistory['items'][0]['status'] = $terminalStatus;
+    $temporaryAccessHistory['items'][0]['can_cancel'] = false;
+    ob_start(); include __DIR__ . '/../app/Views/departamento-operativo/2-recursos-humanos/checador/workspace-temporary-access.php'; $terminalHtml = $historyOnly((string) ob_get_clean());
+    $assert(!str_contains($terminalHtml, 'data-temporary-pin-cancel') && str_contains($terminalHtml, '—'),
+        $terminalStatus . ' history row has no cancel action');
+}
+$temporaryAccessHistory['items'][0]['status'] = 'AUTHORIZED';
+$temporaryAccessHistory['items'][0]['can_cancel'] = true;
 $temporaryAccessPanel['can_edit']=false;
 ob_start(); include __DIR__ . '/../app/Views/departamento-operativo/2-recursos-humanos/checador/workspace-temporary-access.php'; $readonlyV11=(string)ob_get_clean();
 $assert(!str_contains($readonlyV11,'data-temporary-pin-issue')

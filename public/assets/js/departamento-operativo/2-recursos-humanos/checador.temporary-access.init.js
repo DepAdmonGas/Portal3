@@ -115,8 +115,17 @@
                 { data: 'session_expires_display', defaultContent: null, render: (value, type) => value ? dateTimeCell(value, type) : (type === 'display' ? '—' : '') },
                 { data: 'actions_html', orderable: false, searchable: false, defaultContent: '—', render: (value, type) => type === 'display' ? (value || '—') : '' },
             ];
+            const restoredOrder = Number(pageQuery.get('history_table_order'));
+            const restoredDirection = pageQuery.get('history_table_direction');
+            const hasRestoredOrder = pageQuery.has('history_table_order') && Number.isInteger(restoredOrder)
+                && restoredOrder >= 0 && restoredOrder <= 5 && ['asc', 'desc'].includes(restoredDirection);
+            const restoredLength = Number(pageQuery.get('history_table_length'));
+            const pageLength = isAttendance && [25, 50, 75, 100].includes(restoredLength) ? restoredLength : 25;
+            const restoredStart = Number(pageQuery.get('history_table_start'));
+            const displayStart = isAttendance && Number.isInteger(restoredStart) && restoredStart >= 0
+                && restoredStart <= 1000000 && restoredStart % pageLength === 0 ? restoredStart : 0;
             const initialOrder = isAttendance
-                ? [[attendanceSort[pageQuery.get('history_sort')] ?? 3, ['asc', 'desc'].includes(pageQuery.get('history_direction')) ? pageQuery.get('history_direction') : 'desc']]
+                ? [hasRestoredOrder ? [restoredOrder, restoredDirection] : [attendanceSort[pageQuery.get('history_sort')] ?? 3, ['asc', 'desc'].includes(pageQuery.get('history_direction')) ? pageQuery.get('history_direction') : 'desc']]
                 : [[0, 'desc']];
             let pendingRequest = null;
             let sequence = 0;
@@ -137,7 +146,9 @@
                 serverSide: true,
                 deferRender: true,
                 autoWidth: false,
-                pageLength: 25,
+                pageLength,
+                displayStart,
+                search: { search: isAttendance ? (pageQuery.get('history_table_search') || '').slice(0, 100) : '' },
                 lengthMenu: [25, 50, 75, 100],
                 order: initialOrder,
                 searching: true,
@@ -205,6 +216,61 @@
         });
     };
     const init = () => {
+        document.addEventListener('submit', async (event) => {
+            const form = event.target;
+            if (!form?.matches?.('form[data-temporary-pin-cancel]')) return;
+            event.preventDefault();
+            if (form.dataset.cancelPending === '1') return;
+            form.dataset.cancelPending = '1';
+            const button = form.querySelector('button[type="submit"]');
+            const addedFields = [];
+            if (button) button.disabled = true;
+            try {
+                const title = '¿Deseas cancelar este PIN temporal?';
+                const message = 'El código dejará de estar disponible para registrar asistencia.';
+                const confirmed = window.Swal?.fire
+                    ? (await window.Swal.fire({ icon: 'warning', title, text: message, showCancelButton: true,
+                        confirmButtonText: 'Cancelar PIN', cancelButtonText: 'Volver', reverseButtons: true })).isConfirmed
+                    : window.confirm(`${title}\n\n${message}`);
+                if (!confirmed) {
+                    delete form.dataset.cancelPending;
+                    if (button) button.disabled = false;
+                    return;
+                }
+                const addField = (name, value) => {
+                    const input = document.createElement('input');
+                    input.type = 'hidden'; input.name = name; input.value = value;
+                    form.appendChild(input);
+                    addedFields.push(input);
+                };
+                addField('confirm_action', '1');
+                const query = new URLSearchParams(window.location.search || '');
+                ['status', 'search', 'worker_id', 'from', 'to', 'sort', 'direction', 'page'].forEach((key) => {
+                    const value = query.get(`history_${key}`);
+                    if (value && value.length <= 100) addField(`history_${key}`, value);
+                });
+                const table = document.querySelector('#temporary-access-history-table');
+                const $ = window.jQuery;
+                if (table && $?.fn?.DataTable?.isDataTable(table)) {
+                    const api = $(table).DataTable();
+                    const info = api.page.info();
+                    const order = api.order()[0];
+                    addField('history_table_search', api.search().slice(0, 100));
+                    addField('history_table_start', String(info.start));
+                    addField('history_table_length', String(info.length));
+                    if (order) {
+                        addField('history_table_order', String(order[0]));
+                        addField('history_table_direction', String(order[1]));
+                    }
+                }
+                form.submit();
+            } catch (_) {
+                addedFields.forEach((field) => field.remove());
+                delete form.dataset.cancelPending;
+                if (button) button.disabled = false;
+                window.alert('No fue posible iniciar la cancelación. Intenta nuevamente.');
+            }
+        });
         if (typeof window.fetch === 'function') document.querySelectorAll('[data-temporary-pin-issue]').forEach((form) => {
             const button = form.querySelector('button[type="submit"]');
             const result = form.querySelector('[data-temporary-pin-result]');

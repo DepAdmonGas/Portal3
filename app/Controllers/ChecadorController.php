@@ -1217,8 +1217,8 @@ final class ChecadorController extends BaseController
                 $status=$error==='permission_denied'?403:($error==='invalid_filter'?422:503);
                 $send($empty+['error'=>$error==='invalid_filter'?'Los filtros del historial no son válidos.':'No fue posible consultar el historial de PIN.'],$status);
             }
-            $canWrite=ChecadorDailyReadService::temporaryAccessApiPostOperationsEnabled()
-                && \App\Services\ChecadorTemporaryAccessSqlService::writerMode()==='API'
+            $writerMode=\App\Services\ChecadorTemporaryAccessSqlService::writerMode();
+            $canWrite=($writerMode==='PORTAL3' || ($writerMode==='API' && ChecadorDailyReadService::temporaryAccessApiPostOperationsEnabled()))
                 && (ChecadorAccessService::authorizeTemporaryAccess($workplaceId,'editar')['allowed']??false)===true;
             $items=[];
             foreach($read['items'] as $item){
@@ -1265,12 +1265,11 @@ final class ChecadorController extends BaseController
         $uuid=(string)($item['request_uuid']??'');
         if(!$canWrite||empty($item['can_cancel'])||!preg_match('/\\A[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\\z/i',$uuid))return '—';
         $esc=static fn(string $value):string=>htmlspecialchars($value,ENT_QUOTES,'UTF-8');
-        return '<div class="dropdown dropstart"><button class="btn btn-link text-body p-1" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Acciones del PIN"><i class="ti ti-dots-vertical" aria-hidden="true"></i></button>'
-            .'<ul class="dropdown-menu"><li class="px-3 py-2"><form method="post" action="/departamento-operativo/recursos-humanos/checador/acceso-temporal/'.$esc(rawurlencode($uuid)).'/cancel">'
+        return '<form method="post" data-temporary-pin-cancel action="/departamento-operativo/recursos-humanos/checador/acceso-temporal/'.$esc(rawurlencode($uuid)).'/cancel">'
             .'<input type="hidden" name="_csrf_token" value="'.$esc(\App\Core\CsrfToken::token()).'">'
             .'<input type="hidden" name="workplace_id" value="'.(int)$workplaceId.'">'
-            .'<label class="form-check small mb-2"><input class="form-check-input" type="checkbox" name="confirm_action" value="1" required> Confirmar</label>'
-            .'<button type="submit" class="dropdown-item text-danger p-0"><i class="ti ti-x me-2" aria-hidden="true"></i>Cancelar PIN</button></form></li></ul></div>';
+            .'<input type="hidden" name="history_cancel" value="1">'
+            .'<button type="submit" class="btn btn-sm bg-danger-subtle text-danger">Cancelar PIN</button></form>';
     }
 
     private static function administrativePinHistoryActions(array $item,int $workplaceId):string
@@ -2661,7 +2660,7 @@ final class ChecadorController extends BaseController
                         '/assets/libs/datatables.net/js/jquery.dataTables.min.js',
                         '/assets/libs/select2/dist/js/select2.full.min.js',
                         '/assets/libs/select2/dist/js/i18n/es.js',
-                        '/assets/js/departamento-operativo/2-recursos-humanos/checador.temporary-access.init.js?v=20261201-10',
+                        '/assets/js/departamento-operativo/2-recursos-humanos/checador.temporary-access.init.js?v=20261203-11',
                     ] : []),
                     ...(in_array($workspace, ['daily-attendance', 'journeys'], true) ? [
                         '/assets/js/vendor.min.js',
@@ -5324,17 +5323,26 @@ final class ChecadorController extends BaseController
         $date = is_string($input['date'] ?? null) ? trim($input['date']) : '';
         $workerId = self::positiveInteger($input['worker_id'] ?? null);
         $requestUuid = strtolower(trim($requestUuid));
-        $redirect = '/departamento-operativo/recursos-humanos/checador/acceso-temporal?' . http_build_query(array_filter([
+        $historyCancellation = $action === 'cancel' && ($input['history_cancel'] ?? null) === '1';
+        $redirectParams = array_filter([
             'workplace_id' => $workplaceId,
             'date' => self::isCivilDate($date) ? $date : null,
             'worker_id' => $workerId,
-        ], static fn(mixed $value): bool => $value !== null && $value !== ''));
+        ], static fn(mixed $value): bool => $value !== null && $value !== '');
+        if ($historyCancellation) {
+            foreach (['status', 'search', 'worker_id', 'from', 'to', 'sort', 'direction', 'page', 'table_search', 'table_start', 'table_length', 'table_order', 'table_direction'] as $key) {
+                $value = $input['history_'.$key] ?? null;
+                if (is_string($value) && $value !== '' && strlen($value) <= 100) $redirectParams['history_'.$key] = $value;
+            }
+        }
+        $redirect = '/departamento-operativo/recursos-humanos/checador/acceso-temporal?' . http_build_query($redirectParams);
         $user = Auth::user();
-        $feedback = static function (string $type, string $message, array $extra = []) use ($user, $workplaceId, $action): void {
+        $feedback = static function (string $type, string $message, array $extra = []) use ($user, $workplaceId, $action, $historyCancellation): void {
             Session::set('checador_temporary_access_feedback', array_merge([
                 'user_id' => (int) ($user->id ?? 0),
                 'workplace_id' => $workplaceId,
                 'action' => $action,
+                'return_to_history' => $historyCancellation,
                 'type' => $type,
                 'message' => $message,
             ], $extra));
