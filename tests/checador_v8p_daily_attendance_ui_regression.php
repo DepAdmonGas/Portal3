@@ -28,6 +28,13 @@ $assert = static function (bool $condition, string $label) use (&$assertions, &$
     $assertions++;
     if (!$condition) $failures++;
 };
+$mainRowCellTexts = static function (string $markup, int $workerId): array {
+    $rowMatch = [];
+    preg_match('/<tr data-worker-id="' . preg_quote((string) $workerId, '/') . '">([\\s\\S]*?)<\\/tr>/', $markup, $rowMatch);
+    $cellMatches = [];
+    preg_match_all('/<td(?:\\s[^>]*)?>([\\s\\S]*?)<\\/td>/', $rowMatch[1] ?? '', $cellMatches);
+    return array_map(static fn(string $cell): string => trim(preg_replace('/\\s+/u', ' ', html_entity_decode(strip_tags($cell), ENT_QUOTES | ENT_HTML5, 'UTF-8')) ?? ''), $cellMatches[1] ?? []);
+};
 
 $event = static function (string $uuid, string $time, string $role, ?int $ordinal, string $status = 'RECEIVED'): array {
     return [
@@ -151,10 +158,9 @@ $splitVars['attendanceRows'][0]['schedule']['horario_local']['segmentos'][] = [
 $splitVars['attendanceRows'][0]['slots']['ENTRY:2'] = ['event' => $entry, 'time_local' => ['date' => '2026-10-23', 'time' => '13:00'], 'ambiguous' => false];
 $splitVars['attendanceRows'][0]['slots']['EXIT:2'] = ['event' => $exit, 'time_local' => ['date' => '2026-10-23', 'time' => '17:00'], 'ambiguous' => false];
 $splitHtml = $render($splitVars);
-preg_match('/<tr data-worker-id="900001">([\s\S]*?)<\/tr>/', $splitHtml, $splitRow);
-preg_match_all('/<td(?:\s[^>]*)?>([\s\S]*?)<\/td>/', $splitRow[1] ?? '', $splitCells);
-$assert(str_contains($splitCells[1][2] ?? '', '12:00') && str_contains($splitCells[1][3] ?? '', '13:00')
-    && str_contains($splitCells[1][4] ?? '', '17:00'), 'two persisted work segments retain their exact associations');
+$splitCellTexts = $mainRowCellTexts($splitHtml, 900001);
+$assert(array_slice($splitCellTexts, 1, 4) === ['08:00', '12:00', '13:00', '17:00'],
+    'two persisted work segments retain their exact associations in the four existing punch columns');
 $assert(str_contains($mainTable, 'Pendiente de clasificación')
     && !str_contains($mainTable, 'Marcaciones observadas: 19:06, 20:11')
     && str_contains($html, '19:06') && str_contains($html, '20:11'),
@@ -743,7 +749,7 @@ $assert(!str_contains($routesSource, 'asistencia/vista-previa')
     && !str_contains($dashboardWorkspaceSource, 'm01SyntheticAttendanceRosterRows('),
     'normal M01 request revalidates and persists the selected locality before loading only its authorized roster; isolated fixtures cannot enter the operational path');
 
-$unclassifiedPunch = $event('UNSCHEDULED-OBSERVED-1', '2026-10-23T14:29:11Z', '', null);
+$unclassifiedPunch = $event('UNSCHEDULED-OBSERVED-1', '2026-12-04T14:29:11Z', '', null);
 $unclassifiedRow = \App\Services\ChecadorAttendanceProjection::workerRow(
     ['worker_id' => 900013, 'full_name' => 'Noel Mauricio Salinas Montoya', 'employee_number' => null],
     [$unclassifiedPunch], null, 'America/Mexico_City'
@@ -755,26 +761,25 @@ $unclassifiedVars = $vars;
 $unclassifiedVars['attendanceRows'] = [$unclassifiedRow];
 $unclassifiedVars['workerSelectOptions'] = [['worker_id' => 900013, 'full_name' => 'Noel Mauricio Salinas Montoya', 'employee_number' => null]];
 $unclassifiedVars['administrativeIncidences'] = [];
-$unclassifiedVars['selectedDate'] = '2026-10-23';
+$unclassifiedVars['selectedDate'] = '2026-12-04';
 $unclassifiedHtml = $render($unclassifiedVars);
+$unclassifiedCells = $mainRowCellTexts($unclassifiedHtml, 900013);
 $unclassifiedRowMatch = [];
 preg_match('/<tr data-worker-id="900013">([\\s\\S]*?)<\\/tr>/', $unclassifiedHtml, $unclassifiedRowMatch);
-$unclassifiedCells = [];
-preg_match_all('/<td(?:\\s[^>]*)?>([\\s\\S]*?)<\\/td>/', $unclassifiedRowMatch[1] ?? '', $unclassifiedCells);
 $assert(($unclassifiedRow['first_observed_event']['event']['event_uuid'] ?? '') === 'UNSCHEDULED-OBSERVED-1'
-    && str_contains($unclassifiedCells[1][1] ?? '', '08:29')
-    && str_contains($unclassifiedCells[1][1] ?? '', 'Marcación sin clasificar')
+    && array_slice($unclassifiedCells, 1, 4) === ['08:29', '—', '—', '—']
+    && !str_contains($unclassifiedRowMatch[1] ?? '', 'Marcación sin clasificar')
     && !str_contains($unclassifiedRowMatch[1] ?? '', 'Primera marcación observada')
     && str_contains($unclassifiedRowMatch[1] ?? '', 'Sin horario asignado')
-    && !str_contains($unclassifiedCells[1][2] ?? '', 'Entrada registrada'),
-    'one unscheduled persisted event appears in an existing time column as unclassified evidence');
+    && !str_contains(implode(' ', array_slice($unclassifiedCells, 1, 4)), '— 08:29'),
+    'one unscheduled punch occupies only Entrada and all other time cells contain only a dash');
 
 $multiUnclassifiedEvents = [
-    $event('UNSCHEDULED-OBSERVED-1', '2026-10-23T14:29:11Z', '', null),
-    $event('UNSCHEDULED-OBSERVED-2', '2026-10-23T15:15:00Z', '', null),
-    $event('UNSCHEDULED-OBSERVED-3', '2026-10-23T16:00:00Z', '', null),
-    $event('UNSCHEDULED-OBSERVED-4', '2026-10-23T20:55:41Z', '', null),
-    $event('UNSCHEDULED-OBSERVED-5', '2026-10-23T21:10:00Z', '', null),
+    $event('UNSCHEDULED-OBSERVED-1', '2026-12-04T14:29:11Z', '', null),
+    $event('UNSCHEDULED-OBSERVED-2', '2026-12-04T15:15:00Z', '', null),
+    $event('UNSCHEDULED-OBSERVED-3', '2026-12-04T16:00:00Z', '', null),
+    $event('UNSCHEDULED-OBSERVED-4', '2026-12-04T20:55:41Z', '', null),
+    $event('UNSCHEDULED-OBSERVED-5', '2026-12-04T21:10:00Z', '', null),
 ];
 $multiUnclassifiedRow = \App\Services\ChecadorAttendanceProjection::workerRow(
     ['worker_id' => 900015, 'full_name' => 'SALINAS', 'employee_number' => null],
@@ -787,30 +792,46 @@ $multiUnclassifiedVars = $vars;
 $multiUnclassifiedVars['attendanceRows'] = [$multiUnclassifiedRow];
 $multiUnclassifiedVars['workerSelectOptions'] = [['worker_id' => 900015, 'full_name' => 'SALINAS', 'employee_number' => null]];
 $multiUnclassifiedVars['administrativeIncidences'] = [];
-$multiUnclassifiedVars['selectedDate'] = '2026-10-23';
+$multiUnclassifiedVars['selectedDate'] = '2026-12-04';
 $multiUnclassifiedHtml = $render($multiUnclassifiedVars);
-$multiUnclassifiedRowMatch = [];
-preg_match('/<tr data-worker-id="900015">([\\s\\S]*?)<\\/tr>/', $multiUnclassifiedHtml, $multiUnclassifiedRowMatch);
+$multiUnclassifiedCells = $mainRowCellTexts($multiUnclassifiedHtml, 900015);
 $multiUnclassifiedTableMatch = [];
 preg_match('/<table[^>]*id="checador-daily-attendance-table"[^>]*>([\\s\\S]*?)<\\/table>/', $multiUnclassifiedHtml, $multiUnclassifiedTableMatch);
 $multiUnclassifiedColumnMatches = [];
 preg_match_all('/<th scope="col"[^>]*>/', $multiUnclassifiedTableMatch[0] ?? '', $multiUnclassifiedColumnMatches);
-$assert(str_contains($multiUnclassifiedRowMatch[1] ?? '', '08:29')
-    && str_contains($multiUnclassifiedRowMatch[1] ?? '', '09:15')
-    && str_contains($multiUnclassifiedRowMatch[1] ?? '', '10:00')
-    && str_contains($multiUnclassifiedRowMatch[1] ?? '', '14:55')
-    && str_contains($multiUnclassifiedRowMatch[1] ?? '', '15:10')
-    && substr_count($multiUnclassifiedRowMatch[1] ?? '', 'Marcación sin clasificar') === 5
-    && str_contains($multiUnclassifiedRowMatch[1] ?? '', 'Sin horario asignado')
+$assert(array_slice($multiUnclassifiedCells, 1, 4) === ['08:29', '—', '—', '15:10']
+    && !str_contains(implode(' ', array_slice($multiUnclassifiedCells, 1, 4)), 'Marcación sin clasificar')
+    && $multiUnclassifiedCells[5] === 'Sin horario asignado'
     && count($multiUnclassifiedColumnMatches[0] ?? []) === 9,
-    'two or more unclassified punches remain visible in existing columns without changing schedule status or column count');
+    'multiple unclassified punches place only the first and last in Entrada and Salida, with meal and return blank');
 foreach (['UNSCHEDULED-OBSERVED-1', 'UNSCHEDULED-OBSERVED-2', 'UNSCHEDULED-OBSERVED-3', 'UNSCHEDULED-OBSERVED-4', 'UNSCHEDULED-OBSERVED-5'] as $reference) {
     $assert(str_contains($multiUnclassifiedHtml, '<code>' . $reference . '</code>'), "unclassified punch detail retains reference {$reference}");
 }
 
+$salinasTwoEvents = \App\Services\ChecadorAttendanceProjection::workerRow(
+    ['worker_id' => 900017, 'full_name' => 'SALINAS MONTOYA NOEL MAURICIO', 'employee_number' => null],
+    [$event('SALINAS-ENTRY', '2026-12-04T14:29:11Z', '', null), $event('SALINAS-EXIT', '2026-12-04T20:55:41Z', '', null)],
+    null, 'America/Mexico_City'
+);
+$salinasTwoEvents['schedule'] = ['estado_jornada' => 'UNSCHEDULED'];
+$salinasTwoEvents['schedule_error'] = 'unassigned';
+$salinasTwoEvents['incidence_count'] = 0;
+$salinasVars = $vars;
+$salinasVars['attendanceRows'] = [$salinasTwoEvents];
+$salinasVars['workerSelectOptions'] = [['worker_id' => 900017, 'full_name' => 'SALINAS MONTOYA NOEL MAURICIO', 'employee_number' => null]];
+$salinasVars['administrativeIncidences'] = [];
+$salinasVars['selectedDate'] = '2026-12-04';
+$salinasHtml = $render($salinasVars);
+$salinasCells = $mainRowCellTexts($salinasHtml, 900017);
+$assert(array_slice($salinasCells, 1, 4) === ['08:29', '—', '—', '14:55']
+    && $salinasCells[5] === 'Sin horario asignado'
+    && str_contains($salinasHtml, '<code>SALINAS-ENTRY</code>')
+    && str_contains($salinasHtml, '<code>SALINAS-EXIT</code>'),
+    'SALINAS 2026-12-04 renders 08:29 in Entrada and 14:55 in Salida with meal and return left as dashes');
+
 $dayOffRow = \App\Services\ChecadorAttendanceProjection::workerRow(
     ['worker_id' => 900014, 'full_name' => 'Urbano Chino Varela', 'employee_number' => null],
-    [$event('DAY-OFF-OBSERVED-1', '2026-10-23T14:28:55Z', '', null)], null, 'America/Mexico_City'
+    [$event('DAY-OFF-OBSERVED-1', '2026-12-04T14:28:55Z', '', null)], null, 'America/Mexico_City'
 );
 $dayOffRow['schedule'] = ['estado_jornada' => 'DAY_OFF'];
 $dayOffRow['incidence_count'] = 0;
@@ -818,37 +839,79 @@ $dayOffVars = $vars;
 $dayOffVars['attendanceRows'] = [$dayOffRow];
 $dayOffVars['workerSelectOptions'] = [['worker_id' => 900014, 'full_name' => 'Urbano Chino Varela', 'employee_number' => null]];
 $dayOffVars['administrativeIncidences'] = [];
+$dayOffVars['selectedDate'] = '2026-12-04';
 $dayOffHtml = $render($dayOffVars);
 $dayOffRowMatch = [];
 preg_match('/<tr data-worker-id="900014">([\\s\\S]*?)<\\/tr>/', $dayOffHtml, $dayOffRowMatch);
-$dayOffCells = [];
-preg_match_all('/<td(?:\\s[^>]*)?>([\\s\\S]*?)<\\/td>/', $dayOffRowMatch[1] ?? '', $dayOffCells);
-$assert(str_contains($dayOffCells[1][1] ?? '', '08:28')
-    && str_contains($dayOffCells[1][1] ?? '', 'Marcación sin clasificar')
+$dayOffCells = $mainRowCellTexts($dayOffHtml, 900014);
+$assert(array_slice($dayOffCells, 1, 4) === ['08:28', '—', '—', '—']
+    && !str_contains($dayOffRowMatch[1] ?? '', 'Marcación sin clasificar')
     && str_contains($dayOffRowMatch[1] ?? '', 'Marcación en descanso')
     && ($dayOffRow['worked_seconds'] ?? null) === null
     && !str_contains(strip_tags($dayOffRowMatch[1] ?? ''), 'Tiempo trabajado:'),
-    'a day-off event is visible as unclassified evidence without creating regular attendance or worked time');
+    'a single day-off punch occupies only Entrada and preserves the rest-day state without creating work');
 
-$dayOffSecondEvent = $event('DAY-OFF-OBSERVED-2', '2026-10-23T20:55:31Z', '', null);
 $dayOffTwoEvents = \App\Services\ChecadorAttendanceProjection::workerRow(
-    ['worker_id' => 900016, 'full_name' => 'CHINO', 'employee_number' => null],
-    [$event('DAY-OFF-OBSERVED-1', '2026-10-23T14:28:55Z', '', null), $dayOffSecondEvent], null, 'America/Mexico_City'
+    ['worker_id' => 900016, 'full_name' => 'CHINO VARELA URBANO', 'employee_number' => null],
+    [$event('DAY-OFF-OBSERVED-1', '2026-12-04T14:28:55Z', '', null), $event('DAY-OFF-OBSERVED-2', '2026-12-04T20:55:31Z', '', null)], null, 'America/Mexico_City'
 );
 $dayOffTwoEvents['schedule'] = ['estado_jornada' => 'DAY_OFF'];
 $dayOffTwoEvents['incidence_count'] = 0;
 $dayOffTwoVars = $vars;
 $dayOffTwoVars['attendanceRows'] = [$dayOffTwoEvents];
-$dayOffTwoVars['workerSelectOptions'] = [['worker_id' => 900016, 'full_name' => 'CHINO', 'employee_number' => null]];
+$dayOffTwoVars['workerSelectOptions'] = [['worker_id' => 900016, 'full_name' => 'CHINO VARELA URBANO', 'employee_number' => null]];
 $dayOffTwoVars['administrativeIncidences'] = [];
-$dayOffTwoVars['selectedDate'] = '2026-10-23';
+$dayOffTwoVars['selectedDate'] = '2026-12-04';
 $dayOffTwoHtml = $render($dayOffTwoVars);
 preg_match('/<tr data-worker-id="900016">([\\s\\S]*?)<\\/tr>/', $dayOffTwoHtml, $dayOffTwoRowMatch);
-$assert(str_contains($dayOffTwoRowMatch[1] ?? '', '08:28')
-    && str_contains($dayOffTwoRowMatch[1] ?? '', '14:55')
-    && substr_count($dayOffTwoRowMatch[1] ?? '', 'Marcación sin clasificar') === 2
-    && str_contains($dayOffTwoRowMatch[1] ?? '', 'Marcación en descanso'),
-    'both day-off punches remain visible and unclassified while the rest-day status is preserved');
+$dayOffTwoCells = $mainRowCellTexts($dayOffTwoHtml, 900016);
+$assert(array_slice($dayOffTwoCells, 1, 4) === ['08:28', '—', '—', '14:55']
+    && !str_contains($dayOffTwoRowMatch[1] ?? '', 'Marcación sin clasificar')
+    && str_contains($dayOffTwoRowMatch[1] ?? '', 'Marcación en descanso')
+    && str_contains($dayOffTwoHtml, '<code>DAY-OFF-OBSERVED-1</code>')
+    && str_contains($dayOffTwoHtml, '<code>DAY-OFF-OBSERVED-2</code>'),
+    'CHINO 2026-12-04 renders 08:28 in Entrada and 14:55 in Salida while preserving Marcación en descanso');
+
+$silvinoVars = $possibleVars;
+$silvinoVars['selectedDate'] = '2026-12-04';
+$silvinoVars['attendanceRows'][0]['full_name'] = 'SILVINO';
+$silvinoVars['attendanceRows'][0]['schedule'] = [
+    'estado_jornada' => 'SCHEDULED',
+    'horario_local' => ['segmentos' => [[
+        'tipo_segmento' => 'WORK', 'ordinal' => 1,
+        'hora_inicio_local' => '06:00:00', 'hora_fin_local' => '14:00:00', 'dia_offset_fin' => 0,
+    ]]],
+];
+$silvinoEntry = $event('SILVINO-ENTRY', '2026-12-04T14:29:06Z', 'ENTRY', 1);
+$silvinoExit = $event('SILVINO-EXIT', '2026-12-04T20:55:37Z', 'EXIT', 1);
+$silvinoVars['attendanceRows'][0]['slots']['ENTRY:1'] = [
+    'event' => $silvinoEntry,
+    'time_local' => ['date' => '2026-12-04', 'time' => '08:29', 'utc' => '2026-12-04T14:29:06Z'],
+    'ambiguous' => false,
+];
+$silvinoVars['attendanceRows'][0]['slots']['EXIT:1'] = [
+    'event' => $silvinoExit,
+    'time_local' => ['date' => '2026-12-04', 'time' => '14:55', 'utc' => '2026-12-04T20:55:37Z'],
+    'ambiguous' => false,
+];
+$silvinoVars['attendanceRows'][0]['automatic_lateness'] = [
+    'availability' => 'available', 'status' => 'PROVISIONAL', 'provisional_indicator' => 'POSIBLE_RETARDO',
+    'tolerance_seconds' => 1200, 'delta_seconds' => 8946,
+    'scheduled_start_utc' => '2026-12-04 12:00:00', 'entry_occurred_at_utc' => '2026-12-04 14:29:06',
+    'timezone' => 'America/Mexico_City', 'policy_version' => '4', 'policy_effective_from' => '2026-12-01',
+    'justified' => false, 'justification_available' => true,
+];
+$silvinoHtml = $render($silvinoVars);
+$silvinoCells = $mainRowCellTexts($silvinoHtml, 900001);
+$silvinoRowMatch = [];
+preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $silvinoHtml, $silvinoRowMatch);
+$silvinoBadge = [];
+preg_match('/<span\\b[^>]*class="[^"]*checador-attendance-status-badge[^"]*"[^>]*>(.*?)<\\/span>/su', $silvinoRowMatch[1] ?? '', $silvinoBadge);
+$silvinoStatus = trim(preg_replace('/\\s+/u', ' ', strip_tags($silvinoBadge[1] ?? '')) ?? '');
+$assert(array_slice($silvinoCells, 1, 4) === ['08:29', '—', '—', '14:55']
+    && $silvinoStatus === 'Posible retardo'
+    && str_contains($silvinoHtml, 'Retardo pendiente de confirmación.'),
+    'SILVINO retains canonical Posible retardo with 08:29 Entrada and 14:55 Salida on the 2026-12-04 fixture');
 
 printf("CHECADOR_V8P_DAILY_ATTENDANCE_UI: %d PASS / %d FAIL\n", $assertions - $failures, $failures);
 exit($failures === 0 ? 0 : 1);

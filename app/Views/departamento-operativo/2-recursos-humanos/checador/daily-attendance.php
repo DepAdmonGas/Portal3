@@ -433,17 +433,12 @@ foreach ($attendanceRows as $rowIndex => $attendanceRow) {
         && $evaluatedRawEventCount !== null
         && $evaluatedRawEventCount === count($evaluatedRawEvents);
     $displayCells = [];
-    $displayedEventKeys = [];
     foreach ($displaySlots as $slotKey) {
         $slot = $slotKey !== null ? $slots[$slotKey] : ['time_local' => null, 'value' => [], 'event' => null];
         if ($entryObservedOnly && $slotKey === 'ENTRY:1') {
             $slot = ['time_local' => null, 'value' => [], 'event' => null];
         }
-        $displayCells[] = ['slot' => $slot, 'observed' => []];
-        if (is_array($slot['event'] ?? null)) {
-            $reference = trim((string) ($slot['event']['event_uuid'] ?? $slot['event']['id_evento'] ?? $slot['event']['id'] ?? ''));
-            if ($reference !== '') $displayedEventKeys[$reference] = true;
-        }
+        $displayCells[] = ['slot' => $slot];
     }
     $observedCellEvents = [];
     $queuedEventKeys = [];
@@ -453,19 +448,9 @@ foreach ($attendanceRows as $rowIndex => $attendanceRow) {
         $key = $reference !== '' ? $reference : trim((string) ($event['ocurrido_at_utc'] ?? $event['captured_at_utc'] ?? ''));
         if ($key !== '' && isset($queuedEventKeys[$key])) return;
         if ($key !== '') $queuedEventKeys[$key] = true;
-        $role = strtoupper(trim((string) ($event['pairing_role'] ?? '')));
-        $ordinal = is_int($event['segment_ordinal'] ?? null) ? $event['segment_ordinal'] : null;
-        $label = match ($role) {
-            'SURPLUS' => 'Marcación adicional',
-            'UNMATCHED' => 'Registro sin emparejar',
-            'ENTRY' => $ordinal !== null ? 'Entrada ' . $ordinal . ' sin asignar' : 'Marcación sin clasificar',
-            'EXIT' => $ordinal !== null ? 'Salida ' . $ordinal . ' sin asignar' : 'Marcación sin clasificar',
-            default => 'Marcación sin clasificar',
-        };
         $observedCellEvents[] = [
             'event' => $event,
             'time_local' => is_array($event['local_time'] ?? null) ? $event['local_time'] : null,
-            'label' => $label,
         ];
     };
     if ($entryObservedOnly && is_array($firstObserved['event'] ?? null)) {
@@ -473,19 +458,20 @@ foreach ($attendanceRows as $rowIndex => $attendanceRow) {
     }
     foreach (is_array($attendanceRow['additional_events'] ?? null) ? $attendanceRow['additional_events'] : [] as $event) {
         if (!is_array($event)) continue;
-        $reference = trim((string) ($event['event_uuid'] ?? $event['id_evento'] ?? $event['id'] ?? ''));
-        if ($reference !== '' && isset($displayedEventKeys[$reference])) continue;
         $queueObservedEvent($event);
     }
-    $emptyDisplayCells = [];
-    foreach ($displayCells as $cellIndex => $cell) {
-        if (!is_array($cell['slot']['event'] ?? null) && ($cell['slot']['time_local'] ?? null) === null) {
-            $emptyDisplayCells[] = $cellIndex;
+    $visualObservedOnly = $observedScheduleContext && !$protectedObservedState && $entry === null && $exit === null;
+    if ($visualObservedOnly && $observedCellEvents !== []) {
+        usort($observedCellEvents, static fn(array $left, array $right): int => strcmp(
+            (string) ($left['event']['ocurrido_at_utc'] ?? ''),
+            (string) ($right['event']['ocurrido_at_utc'] ?? '')
+        ));
+        $first = $observedCellEvents[0];
+        $displayCells[0]['slot'] = ['event' => $first['event'], 'time_local' => $first['time_local'], 'value' => []];
+        if (count($observedCellEvents) > 1) {
+            $last = $observedCellEvents[array_key_last($observedCellEvents)];
+            $displayCells[3]['slot'] = ['event' => $last['event'], 'time_local' => $last['time_local'], 'value' => []];
         }
-    }
-    foreach ($observedCellEvents as $eventIndex => $observedEvent) {
-        $targetCell = $emptyDisplayCells[$eventIndex] ?? (count($displayCells) - 1);
-        if ($targetCell >= 0) $displayCells[$targetCell]['observed'][] = $observedEvent;
     }
     $pathSuffix = '/' . $workerId . '/' . rawurlencode($selectedDate);
     $journeyHref = $journeyBaseUrl . $pathSuffix;
@@ -652,20 +638,8 @@ if ($rosterFallbackDisplayed) {
                                             <?php elseif ($time !== null): ?>
                                                 <time class="fw-semibold" datetime="<?= $esc((string) ($time['utc'] ?? '')) ?>">
                                                     <?= $esc(substr((string) ($time['time'] ?? '—'), 0, 5)) ?>
-                                                    <?php if (($time['date'] ?? $selectedDate) !== $selectedDate): ?><span class="d-block small text-muted">Fecha local: <?= $esc((string) $time['date']) ?></span><?php endif; ?>
                                                 </time>
-                                            <?php elseif (is_array($slot['event'])): ?>
-                                                <span class="text-muted">Hora local no disponible</span>
                                             <?php else: ?>—<?php endif; ?>
-                                            <?php foreach ($displayCell['observed'] as $observedEvent): ?>
-                                                <?php $observedTime = $observedEvent['time_local']; ?>
-                                                <span class="d-block">
-                                                    <?php if (is_array($observedTime)): ?>
-                                                        <time class="fw-semibold" datetime="<?= $esc((string) ($observedTime['utc'] ?? '')) ?>"><?= $esc(substr((string) ($observedTime['time'] ?? '—'), 0, 5)) ?></time>
-                                                    <?php else: ?><span class="text-muted">Hora local no disponible</span><?php endif; ?>
-                                                    <small class="d-block text-muted"><?= $esc($observedEvent['label']) ?></small>
-                                                </span>
-                                            <?php endforeach; ?>
                                         </td>
                                     <?php endforeach; ?>
                                     <td>
