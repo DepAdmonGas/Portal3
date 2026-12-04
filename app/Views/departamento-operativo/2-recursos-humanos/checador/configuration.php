@@ -323,13 +323,12 @@ $readerProfileItemsJson = htmlspecialchars(
             <?php if (!empty($canEditAttendancePolicy) && !empty($attendancePolicyPostEnabled) && ($demoMode ?? false) !== true): ?>
                 <div class="modal fade" id="attendance-policy-edit-modal" tabindex="-1" aria-labelledby="attendance-policy-edit-title" aria-hidden="true" data-bs-backdrop="static" data-bs-keyboard="false">
                     <div class="modal-dialog modal-md modal-dialog-centered modal-dialog-scrollable">
-                        <div class="modal-content">
+                        <form class="modal-content" method="post" action="/departamento-operativo/recursos-humanos/checador/configuracion/politica-asistencia"
+                            aria-label="Editar configuración de asistencia" x-data="attendancePolicyEditor()" @submit.prevent="submit($event)" @attendance-policy-error.window="error = $event.detail.message; consultUrl = $event.detail.consultUrl || ''" @attendance-policy-modal-reset.window="resetForm()">
                             <div class="modal-header bg-primary">
                                 <h4 class="modal-title text-white" id="attendance-policy-edit-title"><i class="ti ti-edit me-1" aria-hidden="true"></i>Editar configuración</h4>
                                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Cerrar"></button>
                             </div>
-                            <form method="post" action="/departamento-operativo/recursos-humanos/checador/configuracion/politica-asistencia"
-                                aria-label="Editar configuración de asistencia" x-data="attendancePolicyEditor()" @submit.prevent="submit($event)" @attendance-policy-error.window="error = $event.detail.message; consultUrl = $event.detail.consultUrl || ''" @attendance-policy-modal-reset.window="resetForm()">
                                 <input type="hidden" name="_csrf_token" value="<?= $esc(\App\Core\CsrfToken::token()) ?>">
                                 <input type="hidden" name="workplace_id" value="<?= (int) ($selectedWorkplaceId ?? 0) ?>">
                                 <input type="hidden" name="idempotency_key" value="<?= $esc(($attendancePolicyFeedback['retry_idempotency_key'] ?? '') ?: ($attendancePolicyIdempotencyKey ?? '')) ?>">
@@ -379,8 +378,7 @@ $readerProfileItemsJson = htmlspecialchars(
                                     <button type="button" class="btn bg-danger-subtle text-danger" data-bs-dismiss="modal" :disabled="loading"><i class="ti ti-x me-1" aria-hidden="true"></i>Cancelar</button>
                                     <button type="submit" class="btn btn-primary" :disabled="loading"><i class="ti ti-device-floppy me-1" aria-hidden="true"></i><span x-text="loading ? 'Guardando…' : 'Guardar cambios'"></span></button>
                                 </div>
-                            </form>
-                        </div>
+                        </form>
                     </div>
                 </div>
             <?php endif; ?>
