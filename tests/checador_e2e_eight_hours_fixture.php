@@ -731,6 +731,49 @@ $historyHasUsed=false;foreach($pinHistory['data'] as $row)if(($row['status_displ
 if(!$historyHasUsed)throw new RuntimeException('PORTAL3_PIN_HISTORY_USED_STATUS_MISSING');
 echo "PORTAL3_PIN_CONSECUTIVE_ISSUANCE_AND_HISTORY_PASS\n";
 
+// Exercise the actual history action and the API validator against the same
+// disposable database; never print the synthetic PIN or session credentials.
+$activeAction=null;$usedAction=null;
+foreach($pinHistory['data'] as $row){
+    if(str_contains((string)($row['actions_html']??''),$secondRequestUuid))$activeAction=$row['actions_html'];
+    if(($row['status_display']['label']??'')==='Utilizado')$usedAction=$row['actions_html']??null;
+}
+if(!is_string($activeAction)||!str_contains($activeAction,'data-temporary-pin-cancel')||!str_contains($activeAction,'Cancelar PIN')
+    ||str_contains($activeAction,'dropdown')||str_contains($activeAction,'checkbox')||$usedAction!=='—')
+    throw new RuntimeException('PIN_CANCEL_HISTORY_ACTIONS_FAILED');
+$cancelPath=$base.'/acceso-temporal/'.$secondRequestUuid.'/cancel';
+$pinState=static function()use($db,$secondRequestUuid):array{return $db->query("SELECT status,pin_lookup_hmac FROM op_rh_v2_solicitudes_acceso_temporal WHERE request_uuid='".$db->real_escape_string($secondRequestUuid)."'")->fetch_assoc()?:[];};
+$cancelValues=['workplace_id'=>$station,'history_cancel'=>'1','history_status'=>'AUTHORIZED','history_worker_id'=>'990001','confirm_action'=>'1','_csrf_token'=>$csrf];
+$badCsrf=$cancelValues;$badCsrf['_csrf_token']='invalid';
+[$badCsrfCookie]=$loginFixture(990001);
+[$badCsrfStatus]=$portalForm($cancelPath,$badCsrf,$badCsrfCookie,'invalid');
+if(!in_array($badCsrfStatus,[302,303,403,419,422],true)||($pinState()['status']??'')!=='AUTHORIZED')throw new RuntimeException('PIN_CANCEL_CSRF_NOT_REJECTED http='.$badCsrfStatus);
+$badStation=$cancelValues;$badStation['workplace_id']=999999;
+[$badStationStatus]=$portalForm($cancelPath,$badStation,$cookie,$csrf);
+if(!in_array($badStationStatus,[302,303,403],true)||($pinState()['status']??'')!=='AUTHORIZED')throw new RuntimeException('PIN_CANCEL_STATION_NOT_REJECTED http='.$badStationStatus);
+$withoutPermission=$cancelValues;$withoutPermission['_csrf_token']=$directorCsrf;
+[$noPermissionStatus]=$portalForm($cancelPath,$withoutPermission,$directorCookie,$directorCsrf);
+if(!in_array($noPermissionStatus,[302,303,403],true)||($pinState()['status']??'')!=='AUTHORIZED')throw new RuntimeException('PIN_CANCEL_PERMISSION_NOT_REJECTED http='.$noPermissionStatus);
+$missingConfirm=$cancelValues;unset($missingConfirm['confirm_action']);
+[$missingConfirmStatus]=$portalForm($cancelPath,$missingConfirm,$cookie,$csrf);
+if(!in_array($missingConfirmStatus,[302,303],true)||($pinState()['status']??'')!=='AUTHORIZED')throw new RuntimeException('PIN_CANCEL_CONFIRMATION_NOT_REQUIRED');
+[$cancelStatus,,$cancelHeaders]=$portalForm($cancelPath,$cancelValues,$cookie,$csrf);
+$location='';foreach($cancelHeaders as $header)if(stripos($header,'Location:')===0)$location=trim(substr($header,9));
+if(!in_array($cancelStatus,[302,303],true)||!str_contains($location,'history_status=AUTHORIZED')||!str_contains($location,'history_worker_id=990001')
+    ||($pinState()['status']??'')!=='CANCELLED'||($pinState()['pin_lookup_hmac']??null)!==null)
+    throw new RuntimeException('PIN_CANCEL_PERSISTENCE_OR_FILTERS_FAILED');
+[$cancelPageStatus,$cancelPage]=portalHttp($location,'GET',null,['Cookie: '.$cookie]);
+if($cancelPageStatus!==200||!str_contains($cancelPage,'La solicitud fue cancelada.'))throw new RuntimeException('PIN_CANCEL_FEEDBACK_FAILED');
+[$cancelHistoryStatus,$cancelHistoryBody]=portalHttp($base.'/acceso-temporal?'.$historyQuery,'GET',null,['Cookie: '.$cookie]);
+$cancelHistory=json_decode($cancelHistoryBody,true);$cancelledVisible=false;
+foreach($cancelHistory['data']??[] as $row)if(($row['status_display']['label']??'')==='Cancelado'&&($row['actions_html']??null)==='—')$cancelledVisible=true;
+if($cancelHistoryStatus!==200||!$cancelledVisible)throw new RuntimeException('PIN_CANCEL_HISTORY_READBACK_FAILED');
+[$reloadStatus,$reloadHtml]=portalHttp($base.'/acceso-temporal?'.http_build_query(['workplace_id'=>$station]),'GET',null,['Cookie: '.$cookie]);
+if($reloadStatus!==200||!str_contains($reloadHtml,'Cancelado'))throw new RuntimeException('PIN_CANCEL_RELOAD_NOT_PERSISTED');
+$cancelledValidation=$apiHttp('/api/v2/temporary-access/validate',['temporary_pin'=>$secondPin,'validation_uuid'=>$uuid4()],$deviceHeaders);
+if($cancelledValidation[0]!==400||($cancelledValidation[1]['status']??'')!=='INVALID_OR_UNAVAILABLE_PIN')throw new RuntimeException('CANCELLED_PIN_ACCEPTED_BY_API');
+echo "PIN_CANCEL_HTTP_CSRF_SCOPE_CONFIRMATION_READBACK_API_REJECTION_PASS\n";
+
 // Comodines are a mandatory E2E assertion. The isolated fixture must contain
 // an effective, canonically authorized coverage and its API-produced J1/J2;
 // a schedule row or a visual-only coverage badge does not satisfy this check.
@@ -1260,8 +1303,9 @@ $p01Checks=[
     'both_local_punches_visible'=>str_contains($p01Row,'19:50')&&str_contains($p01Row,'07:45')
         &&str_contains($p01Html,$p01Date)&&str_contains($p01Html,$p01NextLocalDate)
         &&str_contains($p01Html,'T09-P01-INTERRUPTED-1')&&str_contains($p01Html,'T09-P01-INTERRUPTED-2'),
-    'coverage_and_official_pending_are_truthful'=>str_contains($p01Html,'La cobertura del Lector no está confirmada para esta jornada.')
-        &&str_contains($p01Html,'El resultado oficial de la jornada está pendiente.'),
+    'removed_technical_messages_stay_absent'=>!str_contains($p01Html,'La cobertura del Lector no está confirmada para esta jornada.')
+        &&!str_contains($p01Html,'El resultado oficial de la jornada está pendiente.')
+        &&!str_contains($p01Html,'Información adicional de la jornada'),
     'pending_candidate_duration_not_presented'=>!str_contains($p01Html,'Tiempo trabajado:'),
     'no_misleading_sync_claim'=>!str_contains($p01Row,'Sincronización pendiente')&&!str_contains($p01Badge,'Sincronización'),
 ];
@@ -1275,7 +1319,7 @@ echo 'P01_SQL_READBACK '.json_encode(['shift_id'=>$p01Sql['shift_id']??null,'j1_
     'telemetry_gap'=>$p01GapReadback,'telemetry_gap_seconds'=>$p01GapSeconds]).PHP_EOL;
 echo 'P01_HTTP_READBACK '.json_encode(['http'=>$p01Http,'worker'=>990009,'date'=>$p01Date,'badge'=>$p01Badge,
     'local_entry'=>[$p01Date,$p01EntryLocal->format('H:i:s')],'local_exit'=>[$p01NextLocalDate,$p01ExitLocal->format('H:i:s')],
-    'html_markers'=>['entry'=>str_contains($p01Row,'19:50'),'exit'=>str_contains($p01Row,'07:45'),'official_pending'=>str_contains($p01Html,'El resultado oficial de la jornada está pendiente.')],
+    'html_markers'=>['entry'=>str_contains($p01Row,'19:50'),'exit'=>str_contains($p01Row,'07:45'),'official_nonfinal_sql'=>in_array((string)($p01Sql['j2_status']??''),['PENDING_SYNC','PENDING_SYNC_COMPLETION'],true)],
     'no_sync_claim'=>!str_contains($p01Row,'Sincronización pendiente')]).PHP_EOL;
 echo 'P01_ASSERTIONS '.json_encode(['checks'=>$p01Checks,'failures'=>$p01Failures]).PHP_EOL;
 if($p01Failures!==[])throw new RuntimeException('P01_INCOMPLETE_COVERAGE_RECOGNITION_FAILED '.json_encode(['failures'=>$p01Failures,'sql'=>$p01Sql,'level2'=>$p01Level2Rows,'gap'=>$p01GapReadback,'http'=>$p01Http,'badge'=>$p01Badge,'row'=>strip_tags($p01Row)]));

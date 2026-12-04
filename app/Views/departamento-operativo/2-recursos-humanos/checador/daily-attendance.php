@@ -609,16 +609,17 @@ if ($rosterFallbackDisplayed) {
                         <?php else: ?>
                             <div class="table-responsive overflow-x-auto overflow-y-hidden pb-2">
                                 <table class="table table-sm table-striped table-bordered align-middle mb-0">
-                                    <caption class="visually-hidden">Marcaciones, fecha y hora local, método y estado del trabajador</caption>
-                                    <thead><tr><th class="text-nowrap" scope="col">Marcación</th><th class="text-nowrap" scope="col">Fecha y hora local</th><th class="text-nowrap" scope="col">Método</th><th scope="col">Estado</th></tr></thead>
+                                    <caption class="visually-hidden">Marcaciones, fecha y hora local, método, estado y referencia del trabajador</caption>
+                                    <thead><tr><th class="text-nowrap" scope="col">Marcación</th><th class="text-nowrap" scope="col">Fecha y hora local</th><th class="text-nowrap" scope="col">Método</th><th scope="col">Estado</th><th scope="col">Referencia</th></tr></thead>
                                     <tbody>
                                         <?php foreach ($viewRow['evidence'] as $item): ?>
-                                            <?php $event = $item['event']; $local = is_array($item['local']) ? $item['local'] : null; ?>
+                                            <?php $event = $item['event']; $local = is_array($item['local']) ? $item['local'] : null; $reference = trim((string) ($event['event_uuid'] ?? $event['id_evento'] ?? $event['id'] ?? '')); ?>
                                             <tr>
                                                 <th class="text-nowrap" scope="row"><?= $esc($item['label']) ?></th>
                                                 <td class="text-nowrap"><?= $local !== null ? $esc((string) ($local['date'] ?? '') . ' ' . (string) ($local['time_seconds'] ?? $local['time'] ?? '')) : 'No disponible' ?></td>
                                                 <td class="text-nowrap"><?= $esc(\App\Services\ChecadorPresentationFormatter::captureMethodLabel($event['metodo_captura'] ?? null)) ?></td>
                                                 <td><?= $esc(\App\Services\ChecadorPresentationFormatter::processingStatusLabel($event['estado_procesamiento'] ?? $event['processing_status'] ?? null)) ?></td>
+                                                <td class="text-break"><code><?= $esc($reference !== '' ? $reference : 'No disponible') ?></code></td>
                                             </tr>
                                         <?php endforeach; ?>
                                     </tbody>
@@ -659,33 +660,6 @@ if ($rosterFallbackDisplayed) {
                         <?php endif; ?>
                         </section>
 
-                        <?php if ($viewRow['schedule_source_label'] !== null || $viewRow['persisted_pairing_subset'] || in_array($viewRow['p1_coverage_status'], ['INCOMPLETE', 'PENDING_SYNC_COMPLETION'], true) || $viewRow['official_calculation_pending'] || $viewRow['evidence'] !== [] || !empty($viewRow['incidences'])): ?>
-                            <details class="mt-3">
-                                <summary class="fw-semibold">Información adicional de la jornada</summary>
-                                <div class="small mt-2">
-                                    <?php if ($viewRow['schedule_source_label'] !== null): ?><p class="text-muted mb-1"><?= $esc($viewRow['schedule_source_label']) ?></p><?php endif; ?>
-                                    <?php if ($viewRow['persisted_pairing_subset']): ?><p class="text-muted mb-1">Se muestran las marcaciones asociadas a esta jornada; pueden existir otros registros.</p><?php endif; ?>
-                                    <?php if (in_array($viewRow['p1_coverage_status'], ['INCOMPLETE', 'PENDING_SYNC_COMPLETION'], true)): ?><p class="text-muted mb-1">La cobertura del Lector no está confirmada para esta jornada.</p><?php endif; ?>
-                                    <?php if ($viewRow['official_calculation_pending']): ?><p class="text-muted mb-1">El resultado oficial de la jornada está pendiente.</p><?php endif; ?>
-                                    <?php if ($viewRow['evidence'] !== []): ?>
-                                        <p class="fw-semibold mb-1">Referencias de marcaciones</p>
-                                        <ul class="mb-2 ps-3">
-                                            <?php foreach ($viewRow['evidence'] as $item): $event = $item['event']; ?>
-                                                <li><?= $esc($item['label']) ?>: <?= $referenceDisclosure((string) ($event['event_uuid'] ?? $event['id_evento'] ?? $event['id'] ?? 'No disponible')) ?></li>
-                                            <?php endforeach; ?>
-                                        </ul>
-                                    <?php endif; ?>
-                                    <?php if (!empty($viewRow['incidences'])): ?>
-                                        <p class="fw-semibold mb-1">Referencias de incidencias</p>
-                                        <ul class="mb-0 ps-3">
-                                            <?php foreach ($viewRow['incidences'] as $incidence): ?>
-                                                <li><?= $esc($incidenceCategoryLabel($incidence['category'] ?? null)) ?>: <?= $referenceDisclosure($incidence['uuid_incidencia'] ?? 'No disponible') ?></li>
-                                            <?php endforeach; ?>
-                                        </ul>
-                                    <?php endif; ?>
-                                </div>
-                            </details>
-                        <?php endif; ?>
 
                     </div>
                     <div class="modal-footer">
