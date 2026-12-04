@@ -126,7 +126,14 @@ $formatDuration = static function (mixed $seconds): string {
     if (!is_int($seconds) || $seconds < 0) return 'No disponible';
     $minutes = intdiv($seconds, 60);
     $remainder = $seconds % 60;
-    return $minutes . ' min' . ($remainder > 0 ? ' ' . $remainder . ' s' : '');
+    return $minutes . ($minutes === 1 ? ' minuto' : ' minutos') . ($remainder > 0 ? ' ' . $remainder . ' s' : '');
+};
+$formatHoursMinutes = static function (mixed $seconds): string {
+    if (!is_int($seconds) || $seconds < 0) return 'No disponible';
+    $minutes = intdiv($seconds, 60);
+    $hours = intdiv($minutes, 60);
+    $remainingMinutes = $minutes % 60;
+    return $hours > 0 ? $hours . ' h ' . $remainingMinutes . ' min' : $remainingMinutes . ' min';
 };
 $scheduleStatusLabel = static fn(string $status): string => match ($status) {
     'DAY_OFF' => 'Descanso programado',
@@ -381,6 +388,23 @@ foreach ($attendanceRows as $rowIndex => $attendanceRow) {
     $latenessEntryLocal = $lateness === null ? 'No disponible' : $localDateTime($lateness['entry_occurred_at_utc'] ?? null, $lateness['timezone'] ?? null);
     $latenessDifference = $lateness === null || !is_int($lateness['delta_seconds'] ?? null) ? 'No disponible'
         : (($lateness['delta_seconds'] < 0 ? 'Entrada anticipada: ' : 'Diferencia de llegada: ') . $formatSeconds($lateness['delta_seconds']));
+    $latenessSummary = null;
+    if ($latenessStatus === 'RETARDO'
+        || ($latenessStatus === 'PROVISIONAL' && $latenessIndicator === 'POSIBLE_RETARDO')) {
+        $summaryParts = [];
+        if (is_int($lateness['delta_seconds'] ?? null)) {
+            $deltaSeconds = $lateness['delta_seconds'];
+            $summaryParts[] = 'Llegada: ' . $formatHoursMinutes(abs($deltaSeconds))
+                . ($deltaSeconds < 0 ? ' antes' : ' después') . ' del horario programado.';
+        }
+        if (is_int($lateness['tolerance_seconds'] ?? null) && $lateness['tolerance_seconds'] >= 0) {
+            $summaryParts[] = 'Tolerancia: ' . $formatDuration($lateness['tolerance_seconds']) . '.';
+        }
+        $summaryParts[] = $latenessStatus === 'PROVISIONAL'
+            ? 'Retardo pendiente de confirmación.'
+            : (!empty($lateness['justified']) ? 'Retardo justificado.' : 'Retardo confirmado.');
+        $latenessSummary = implode(' ', $summaryParts);
+    }
     $evaluatedRawEvents = is_array($attendanceRow['evaluated_raw_events'] ?? null)
         ? $attendanceRow['evaluated_raw_events'] : null;
     $evaluatedRawEventCount = is_int($attendanceRow['evaluated_raw_event_count'] ?? null)
@@ -389,6 +413,61 @@ foreach ($attendanceRows as $rowIndex => $attendanceRow) {
         && $evaluatedRawEvents !== null
         && $evaluatedRawEventCount !== null
         && $evaluatedRawEventCount === count($evaluatedRawEvents);
+    $displayCells = [];
+    $displayedEventKeys = [];
+    foreach ($displaySlots as $slotKey) {
+        $slot = $slotKey !== null ? $slots[$slotKey] : ['time_local' => null, 'value' => [], 'event' => null];
+        if ($entryObservedOnly && $slotKey === 'ENTRY:1') {
+            $slot = ['time_local' => null, 'value' => [], 'event' => null];
+        }
+        $displayCells[] = ['slot' => $slot, 'observed' => []];
+        if (is_array($slot['event'] ?? null)) {
+            $reference = trim((string) ($slot['event']['event_uuid'] ?? $slot['event']['id_evento'] ?? $slot['event']['id'] ?? ''));
+            if ($reference !== '') $displayedEventKeys[$reference] = true;
+        }
+    }
+    $observedCellEvents = [];
+    $queuedEventKeys = [];
+    $queueObservedEvent = static function (mixed $event) use (&$observedCellEvents, &$queuedEventKeys): void {
+        if (!is_array($event)) return;
+        $reference = trim((string) ($event['event_uuid'] ?? $event['id_evento'] ?? $event['id'] ?? ''));
+        $key = $reference !== '' ? $reference : trim((string) ($event['ocurrido_at_utc'] ?? $event['captured_at_utc'] ?? ''));
+        if ($key !== '' && isset($queuedEventKeys[$key])) return;
+        if ($key !== '') $queuedEventKeys[$key] = true;
+        $role = strtoupper(trim((string) ($event['pairing_role'] ?? '')));
+        $ordinal = is_int($event['segment_ordinal'] ?? null) ? $event['segment_ordinal'] : null;
+        $label = match ($role) {
+            'SURPLUS' => 'Marcación adicional',
+            'UNMATCHED' => 'Registro sin emparejar',
+            'ENTRY' => $ordinal !== null ? 'Entrada ' . $ordinal . ' sin asignar' : 'Marcación sin clasificar',
+            'EXIT' => $ordinal !== null ? 'Salida ' . $ordinal . ' sin asignar' : 'Marcación sin clasificar',
+            default => 'Marcación sin clasificar',
+        };
+        $observedCellEvents[] = [
+            'event' => $event,
+            'time_local' => is_array($event['local_time'] ?? null) ? $event['local_time'] : null,
+            'label' => $label,
+        ];
+    };
+    if ($entryObservedOnly && is_array($firstObserved['event'] ?? null)) {
+        $queueObservedEvent($firstObserved['event']);
+    }
+    foreach (is_array($attendanceRow['additional_events'] ?? null) ? $attendanceRow['additional_events'] : [] as $event) {
+        if (!is_array($event)) continue;
+        $reference = trim((string) ($event['event_uuid'] ?? $event['id_evento'] ?? $event['id'] ?? ''));
+        if ($reference !== '' && isset($displayedEventKeys[$reference])) continue;
+        $queueObservedEvent($event);
+    }
+    $emptyDisplayCells = [];
+    foreach ($displayCells as $cellIndex => $cell) {
+        if (!is_array($cell['slot']['event'] ?? null) && ($cell['slot']['time_local'] ?? null) === null) {
+            $emptyDisplayCells[] = $cellIndex;
+        }
+    }
+    foreach ($observedCellEvents as $eventIndex => $observedEvent) {
+        $targetCell = $emptyDisplayCells[$eventIndex] ?? (count($displayCells) - 1);
+        if ($targetCell >= 0) $displayCells[$targetCell]['observed'][] = $observedEvent;
+    }
     $pathSuffix = '/' . $workerId . '/' . rawurlencode($selectedDate);
     $journeyHref = $journeyBaseUrl . $pathSuffix;
     $incidenceHref = $incidenceBaseUrl . $pathSuffix;
@@ -430,9 +509,11 @@ foreach ($attendanceRows as $rowIndex => $attendanceRow) {
         'lateness_scheduled_local' => $latenessScheduledLocal,
         'lateness_entry_local' => $latenessEntryLocal,
         'lateness_difference' => $latenessDifference,
+        'lateness_summary' => $latenessSummary,
         'slots' => $slots,
         'entry_observed_only' => $entryObservedOnly,
         'display_slots' => $displaySlots,
+        'display_cells' => $displayCells,
         'evidence' => $evidence,
         'persisted_pairing_subset' => ($attendanceRow['persisted_pairing_subset'] ?? false) === true,
         'p1_coverage_status' => strtoupper((string) ($attendanceRow['p1_coverage_status'] ?? '')),
@@ -543,8 +624,8 @@ if ($rosterFallbackDisplayed) {
                                         <span class="fw-semibold"><?= $esc($viewRow['name']) ?></span>
                                     </th>
                                     <td class="text-wrap"><?= $esc($viewRow['schedule']) ?></td>
-                                    <?php foreach ($viewRow['display_slots'] as $slotKey): ?>
-                                        <?php $slot = $slotKey !== null ? $viewRow['slots'][$slotKey] : ['time_local' => null, 'value' => [], 'event' => null]; $time = $slot['time_local']; $slotValue = $slot['value']; ?>
+                                    <?php foreach ($viewRow['display_cells'] as $displayCell): ?>
+                                        <?php $slot = $displayCell['slot']; $time = $slot['time_local']; $slotValue = $slot['value']; ?>
                                         <td>
                                             <?php if (($slotValue['ambiguous'] ?? false) === true): ?>
                                                 <span class="text-warning-emphasis">Requiere revisión</span>
@@ -556,6 +637,15 @@ if ($rosterFallbackDisplayed) {
                                             <?php elseif (is_array($slot['event'])): ?>
                                                 <span class="text-muted">Hora local no disponible</span>
                                             <?php else: ?>—<?php endif; ?>
+                                            <?php foreach ($displayCell['observed'] as $observedEvent): ?>
+                                                <?php $observedTime = $observedEvent['time_local']; ?>
+                                                <span class="d-block">
+                                                    <?php if (is_array($observedTime)): ?>
+                                                        <time class="fw-semibold" datetime="<?= $esc((string) ($observedTime['utc'] ?? '')) ?>"><?= $esc(substr((string) ($observedTime['time'] ?? '—'), 0, 5)) ?></time>
+                                                    <?php else: ?><span class="text-muted">Hora local no disponible</span><?php endif; ?>
+                                                    <small class="d-block text-muted"><?= $esc($observedEvent['label']) ?></small>
+                                                </span>
+                                            <?php endforeach; ?>
                                         </td>
                                     <?php endforeach; ?>
                                     <td>
@@ -626,26 +716,6 @@ if ($rosterFallbackDisplayed) {
                             <?php endif; ?>
                         </section>
 
-                        <?php if ($viewRow['lateness_detail_state'] !== null): ?>
-                            <?php $lateness = $viewRow['automatic_lateness']; ?>
-                            <section class="mb-3" aria-labelledby="<?= $esc($viewRow['modal_id']) ?>-lateness-title">
-                                <h3 class="h6 mb-2" id="<?= $esc($viewRow['modal_id']) ?>-lateness-title">Puntualidad</h3>
-                                <dl class="row mb-0">
-                                    <dt class="col-sm-5">Estado</dt><dd class="col-sm-7"><?= $esc($viewRow['lateness_detail_state']) ?></dd>
-                                    <dt class="col-sm-5">Hora programada</dt><dd class="col-sm-7"><time><?= $esc($viewRow['lateness_scheduled_local']) ?></time></dd>
-                                    <dt class="col-sm-5">Hora registrada</dt><dd class="col-sm-7"><time><?= $esc($viewRow['lateness_entry_local']) ?></time></dd>
-                                    <dt class="col-sm-5">Tolerancia aplicada</dt><dd class="col-sm-7"><?= $esc($formatDuration($lateness['tolerance_seconds'] ?? null)) ?></dd>
-                                    <dt class="col-sm-5">Diferencia de llegada</dt><dd class="col-sm-7"><?= $esc($viewRow['lateness_difference']) ?></dd>
-                                    <?php if (!empty($lateness['justified'])): ?><dt class="col-sm-5">Justificación</dt><dd class="col-sm-7">Autorizada y vinculada a esta jornada</dd><?php endif; ?>
-                                </dl>
-                                <?php if (!empty($lateness['policy_version']) || !empty($lateness['policy_effective_from'])): ?>
-                                    <details class="mt-2"><summary>Ver referencia de la política aplicada</summary>
-                                        <p class="small text-muted mt-2 mb-0">Versión <?= $esc($lateness['policy_version'] ?? 'No disponible') ?> · Vigente desde <?= $esc($lateness['policy_effective_from'] ?? 'No disponible') ?></p>
-                                    </details>
-                                <?php endif; ?>
-                            </section>
-                        <?php endif; ?>
-
                         <?php if (!$viewRow['persisted_pairing_subset'] && $viewRow['evaluation_incomplete']): ?>
                             <p class="alert alert-warning py-2 mt-3" role="status">No se pudo confirmar el total de marcaciones.</p>
                         <?php endif; ?>
@@ -676,6 +746,10 @@ if ($rosterFallbackDisplayed) {
                         <?php endif; ?>
                         </div>
                         </section>
+
+                        <?php if (is_string($viewRow['lateness_summary'] ?? null)): ?>
+                            <p class="mb-3"><?= $esc($viewRow['lateness_summary']) ?></p>
+                        <?php endif; ?>
 
                         <section class="border rounded p-3" aria-labelledby="<?= $esc($viewRow['modal_id']) ?>-incidences-title">
                         <h3 class="h6 mb-2" id="<?= $esc($viewRow['modal_id']) ?>-incidences-title">Incidencias relacionadas<?php if (!$viewRow['incidence_error'] && $viewRow['incidences'] !== null): ?> (<?= count($viewRow['incidences']) ?>)<?php endif; ?></h3>

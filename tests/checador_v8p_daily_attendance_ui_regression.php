@@ -55,6 +55,7 @@ $row = [
     'schedule' => [
         'estado_jornada' => 'SCHEDULED',
         'horario_local' => ['segmentos' => [[
+            'tipo_segmento' => 'WORK', 'ordinal' => 1,
             'hora_inicio_local' => '08:00:00', 'hora_fin_local' => '17:00:00', 'dia_offset_fin' => 0,
         ]]],
     ],
@@ -104,6 +105,9 @@ preg_match('/<table class="table table-striped table-bordered mb-0 align-middle 
 $mainTable = $tableMatch[0] ?? '';
 preg_match_all('/<th scope="col"[^>]*>/', $mainTable, $columnMatches);
 $assert(count($columnMatches[0] ?? []) === 9, 'daily table exposes the nine operational columns without repeating date');
+$assert(preg_match('/<thead>[\s\S]*?<\/thead>/', $mainTable, $mainHeadMatch) === 1
+    && trim(preg_replace('/\s+/u', ' ', strip_tags($mainHeadMatch[0]))) === 'Nombre completo Horario efectivo Entrada Salida a comida Regreso Salida Estado Incidencias Acciones',
+    'daily table keeps the owner-approved nine-column order and labels');
 $assert(str_contains($html, '<h1 class="visually-hidden">Asistencia del día</h1>')
     && str_contains($html, 'Estación:') && str_contains($html, 'Estación &amp; centro')
     && str_contains($html, '23 de octubre de 2026')
@@ -256,16 +260,29 @@ $assert($latenessBadgeText === 'Retardo'
     && substr_count($latenessRow[1] ?? '', 'bg-danger-subtle') === 0
     && substr_count($latenessRow[1] ?? '', 'checador-attendance-status-badge') === 1,
     'confirmed persisted lateness is the single primary attendance status');
-$assert(str_contains($latenessHtml, 'Hora programada') && str_contains($latenessHtml, '2026-10-23 08:00:00')
-    && str_contains($latenessHtml, '2026-10-23 08:30:00') && str_contains($latenessHtml, '20 min')
-    && str_contains($latenessHtml, '+30 min') && str_contains($latenessHtml, 'Retardo'),
-    'lateness detail shows local scheduled/recorded times, applied tolerance, factual delta and policy detail');
+$assert(str_contains($latenessHtml, 'Llegada: 30 min después del horario programado. Tolerancia: 20 minutos. Retardo confirmado.')
+    && !str_contains($latenessHtml, 'Puntualidad') && !str_contains($latenessHtml, 'Hora programada')
+    && !str_contains($latenessHtml, 'Hora registrada') && !str_contains($latenessHtml, 'Diferencia de llegada')
+    && !str_contains($latenessHtml, 'Referencia de la política') && !str_contains($latenessHtml, 'Vigente desde'),
+    'confirmed lateness appears only as the concise summary after punches and omits the former punctuality block');
+$detailHeaderMatch = [];
+preg_match('/<table class="table table-sm table-striped table-bordered align-middle mb-0">([\s\S]*?)<\/table>/', $latenessHtml, $detailHeaderMatch);
+$detailHeadMarkup = [];
+preg_match('/<thead>([\s\S]*?)<\/thead>/', $detailHeaderMatch[1] ?? '', $detailHeadMarkup);
+$detailHeaders = [];
+$detailHeaderBody = $detailHeadMarkup[1] ?? '';
+preg_match_all('/<th\b[^>]*>([\s\S]*?)<\/th>/', $detailHeaderBody, $detailHeaders);
+$detailHeaderLabels = array_map(static fn(string $label): string => trim(html_entity_decode(strip_tags($label), ENT_QUOTES | ENT_HTML5, 'UTF-8')), $detailHeaders[1] ?? []);
+$assert($detailHeaderLabels === ['Marcación', 'Fecha y hora local', 'Método', 'Estado', 'Referencia']
+    && str_contains($detailHeaderMatch[1] ?? '', '<code>EVENT-ENTRY-1</code>'),
+    'detail table preserves its five exact headers and complete punch references');
 $possibleVars = $latenessVars;
 $possibleVars['attendanceRows'][0]['status'] = 'incomplete';
 $possibleVars['attendanceRows'][0]['recognized_attendance'] = 'entry_exit_recorded';
 $possibleVars['attendanceRows'][0]['p2_status'] = 'PENDING_SYNC';
 $possibleVars['attendanceRows'][0]['automatic_lateness'] = [...$latenessVars['attendanceRows'][0]['automatic_lateness'],
     'status' => 'PROVISIONAL', 'provisional_indicator' => 'POSIBLE_RETARDO', 'justified' => false];
+$possibleVars['attendanceRows'][0]['p2_status'] = 'CALCULATED';
 $possibleHtml = $render($possibleVars);
 preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $possibleHtml, $possibleRow);
 $possibleBadge = [];
@@ -276,9 +293,18 @@ $assert($possibleBadgeText === 'Posible retardo'
     && substr_count($possibleRow[1] ?? '', 'checador-attendance-status-badge') === 1
     && !str_contains($possibleRow[1] ?? '', 'Salida pendiente'),
     'canonical provisional possible lateness is the single primary attendance status');
+$possibleSummaryPosition = strpos($possibleHtml, 'Llegada: 30 min después del horario programado. Tolerancia: 20 minutos. Retardo pendiente de confirmación.');
+$possiblePunchTablePosition = strpos($possibleHtml, 'Detalle de marcaciones');
+$possibleIncidencePosition = strpos($possibleHtml, 'Incidencias relacionadas');
+$assert($possibleSummaryPosition !== false && $possiblePunchTablePosition !== false
+    && $possiblePunchTablePosition < $possibleSummaryPosition && $possibleSummaryPosition < $possibleIncidencePosition
+    && str_contains($possibleRow[1] ?? '', '08:00') && str_contains($possibleRow[1] ?? '', '12:00')
+    && str_contains($possibleRow[1] ?? '', 'Posible retardo'),
+    'recorded entry and exit retain the canonical provisional indicator and place its short summary after punches');
 $pendingRetardoVars = $possibleVars;
 $pendingRetardoVars['attendanceRows'][0]['status'] = 'incomplete';
 $pendingRetardoVars['attendanceRows'][0]['recognized_attendance'] = 'exit_pending';
+$pendingRetardoVars['attendanceRows'][0]['p2_status'] = 'PENDING_SYNC';
 $pendingRetardoVars['attendanceRows'][0]['p1_status'] = 'INCOMPLETE';
 $pendingRetardoVars['attendanceRows'][0]['slots']['EXIT:1']['event'] = null;
 $pendingRetardoVars['attendanceRows'][0]['slots']['EXIT:1']['time_local'] = null;
@@ -311,8 +337,10 @@ $justifiedVars = $latenessVars;
 $justifiedVars['attendanceRows'][0]['automatic_lateness']['justified'] = true;
 $justifiedHtml = $render($justifiedVars);
 preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $justifiedHtml, $justifiedRow);
-$assert(str_contains($justifiedRow[1] ?? '', 'Retardo justificado') && str_contains($justifiedHtml, 'Autorizada y vinculada a esta jornada'),
-    'authorized linked justification has a distinct badge and user-facing detail');
+$assert(str_contains($justifiedRow[1] ?? '', 'Retardo justificado')
+    && str_contains($justifiedHtml, 'Retardo justificado.')
+    && !str_contains($justifiedHtml, 'Autorizada y vinculada a esta jornada'),
+    'authorized linked justification is retained in the concise summary without restoring the removed block');
 $absenceVars = $latenessVars;
 $absenceVars['attendanceRows'][0]['administrative_evaluation'] = ['status' => 'FALTA', 'human_review_status' => 'REVIEWED_APPROVED'];
 $absenceHtml = $render($absenceVars);
@@ -714,11 +742,50 @@ $unclassifiedCells = [];
 preg_match_all('/<td(?:\\s[^>]*)?>([\\s\\S]*?)<\\/td>/', $unclassifiedRowMatch[1] ?? '', $unclassifiedCells);
 $assert(($unclassifiedRow['first_observed_event']['event']['event_uuid'] ?? '') === 'UNSCHEDULED-OBSERVED-1'
     && str_contains($unclassifiedCells[1][1] ?? '', '08:29')
-    && !str_contains($unclassifiedCells[1][1] ?? '', 'Observada')
+    && str_contains($unclassifiedCells[1][1] ?? '', 'Marcación sin clasificar')
     && !str_contains($unclassifiedRowMatch[1] ?? '', 'Primera marcación observada')
     && str_contains($unclassifiedRowMatch[1] ?? '', 'Sin horario asignado')
     && !str_contains($unclassifiedCells[1][2] ?? '', 'Entrada registrada'),
-    'an unscheduled persisted event appears as the first observed time without being classified as an entry');
+    'one unscheduled persisted event appears in an existing time column as unclassified evidence');
+
+$multiUnclassifiedEvents = [
+    $event('UNSCHEDULED-OBSERVED-1', '2026-10-23T14:29:11Z', '', null),
+    $event('UNSCHEDULED-OBSERVED-2', '2026-10-23T15:15:00Z', '', null),
+    $event('UNSCHEDULED-OBSERVED-3', '2026-10-23T16:00:00Z', '', null),
+    $event('UNSCHEDULED-OBSERVED-4', '2026-10-23T20:55:41Z', '', null),
+    $event('UNSCHEDULED-OBSERVED-5', '2026-10-23T21:10:00Z', '', null),
+];
+$multiUnclassifiedRow = \App\Services\ChecadorAttendanceProjection::workerRow(
+    ['worker_id' => 900015, 'full_name' => 'SALINAS', 'employee_number' => null],
+    $multiUnclassifiedEvents, null, 'America/Mexico_City'
+);
+$multiUnclassifiedRow['schedule'] = ['estado_jornada' => 'UNSCHEDULED'];
+$multiUnclassifiedRow['schedule_error'] = 'unassigned';
+$multiUnclassifiedRow['incidence_count'] = 0;
+$multiUnclassifiedVars = $vars;
+$multiUnclassifiedVars['attendanceRows'] = [$multiUnclassifiedRow];
+$multiUnclassifiedVars['workerSelectOptions'] = [['worker_id' => 900015, 'full_name' => 'SALINAS', 'employee_number' => null]];
+$multiUnclassifiedVars['administrativeIncidences'] = [];
+$multiUnclassifiedVars['selectedDate'] = '2026-10-23';
+$multiUnclassifiedHtml = $render($multiUnclassifiedVars);
+$multiUnclassifiedRowMatch = [];
+preg_match('/<tr data-worker-id="900015">([\\s\\S]*?)<\\/tr>/', $multiUnclassifiedHtml, $multiUnclassifiedRowMatch);
+$multiUnclassifiedTableMatch = [];
+preg_match('/<table[^>]*id="checador-daily-attendance-table"[^>]*>([\\s\\S]*?)<\\/table>/', $multiUnclassifiedHtml, $multiUnclassifiedTableMatch);
+$multiUnclassifiedColumnMatches = [];
+preg_match_all('/<th scope="col"[^>]*>/', $multiUnclassifiedTableMatch[0] ?? '', $multiUnclassifiedColumnMatches);
+$assert(str_contains($multiUnclassifiedRowMatch[1] ?? '', '08:29')
+    && str_contains($multiUnclassifiedRowMatch[1] ?? '', '09:15')
+    && str_contains($multiUnclassifiedRowMatch[1] ?? '', '10:00')
+    && str_contains($multiUnclassifiedRowMatch[1] ?? '', '14:55')
+    && str_contains($multiUnclassifiedRowMatch[1] ?? '', '15:10')
+    && substr_count($multiUnclassifiedRowMatch[1] ?? '', 'Marcación sin clasificar') === 5
+    && str_contains($multiUnclassifiedRowMatch[1] ?? '', 'Sin horario asignado')
+    && count($multiUnclassifiedColumnMatches[0] ?? []) === 9,
+    'two or more unclassified punches remain visible in existing columns without changing schedule status or column count');
+foreach (['UNSCHEDULED-OBSERVED-1', 'UNSCHEDULED-OBSERVED-2', 'UNSCHEDULED-OBSERVED-3', 'UNSCHEDULED-OBSERVED-4', 'UNSCHEDULED-OBSERVED-5'] as $reference) {
+    $assert(str_contains($multiUnclassifiedHtml, '<code>' . $reference . '</code>'), "unclassified punch detail retains reference {$reference}");
+}
 
 $dayOffRow = \App\Services\ChecadorAttendanceProjection::workerRow(
     ['worker_id' => 900014, 'full_name' => 'Urbano Chino Varela', 'employee_number' => null],
@@ -736,11 +803,31 @@ preg_match('/<tr data-worker-id="900014">([\\s\\S]*?)<\\/tr>/', $dayOffHtml, $da
 $dayOffCells = [];
 preg_match_all('/<td(?:\\s[^>]*)?>([\\s\\S]*?)<\\/td>/', $dayOffRowMatch[1] ?? '', $dayOffCells);
 $assert(str_contains($dayOffCells[1][1] ?? '', '08:28')
-    && !str_contains($dayOffCells[1][1] ?? '', 'Observada')
+    && str_contains($dayOffCells[1][1] ?? '', 'Marcación sin clasificar')
     && str_contains($dayOffRowMatch[1] ?? '', 'Marcación en descanso')
     && ($dayOffRow['worked_seconds'] ?? null) === null
     && !str_contains(strip_tags($dayOffRowMatch[1] ?? ''), 'Tiempo trabajado:'),
-    'a day-off event is visible as observed evidence without creating regular attendance or worked time');
+    'a day-off event is visible as unclassified evidence without creating regular attendance or worked time');
+
+$dayOffSecondEvent = $event('DAY-OFF-OBSERVED-2', '2026-10-23T20:55:31Z', '', null);
+$dayOffTwoEvents = \App\Services\ChecadorAttendanceProjection::workerRow(
+    ['worker_id' => 900016, 'full_name' => 'CHINO', 'employee_number' => null],
+    [$event('DAY-OFF-OBSERVED-1', '2026-10-23T14:28:55Z', '', null), $dayOffSecondEvent], null, 'America/Mexico_City'
+);
+$dayOffTwoEvents['schedule'] = ['estado_jornada' => 'DAY_OFF'];
+$dayOffTwoEvents['incidence_count'] = 0;
+$dayOffTwoVars = $vars;
+$dayOffTwoVars['attendanceRows'] = [$dayOffTwoEvents];
+$dayOffTwoVars['workerSelectOptions'] = [['worker_id' => 900016, 'full_name' => 'CHINO', 'employee_number' => null]];
+$dayOffTwoVars['administrativeIncidences'] = [];
+$dayOffTwoVars['selectedDate'] = '2026-10-23';
+$dayOffTwoHtml = $render($dayOffTwoVars);
+preg_match('/<tr data-worker-id="900016">([\\s\\S]*?)<\\/tr>/', $dayOffTwoHtml, $dayOffTwoRowMatch);
+$assert(str_contains($dayOffTwoRowMatch[1] ?? '', '08:28')
+    && str_contains($dayOffTwoRowMatch[1] ?? '', '14:55')
+    && substr_count($dayOffTwoRowMatch[1] ?? '', 'Marcación sin clasificar') === 2
+    && str_contains($dayOffTwoRowMatch[1] ?? '', 'Marcación en descanso'),
+    'both day-off punches remain visible and unclassified while the rest-day status is preserved');
 
 printf("CHECADOR_V8P_DAILY_ATTENDANCE_UI: %d PASS / %d FAIL\n", $assertions - $failures, $failures);
 exit($failures === 0 ? 0 : 1);
