@@ -7364,6 +7364,8 @@ final class ChecadorController extends BaseController
     {
         return match ($error) {
             'permission_denied' => 'No tienes permiso efectivo para esta operación en la localidad seleccionada.',
+            'own_attendance_forbidden' => 'No puedes resolver o cambiar tu propia asistencia.',
+            'actor_identity_unresolved' => 'No se pudo comprobar la identidad laboral de la persona que realiza la acción; no se guardó ningún cambio.',
             'worker_scope_unverified' => 'No se confirmó la adscripción canónica del trabajador durante todo el periodo.',
             'registration_deadline_expired' => 'El plazo de registro configurado para esta localidad ya venció.',
             'policy_unavailable', 'workplace_timezone_unresolved' => 'No se pudo confirmar la política M11 y zona horaria para el periodo.',

@@ -121,9 +121,10 @@ $faltaAuthorizationEnd = $faltaAuthorizationStart === false ? false : strpos($ac
 $faltaAuthorizationSource = $faltaAuthorizationStart !== false && $faltaAuthorizationEnd !== false
     ? substr($accessSource, $faltaAuthorizationStart, $faltaAuthorizationEnd - $faltaAuthorizationStart)
     : '';
-$assert(str_contains($faltaAuthorizationSource, 'DIRECCION_OPERACIONES_PUESTO_ID')
-    && str_contains($faltaAuthorizationSource, 'falta_direction_role_required'),
-    'final FALTA authorization requires Dirección role in addition to its dedicated effective edit grant');
+$assert(str_contains($faltaAuthorizationSource, 'ENCARGADO_PUESTO_ID')
+    && str_contains($faltaAuthorizationSource, 'DIRECCION_OPERACIONES_PUESTO_ID')
+    && str_contains($faltaAuthorizationSource, 'falta_role_required'),
+    'human FALTA authorization accepts Encargado or Dirección only with its dedicated effective edit grant');
 $assert(str_contains($controllerSource, 'authorizeFalta ?') && str_contains($controllerSource, "'authorize_falta'"), 'P3GPD08 resolution-only users cannot submit FALTA through the normal action');
 $assert(!str_contains($viewSource, 'authorize_falta')
     && !str_contains($viewSource, 'Autorizar FALTA')

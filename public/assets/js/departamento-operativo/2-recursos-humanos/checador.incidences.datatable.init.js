@@ -145,12 +145,20 @@
                 line.append(strong, document.createTextNode(value || 'No disponible'));
                 item.append(line);
             };
-            addLine('Registró', Number(revision.created_by_user_id) > 0 ? 'Usuario ' + Number(revision.created_by_user_id) : 'Actor no disponible');
+            const creatorId = Number(revision.created_by_user_id) || 0;
+            const creatorName = String(revision.created_by_user_name || '').trim();
+            addLine('Registró', creatorId > 0
+                ? (creatorName ? creatorName + ' · Usuario ' + creatorId : 'Usuario ' + creatorId)
+                : 'Actor no disponible');
             addLine('Motivo', revision.reason || 'No disponible');
             addLine('Evidencia', revision.evidence_reference || 'No disponible', true);
             addLine('Referencia', row.uuid_incidencia || 'No disponible', true);
             if (revision.approved_by_user_id !== null && revision.approved_by_user_id !== undefined) {
-                addLine('Actor de decisión', 'Usuario ' + Number(revision.approved_by_user_id), true);
+                const decisionId = Number(revision.approved_by_user_id) || 0;
+                const decisionName = String(revision.approved_by_user_name || '').trim();
+                addLine('Actor de decisión', decisionId > 0
+                    ? (decisionName ? decisionName + ' · Usuario ' + decisionId : 'Usuario ' + decisionId)
+                    : 'Actor no disponible', true);
             }
             list.append(item);
         });

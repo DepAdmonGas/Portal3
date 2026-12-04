@@ -1049,8 +1049,8 @@ final class ChecadorAccessService
     }
 
     /**
-     * Explicit final FALTA authorization requires the dedicated
-     * authorization namespace; evaluation permission alone is insufficient.
+     * Explicit human FALTA authorization requires the dedicated effective
+     * authorization namespace and a supported Encargado or Dirección role.
      */
     public static function authorizeFalta(?int $requestedLocalityId = null): array
     {
@@ -1058,8 +1058,8 @@ final class ChecadorAccessService
         if (!($scope['allowed'] ?? false)) {
             return $scope;
         }
-        if ((int) ($scope['position_id'] ?? 0) !== self::DIRECCION_OPERACIONES_PUESTO_ID) {
-            return ['allowed' => false, 'reason' => 'falta_direction_role_required', 'workplaces' => []];
+        if (!in_array((int) ($scope['position_id'] ?? 0), [self::ENCARGADO_PUESTO_ID, self::DIRECCION_OPERACIONES_PUESTO_ID], true)) {
+            return ['allowed' => false, 'reason' => 'falta_role_required', 'workplaces' => []];
         }
         try {
             $user = Auth::user();

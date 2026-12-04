@@ -26,6 +26,13 @@ $schema->create('op_rh_localidades', static function (Blueprint $table): void {
     $table->string('localidad');
     $table->integer('numlista')->nullable();
 });
+$schema->create('tb_usuarios', static function (Blueprint $table): void {
+    $table->integer('id')->primary();
+    $table->string('nombre');
+});
+$capsule->table('tb_usuarios')->insert([
+    ['id' => 7, 'nombre' => 'Encargada de prueba'],
+]);
 $schema->create('op_rh_personal', static function (Blueprint $table): void {
     $table->increments('id');
     $table->string('nombre_completo');
@@ -96,7 +103,9 @@ $service = new ChecadorAdministrativeIncidenceSqlService(
     clock: $clock,
     authorizeRevision: static fn(Usuario $user, int $workplace): bool => (int) $user->id === 7 && $workplace === 1,
     authorizeLifecycle: static fn(Usuario $user, int $workplace, string $action): bool => (int) $user->id === 7 && $workplace === 1
-        && in_array($action, ['resolve', 'authorize', 'reject', 'revoke'], true)
+        && in_array($action, ['resolve', 'authorize', 'reject', 'revoke'], true),
+    writerGate: static fn(): bool => true,
+    actorWorkerResolver: static fn(Usuario $user): ?int => 41
 );
 $policyForPeriodMethod = new ReflectionMethod(ChecadorAdministrativeIncidenceSqlService::class, 'policyForPeriod');
 $policyForPeriodMethod->setAccessible(true);
@@ -137,10 +146,11 @@ $assert(($policyForPeriodMethod->invoke($unversionedPolicyService, 1, '2026-11-1
 $assert($service->writeReadiness()['ready'] === true, 'isolated test writer can exercise the reviewed preflight path');
 $closedByDefault = (new ChecadorAdministrativeIncidenceSqlService())->writeReadiness();
 $assert(($closedByDefault['ready'] ?? true) === false
-    && ($closedByDefault['reason'] ?? '') === 'schema_preflight_failed',
-    'writer readiness depends on the real SQL schema preflight, not a separate API or environment flag');
+    && ($closedByDefault['reason'] ?? '') === 'api_writer_cutover_unverified',
+    'Portal3 M06 SQL writer stays closed unless the API writer cutover or disposable E2E target is verified');
 $schemaFailure = new ChecadorAdministrativeIncidenceSqlService(
-    schemaPreflight: static fn(): bool => false
+    schemaPreflight: static fn(): bool => false,
+    writerGate: static fn(): bool => true
 );
 $assert(($schemaFailure->writeReadiness()['reason'] ?? '') === 'schema_preflight_failed',
     'required schema preflight still blocks an incomplete destination');
@@ -159,7 +169,8 @@ $assert(($one['ok'] ?? false) === true
     && ($one['data']['incidence']['current_status'] ?? '') === 'PENDING_APPROVAL'
     && ($one['data']['incidence']['workplace_id'] ?? 0) === 1
     && ($one['data']['incidence']['revisions'][0]['revision_number'] ?? 0) === 1
-    && ($one['data']['incidence']['revisions'][0]['created_by_user_id'] ?? 0) === 7,
+    && ($one['data']['incidence']['revisions'][0]['created_by_user_id'] ?? 0) === 7
+    && ($one['data']['incidence']['revisions'][0]['created_by_user_name'] ?? '') === 'Encargada de prueba',
     'isolated transaction inserts master plus pending revision and confirms canonical readback');
 $replay = $service->create($actor, 1, 23, 'VACATION', '2026-11-19', '2026-11-19', 'Solicitud de vacaciones', 'FOLIO-23', 'm06-test-retry-01');
 $assert(($replay['ok'] ?? false) === true && ($replay['data']['replayed'] ?? false) === true
@@ -308,6 +319,24 @@ $resolveReplay = $service->transition($actor, 1, $uuid, 'resolve', 2, 'Revisión
 $authorized = $service->transition($actor, 1, $uuid, 'authorize', 3, 'Autorización revisada', 'FOLIO-AUTH-1');
 $rejected = $service->transition($actor, 1, $uuid, 'reject', 4, 'Rechazo documentado', 'FOLIO-REJ-1');
 $revoked = $service->transition($actor, 1, $uuid, 'revoke', 5, 'Revocación documentada', 'FOLIO-REV-2');
+$revisionCountBeforeSelfCheck = Capsule::table('op_rh_v2_incidencias_revisiones')->count();
+$selfActorService = new ChecadorAdministrativeIncidenceSqlService(
+    authorizeLifecycle: static fn(): bool => true,
+    schemaPreflight: static fn(): bool => true,
+    writerGate: static fn(): bool => true,
+    actorWorkerResolver: static fn(Usuario $user): ?int => 23
+);
+$selfActorResult = $selfActorService->transition($actor, 1, $uuid, 'resolve', 6, 'No debe resolver su propia asistencia');
+$unresolvedActorService = new ChecadorAdministrativeIncidenceSqlService(
+    authorizeLifecycle: static fn(): bool => true,
+    schemaPreflight: static fn(): bool => true,
+    writerGate: static fn(): bool => true
+);
+$unresolvedActorResult = $unresolvedActorService->transition($actor, 1, $uuid, 'resolve', 6, 'Identidad no resuelta');
+$assert(($selfActorResult['error'] ?? '') === 'own_attendance_forbidden'
+    && ($unresolvedActorResult['error'] ?? '') === 'actor_identity_unresolved'
+    && Capsule::table('op_rh_v2_incidencias_revisiones')->count() === $revisionCountBeforeSelfCheck,
+    'self-attendance and unresolved institutional-to-worker identity are rejected without a lifecycle write');
 $assert(($resolved['ok'] ?? false) === true
     && ($resolved['data']['incidence']['current_status'] ?? '') === 'RESOLVED_PENDING_AUTHORIZATION'
     && ($resolveReplay['data']['replayed'] ?? false) === true,
@@ -338,7 +367,8 @@ $assert(($deniedRevision['error'] ?? '') === 'permission_denied'
     'revision ACL denial blocks before persistence');
 $closedLifecycle = new ChecadorAdministrativeIncidenceSqlService(
     authorizeLifecycle: static fn(Usuario $user, int $workplace, string $action): bool => true,
-    schemaPreflight: static fn(): bool => false
+    schemaPreflight: static fn(): bool => false,
+    writerGate: static fn(): bool => true
 );
 $closedAction = $closedLifecycle->transition($actor, 1, $uuid, 'revoke', 6, 'Corte API aún no acreditado');
 $assert(($closedAction['error'] ?? '') === 'schema_preflight_failed'
@@ -389,6 +419,8 @@ $assert(str_contains($moduleJs, 'showIncidence(row,')
     && str_contains($moduleJs, 'renderHistory(row)')
     && str_contains($moduleJs, 'Solicitud de vacaciones') === false
     && str_contains($moduleJs, 'revision.created_by_user_id')
+    && str_contains($moduleJs, 'revision.created_by_user_name')
+    && str_contains($moduleJs, 'revision.approved_by_user_name')
     && str_contains($moduleJs, 'row.uuid_incidencia'),
     'detail and persisted revision data are populated from the authorized SQL response after each asynchronous draw');
 $assert(str_contains($renderedIncidenceView, 'class="btn-close btn-close-white" data-bs-dismiss="modal"')
@@ -404,7 +436,8 @@ $closedUntilVerified = new ChecadorAdministrativeIncidenceSqlService(
 $readiness = $closedUntilVerified->writeReadiness();
 $serviceSource = file_get_contents(dirname(__DIR__) . '/app/Services/ChecadorAdministrativeIncidenceSqlService.php') ?: '';
 $cutoverReady = new ChecadorAdministrativeIncidenceSqlService(
-    schemaPreflight: static fn(): bool => true
+    schemaPreflight: static fn(): bool => true,
+    writerGate: static fn(): bool => true
 );
 $cutoverReadiness = $cutoverReady->writeReadiness();
 $factoryStart = strpos($controller, 'private static function m06AdministrativeIncidenceSqlService');
@@ -417,8 +450,8 @@ $assert($factorySource !== ''
     && !str_contains($factorySource, 'apiWriterCutoverVerified')
     && !str_contains($factorySource, 'historyProtectionVerified:')
     && ($closedByDefault['ready'] ?? true) === false
-    && ($closedByDefault['reason'] ?? '') === 'schema_preflight_failed',
-    'M06 factory uses the existing SQL writer without Fedora or API cutover gates');
+    && ($closedByDefault['reason'] ?? '') === 'api_writer_cutover_unverified',
+    'M06 production factory keeps its SQL writer closed until the API cut is verified');
 $preflightStart = strpos($serviceSource, 'public function mariadbSchemaReady(');
 $preflightEnd = strpos($serviceSource, 'private function policyForPeriod(', $preflightStart ?: 0);
 $preflightSource = $preflightStart !== false && $preflightEnd !== false
@@ -432,7 +465,7 @@ $assert(($cutoverReadiness['ready'] ?? false) === true
     && !str_contains($preflightSource, 'uk_v2_incidencia_uuid')
     && !str_contains($preflightSource, 'fk_v2_incid_maestro_localidad')
     && !str_contains($preflightSource, 'hasEffectiveTablePrivilege'),
-    'M06 writer validates unique keys without requiring physical FK metadata or Fedora/API cutover gates');
+    'M06 writer validates unique keys without requiring physical FK metadata once its isolated/cutover gate is explicitly satisfied');
 $assert(str_contains($view, 'm06-incidence-search-modal')
     && str_contains($view, 'm06-incidence-create-modal')
     && str_contains($view, 'data-checador-m06-incidences')
@@ -611,7 +644,9 @@ $lateService = new ChecadorAdministrativeIncidenceSqlService(
     readPolicy: $policy, schemaPreflight: static fn(): bool => true,
     clock: static fn(): DateTimeImmutable => new DateTimeImmutable('2026-11-30 18:00:00', new DateTimeZone('UTC')),
     authorizeRevision: static fn(Usuario $user, int $workplace): bool => (int) $user->id === 7 && $workplace === 1,
-    authorizeLifecycle: static fn(Usuario $user, int $workplace, string $action): bool => (int) $user->id === 7 && $workplace === 1
+    authorizeLifecycle: static fn(Usuario $user, int $workplace, string $action): bool => (int) $user->id === 7 && $workplace === 1,
+    writerGate: static fn(): bool => true,
+    actorWorkerResolver: static fn(Usuario $user): ?int => 41
 );
 $preview = $lateService->registrationDeadline($actor, 1, 23, '2026-11-19', '2026-11-19');
 $previewTimely = $service->registrationDeadline($actor, 1, 23, '2026-11-19', '2026-11-19');
@@ -632,7 +667,8 @@ $crossMidnightService = new ChecadorAdministrativeIncidenceSqlService(
     readPolicy: $policy, schemaPreflight: static fn(): bool => true,
     clock: static function () use (&$clockCalls): DateTimeImmutable {
         return new DateTimeImmutable(++$clockCalls === 1 ? '2026-11-27 05:59:59 UTC' : '2026-11-27 06:00:00 UTC');
-    }
+    },
+    writerGate: static fn(): bool => true
 );
 $crossMidnight = $crossMidnightService->create($actor, 1, 23, 'PERMISSION', '2026-11-19', '2026-11-19', 'Medianoche', null, 'm06-midnight-test');
 $assert(($crossMidnight['error'] ?? '') === 'registration_deadline_expired'

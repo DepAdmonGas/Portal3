@@ -131,8 +131,10 @@ $duplicate = ChecadorAttendanceProjection::workerRow(
     ['journey_status' => 'AMBIGUOUS_PAIRING', 'evaluated_raw_events' => $duplicateEvents],
     'America/Mexico_City'
 );
-$assert(($duplicate['slots']['ENTRY:1']['ambiguous'] ?? false) === true
-    && count($duplicate['additional_events']) === 1, 'duplicate slot is marked ambiguous and its second original event is retained');
+$assert(($duplicate['status'] ?? '') === 'ambiguous'
+    && ($duplicate['slots']['ENTRY:1']['event'] ?? null) === null
+    && count($duplicate['additional_events']) === 2,
+    'ambiguous persisted pairing keeps both original events unclassified and outside attendance slots');
 
 $expectedLimits = [2026 => [48, 9], 2027 => [46, 9], 2028 => [44, 10], 2029 => [42, 11], 2030 => [40, 12]];
 foreach ($expectedLimits as $year => [$ordinary, $extraordinary]) {

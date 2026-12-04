@@ -48,6 +48,10 @@ final class ChecadorAdministrativeIncidenceSqlService
     private $readPolicy;
     /** @var callable():bool */
     private $schemaPreflight;
+    /** @var callable():bool */
+    private $writerGate;
+    /** @var callable(Usuario):?int */
+    private $actorWorkerResolver;
     /** @var callable():DateTimeImmutable */
     private $clock;
     /** History append-only is an application rule; the owner accepted that the
@@ -60,7 +64,9 @@ final class ChecadorAdministrativeIncidenceSqlService
         ?callable $schemaPreflight = null,
         ?callable $clock = null,
         ?callable $authorizeRevision = null,
-        ?callable $authorizeLifecycle = null
+        ?callable $authorizeLifecycle = null,
+        ?callable $writerGate = null,
+        ?callable $actorWorkerResolver = null
     ) {
         $this->authorizeRead = $authorizeRead ?? static fn(Usuario $actor, int $workplaceId): bool =>
             (ChecadorAccessService::authorizeIncidenceRead($workplaceId)['allowed'] ?? false) === true;
@@ -74,6 +80,10 @@ final class ChecadorAdministrativeIncidenceSqlService
         $this->readPolicy = $readPolicy ?? static fn(int $workplaceId, string $date): array =>
             (new ChecadorAttendancePolicyStoreService())->readForEffectiveDate($workplaceId, $date);
         $this->schemaPreflight = $schemaPreflight ?? [$this, 'mariadbSchemaReady'];
+        $this->writerGate = $writerGate ?? [ChecadorE2EIsolation::class, 'currentConnectionVerified'];
+        // The installed schema has no verified tb_usuarios -> op_rh_personal
+        // bridge. Do not compare IDs across those independent identity domains.
+        $this->actorWorkerResolver = $actorWorkerResolver ?? static fn(Usuario $actor): ?int => null;
         $this->clock = $clock ?? static fn(): DateTimeImmutable => new DateTimeImmutable('now', new DateTimeZone('UTC'));
     }
 
@@ -130,9 +140,12 @@ final class ChecadorAdministrativeIncidenceSqlService
             if ($masterIds !== []) {
                 $readStage = 'fetch_revisions';
                 $revisionRows = Capsule::connection('default')->table('op_rh_v2_incidencias_revisiones')
+                    ->leftJoin('tb_usuarios as created_actor', 'created_actor.id', '=', 'op_rh_v2_incidencias_revisiones.creado_por_usuario_id')
+                    ->leftJoin('tb_usuarios as decision_actor', 'decision_actor.id', '=', 'op_rh_v2_incidencias_revisiones.aprobado_por_usuario_id')
                     ->whereIn('id_incidencia_maestro', $masterIds)->orderBy('id_incidencia_maestro')->orderBy('revision_numero')
                     ->get(['id_incidencia_maestro', 'revision_numero', 'estado_revision', 'motivo', 'folio_evidencia',
-                        'creado_por_usuario_id', 'aprobado_por_usuario_id', 'creado_at_utc']);
+                        'creado_por_usuario_id', 'aprobado_por_usuario_id', 'creado_at_utc',
+                        'created_actor.nombre as created_by_user_name', 'decision_actor.nombre as approved_by_user_name']);
                 foreach ($revisionRows as $revision) {
                     $revisionMap[(int) $revision->id_incidencia_maestro][] = [
                         'revision_number' => (int) $revision->revision_numero,
@@ -140,7 +153,9 @@ final class ChecadorAdministrativeIncidenceSqlService
                         'reason' => $revision->motivo === null ? null : (string) $revision->motivo,
                         'evidence_reference' => $revision->folio_evidencia === null ? null : (string) $revision->folio_evidencia,
                         'created_by_user_id' => (int) $revision->creado_por_usuario_id,
+                        'created_by_user_name' => trim((string) ($revision->created_by_user_name ?? '')) ?: null,
                         'approved_by_user_id' => $revision->aprobado_por_usuario_id === null ? null : (int) $revision->aprobado_por_usuario_id,
+                        'approved_by_user_name' => trim((string) ($revision->approved_by_user_name ?? '')) ?: null,
                         'created_at_utc' => (string) $revision->creado_at_utc,
                     ];
                 }
@@ -202,18 +217,23 @@ final class ChecadorAdministrativeIncidenceSqlService
                 ])->first();
             if ($master === null) return ['ok' => false, 'error' => 'not_found'];
             $revisions = Capsule::connection('default')->table('op_rh_v2_incidencias_revisiones')
+                ->leftJoin('tb_usuarios as created_actor', 'created_actor.id', '=', 'op_rh_v2_incidencias_revisiones.creado_por_usuario_id')
+                ->leftJoin('tb_usuarios as decision_actor', 'decision_actor.id', '=', 'op_rh_v2_incidencias_revisiones.aprobado_por_usuario_id')
                 ->where('id_incidencia_maestro', (int) $master->id)
                 ->orderBy('revision_numero')
                 ->get([
                     'revision_numero', 'estado_revision', 'motivo', 'folio_evidencia',
                     'creado_por_usuario_id', 'aprobado_por_usuario_id', 'creado_at_utc',
+                    'created_actor.nombre as created_by_user_name', 'decision_actor.nombre as approved_by_user_name',
                 ])->map(static fn(object $row): array => [
                     'revision_number' => (int) $row->revision_numero,
                     'status' => (string) $row->estado_revision,
                     'reason' => $row->motivo === null ? null : (string) $row->motivo,
                     'evidence_reference' => $row->folio_evidencia === null ? null : (string) $row->folio_evidencia,
                     'created_by_user_id' => (int) $row->creado_por_usuario_id,
+                    'created_by_user_name' => trim((string) ($row->created_by_user_name ?? '')) ?: null,
                     'approved_by_user_id' => $row->aprobado_por_usuario_id === null ? null : (int) $row->aprobado_por_usuario_id,
+                    'approved_by_user_name' => trim((string) ($row->approved_by_user_name ?? '')) ?: null,
                     'created_at_utc' => (string) $row->creado_at_utc,
                 ])->all();
             return ['ok' => true, 'data' => self::mapDetail($master, $revisions)];
@@ -225,6 +245,11 @@ final class ChecadorAdministrativeIncidenceSqlService
     /** @return array{ready:bool,reason:string} */
     public function writeReadiness(): array
     {
+        try {
+            if (!(($this->writerGate)())) return ['ready' => false, 'reason' => 'api_writer_cutover_unverified'];
+        } catch (Throwable) {
+            return ['ready' => false, 'reason' => 'api_writer_cutover_unverified'];
+        }
         try {
             if (!(($this->schemaPreflight)())) return ['ready' => false, 'reason' => 'schema_preflight_failed'];
         } catch (Throwable) {
@@ -444,6 +469,13 @@ final class ChecadorAdministrativeIncidenceSqlService
                     ->where('uuid_incidencia', $uuid)->where('id_localidad', $workplaceId)
                     ->lockForUpdate()->first();
                 if ($master === null) throw new DomainException('incidence_not_found');
+                $actorWorkerId = ($this->actorWorkerResolver)($actor);
+                if (!is_int($actorWorkerId) || $actorWorkerId < 1) {
+                    throw new DomainException('actor_identity_unresolved');
+                }
+                if ($actorWorkerId === (int) $master->id_personal) {
+                    throw new DomainException('own_attendance_forbidden');
+                }
                 $currentNumber = (int) $master->revision_actual;
                 $latest = $connection->table('op_rh_v2_incidencias_revisiones')
                     ->where('id_incidencia_maestro', (int) $master->id)

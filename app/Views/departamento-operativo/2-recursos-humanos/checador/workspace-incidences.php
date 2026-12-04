@@ -11,6 +11,7 @@ $feedbackMessage = is_string($feedback['message'] ?? null) && trim($feedback['me
 $readErrorMessage = 'No fue posible consultar las incidencias. Intenta nuevamente.';
 $formValues = is_array($incidenceFormValues ?? null) ? $incidenceFormValues : [];
 $writerBlockMessage = match ((string) ($incidenceWriterBlockReason ?? '')) {
+    'api_writer_cutover_unverified' => 'No se confirmó el corte del escritor API; no se guardó ningún cambio.',
     'schema_preflight_failed' => 'El esquema SQL requerido no está disponible; no se guardó ningún cambio.',
     default => 'No se pudo confirmar la disponibilidad de la base de datos; no se guardó ningún cambio.',
 };
