@@ -36,7 +36,7 @@ $legacyView = (string) file_get_contents($legacyViewPath);
 $datatableJs = (string) file_get_contents($datatablePath);
 $route = (string) file_get_contents($routePath);
 
-$start = strpos($controller, 'public function punchReport(): void');
+$start = strpos($controller, 'public function punchReport(');
 $end = strpos($controller, 'public function punchReportWorkers(): void', $start === false ? 0 : $start);
 if ($end === false) $end = strpos($controller, 'public function punchReportData(): void', $start === false ? 0 : $start);
 $reportMethod = $start !== false && $end !== false ? substr($controller, $start, $end - $start) : '';
@@ -60,7 +60,21 @@ $assert(str_contains($reader, 'SELECT COUNT(*)') && str_contains($reader, 'SELEC
 $assert(str_contains($reader, 'id_estacion_resuelta = ?') && str_contains($reader, 'ocurrido_at_utc >= ?') && str_contains($reader, 'ocurrido_at_utc < ?') && str_contains($reader, 'id_personal_resuelto = ?'), 'SQL has mandatory station, half-open UTC, and canonical identity filters');
 $assert(!str_contains($reader, 'integrity_seal') && !str_contains($reader, 'integrity_key_id') && !str_contains($reader, 'metadata_json'), 'SQL projection excludes integrity secrets and unneeded metadata');
 $assert(str_contains($reader, 'LIMIT ? OFFSET ?') && str_contains($reader, 'MAX_PAGE_SIZE = 200') && str_contains($reader, 'MAX_OFFSET = 100000'), 'SQL pagination is parameterized, capped, and deterministic');
-$assert(str_contains($reader, "'bd_admongas'") && str_contains($reader, "'fedora'") && str_contains($reader, "['dev', 'development', 'local']"), 'raw database connection is blocked outside approved local development target');
+$assert(str_contains($reader, "'bd_admongas'") && str_contains($reader, "'fedora'")
+    && str_contains($reader, "['dev', 'development', 'local']")
+    && str_contains($reader, "'checador_batch_isolated_v1'")
+    && str_contains($reader, 'ChecadorE2EIsolation::verify')
+    && str_contains($reader, "getenv('CHECADOR_E2E_ISOLATED') !== '1'"), 'raw database connection keeps approved local targets and admits only an explicit verified isolated E2E profile');
+$readPageStart = strpos($reader, 'public function readPage(');
+$readPageEnd = strpos($reader, 'public function localReportContext(', $readPageStart === false ? 0 : $readPageStart);
+$payrollReadPage = $readPageStart !== false && $readPageEnd !== false ? substr($reader, $readPageStart, $readPageEnd - $readPageStart) : '';
+$assert(str_contains($reader, "['preprod', 'preproduction', 'staging', 'prod', 'production']")
+    && str_contains($reader, "'bd_admongas_v2_preprod'")
+    && str_contains($reader, 'CURRENT_USER() AS principal')
+    && str_contains($reader, 'verifyReportSelectPermissions($connection)')
+    && str_contains($reader, 'M01 report profile'), 'preproduction M01 profile verifies environment, configured/effective schema, SQL principal, port and report column SELECTs');
+$assert(str_contains($payrollReadPage, '$this->authorizedReadConnection()')
+    && !str_contains($payrollReadPage, '$this->authorizedReadConnection(true)'), 'M02 readPage remains on its prior profile and does not inherit the M01 Plesk allowance');
 $assert(str_contains($reader, 'NOT_VERIFIED_BY_PORTAL3') && str_contains($reader, 'OCCURRENCE_TIME_UNRESOLVED'), 'reader marks integrity and unresolved occurrence without asserting validity');
 
 $reflection = new ReflectionMethod(App\Services\ChecadorRawPunchReadService::class, 'readPage');
@@ -117,13 +131,13 @@ $handler = $resolved[1] ?? null;
 $config = $handler instanceof Closure ? (new ReflectionFunction($handler))->getStaticVariables() : [];
 $assert(($resolved[0] ?? null) === \FastRoute\Dispatcher::FOUND
     && $handler instanceof Closure
-    && ($config['middlewares'] ?? null) === ['auth', 'csrf']
+    && ($config['middlewares'] ?? null) === ['auth', 'csrf', 'dpto-operativo-activo']
     && ($config['handler'] ?? null) === ['ChecadorController', 'punchReport'], 'report route retains existing authentication and CSRF middleware');
 $dataRoute = $routeDispatcher->dispatch('GET', '/departamento-operativo/recursos-humanos/checador/reporte/data');
 $dataHandler = $dataRoute[1] ?? null;
 $dataConfig = $dataHandler instanceof Closure ? (new ReflectionFunction($dataHandler))->getStaticVariables() : [];
 $assert(($dataRoute[0] ?? null) === \FastRoute\Dispatcher::FOUND
-    && ($dataConfig['middlewares'] ?? null) === ['auth', 'csrf']
+    && ($dataConfig['middlewares'] ?? null) === ['auth', 'csrf', 'dpto-operativo-activo']
     && ($dataConfig['handler'] ?? null) === ['ChecadorController', 'punchReportData'], 'DataTables JSON route is protected by the existing authenticated middleware');
 $workerRoute = $routeDispatcher->dispatch('GET', '/departamento-operativo/recursos-humanos/checador/reporte/colaboradores');
 $workerHandler = $workerRoute[1] ?? null;
@@ -132,29 +146,37 @@ $workerStart = strpos($controller, 'public function punchReportWorkers(): void')
 $workerEnd = strpos($controller, 'public function punchReportData(): void', $workerStart === false ? 0 : $workerStart);
 $workerMethod = $workerStart !== false && $workerEnd !== false ? substr($controller, $workerStart, $workerEnd - $workerStart) : '';
 $assert(($workerRoute[0] ?? null) === \FastRoute\Dispatcher::FOUND
-    && ($workerConfig['middlewares'] ?? null) === ['auth', 'csrf']
+    && ($workerConfig['middlewares'] ?? null) === ['auth', 'csrf', 'dpto-operativo-activo']
     && ($workerConfig['handler'] ?? null) === ['ChecadorController', 'punchReportWorkers']
     && str_contains($workerMethod, 'ChecadorAccessService::authorize(null)')
     && str_contains($workerMethod, 'ModuleStationService::getContext'), 'name search route is authenticated and derives its locality from authorized server context');
-$assert(str_contains($view, 'Horas en UTC')
+$assert(str_contains($view, 'Fecha local · detalle UTC')
     && str_contains($formatter, 'Integridad no verificada por Portal3')
     && str_contains($controller, "'ocurrido_at_utc' =>"), 'view and JSON projection explain UTC and integrity remains explicitly unverified by Portal3');
+$assert(str_contains($view, 'class="card-header bg-primary text-white')
+    && str_contains($view, 'aria-label="Opciones del reporte"')
+    && str_contains($view, 'ti ti-dots-vertical')
+    && str_contains($view, 'Buscar marcaciones')
+    && str_contains($view, 'data-bs-target="#punch-report-filter-modal"'), 'report uses the institutional blue card header and three-dot search dropdown');
+$assert(str_contains($view, 'id="punch-report-worker" name="worker_id"')
+    && str_contains($datatableJs, 'dropdownParent: filterModal ? jQuery(filterModal) : jQuery(document.body)')
+    && str_contains($datatableJs, 'periodWorkerValue.value = workerFilter.value'), 'worker Select2 lives in the search modal and its selection persists in both query paths');
 $assert(str_contains($view, 'name="worker_id"') && !str_contains($view, 'name="workplace_id"')
     && str_contains($view, 'from_date') && str_contains($view, 'to_date')
     && str_contains($reportMethod, '$this->sessionWorkplaceId($access)'), 'view filters by canonical worker and UTC range while locality comes from authorized session');
-$assert(str_contains($view, 'if (!empty($canDownload))') && str_contains($datatableJs, 'pageLength: 25') && str_contains($datatableJs, 'lengthMenu: [10, 25, 50, 100]'), 'CSV control follows download permission and DataTables provides the only page-size/pagination controls');
+$assert(str_contains($view, 'if (!empty($canDownload))') && str_contains($datatableJs, 'pageLength: 25') && str_contains($datatableJs, 'lengthMenu: [25, 50, 75, 100]'), 'CSV control follows download permission and DataTables provides the only page-size/pagination controls');
 $assert(str_contains($datatableJs, "url: '/assets/libs/datatables.net/js/es-ES.json'")
     && str_contains($view, 'un periodo sin resultados no confirma ausencia laboral'), 'empty results reuse the institutional Spanish language file while the report explains the evidence limit');
-$assert(str_contains($view, 'no convierte la hora del dispositivo')
-    && str_contains($datatableJs, 'Hora de marcación no determinada')
+$assert(str_contains($view, 'Los eventos sin instante de captura confirmado no se incluyen')
+    && str_contains($datatableJs, 'Hora de captura no determinada')
     && str_contains($controller, "'ocurrido_at_utc' =>")
     && !str_contains($datatableJs, '_occurred_local'), 'report does not fabricate local time and labels unresolved occurrence time');
 $assert(str_contains($view, 'class="datatables"')
     && str_contains($view, 'class="table-responsive overflow-x-auto pb-4"')
-    && str_contains($view, 'class="table table-striped table-bordered mb-0 text-nowrap align-middle" width="100%"')
+    && str_contains($view, 'class="table table-striped table-bordered mb-0 text-nowrap align-middle w-100 portal-table"')
     && str_contains($datatableJs, "title: 'Estación'")
     && !str_contains($view, '<thead'), 'report reuses the Día Doble table HTML structure and institutional responsive classes');
-$assert(str_contains($view, 'id="checador-punch-detail-modal"') && str_contains($view, 'modal-dialog-scrollable') && str_contains($view, 'aria-labelledby') && str_contains($datatableJs, 'bootstrap.Modal.getOrCreateInstance'), 'each event detail uses the shared accessible Bootstrap modal');
+$assert(str_contains($view, 'id="checador-punch-detail-modal"') && str_contains($view, 'modal-dialog-scrollable') && str_contains($view, 'aria-labelledby') && str_contains($view, 'modal-colored-header bg-primary text-white') && str_contains($view, 'btn bg-danger-subtle text-danger') && str_contains($datatableJs, 'bootstrap.Modal.getOrCreateInstance'), 'each event detail uses the shared accessible Portal3 modal and close style');
 $assert(str_contains($view, 'Hora original informada por el dispositivo') && str_contains($view, 'Fecha y hora de marcación (UTC)') && str_contains($view, 'Fecha y hora de recepción (UTC)') && str_contains($view, 'Dispositivo'), 'detail view distinguishes device, occurrence, receipt, and device fields in Spanish');
 $assert(str_contains($view, 'data-endpoint="/departamento-operativo/recursos-humanos/checador/reporte/data"')
     && str_contains($datatableJs, 'serverSide: true')
@@ -188,7 +210,7 @@ $assert(str_contains($diaDobleJs, 'processing: false')
     && str_contains($diaDobleJs, 'pageLength: 25')
     && str_contains($datatableJs, 'pageLength: 25')
     && str_contains($diaDobleJs, 'lengthMenu: [10, 25, 50, 100]')
-    && str_contains($datatableJs, 'lengthMenu: [10, 25, 50, 100]')
+    && str_contains($datatableJs, 'lengthMenu: [25, 50, 75, 100]')
     && str_contains($datatableJs, 'serverSide: true'), 'report matches Día Doble DataTables controls and configuration while retaining only the required server-side mode');
 $assert(str_contains($datatableJs, 'showRequestError()')
     && str_contains($datatableJs, 'dataSrc: function (json)')
