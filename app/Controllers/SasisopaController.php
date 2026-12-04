@@ -211,17 +211,25 @@ class SasisopaController extends BaseController
 
     public function elemento3()
     {
-
         header('Content-Type: application/json; charset=utf-8');
 
+        $rango = ReporteRequisitosLegalesService::normalizarRango($_GET['inicio'] ?? null, $_GET['fin'] ?? null);
+        if ($rango === null) {
+            http_response_code(400);
+            echo json_encode([
+                'success' => false,
+                'message' => 'Rango de fechas inválido',
+            ]);
+            return;
+        }
+
+        [$inicio, $fin] = $rango;
+        $estacion = $this->estacionId();
         $service = new ReporteRequisitosLegalesService();
-
-
-        $inicio = $_GET['inicio'] ?? null;
-        $fin    = $_GET['fin'] ?? null;
+        $niveles = $service->obtenerTodosLosNiveles($estacion, $inicio, $fin);
 
         $asistencias = ListaAsistencia::query()
-            ->where('id_estacion', $this->estacionId())
+            ->where('id_estacion', $estacion)
             ->where('punto_sasisopa', 3)
             ->whereBetween('fecha', [$inicio, $fin])
             ->orderByDesc('fecha')
@@ -235,82 +243,33 @@ class SasisopaController extends BaseController
                 ];
             });
 
-
-
-
-
-        if (!$inicio || !$fin) {
-
-            echo json_encode([
-                'success' => false,
-                'message' => 'Fechas no recibidas'
-            ]);
-
-            exit;
-        }
-
-
-        $estacion = $this->estacionId();
-
-
         echo json_encode([
-
             'success' => true,
-
-            'municipal' => $service->obtenerNivel(
-                'Municipal',
-                $estacion,
-                $inicio,
-                $fin
-            ),
-
-
-            'estatal' => $service->obtenerNivel(
-                'Estatal',
-                $estacion,
-                $inicio,
-                $fin
-            ),
-
-
-            'federal' => $service->obtenerNivel(
-                'Federal',
-                $estacion,
-                $inicio,
-                $fin
-            ),
-
-
-            'varios' => $service->obtenerNivel(
-                'Varios',
-                $estacion,
-                $inicio,
-                $fin
-            ),
-
-            'asistencias' => $asistencias
-
+            'municipal' => $niveles['Municipal'],
+            'estatal' => $niveles['Estatal'],
+            'federal' => $niveles['Federal'],
+            'varios' => $niveles['Varios'],
+            'asistencias' => $asistencias,
         ]);
-
-
         exit;
     }
 
     public function calendarioRequisitosLegales()
     {
+        $rango = ReporteRequisitosLegalesService::normalizarRango($_GET['inicio'] ?? null, $_GET['fin'] ?? null);
+        if ($rango === null) {
+            http_response_code(400);
+            echo 'Rango de fechas inválido';
+            return;
+        }
 
-        $estacion = Estacion::find($this->estacionId());
+        [$inicio, $fin] = $rango;
+        $idEstacion = $this->estacionId();
+        $estacion = Estacion::find($idEstacion);
         $apoderado = htmlspecialchars($estacion->apoderado_legal ?? '');
 
         $service = new ReporteRequisitosLegalesService();
-        $inicio = $_GET['inicio'] ?? null;
-        $fin    = $_GET['fin'] ?? null;
-
-        $niveles = $service->obtenerTodosLosNiveles(
-            $this->estacionId(),
-            $inicio,
-            $fin
-        );
+        $niveles = $service->obtenerTodosLosNiveles($idEstacion, $inicio, $fin);
 
         $html = '';
         $logo = $_ENV['APP_URL'] . '/assets/images/logos/Logo.png';
