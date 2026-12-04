@@ -59,7 +59,7 @@ php -d mysqli.default_socket="$TROOT/mysql.sock" -S 127.0.0.1:18091 -t "$PWD" "$
 for i in {1..50}; do status=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' --data '{}' "$T09_TEST_URL" || true); [[ "$status" == 401 ]] && break; sleep .1; done
 [[ "$status" == 401 ]]
 if ss -ltn | grep -Eq ':18092[[:space:]]'; then echo 'BLOCKED: M11 policy API test port already occupied'; exit 2; fi
-APP_ENV=dev php -d mysqli.default_socket="$TROOT/mysql.sock" -S 127.0.0.1:18092 -t "$PWD" "$PWD/index.php" >"$TROOT/policy-http.log" 2>&1 & POLICY_API_PID=$!
+APP_ENV=production php -d mysqli.default_socket="$TROOT/mysql.sock" -S 127.0.0.1:18092 -t "$PWD" "$PWD/index.php" >"$TROOT/policy-http.log" 2>&1 & POLICY_API_PID=$!
 for i in {1..50}; do policy_status=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H 'Idempotency-Key: e2e-readiness-only' --data '{}' 'http://127.0.0.1:18092/api/v2/attendance-policies' || true); [[ "$policy_status" == 400 ]] && break; sleep .1; done
 [[ "$policy_status" == 400 ]]
 if ss -ltn | grep -Eq ':18093[[:space:]]'; then echo 'BLOCKED: Portal HTTP test port already occupied'; exit 2; fi

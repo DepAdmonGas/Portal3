@@ -86,9 +86,9 @@ document.addEventListener('alpine:init', () => {
                 incidence_deadline_days: String(policy.incidence_deadline_days ?? ''),
                 possible_absence_threshold_minutes: policy.possible_absence_threshold_minutes == null
                     ? '' : String(policy.possible_absence_threshold_minutes),
-                early_entry_allowed_minutes: '10',
-                duplicate_punch_window_minutes: '5',
-                exit_priority_window_minutes: '60',
+                early_entry_allowed_minutes: String(policy.early_entry_allowed_minutes ?? ''),
+                duplicate_punch_window_minutes: String(policy.duplicate_punch_window_minutes ?? ''),
+                exit_priority_window_minutes: String(policy.exit_priority_window_minutes ?? ''),
             };
             const date = form.elements.effective_from_local_date;
             date.min = effectiveFrom;
@@ -181,12 +181,6 @@ document.addEventListener('alpine:init', () => {
                 form.elements.possible_absence_threshold_minutes.classList.add('is-invalid');
                 return;
             }
-            const approved = { early_entry_allowed_minutes: '10', duplicate_punch_window_minutes: '5', exit_priority_window_minutes: '60' };
-            if (Object.entries(approved).some(([name, value]) => form.elements[name].value !== value)) {
-                this.error = 'Los rangos propuestos aún requieren aprobación. Usa los valores autorizados 10, 5 y 60.';
-                return;
-            }
-
             this.loading = true;
             const submitButton = form.querySelector('[type="submit"]');
             const cancelButton = form.querySelector('[data-bs-dismiss="modal"]');

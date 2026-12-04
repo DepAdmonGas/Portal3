@@ -30,16 +30,4 @@ $_ENV['DB_PORT']='3306'; $_ENV['DB_DATABASE']='checador_batch_isolated_v1';
 $_ENV['DB_USERNAME']='root'; $_ENV['DB_PASSWORD']='';
 $_ENV['CHECADOR_API_BASE_URL']='http://127.0.0.1:18092';
 $_ENV['CHECADOR_API_JWT_SECRET']=(string)getenv('JWT_SECRET');
-$policyWritePath='/departamento-operativo/recursos-humanos/checador/configuracion/politica-asistencia';
-if ((string)($_SERVER['REQUEST_METHOD']??'')==='POST'
-    && parse_url((string)($_SERVER['REQUEST_URI']??''),PHP_URL_PATH)===$policyWritePath
-    && getenv('APP_ENV')==='test' && getenv('CHECADOR_E2E_ISOLATED')==='1'
-    && getenv('CHECADOR_E2E_ALLOW_M11_POLICY_WRITE')==='1') {
-    // The explicit test-only request uses the existing development-only
-    // controller gate while the process-level isolation attestation remains
-    // APP_ENV=test and continues to protect the disposable socket profile.
-    $_ENV['APP_ENV']='dev';
-    $_ENV['CHECADOR_API_REAL_POSTS_ENABLED']='1';
-    $_ENV['CHECADOR_ATTENDANCE_POLICY_POSTS_ENABLED']='1';
-}
 require __DIR__.'/../public/index.php';

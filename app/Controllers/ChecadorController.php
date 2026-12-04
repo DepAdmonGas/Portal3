@@ -2818,7 +2818,7 @@ final class ChecadorController extends BaseController
                     '/assets/js/vendor.min.js',
                     '/assets/libs/datatables.net/js/jquery.dataTables.min.js',
                     '/assets/js/core/module-station-selector.js',
-                    '/assets/js/departamento-operativo/2-recursos-humanos/checador.attendance-policy.init.js?v=20261203-1',
+                    '/assets/js/departamento-operativo/2-recursos-humanos/checador.attendance-policy.init.js?v=20261203-2',
                     '/assets/js/departamento-operativo/2-recursos-humanos/checador.m11-positions.init.js?v=20261201-9',
                     '/assets/js/departamento-operativo/2-recursos-humanos/checador.m11-reader-profile.init.js?v=20261103-2',
                     '/assets/js/departamento-operativo/2-recursos-humanos/checador.m11-device-link.init.js?v=20261124-2',
@@ -3570,11 +3570,8 @@ final class ChecadorController extends BaseController
         $thresholdValid = !$thresholdFieldPresent
             || (is_scalar($thresholdRaw) && ($thresholdText === ''
                 || ($toleranceInteger !== false && $thresholdInteger !== false && (int) $thresholdInteger > (int) $toleranceInteger)));
-        $approvedClassification = ['early_entry_allowed_minutes' => '10', 'duplicate_punch_window_minutes' => '5', 'exit_priority_window_minutes' => '60'];
-        $classificationValid = true;
-        foreach ($approvedClassification as $field => $expected) {
-            if (array_key_exists($field, $input) && (!is_scalar($input[$field]) || (string) $input[$field] !== $expected)) $classificationValid = false;
-        }
+        $classificationFields = ['early_entry_allowed_minutes', 'duplicate_punch_window_minutes', 'exit_priority_window_minutes'];
+        $classificationInput = array_intersect_key($input, array_flip($classificationFields));
         $idempotencyKey = is_string($input['idempotency_key'] ?? null) ? trim($input['idempotency_key']) : '';
         $redirect = self::configurationHref($workplaceId);
         $jsonFail = static function (int $status, string $code, string $message, array $metadata = []): never {
@@ -3587,11 +3584,6 @@ final class ChecadorController extends BaseController
             self::redirect($redirect);
         }
 
-        if (!$classificationValid) {
-            if ($wantsJson) $jsonFail(422, 'classification_range_not_approved', 'Los rangos propuestos aún requieren aprobación; utiliza 10, 5 y 60.');
-            self::configurationFeedback('error', 'Los rangos propuestos aún requieren aprobación; utiliza 10, 5 y 60.', $workplaceId);
-            self::redirect($redirect);
-        }
         if ($workplaceId === null || !self::isCivilDate($effectiveDate)
             || !is_scalar($tolerance) || !is_scalar($deadline)
             || !$thresholdValid
@@ -3630,7 +3622,8 @@ final class ChecadorController extends BaseController
         }
         $saved = (new ChecadorDailyReadService())->createAttendancePolicy(
             $user, $workplaceId, $effectiveDate, $tolerance, $deadline,
-            $thresholdProvided ? $thresholdText : null, $thresholdProvided, $idempotencyKey
+            $thresholdProvided ? $thresholdText : null, $thresholdProvided, $idempotencyKey,
+            $classificationInput === [] ? null : $classificationInput
         );
         if (!($saved['ok'] ?? false)) {
             $errorData = is_array($saved['error'] ?? null) ? $saved['error'] : [];

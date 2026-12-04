@@ -90,14 +90,11 @@ final class ChecadorDailyReadService
             && in_array($flag, ['1', 'true', 'yes', 'on'], true);
     }
 
-    /** Keep M11 policy creation behind its contract-specific, default-off opt-in. */
+    /** The M11 writer is authorized by the controller and the API for each request. */
     public static function attendancePolicyApiPostOperationsEnabled(): bool
     {
         $environment = strtolower(trim((string) ($_ENV['APP_ENV'] ?? getenv('APP_ENV') ?: '')));
-        $flag = (string) ($_ENV['CHECADOR_ATTENDANCE_POLICY_POSTS_ENABLED'] ?? getenv('CHECADOR_ATTENDANCE_POLICY_POSTS_ENABLED') ?: '');
-        return in_array($environment, ['dev', 'development', 'local'], true)
-            && $flag === '1'
-            && self::realApiPostOperationsEnabled();
+        return $environment !== 'demo' && !self::demoModeEnabled();
     }
 
     /** Dedicated, default-off gate for the three Temporary Access supervisor POSTs. */
@@ -710,11 +707,20 @@ final class ChecadorDailyReadService
         mixed $deadlineDays,
         mixed $possibleAbsenceThreshold,
         bool $thresholdProvided,
-        string $idempotencyKey
+        string $idempotencyKey,
+        ?array $j1Parameters = null
     ): array {
         $toleranceValue = self::strictNonNegativeInt($tolerance);
         $deadlineValue = self::strictNonNegativeInt($deadlineDays);
         $thresholdValue = $thresholdProvided ? self::strictNonNegativeInt($possibleAbsenceThreshold) : null;
+        $j1Values = [];
+        if ($j1Parameters !== null) {
+            foreach (['early_entry_allowed_minutes' => [0, 10], 'duplicate_punch_window_minutes' => [1, 10], 'exit_priority_window_minutes' => [30, 120]] as $field => [$min, $max]) {
+                $value = self::strictNonNegativeInt($j1Parameters[$field] ?? null);
+                if ($value === null || $value < $min || $value > $max) return self::failure('bad_request', 422);
+                $j1Values[$field] = $value;
+            }
+        }
         if ($workplaceId < 1 || !self::isCivilDate($effectiveDate)
             || $toleranceValue === null || $toleranceValue > 120
             || $deadlineValue === null || $deadlineValue > 30
@@ -732,12 +738,16 @@ final class ChecadorDailyReadService
             'incidence_deadline_days' => $deadlineValue,
         ];
         if ($thresholdProvided) $body['possible_absence_threshold_minutes'] = $thresholdValue;
+        $body += $j1Values;
 
         $response = $this->requestJson($user, 'POST', 'api/v2/attendance-policies', $body, $idempotencyKey, $workplaceId);
         if (!($response['ok'] ?? false)) return $response;
         $created = $response['payload']['data'] ?? null;
         if (!self::validCreatedAttendancePolicy($created, $workplaceId, $effectiveDate, $toleranceValue, $deadlineValue, $thresholdProvided, $thresholdValue)) {
             return self::failure('attendance_policy_unavailable', 502);
+        }
+        foreach ($j1Values as $field => $value) {
+            if (($created[$field] ?? null) !== $value) return self::failure('attendance_policy_unavailable', 502);
         }
 
         $readback = $this->readAttendancePolicy($user, $workplaceId, $effectiveDate);
@@ -748,6 +758,9 @@ final class ChecadorDailyReadService
             || (int) ($persisted['policy_version'] ?? 0) !== (int) $created['policy_version']
             || !self::attendancePolicyValuesMatch($persisted, $workplaceId, $effectiveDate, $toleranceValue, $deadlineValue, $created['possible_absence_threshold_minutes'] ?? null)) {
             return self::failure('attendance_policy_readback_mismatch', 502);
+        }
+        foreach ($j1Values as $field => $value) {
+            if (($persisted[$field] ?? null) !== $value) return self::failure('attendance_policy_readback_mismatch', 502);
         }
 
         return [
@@ -2638,14 +2651,19 @@ final class ChecadorDailyReadService
                 $response = $this->demoResponse($method, $path, [], $body, $user, $idempotencyKey, $demoLocalityId);
             } else {
                 $scheduleWrite = preg_match('#\Aapi/v2/shift-(?:assignments(?:/[1-9][0-9]*/(?:close|replace))?|templates(?:/[A-Za-z0-9_-]{1,64}/versions)?)\z#D', ltrim($path, '/')) === 1;
+                $policyWrite = ltrim($path, '/') === 'api/v2/attendance-policies';
                 $temporaryWrite = ltrim($path, '/') === 'api/v2/temporary-access/direct-authorizations'
                     || preg_match('#\Aapi/v2/temporary-access/biometric-alerts/[1-9][0-9]*/[0-9a-f-]{36}/(?:authorize|reject|cancel)\z#D', ltrim($path, '/')) === 1
                     || preg_match('#\Aapi/v2/temporary-access/requests/[0-9a-fA-F-]{36}/(?:authorize|reject|cancel)\z#D', ltrim($path, '/')) === 1;
                 if (strtoupper($method) === 'POST' && $temporaryWrite && !self::temporaryAccessApiPostOperationsEnabled()) {
                     return self::failure('api_post_disabled', 403);
                 }
+                if (strtoupper($method) === 'POST' && $policyWrite && !self::attendancePolicyApiPostOperationsEnabled()) {
+                    return self::failure('api_post_disabled', 403);
+                }
                 if (strtoupper($method) === 'POST' && !$temporaryWrite
                     && !self::realApiPostOperationsEnabled()
+                    && !($policyWrite && self::attendancePolicyApiPostOperationsEnabled())
                     && !($scheduleWrite && self::scheduleApiPostOperationsEnabled())) {
                     return self::failure('api_post_disabled', 403);
                 }

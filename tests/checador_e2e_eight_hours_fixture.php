@@ -787,8 +787,8 @@ $policyIdempotencyKey='portal3-m11-e2e-'.str_replace('-','',$policyEffectiveDate
 $policyPost=[
     'workplace_id'=>$station,'effective_from_local_date'=>$policyEffectiveDate,
     'retardo_tolerance_minutes'=>'20','possible_absence_threshold_minutes'=>'45',
-    'incidence_deadline_days'=>'3','early_entry_allowed_minutes'=>'10',
-    'duplicate_punch_window_minutes'=>'5','exit_priority_window_minutes'=>'60',
+    'incidence_deadline_days'=>'3','early_entry_allowed_minutes'=>'3',
+    'duplicate_punch_window_minutes'=>'6','exit_priority_window_minutes'=>'80',
     'confirm_policy'=>'1','idempotency_key'=>$policyIdempotencyKey,'_csrf_token'=>$csrf,
 ];
 [$policyHttp,$policyBody]=portalHttp(
@@ -798,11 +798,12 @@ $policyPost=[
 $policyResponse=json_decode($policyBody,true);
 $policyRecord=is_array($policyResponse['policy']??null)?$policyResponse['policy']:[];
 $safePolicyKey=$db->real_escape_string($policyIdempotencyKey);
-$policySql=$db->query("SELECT id,workplace_id,policy_version,effective_from_local_date,timezone_id,retardo_tolerance_minutes,incidence_deadline_days,possible_absence_threshold_minutes,actor_portal_user_id,source,idempotency_key FROM op_rh_v2_attendance_policy_versions WHERE workplace_id=$station AND idempotency_key='$safePolicyKey' LIMIT 1")->fetch_assoc();
+$policySql=$db->query("SELECT id,workplace_id,policy_version,effective_from_local_date,timezone_id,retardo_tolerance_minutes,incidence_deadline_days,possible_absence_threshold_minutes,early_entry_allowed_minutes,duplicate_punch_window_minutes,exit_priority_window_minutes,actor_portal_user_id,source,idempotency_key FROM op_rh_v2_attendance_policy_versions WHERE workplace_id=$station AND idempotency_key='$safePolicyKey' LIMIT 1")->fetch_assoc();
 if($policyHttp!==200||($policyResponse['ok']??false)!==true||(int)($policyRecord['possible_absence_threshold_minutes']??0)!==45
     ||(int)($policyRecord['retardo_tolerance_minutes']??-1)!==20||(int)($policyRecord['incidence_deadline_days']??-1)!==3
     ||!$policySql||(int)$policySql['actor_portal_user_id']!==990001||$policySql['source']!=='PORTAL3_ADMIN'
-    ||(int)$policySql['possible_absence_threshold_minutes']!==45||$policySql['effective_from_local_date']!==$policyEffectiveDate)
+    ||(int)$policySql['possible_absence_threshold_minutes']!==45||$policySql['effective_from_local_date']!==$policyEffectiveDate
+    ||(int)$policySql['early_entry_allowed_minutes']!==3||(int)$policySql['duplicate_punch_window_minutes']!==6||(int)$policySql['exit_priority_window_minutes']!==80)
     throw new RuntimeException('M11_PORTAL_ROUTE_POLICY_WRITE_READBACK_FAILED '.json_encode(['http'=>$policyHttp,'response'=>$policyResponse,'sql'=>$policySql]));
 echo 'M11_PORTAL_ROUTE_POLICY_WRITE_READBACK_PASS '.json_encode(['http'=>$policyHttp,'workplace'=>$station,'policy_version'=>(int)$policySql['policy_version'],'effective_date'=>$policyEffectiveDate,'tolerance'=>20,'threshold'=>45,'incidence_deadline'=>3,'source'=>$policySql['source'],'actor'=>(int)$policySql['actor_portal_user_id']]).PHP_EOL;
 [$policyPageHttp,$policyPage]=portalHttp(
@@ -828,6 +829,22 @@ $outOfScopeKey=$db->real_escape_string($outOfScopePolicyPost['idempotency_key'])
 if((int)$db->query("SELECT COUNT(*) n FROM op_rh_v2_attendance_policy_versions WHERE idempotency_key='$outOfScopeKey'")->fetch_assoc()['n']!==0)
     throw new RuntimeException('M11_OUT_OF_SCOPE_POLICY_WROTE_ROW');
 echo 'M11_PORTAL_POLICY_OUT_OF_SCOPE_REJECTED_PASS '.json_encode(['http'=>$outOfScopePolicyHttp,'wrote'=>false]).PHP_EOL;
+$csrfPolicy=$policyPost;unset($csrfPolicy['_csrf_token']);$csrfPolicy['idempotency_key']=$policyIdempotencyKey.'-csrf';
+[$csrfPolicyHttp]=portalHttp($base.'/configuracion/politica-asistencia','POST',http_build_query($csrfPolicy,'','&',PHP_QUERY_RFC3986),['Cookie: '.$cookie,'Content-Type: application/x-www-form-urlencoded','Accept: application/json']);
+if($csrfPolicyHttp!==419)throw new RuntimeException('M11_POLICY_CSRF_NOT_REJECTED '.json_encode(['http'=>$csrfPolicyHttp]));
+echo "M11_POLICY_CSRF_REJECTED_PASS\n";
+$db->query("INSERT INTO op_rh_v2_permission_grants(permission_key,principal_type,principal_id,active,granted,reason,source_task) VALUES('checador.configuracion.retardo_incidencias.editar','USER',990002,1,0,'synthetic explicit denial','e2e')");
+$directorPolicy=$policyPost;$directorPolicy['idempotency_key']=$policyIdempotencyKey.'-director';$directorPolicy['_csrf_token']=$directorCsrf;
+$directorPolicy['effective_from_local_date']=(new DateTimeImmutable($policyEffectiveDate))->modify('+1 day')->format('Y-m-d');
+[$directorDeniedHttp]=portalHttp($base.'/configuracion/politica-asistencia','POST',http_build_query($directorPolicy,'','&',PHP_QUERY_RFC3986),['Cookie: '.$directorCookie,'Content-Type: application/x-www-form-urlencoded','Accept: application/json','X-CSRF-TOKEN: '.$directorCsrf]);
+if($directorDeniedHttp!==403)throw new RuntimeException('M11_POLICY_EDIT_DENIAL_FAILED '.json_encode(['http'=>$directorDeniedHttp]));
+$db->query("UPDATE op_rh_v2_permission_grants SET granted=1 WHERE permission_key='checador.configuracion.retardo_incidencias.editar' AND principal_type='USER' AND principal_id=990002");
+$db->query("INSERT INTO op_rh_v2_permission_grants(permission_key,principal_type,principal_id,active,granted,reason,source_task) VALUES('checador.configuracion.leer','USER',990002,1,1,'synthetic direction read','e2e')");
+[$directorPolicyHttp,$directorPolicyBody]=portalHttp($base.'/configuracion/politica-asistencia','POST',http_build_query($directorPolicy,'','&',PHP_QUERY_RFC3986),['Cookie: '.$directorCookie,'Content-Type: application/x-www-form-urlencoded','Accept: application/json','X-CSRF-TOKEN: '.$directorCsrf]);
+$directorPolicyData=json_decode($directorPolicyBody,true);
+if($directorPolicyHttp!==200||($directorPolicyData['ok']??false)!==true||(int)($directorPolicyData['policy']['actor_portal_user_id']??0)!==990002)throw new RuntimeException('M11_POLICY_DIRECTOR_WRITE_FAILED '.json_encode(['http'=>$directorPolicyHttp,'body'=>$directorPolicyData]));
+echo 'M11_POLICY_DIRECTOR_AND_DENIAL_PASS '.json_encode(['denied_http'=>$directorDeniedHttp,'authorized_http'=>$directorPolicyHttp]).PHP_EOL;
+[$cookie,$csrf]=$loginFixture(990001);
 $servicePhysicalScope='[1,2,3,4,5,6,7,8,14]';
 $db->query("INSERT INTO tb_modulos_config(modulo_key,tipo,tipo_departamento,estaciones_soportadas,allow_all,activo) VALUES('checador_journey_service','stations_only','localidades','$servicePhysicalScope',0,1)");
 $db->query("INSERT INTO op_rh_v2_permission_grants(permission_key,principal_type,principal_id,granted,active,reason,source_task,valid_from_utc,valid_until_utc) VALUES('checador.comodines.leer','SERVICE',1,1,1,'Synthetic E2E read-only service scope','PORTAL3_E2E_M11_COMODINES',UTC_TIMESTAMP(6)-INTERVAL 1 DAY,UTC_TIMESTAMP(6)+INTERVAL 1 DAY)");

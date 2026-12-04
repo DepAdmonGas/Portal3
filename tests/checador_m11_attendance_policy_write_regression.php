@@ -20,7 +20,7 @@ $assert = static function (bool $condition, string $message) use (&$passes, &$fa
     $condition ? $passes++ : $fails++;
 };
 
-$environmentKeys = ['APP_ENV', 'CHECADOR_API_REAL_POSTS_ENABLED', 'CHECADOR_ATTENDANCE_POLICY_POSTS_ENABLED'];
+$environmentKeys = ['APP_ENV', 'CHECADOR_API_REAL_POSTS_ENABLED', 'CHECADOR_ATTENDANCE_POLICY_POSTS_ENABLED', 'CHECADOR_ADVANCED_DEMO_ENABLED'];
 $environmentBefore = [];
 foreach ($environmentKeys as $key) $environmentBefore[$key] = [array_key_exists($key, $_ENV), $_ENV[$key] ?? null, getenv($key)];
 $setEnvironment = static function (array $values): void {
@@ -74,6 +74,26 @@ try {
         && ($postBody['possible_absence_threshold_minutes'] ?? null) === 45,
         'M11 API writer sends the optional threshold, idempotency key, and confirms the exact version by GET readback');
 
+    $j1 = ['early_entry_allowed_minutes' => 3, 'duplicate_punch_window_minutes' => 6, 'exit_priority_window_minutes' => 80];
+    $explicitPolicy = array_merge($policy(45), $j1);
+    $explicitEnvelope = $readEnvelope(45);
+    $explicitEnvelope['data']['policy'] = $explicitPolicy;
+    $explicitEnvelope['data']['latest_scheduled_policy'] = $explicitPolicy;
+    $explicitHistory = [];
+    $explicitHandler = HandlerStack::create(new MockHandler([
+        $response(201, ['status' => 'success', 'data' => $explicitPolicy]), $response(200, $explicitEnvelope),
+    ]));
+    $explicitHandler->push(Middleware::history($explicitHistory));
+    $explicitService = new ChecadorDailyReadService(new Client(['handler' => $explicitHandler]), static fn(Usuario $user): string => 'synthetic-token', 'https://api.example/');
+    $explicit = $explicitService->createAttendancePolicy($actor, 4, '2027-01-01', 20, 5, 45, true, 'm11-explicit', $j1);
+    $explicitBody = json_decode((string) $explicitHistory[0]['request']->getBody(), true);
+    $assert(($explicit['ok'] ?? false) && array_intersect_key($explicitBody, $j1) === $j1
+        && ($explicit['policy']['early_entry_allowed_minutes'] ?? null) === 3,
+        'the three explicit station parameters are submitted and verified by API readback');
+    $invalidJ1 = $j1; $invalidJ1['duplicate_punch_window_minutes'] = 0;
+    $assert(($explicitService->createAttendancePolicy($actor, 4, '2027-01-01', 20, 5, 45, true, 'm11-invalid-j1', $invalidJ1)['error']['kind'] ?? '') === 'bad_request',
+        'invalid J1 values are rejected before the API request');
+
     $omittedHistory = [];
     $omittedHandler = HandlerStack::create(new MockHandler([
         $response(201, ['status' => 'success', 'data' => array_merge($policy(null), ['idempotent_replay' => false])]),
@@ -90,12 +110,31 @@ try {
     $deniedHandler = HandlerStack::create(new MockHandler([]));
     $deniedHistory = [];
     $deniedHandler->push(Middleware::history($deniedHistory));
-    $setEnvironment(['APP_ENV' => 'dev', 'CHECADOR_API_REAL_POSTS_ENABLED' => '1', 'CHECADOR_ATTENDANCE_POLICY_POSTS_ENABLED' => '0']);
+    $setEnvironment(['APP_ENV' => 'dev', 'CHECADOR_ADVANCED_DEMO_ENABLED' => '1', 'CHECADOR_API_REAL_POSTS_ENABLED' => '1', 'CHECADOR_ATTENDANCE_POLICY_POSTS_ENABLED' => '0']);
     $deniedService = new ChecadorDailyReadService(new Client(['handler' => $deniedHandler]), static fn(Usuario $user): string => 'synthetic-token', 'https://api.example/');
     $denied = $deniedService->createAttendancePolicy($actor, 4, '2027-01-01', 20, 5, 45, true, 'm11-policy-test-003');
-    $assert(!($denied['ok'] ?? true) && ($denied['error']['kind'] ?? '') === 'api_post_disabled'
+    $assert(!($denied['ok'] ?? true) && ($denied['error']['kind'] ?? '') === 'demo_operation_blocked'
         && count($deniedHistory) === 0 && !ChecadorDailyReadService::attendancePolicyApiPostOperationsEnabled(),
-        'the policy writer is disabled by default unless both existing development POST controls are enabled');
+        'demo mode never sends a policy write to the API');
+
+    foreach (['local', 'dev', 'preprod', 'preproduction', 'production', ''] as $environment) {
+        $setEnvironment(['APP_ENV' => $environment, 'CHECADOR_ADVANCED_DEMO_ENABLED' => '0', 'CHECADOR_API_REAL_POSTS_ENABLED' => '0', 'CHECADOR_ATTENDANCE_POLICY_POSTS_ENABLED' => '0']);
+        $preprodHistory = [];
+        $preprodHandler = HandlerStack::create(new MockHandler([
+            $response(201, ['status' => 'success', 'data' => array_merge($policy(45), ['idempotent_replay' => false])]),
+            $response(200, $readEnvelope(45)),
+        ]));
+        $preprodHandler->push(Middleware::history($preprodHistory));
+        $preprodService = new ChecadorDailyReadService(new Client(['handler' => $preprodHandler]), static fn(Usuario $user): string => 'synthetic-token', 'https://api.example/');
+        $preprodSaved = $preprodService->createAttendancePolicy($actor, 4, '2027-01-01', 20, 5, 45, true, 'm11-policy-preprod-001');
+        $unrelated = (new ReflectionMethod($preprodService, 'requestJson'))->invoke($preprodService, $actor, 'POST', 'api/v2/unrelated', [], 'unrelated-key', 4);
+        $assert(($preprodSaved['ok'] ?? false) && count($preprodHistory) === 2
+            && !ChecadorDailyReadService::realApiPostOperationsEnabled()
+            && ($unrelated['error']['kind'] ?? '') === 'api_post_disabled',
+            ($environment ?: 'unset') . ' permits the policy POST without flags while unrelated POSTs remain disabled');
+    }
+    $setEnvironment(['APP_ENV' => 'demo', 'CHECADOR_ADVANCED_DEMO_ENABLED' => '0']);
+    $assert(!ChecadorDailyReadService::attendancePolicyApiPostOperationsEnabled(), 'the demo environment does not enable policy writes');
 
     $setEnvironment(['APP_ENV' => 'dev', 'CHECADOR_API_REAL_POSTS_ENABLED' => '1', 'CHECADOR_ATTENDANCE_POLICY_POSTS_ENABLED' => '1']);
     $invalidHistory = [];
