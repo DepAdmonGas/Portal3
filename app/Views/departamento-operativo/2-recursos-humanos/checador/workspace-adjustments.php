@@ -25,6 +25,7 @@ $baseQuery = array_filter([
 $typeLabel = static fn(string $type): string => $types[$type] ?? 'Tipo no reconocido';
 $statusLabel = static fn(string $status): string => $statuses[$status] ?? 'Estado no reconocido';
 $actorLabel = static fn(mixed $actor): string => (int) $actor > 0 ? (string) (int) $actor : 'No disponible';
+$writeFeedback = is_array($adjustmentWriteFeedback ?? null) ? $adjustmentWriteFeedback : null;
 ?>
 <div id="container" class="mt-4 mb-5">
     <section class="card" aria-labelledby="adjustments-workspace-heading">
@@ -39,6 +40,7 @@ $actorLabel = static fn(mixed $actor): string => (int) $actor > 0 ? (string) (in
             </div>
         </div>
         <div class="card-body">
+            <?php if ($writeFeedback !== null && trim((string) ($writeFeedback['message'] ?? '')) !== ''): ?><div class="alert alert-<?= ($writeFeedback['type'] ?? '') === 'success' ? 'success' : 'warning' ?>" role="<?= ($writeFeedback['type'] ?? '') === 'success' ? 'status' : 'alert' ?>"><?= $esc($writeFeedback['message']) ?></div><?php endif; ?>
             <?php if ($state === 'selection_required' || $state === 'filter_required'): ?>
                 <div class="alert alert-info d-flex align-items-start gap-2 mb-0" role="status"><i class="ti ti-info-circle mt-1" aria-hidden="true"></i><span><?= $esc($stateMessage) ?></span></div>
             <?php elseif ($state !== 'ready'): ?>

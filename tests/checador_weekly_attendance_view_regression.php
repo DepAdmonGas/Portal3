@@ -27,4 +27,10 @@ $checks = [
         && str_contains((string) file_get_contents(__DIR__ . '/../app/Controllers/ChecadorController.php'), 'ChecadorWeeklyAttendanceProjection::summarize'),
 ];
 foreach ($checks as $label => $ok) { if (!$ok) throw new RuntimeException($label); echo "PASS $label\n"; }
-echo "RESULT: 6 PASS / 0 FAIL\n";
+$weeklyRows[0]['days']['2026-11-30']['weekly_administrative_status_label'] = 'Posible retardo';
+ob_start();
+require __DIR__ . '/../app/Views/departamento-operativo/2-recursos-humanos/checador/weekly-attendance.php';
+$latenessHtml = (string) ob_get_clean();
+if (!str_contains($latenessHtml, 'Posible retardo')) throw new RuntimeException('persisted weekly lateness label');
+echo "PASS weekly cells render the canonical persisted possible-lateness projection\n";
+echo "RESULT: 7 PASS / 0 FAIL\n";

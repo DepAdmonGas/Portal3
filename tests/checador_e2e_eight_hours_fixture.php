@@ -313,9 +313,10 @@ echo 'P03_CLOSED_JOURNEY_PASS '.json_encode(['http'=>$p03Http,'sql'=>$p03Persist
 $lateDailyCode=null;
 [$lateDailyCode,$lateDailyBody]=portalHttp($base.'/asistencia','POST',json_encode(['date'=>$date2,'worker_id'=>990006]),['Cookie: '.$cookie,'Content-Type: application/json','X-Requested-With: XMLHttpRequest','X-CSRF-TOKEN: '.$csrf]);
 $lateDailyHtml=json_decode($lateDailyBody,true)['html']??'';
-if($lateDailyCode!==200||!str_contains($lateDailyHtml,'Retardo')||!str_contains($lateDailyHtml,'Hora programada')
-    ||!str_contains($lateDailyHtml,'Hora registrada')||!str_contains($lateDailyHtml,'Tolerancia aplicada')
-    ||!str_contains($lateDailyHtml,'Diferencia de llegada')||!str_contains($lateDailyHtml,'2026-01-01'))
+if($lateDailyCode!==200||!str_contains($lateDailyHtml,'Retardo')
+    ||!str_contains($lateDailyHtml,'Llegada:')||!str_contains($lateDailyHtml,'Tolerancia:')
+    ||str_contains($lateDailyHtml,'Hora programada')||str_contains($lateDailyHtml,'Hora registrada')
+    ||str_contains($lateDailyHtml,'2026-01-01'))
     throw new RuntimeException('M11_DAILY_RETARDO_PROVENANCE_NOT_DISPLAYED');
 echo 'M11_PORTAL_DAILY_RETARDO_DISPLAY_PASS '.json_encode(['http'=>$lateDailyCode,'work_date'=>$date2,'worker'=>990006]).PHP_EOL;
 $weeklyChecks=[
@@ -584,16 +585,20 @@ $absenceCalcId=(int)($absenceJourney['calculation_id']??0);
 if($absenceShiftId<1||$absenceCalcId<1)throw new RuntimeException('FALTA_E2E_JOURNEY_NOT_FOUND');
 $absenceEvalBefore=(int)$db->query('SELECT COUNT(*) n FROM op_rh_v2_evaluaciones_administrativas WHERE id_jornada_programada='.$absenceShiftId)->fetch_assoc()['n'];
 if($absenceEvalBefore!==0)throw new RuntimeException('FALTA_WAS_PREEXISTING_OR_INFERRED');
-$absenceEvalBody=['worker_id'=>990007,'workplace_id'=>$station,'work_date'=>$date,'expected_calculation_revision_id'=>$absenceCalcId,'authorize_falta'=>true];
+$absenceEvalBody=['worker_id'=>990007,'workplace_id'=>$station,'work_date'=>$date,'expected_calculation_revision_id'=>$absenceCalcId,'authorize_falta'=>true,'human_decision_reason'=>'Confirmación humana E2E tras revisar la evidencia canónica.'];
 $absenceEvalContext=stream_context_create(['http'=>['method'=>'POST','header'=>"Content-Type: application/json\r\nAuthorization: Bearer $apiToken\r\nIdempotency-Key: p3g-d-falta-e2e-".$uuid4()."\r\n",
     'content'=>json_encode($absenceEvalBody,JSON_THROW_ON_ERROR),'ignore_errors'=>true,'timeout'=>20]]);
 $absenceEvalResponse=file_get_contents(str_replace('/api/v2/punch-events','/api/v2/administrative-evaluations/evaluate',$url),false,$absenceEvalContext);$absenceEvalStatus=0;
 foreach(($http_response_header??[]) as $header)if(preg_match('~^HTTP/\\S+ (\\d+)~',$header,$match))$absenceEvalStatus=(int)$match[1];
 $absenceEvalPayload=json_decode((string)$absenceEvalResponse,true);
-$persistedAbsenceEval=$db->query('SELECT id,id_calculo_jornada,estado_evaluacion,estado_revision_humana FROM op_rh_v2_evaluaciones_administrativas WHERE id_jornada_programada='.$absenceShiftId.' ORDER BY revision_numero DESC LIMIT 1')->fetch_assoc();
+$persistedAbsenceEval=$db->query('SELECT id,id_calculo_jornada,estado_evaluacion,estado_revision_humana,revisado_por_usuario_id,revisado_por_puesto_id,motivo_revision_humana FROM op_rh_v2_evaluaciones_administrativas WHERE id_jornada_programada='.$absenceShiftId.' ORDER BY revision_numero DESC LIMIT 1')->fetch_assoc();
 if($absenceEvalStatus!==200||($absenceEvalPayload['data']['administrative_status']??'')!=='FALTA'
     ||!$persistedAbsenceEval||(string)$persistedAbsenceEval['estado_evaluacion']!=='FALTA'
-    ||(string)$persistedAbsenceEval['estado_revision_humana']!=='NOT_REQUIRED'
+    ||($absenceEvalPayload['data']['human_review_status']??'')!=='REVIEWED_APPROVED'
+    ||(string)$persistedAbsenceEval['estado_revision_humana']!=='REVIEWED_APPROVED'
+    ||(int)$persistedAbsenceEval['revisado_por_usuario_id']!==990001
+    ||(int)$persistedAbsenceEval['revisado_por_puesto_id']!==6
+    ||(string)$persistedAbsenceEval['motivo_revision_humana']!==$absenceEvalBody['human_decision_reason']
     ||(int)$persistedAbsenceEval['id_calculo_jornada']!==$absenceCalcId)
     throw new RuntimeException('AUTHORIZED_FALTA_EVALUATION_FAILED '.json_encode(['http'=>$absenceEvalStatus,'response'=>$absenceEvalPayload,'persisted'=>$persistedAbsenceEval]));
 echo 'P3G_D_AUTHORIZED_FALTA_PERSISTED '.json_encode(['worker'=>990007,'date'=>$date,'http'=>$absenceEvalStatus,'evaluation_id'=>(int)$persistedAbsenceEval['id']]).PHP_EOL;
@@ -1160,9 +1165,9 @@ $coverageM11Displayed=$coverageDailyHttp===200&&str_contains($coverageDailyHtml,
     &&$coverageDailyStatusBadgeText==='Retardo'
     &&!str_contains($coverageDailyRow[1]??'','Puntualidad:')
     &&substr_count($coverageDailyRow[1]??'','checador-attendance-status-badge')===1
-    &&str_contains($coverageDailyHtml,'Retardo')&&str_contains($coverageDailyHtml,'Hora programada')
-    &&str_contains($coverageDailyHtml,'Hora registrada')&&str_contains($coverageDailyHtml,'Tolerancia aplicada')
-    &&str_contains($coverageDailyHtml,'Diferencia de llegada');
+    &&str_contains($coverageDailyHtml,'Retardo')&&str_contains($coverageDailyHtml,'Llegada:')
+    &&str_contains($coverageDailyHtml,'Tolerancia:')&&!str_contains($coverageDailyHtml,'Hora programada')
+    &&!str_contains($coverageDailyHtml,'Hora registrada')&&!str_contains($coverageDailyHtml,'Diferencia de llegada');
 if(!$coverageM11Displayed)$strictFailures[]='COMODINES_M11_DAILY_RETARDO_NOT_DISPLAYED';
 echo 'COMODINES_M11_DAILY_DISPLAY '.json_encode(['http'=>$coverageDailyHttp,'worker'=>990008,'badge'=>$coverageDailyStatusBadgeText,'status'=>'RETARDO','displayed'=>$coverageM11Displayed]).PHP_EOL;
 [$coverageWeekHttp,$coverageWeekHtml]=portalHttp($base.'/asistencia-semanal?'.http_build_query(['workplace_id'=>$coverageLocality,'week_start'=>$coverageWeekStart]),'GET',null,['Cookie: '.$coverageDisplayCookie]);
@@ -1170,7 +1175,7 @@ $coverageRow=[];$coverageRowVisible=preg_match('~<tr><th scope="row">Synthetic c
 $coverageCells=[];if($coverageRowVisible)preg_match_all('~<td\\b[^>]*>(.*?)</td>~su',$coverageRow[1],$coverageCells);
 $coverageWeekDates=array_column(\App\Services\ChecadorWeeklyScheduleService::dates($coverageWeekStart),'date');
 $coverageDayIndex=array_search($coverageDate,$coverageWeekDates,true);$coverageCellHtml=is_int($coverageDayIndex)?($coverageCells[1][$coverageDayIndex]??''):'';
-$coverageDisplayed=$coverageWeekHttp===200&&$coverageRowVisible&&str_contains($coverageCellHtml,'Evaluación disponible')
+$coverageDisplayed=$coverageWeekHttp===200&&$coverageRowVisible&&str_contains($coverageCellHtml,'Retardo')
     &&str_contains($coverageCellHtml,'50 min')&&str_contains($coverageCellHtml,'Ver detalle');
 if(!$coverageDisplayed)$strictFailures[]='COMODINES_JOURNEY_NOT_DISPLAYED_AT_AUTHORIZED_STATION';
 foreach (['jornadas','incidencias'] as $module) {
@@ -1469,8 +1474,9 @@ $p04Sql=$db->query("SELECT j.id AS shift_id,p.id AS j1_id,p.revision_numero,p.es
 $p04Html=json_decode($p04Body,true)['html']??'';$p04RowMatch=[];preg_match('~<tr data-worker-id="990012">(.*?)</tr>~su',$p04Html,$p04RowMatch);$p04Row=$p04RowMatch[1]??'';$p04Badge='';
 if(preg_match('~<span\\b[^>]*class="[^"]*checador-attendance-status-badge[^"]*"[^>]*>(.*?)</span>~su',$p04Row,$p04BadgeMatch)===1)$p04Badge=trim(preg_replace('/\\s+/u',' ',strip_tags($p04BadgeMatch[1]))??'');
 $p04Cells=[];preg_match_all('~<td\\b[^>]*>(.*?)</td>~su',$p04Row,$p04Cells);$p04PunchCells=array_slice($p04Cells[1]??[],1,4);
-$p04NoPunchSlots=count($p04PunchCells)===4;
-foreach($p04PunchCells as $p04PunchCell)if(str_contains(strip_tags($p04PunchCell),'08:00')||str_contains(strip_tags($p04PunchCell),'16:00'))$p04NoPunchSlots=false;
+$p04NoPunchSlots=count($p04PunchCells)===4
+    &&substr_count(strip_tags($p04Row),'Marcación sin clasificar')===2
+    &&str_contains(strip_tags($p04Row),'08:00')&&str_contains(strip_tags($p04Row),'16:00');
 $p04EvidenceVisible=str_contains($p04Html,'T09-P04-AMBIGUOUS-1')&&str_contains($p04Html,'T09-P04-AMBIGUOUS-2');
 $p04Checks=[
     'canonical_cli_executed'=>($p04Cli['status']??null)==='EXECUTED'&&($p04Cli['j1_algorithm']??'')==='v2.4-p1',

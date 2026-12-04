@@ -5,6 +5,9 @@ declare(strict_types=1);
 require_once __DIR__ . '/../vendor/autoload.php';
 
 use App\Models\Usuario;
+use App\Core\Auth;
+use App\Core\Session;
+use App\Services\ChecadorAdministrativeIncidenceWriterGate;
 use App\Services\ChecadorAdministrativeIncidenceSqlService;
 use Illuminate\Database\Capsule\Manager as Capsule;
 use Illuminate\Database\Schema\Blueprint;
@@ -104,8 +107,7 @@ $service = new ChecadorAdministrativeIncidenceSqlService(
     authorizeRevision: static fn(Usuario $user, int $workplace): bool => (int) $user->id === 7 && $workplace === 1,
     authorizeLifecycle: static fn(Usuario $user, int $workplace, string $action): bool => (int) $user->id === 7 && $workplace === 1
         && in_array($action, ['resolve', 'authorize', 'reject', 'revoke'], true),
-    writerGate: static fn(): bool => true,
-    actorWorkerResolver: static fn(Usuario $user): ?int => 41
+    writerGate: static fn(): bool => true
 );
 $policyForPeriodMethod = new ReflectionMethod(ChecadorAdministrativeIncidenceSqlService::class, 'policyForPeriod');
 $policyForPeriodMethod->setAccessible(true);
@@ -146,8 +148,30 @@ $assert(($policyForPeriodMethod->invoke($unversionedPolicyService, 1, '2026-11-1
 $assert($service->writeReadiness()['ready'] === true, 'isolated test writer can exercise the reviewed preflight path');
 $closedByDefault = (new ChecadorAdministrativeIncidenceSqlService())->writeReadiness();
 $assert(($closedByDefault['ready'] ?? true) === false
-    && ($closedByDefault['reason'] ?? '') === 'api_writer_cutover_unverified',
-    'Portal3 M06 SQL writer stays closed unless the API writer cutover or disposable E2E target is verified');
+    && ($closedByDefault['reason'] ?? '') === 'm06_writer_gate_closed',
+    'Portal3 M06 SQL writer stays closed outside production or a verified disposable E2E target');
+$previousAppEnv = $_ENV['APP_ENV'] ?? null;
+$previousProcessAppEnv = getenv('APP_ENV');
+$previousDemoFlag = $_ENV['CHECADOR_ADVANCED_DEMO_ENABLED'] ?? null;
+$_ENV['APP_ENV'] = 'production';
+putenv('APP_ENV=production');
+unset($_ENV['CHECADOR_ADVANCED_DEMO_ENABLED']);
+$productionGate = ChecadorAdministrativeIncidenceWriterGate::allowsWrites();
+$_ENV['APP_ENV'] = 'preprod';
+putenv('APP_ENV=preprod');
+$preprodGate = ChecadorAdministrativeIncidenceWriterGate::allowsWrites();
+$_ENV['APP_ENV'] = 'development';
+putenv('APP_ENV=development');
+$developmentDenied = !ChecadorAdministrativeIncidenceWriterGate::allowsWrites();
+$_ENV['APP_ENV'] = 'development';
+putenv('APP_ENV=development');
+$_ENV['CHECADOR_ADVANCED_DEMO_ENABLED'] = '1';
+$demoDenied = !ChecadorAdministrativeIncidenceWriterGate::allowsWrites();
+if ($previousAppEnv === null) unset($_ENV['APP_ENV']); else $_ENV['APP_ENV'] = $previousAppEnv;
+putenv($previousProcessAppEnv === false ? 'APP_ENV' : 'APP_ENV=' . $previousProcessAppEnv);
+if ($previousDemoFlag === null) unset($_ENV['CHECADOR_ADVANCED_DEMO_ENABLED']); else $_ENV['CHECADOR_ADVANCED_DEMO_ENABLED'] = $previousDemoFlag;
+$assert($productionGate && $preprodGate && $developmentDenied && $demoDenied,
+    'operational M06 gate accepts PREPROD/production, rejects development/demo, and remains separate from E2E isolation');
 $schemaFailure = new ChecadorAdministrativeIncidenceSqlService(
     schemaPreflight: static fn(): bool => false,
     writerGate: static fn(): bool => true
@@ -320,23 +344,23 @@ $authorized = $service->transition($actor, 1, $uuid, 'authorize', 3, 'Autorizaci
 $rejected = $service->transition($actor, 1, $uuid, 'reject', 4, 'Rechazo documentado', 'FOLIO-REJ-1');
 $revoked = $service->transition($actor, 1, $uuid, 'revoke', 5, 'Revocación documentada', 'FOLIO-REV-2');
 $revisionCountBeforeSelfCheck = Capsule::table('op_rh_v2_incidencias_revisiones')->count();
-$selfActorService = new ChecadorAdministrativeIncidenceSqlService(
-    authorizeLifecycle: static fn(): bool => true,
-    schemaPreflight: static fn(): bool => true,
-    writerGate: static fn(): bool => true,
-    actorWorkerResolver: static fn(Usuario $user): ?int => 23
-);
-$selfActorResult = $selfActorService->transition($actor, 1, $uuid, 'resolve', 6, 'No debe resolver su propia asistencia');
-$unresolvedActorService = new ChecadorAdministrativeIncidenceSqlService(
-    authorizeLifecycle: static fn(): bool => true,
-    schemaPreflight: static fn(): bool => true,
-    writerGate: static fn(): bool => true
-);
-$unresolvedActorResult = $unresolvedActorService->transition($actor, 1, $uuid, 'resolve', 6, 'Identidad no resuelta');
-$assert(($selfActorResult['error'] ?? '') === 'own_attendance_forbidden'
-    && ($unresolvedActorResult['error'] ?? '') === 'actor_identity_unresolved'
-    && Capsule::table('op_rh_v2_incidencias_revisiones')->count() === $revisionCountBeforeSelfCheck,
-    'self-attendance and unresolved institutional-to-worker identity are rejected without a lifecycle write');
+$actorTraceSource = file_get_contents(dirname(__DIR__) . '/app/Services/ChecadorAdministrativeIncidenceSqlService.php') ?: '';
+$assert(Capsule::table('op_rh_v2_incidencias_revisiones')->count() === $revisionCountBeforeSelfCheck
+    && !str_contains($actorTraceSource, 'actorWorkerResolver')
+    && !str_contains($actorTraceSource, 'own_attendance_forbidden')
+    && ($resolved['data']['incidence']['revisions'][2]['created_by_user_id'] ?? 0) === 7
+    && ($authorized['data']['incidence']['revisions'][3]['approved_by_user_id'] ?? 0) === 7,
+    'lifecycle keeps authenticated institutional actor and approval audit without correlating independent worker identity domains');
+$actorCheck = new ReflectionMethod(ChecadorAdministrativeIncidenceSqlService::class, 'authenticatedActorMatches');
+$actorCheck->setAccessible(true);
+$_SESSION = ['usuario' => ['id' => 7]];
+Auth::forget();
+$differentActor = new Usuario();
+$differentActor->id = 8;
+$assert($actorCheck->invoke(null, $actor) === true && $actorCheck->invoke(null, $differentActor) === false,
+    'service binds the audit actor to the active Portal3 session account before M06 authorization');
+$_SESSION = ['usuario' => []];
+Auth::forget();
 $assert(($resolved['ok'] ?? false) === true
     && ($resolved['data']['incidence']['current_status'] ?? '') === 'RESOLVED_PENDING_AUTHORIZATION'
     && ($resolveReplay['data']['replayed'] ?? false) === true,
@@ -449,9 +473,10 @@ $assert($factorySource !== ''
     && !str_contains($factorySource, 'Database::isLocalDevelopmentDatabaseConnection()')
     && !str_contains($factorySource, 'apiWriterCutoverVerified')
     && !str_contains($factorySource, 'historyProtectionVerified:')
+    && str_contains($serviceSource, 'ChecadorAdministrativeIncidenceWriterGate::class')
     && ($closedByDefault['ready'] ?? true) === false
-    && ($closedByDefault['reason'] ?? '') === 'api_writer_cutover_unverified',
-    'M06 production factory keeps its SQL writer closed until the API cut is verified');
+    && ($closedByDefault['reason'] ?? '') === 'm06_writer_gate_closed',
+    'M06 factory uses the separate operational/E2E gate and preserves the default closed state in tests');
 $preflightStart = strpos($serviceSource, 'public function mariadbSchemaReady(');
 $preflightEnd = strpos($serviceSource, 'private function policyForPeriod(', $preflightStart ?: 0);
 $preflightSource = $preflightStart !== false && $preflightEnd !== false
@@ -645,8 +670,7 @@ $lateService = new ChecadorAdministrativeIncidenceSqlService(
     clock: static fn(): DateTimeImmutable => new DateTimeImmutable('2026-11-30 18:00:00', new DateTimeZone('UTC')),
     authorizeRevision: static fn(Usuario $user, int $workplace): bool => (int) $user->id === 7 && $workplace === 1,
     authorizeLifecycle: static fn(Usuario $user, int $workplace, string $action): bool => (int) $user->id === 7 && $workplace === 1,
-    writerGate: static fn(): bool => true,
-    actorWorkerResolver: static fn(Usuario $user): ?int => 41
+    writerGate: static fn(): bool => true
 );
 $preview = $lateService->registrationDeadline($actor, 1, 23, '2026-11-19', '2026-11-19');
 $previewTimely = $service->registrationDeadline($actor, 1, 23, '2026-11-19', '2026-11-19');

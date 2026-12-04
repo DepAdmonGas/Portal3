@@ -32,11 +32,12 @@ $start = $weekDates !== [] ? new DateTimeImmutable($weekStart, new DateTimeZone(
                         <?php if (($schedule['estado_jornada'] ?? '') === 'DAY_OFF'): ?><div>Descanso</div>
                         <?php elseif (!empty($schedule['nombre'])): ?><div><?= $escape($schedule['nombre']) ?></div><?php endif; ?>
                         <?php if (($schedule['source'] ?? '') === 'persisted_coverage'): ?><span class="badge text-bg-info">Cobertura</span><?php endif; ?>
-                        <div><?= $escape($labels[(string) ($daily['status'] ?? '')] ?? 'Resultado no confirmado') ?></div>
+                        <?php $weeklyStatusLabel = is_string($daily['weekly_administrative_status_label'] ?? null) ? trim($daily['weekly_administrative_status_label']) : ''; ?>
+                        <div><?= $escape($weeklyStatusLabel !== '' ? $weeklyStatusLabel : ($labels[(string) ($daily['status'] ?? '')] ?? 'Resultado no confirmado')) ?></div>
                         <?php foreach (is_array($daily['schedule_differences'] ?? null) ? $daily['schedule_differences'] : [] as $difference): ?><div class="small text-muted"><?= $escape($difference) ?></div><?php endforeach; ?>
                         <?php $evaluation = $daily['administrative_evaluation'] ?? null; if (is_array($evaluation)): ?>
                             <?php if (($evaluation['human_review_status'] ?? '') === 'PENDING_REVIEW' || ($evaluation['status'] ?? '') === 'REVIEW_REQUIRED'): ?><div class="small text-muted">Pendiente de revisión</div>
-                            <?php elseif (($evaluation['status'] ?? '') === 'FALTA' && ($evaluation['human_review_status'] ?? '') !== 'REVIEWED_REJECTED'): ?><div class="small text-muted">Falta registrada</div><?php endif; ?>
+                            <?php elseif (($evaluation['status'] ?? '') === 'FALTA' && ($evaluation['human_review_status'] ?? '') !== 'REVIEWED_REJECTED' && $weeklyStatusLabel !== 'Falta registrada'): ?><div class="small text-muted">Falta registrada</div><?php endif; ?>
                         <?php endif; ?>
                         <?php if (is_int($projected['seconds'] ?? null)): ?><div class="fw-semibold"><?= $escape($formatSeconds($projected['seconds'])) ?></div><?php endif; ?>
                         <?php if (($daily['incidence_count'] ?? null) !== null && $daily['incidence_count'] > 0): ?><span class="badge text-bg-primary rounded-pill"><?= (int) $daily['incidence_count'] ?> incidencia<?= $daily['incidence_count'] === 1 ? '' : 's' ?></span><?php endif; ?>

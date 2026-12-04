@@ -90,6 +90,32 @@ final class ChecadorDailyReadService
             && in_array($flag, ['1', 'true', 'yes', 'on'], true);
     }
 
+    /** Only the explicitly authorized administrative-evaluation POST may run outside local development. */
+    public static function administrativeEvaluationApiPostOperationsEnabled(): bool
+    {
+        $environment = strtolower(trim((string) ($_ENV['APP_ENV'] ?? getenv('APP_ENV') ?: '')));
+        if (in_array($environment, ['dev', 'development', 'local'], true)) {
+            return !self::demoModeEnabled() && self::realApiPostOperationsEnabled();
+        }
+        if (in_array($environment, ['preprod', 'preproduction', 'prod', 'production'], true)) {
+            return !self::demoModeEnabled();
+        }
+        return $environment === 'test' && ChecadorE2EIsolation::currentConnectionVerified();
+    }
+
+    /** The approved B03 facade has a dedicated gate and cannot open unrelated POSTs. */
+    public static function administrativeAdjustmentApiPostOperationsEnabled(): bool
+    {
+        $environment = strtolower(trim((string) ($_ENV['APP_ENV'] ?? getenv('APP_ENV') ?: '')));
+        if (in_array($environment, ['dev', 'development', 'local'], true)) {
+            return !self::demoModeEnabled() && self::realApiPostOperationsEnabled();
+        }
+        if (in_array($environment, ['preprod', 'preproduction', 'prod', 'production'], true)) {
+            return !self::demoModeEnabled();
+        }
+        return $environment === 'test' && ChecadorE2EIsolation::currentConnectionVerified();
+    }
+
     /** The M11 writer is authorized by the controller and the API for each request. */
     public static function attendancePolicyApiPostOperationsEnabled(): bool
     {
@@ -102,7 +128,8 @@ final class ChecadorDailyReadService
     {
         $environment = strtolower(trim((string) ($_ENV['APP_ENV'] ?? getenv('APP_ENV') ?: '')));
         $flag = (string) ($_ENV['CHECADOR_TEMPORARY_ACCESS_POSTS_ENABLED'] ?? getenv('CHECADOR_TEMPORARY_ACCESS_POSTS_ENABLED') ?: '');
-        return in_array($environment, ['dev', 'development', 'local', 'preprod', 'preproduction'], true) && $flag === '1';
+        return in_array($environment, ['dev', 'development', 'local', 'preprod', 'preproduction', 'prod', 'production'], true)
+            && $flag === '1';
     }
 
     /** Keep approved local schedule writes isolated from unrelated API POSTs. */
@@ -1942,6 +1969,9 @@ final class ChecadorDailyReadService
             || !is_string($evaluation['created_at_utc'] ?? null)
             || !is_int($evaluation['associated_calculation_revision_id'] ?? null)
             || $evaluation['associated_calculation_revision_id'] < 1
+            || (array_key_exists('actor_user_id', $evaluation) && $evaluation['actor_user_id'] !== null && !is_int($evaluation['actor_user_id']))
+            || (array_key_exists('actor_position_id', $evaluation) && $evaluation['actor_position_id'] !== null && !is_int($evaluation['actor_position_id']))
+            || (array_key_exists('human_decision_reason', $evaluation) && $evaluation['human_decision_reason'] !== null && !is_string($evaluation['human_decision_reason']))
             || !is_array($evaluation['linked_incidences'] ?? null)
             || !is_array($evaluation['linked_adjustments'] ?? null)) {
             return self::failure('administrative_unavailable', 502);
@@ -2001,6 +2031,9 @@ final class ChecadorDailyReadService
                     : null,
                 'associated_calculation_revision_id' => $evaluation['associated_calculation_revision_id'],
                 'created_at_utc' => $evaluation['created_at_utc'],
+                'actor_user_id' => $evaluation['actor_user_id'] ?? null,
+                'actor_position_id' => $evaluation['actor_position_id'] ?? null,
+                'human_decision_reason' => $evaluation['human_decision_reason'] ?? null,
                 'linked_incidences' => $linkedIncidences,
                 'linked_adjustments' => $linkedAdjustments,
             ],
@@ -2021,12 +2054,15 @@ final class ChecadorDailyReadService
         string $workDate,
         string $idempotencyKey,
         ?int $expectedCalculationRevisionId = null,
-        bool $authorizeFalta = false
+        bool $authorizeFalta = false,
+        ?string $humanDecisionReason = null
     ): array {
         $idempotencyKey = trim($idempotencyKey);
+        $humanDecisionReason = is_string($humanDecisionReason) ? trim($humanDecisionReason) : '';
         if ($workerId < 1 || $workplaceId < 1 || !self::isCivilDate($workDate)
             || !preg_match('/\A[A-Za-z0-9._:-]{1,64}\z/', $idempotencyKey)
-            || ($expectedCalculationRevisionId !== null && $expectedCalculationRevisionId < 1)) {
+            || ($expectedCalculationRevisionId !== null && $expectedCalculationRevisionId < 1)
+            || ($authorizeFalta && ($humanDecisionReason === '' || strlen($humanDecisionReason) > 2000))) {
             return self::failure('bad_request', 400);
         }
 
@@ -2040,6 +2076,7 @@ final class ChecadorDailyReadService
         }
         if ($authorizeFalta) {
             $body['authorize_falta'] = true;
+            $body['human_decision_reason'] = $humanDecisionReason;
         }
 
         $response = $this->requestJson(
@@ -2071,6 +2108,67 @@ final class ChecadorDailyReadService
         }
 
         return ['ok' => true, 'data' => $data];
+    }
+
+    /** Create one B03 revision through the API's authenticated adjustment writer. */
+    public function createAdministrativeAdjustment(Usuario $user, array $input, string $idempotencyKey): array
+    {
+        if ($this->demoScenario !== null) return self::failure('demo_write_blocked', 403);
+        $operation = strtoupper(trim((string) ($input['operation'] ?? '')));
+        $workerId = self::positiveInt($input['worker_id'] ?? null);
+        $workplaceId = self::positiveInt($input['workplace_id'] ?? null);
+        $journeyId = self::positiveInt($input['journey_id'] ?? null);
+        $calculationId = self::positiveInt($input['calculation_revision_id'] ?? null);
+        $workDate = is_string($input['work_date'] ?? null) ? trim($input['work_date']) : '';
+        $reason = is_string($input['reason'] ?? null) ? trim($input['reason']) : '';
+        $previousUuid = is_string($input['previous_adjustment_uuid'] ?? null) ? trim($input['previous_adjustment_uuid']) : '';
+        $entry = $input['interpreted_entry_at_utc'] ?? null;
+        $exit = $input['interpreted_exit_at_utc'] ?? null;
+        $key = trim($idempotencyKey);
+        // B03 derives its physical identifier as a SHA-256 hex value.
+        $uuidPattern = '/\A[0-9a-f]{64}\z/iD';
+        $validUtc = static fn(mixed $value): bool => is_string($value)
+            && preg_match('/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})\z/D', $value) === 1;
+        if (!in_array($operation, ['MISSING_ENTRY', 'MISSING_EXIT', 'CORRECTION', 'REVOCATION'], true)
+            || $workerId === null || $workplaceId === null || $journeyId === null || $calculationId === null
+            || !self::isCivilDate($workDate) || $reason === '' || strlen($reason) > 2000
+            || !preg_match('/\A[\x21-\x7e]{1,64}\z/D', $key)
+            || ($entry !== null && !$validUtc($entry)) || ($exit !== null && !$validUtc($exit))) {
+            return self::failure('bad_request', 400);
+        }
+        if (in_array($operation, ['MISSING_ENTRY', 'MISSING_EXIT'], true)
+            && ($previousUuid !== '' || $entry !== null || $exit !== null)) return self::failure('bad_request', 400);
+        if ($operation === 'CORRECTION'
+            && (!preg_match($uuidPattern, $previousUuid) || (($entry === null) === ($exit === null)))) return self::failure('bad_request', 400);
+        if ($operation === 'REVOCATION'
+            && (!preg_match($uuidPattern, $previousUuid) || $entry !== null || $exit !== null)) return self::failure('bad_request', 400);
+
+        $body = [
+            'operation' => $operation, 'worker_id' => $workerId, 'workplace_id' => $workplaceId,
+            'work_date' => $workDate, 'journey_id' => $journeyId,
+            'calculation_revision_id' => $calculationId, 'reason' => $reason,
+        ];
+        if ($previousUuid !== '') $body['previous_adjustment_uuid'] = $previousUuid;
+        if ($entry !== null) $body['interpreted_entry_at_utc'] = $entry;
+        if ($exit !== null) $body['interpreted_exit_at_utc'] = $exit;
+        $response = $this->requestJson($user, 'POST', 'api/v2/administrative-adjustments', $body, $key, $workplaceId);
+        if (!($response['ok'] ?? false)) return $response;
+        $data = $response['payload']['data'] ?? null;
+        $adjustmentUuid = is_array($data) ? trim((string) ($data['adjustment_uuid'] ?? '')) : '';
+        if (!is_array($data) || !preg_match($uuidPattern, $adjustmentUuid)
+            || !is_int($data['revision_number'] ?? null) || $data['revision_number'] < 1
+            || !is_string($data['adjustment_status'] ?? null) || trim($data['adjustment_status']) === '') {
+            return self::failure('administrative_unavailable', 502);
+        }
+        return ['ok' => true, 'data' => [
+            'adjustment_uuid' => $adjustmentUuid,
+            'logical_adjustment_uuid' => is_string($data['logical_adjustment_uuid'] ?? null) ? $data['logical_adjustment_uuid'] : null,
+            'revision_number' => $data['revision_number'],
+            'adjustment_status' => $data['adjustment_status'],
+            'idempotent_replay' => ($data['idempotent_replay'] ?? false) === true,
+            'administrative_evaluation_id' => self::positiveInt($data['administrative_evaluation_id'] ?? null),
+            'administrative_status' => is_string($data['administrative_status'] ?? null) ? $data['administrative_status'] : null,
+        ]];
     }
 
     /**
@@ -2652,6 +2750,8 @@ final class ChecadorDailyReadService
             } else {
                 $scheduleWrite = preg_match('#\Aapi/v2/shift-(?:assignments(?:/[1-9][0-9]*/(?:close|replace))?|templates(?:/[A-Za-z0-9_-]{1,64}/versions)?)\z#D', ltrim($path, '/')) === 1;
                 $policyWrite = ltrim($path, '/') === 'api/v2/attendance-policies';
+                $administrativeEvaluationWrite = ltrim($path, '/') === 'api/v2/administrative-evaluations/evaluate';
+                $administrativeAdjustmentWrite = ltrim($path, '/') === 'api/v2/administrative-adjustments';
                 $temporaryWrite = ltrim($path, '/') === 'api/v2/temporary-access/direct-authorizations'
                     || preg_match('#\Aapi/v2/temporary-access/biometric-alerts/[1-9][0-9]*/[0-9a-f-]{36}/(?:authorize|reject|cancel)\z#D', ltrim($path, '/')) === 1
                     || preg_match('#\Aapi/v2/temporary-access/requests/[0-9a-fA-F-]{36}/(?:authorize|reject|cancel)\z#D', ltrim($path, '/')) === 1;
@@ -2661,7 +2761,17 @@ final class ChecadorDailyReadService
                 if (strtoupper($method) === 'POST' && $policyWrite && !self::attendancePolicyApiPostOperationsEnabled()) {
                     return self::failure('api_post_disabled', 403);
                 }
+                if (strtoupper($method) === 'POST' && $administrativeEvaluationWrite
+                    && !self::administrativeEvaluationApiPostOperationsEnabled()) {
+                    return self::failure('api_post_disabled', 403);
+                }
+                if (strtoupper($method) === 'POST' && $administrativeAdjustmentWrite
+                    && !self::administrativeAdjustmentApiPostOperationsEnabled()) {
+                    return self::failure('api_post_disabled', 403);
+                }
                 if (strtoupper($method) === 'POST' && !$temporaryWrite
+                    && !$administrativeEvaluationWrite
+                    && !$administrativeAdjustmentWrite
                     && !self::realApiPostOperationsEnabled()
                     && !($policyWrite && self::attendancePolicyApiPostOperationsEnabled())
                     && !($scheduleWrite && self::scheduleApiPostOperationsEnabled())) {

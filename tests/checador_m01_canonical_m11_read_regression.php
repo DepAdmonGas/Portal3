@@ -39,7 +39,8 @@ $schema->create('op_rh_v2_calculos_jornada', static function (Blueprint $table):
     $table->integer('revision_numero'); $table->string('estado_calculo'); $table->integer('segundos_trabajados_totales')->nullable();
 });
 $schema->create('op_rh_v2_calculos_segmentos', static function (Blueprint $table): void {
-    $table->integer('id')->primary(); $table->integer('id_calculo_jornada'); $table->integer('delta_llegada_segundos')->nullable();
+    $table->integer('id')->primary(); $table->integer('id_calculo_jornada');
+    $table->integer('delta_llegada_segundos')->nullable(); $table->integer('delta_salida_segundos')->nullable();
 });
 $schema->create('op_rh_v2_marcaciones_crudas', static function (Blueprint $table): void {
     $table->integer('id')->primary(); $table->string('event_uuid'); $table->integer('id_dispositivo')->nullable();
@@ -171,6 +172,49 @@ try {
     $duplicateRejected = str_contains($exception->getMessage(), 'duplicate or invalid journey identity');
 }
 $assert($duplicateRejected, 'duplicate current J1 references fail the read instead of selecting one silently');
+
+Capsule::table('op_rh_v2_calculos_jornada')->where('id', 87)->delete();
+Capsule::table('op_rh_v2_pareos_jornada')->where('id', 45)->update(['estado_pareo' => 'EXACT_PAIR']);
+Capsule::table('op_rh_v2_calculos_jornada')->where('id', 86)->update(['estado_calculo' => 'CALCULATED']);
+Capsule::table('op_rh_v2_calculos_segmentos')->where('id', 101)->update([
+    'delta_llegada_segundos' => 8946, 'delta_salida_segundos' => -3600,
+]);
+Capsule::table('op_rh_v2_evaluaciones_administrativas')->where('id', 5)->update([
+    'id_calculo_jornada' => 86, 'estado_evaluacion' => 'NORMAL_COMPLETED', 'estado_retardo_automatico' => 'RETARDO',
+]);
+Capsule::table('op_rh_v2_incidencias_maestro')->insert([
+    ['id' => 1, 'id_personal' => 565, 'id_estacion' => 1, 'tipo_incidencia' => 'AUTHORIZED_LATENESS',
+        'alcance_incidencia' => 'WORKPLACE', 'fecha_inicio_local' => '2026-12-04', 'fecha_fin_local' => '2026-12-04',
+        'estado_actual' => 'ACTIVE', 'revision_actual' => 1],
+    ['id' => 2, 'id_personal' => 565, 'id_estacion' => 1, 'tipo_incidencia' => 'AUTHORIZED_EARLY_DEPARTURE',
+        'alcance_incidencia' => 'WORKPLACE', 'fecha_inicio_local' => '2026-12-04', 'fecha_fin_local' => '2026-12-04',
+        'estado_actual' => 'ACTIVE', 'revision_actual' => 1],
+]);
+Capsule::table('op_rh_v2_incidencias_revisiones')->insert([
+    ['id' => 1, 'id_incidencia_maestro' => 1, 'revision_numero' => 1, 'estado_revision' => 'ACTIVE', 'aprobado_por_usuario_id' => 7],
+    ['id' => 2, 'id_incidencia_maestro' => 2, 'revision_numero' => 1, 'estado_revision' => 'ACTIVE', 'aprobado_por_usuario_id' => 7],
+]);
+Capsule::table('op_rh_v2_incidencias_aplicaciones')->insert([
+    ['id' => 1, 'id_incidencia_revision' => 1, 'id_jornada_programada' => 34, 'fecha_jornada_local' => '2026-12-04', 'estado_aplicacion' => 'APPLIED'],
+    ['id' => 2, 'id_incidencia_revision' => 2, 'id_jornada_programada' => 34, 'fecha_jornada_local' => '2026-12-04', 'estado_aplicacion' => 'APPLIED'],
+]);
+Capsule::table('op_rh_v2_evaluaciones_incidencias')->insert([
+    ['id_evaluacion_administrativa' => 5, 'id_incidencia_aplicacion' => 1],
+    ['id_evaluacion_administrativa' => 5, 'id_incidencia_aplicacion' => 2],
+]);
+$authorized = $journeys;
+$attach->invokeArgs($service, [&$authorized, []]);
+$assert(($authorized[34]['automatic_lateness']['status'] ?? '') === 'RETARDO'
+    && ($authorized[34]['automatic_lateness']['justified'] ?? false) === true
+    && ($authorized[34]['authorized_early_departure'] ?? false) === true,
+    'only current applied approved M06 links justify the persisted M11 delay and factual early departure');
+Capsule::table('op_rh_v2_incidencias_aplicaciones')->where('id', 1)->update(['estado_aplicacion' => 'PENDING']);
+Capsule::table('op_rh_v2_incidencias_maestro')->where('id', 2)->update(['estado_actual' => 'REVOKED']);
+$nonApplied = $journeys;
+$attach->invokeArgs($service, [&$nonApplied, []]);
+$assert(($nonApplied[34]['automatic_lateness']['justified'] ?? true) === false
+    && ($nonApplied[34]['authorized_early_departure'] ?? true) === false,
+    'pending or revoked M06 records never produce an administrative effect');
 
 printf("CHECADOR_M01_CANONICAL_M11_READ_RESULT: %d PASS / %d FAIL\n", $passes, $failures);
 exit($failures === 0 ? 0 : 1);

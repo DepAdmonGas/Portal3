@@ -21,6 +21,7 @@ final class ChecadorAccessService
     public const INCIDENCE_MODULE_KEY = 'checador-v2-incidencias';
     public const RESOLUTION_MODULE_KEY = 'checador-v2-incidencias-resolucion';
     public const AUTHORIZATION_MODULE_KEY = 'checador-v2-incidencias-autorizacion';
+    public const ADJUSTMENT_MODULE_KEY = 'checador-v2-ajustes';
     public const TEMPORARY_ACCESS_MODULE_KEY = 'acceso-temporal';
     private const PARENT_KEY = 'recursos-humanos';
     private const ENCARGADO_PUESTO_ID = 6;
@@ -1075,6 +1076,24 @@ final class ChecadorAccessService
                 'reason' => 'authorized',
                 'workplaces' => $scope['workplaces'],
             ];
+        } catch (Throwable) {
+            return ['allowed' => false, 'reason' => 'authorization_lookup_failed', 'workplaces' => []];
+        }
+    }
+
+    /** B03 adjustment writes require the effective module edit permission and station scope. */
+    public static function authorizeAdjustmentWrite(?int $requestedLocalityId = null): array
+    {
+        $scope = self::authorize($requestedLocalityId);
+        if (!($scope['allowed'] ?? false)) return $scope;
+        try {
+            $user = Auth::user();
+            if (!$user) return ['allowed' => false, 'reason' => 'unauthenticated', 'workplaces' => []];
+            $permission = ModuloDptoOperativoService::getPermiso((int) $user->id, self::ADJUSTMENT_MODULE_KEY);
+            if (empty($permission['editar'])) {
+                return ['allowed' => false, 'reason' => 'adjustment_permission_denied', 'workplaces' => []];
+            }
+            return ['allowed' => true, 'reason' => 'authorized', 'workplaces' => $scope['workplaces']];
         } catch (Throwable) {
             return ['allowed' => false, 'reason' => 'authorization_lookup_failed', 'workplaces' => []];
         }

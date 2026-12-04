@@ -341,6 +341,14 @@ $assert(str_contains($justifiedRow[1] ?? '', 'Retardo justificado')
     && str_contains($justifiedHtml, 'Retardo justificado.')
     && !str_contains($justifiedHtml, 'Autorizada y vinculada a esta jornada'),
     'authorized linked justification is retained in the concise summary without restoring the removed block');
+$earlyDepartureVars = $latenessVars;
+$earlyDepartureVars['attendanceRows'][0]['authorized_early_departure'] = true;
+$earlyDepartureHtml = $render($earlyDepartureVars);
+preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $earlyDepartureHtml, $earlyDepartureRow);
+$assert(str_contains($earlyDepartureRow[1] ?? '', 'Retardo')
+    && str_contains($earlyDepartureRow[1] ?? '', 'Salida justificada')
+    && substr_count($earlyDepartureRow[1] ?? '', 'd-block small text-muted mt-1') === 1,
+    'authorized early departure remains visible in the existing secondary line alongside persisted punctuality');
 $absenceVars = $latenessVars;
 $absenceVars['attendanceRows'][0]['administrative_evaluation'] = ['status' => 'FALTA', 'human_review_status' => 'REVIEWED_APPROVED'];
 $absenceHtml = $render($absenceVars);
@@ -627,6 +635,19 @@ $assert(substr_count($authorizedHtml, 'href="/departamento-operativo/recursos-hu
     && str_contains($authorizedHtml, 'href="/departamento-operativo/recursos-humanos/checador/incidencias/900001/2026-10-23"')
     && !str_contains($authorizedHtml, 'action="/departamento-operativo/recursos-humanos/checador/incidencias/crear"')
     && !str_contains($authorizedHtml, 'name="idempotency_key"'), 'incidence entry link appears only with existing server-provided permission and key and does not submit a write');
+$authorizedLatenessLinkCases = [
+    'possible retardo' => $possibleVars,
+    'confirmed retardo' => $latenessVars,
+];
+foreach ($authorizedLatenessLinkCases as $caseLabel => $latenessLinkVars) {
+    $latenessLinkVars['demoMode'] = false;
+    $latenessLinkVars['incidenceCreateAllowed'] = true;
+    $latenessLinkVars['incidenceCreateKeys'] = [900001 => 'create-key'];
+    $latenessLinkHtml = $render($latenessLinkVars);
+    $assert(str_contains($latenessLinkHtml, 'Registrar incidencia')
+        && str_contains($latenessLinkHtml, 'href="/departamento-operativo/recursos-humanos/checador/incidencias/900001/2026-10-23"'),
+        "existing permission-scoped incidence action remains available for {$caseLabel}");
+}
 
 $previewMethod = new ReflectionMethod(\App\Controllers\ChecadorController::class, 'm01SyntheticDetailPreviewRows');
 $previewData = $previewMethod->invoke(null, '2026-11-19');

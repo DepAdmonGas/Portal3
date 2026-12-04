@@ -100,6 +100,9 @@ $statusPresentation = static fn(string $status): array => match ($status) {
     'automatic_lateness' => ['Retardo', 'bg-warning-subtle border border-warning-subtle text-body-emphasis', 'ti-clock-exclamation'],
     'possible_lateness' => ['Posible retardo', 'bg-warning-subtle border border-warning-subtle text-body-emphasis', 'ti-clock-exclamation'],
     'justified_lateness' => ['Retardo justificado', 'bg-warning-subtle border border-warning-subtle text-body-emphasis', 'ti-circle-check'],
+    'permission_applied' => ['Permiso aplicado', 'bg-success-subtle border border-success-subtle text-body-emphasis', 'ti-circle-check'],
+    'vacation_applied' => ['Vacaciones aplicadas', 'bg-success-subtle border border-success-subtle text-body-emphasis', 'ti-calendar-check'],
+    'disability_applied' => ['Incapacidad aplicada', 'bg-success-subtle border border-success-subtle text-body-emphasis', 'ti-first-aid-kit'],
     'punches_unavailable' => ['Marcaciones no disponibles', 'bg-danger-subtle border border-danger-subtle text-body-emphasis', 'ti-alert-triangle'],
     'journey_unavailable' => ['Resultado de asistencia no disponible', 'bg-danger-subtle border border-danger-subtle text-body-emphasis', 'ti-alert-triangle'],
     'journey_not_evaluated' => ['Pendiente de evaluación', 'bg-info-subtle border border-info-subtle text-body-emphasis', 'ti-clock'],
@@ -374,6 +377,22 @@ foreach ($attendanceRows as $rowIndex => $attendanceRow) {
         $status = $statusPresentation('possible_lateness');
         $punctualityLabel = null;
     }
+    if (!$criticalAttendanceState && !$temporalWithoutPunches) {
+        $appliedEvaluationStatus = match ($evaluationStatus) {
+            'PERMISSION_APPLIED' => 'permission_applied',
+            'VACATION_APPLIED' => 'vacation_applied',
+            'DISABILITY_APPLIED' => 'disability_applied',
+            default => null,
+        };
+        if ($appliedEvaluationStatus !== null) $status = $statusPresentation($appliedEvaluationStatus);
+    }
+    $administrativeEffectLabels = !$criticalAttendanceState && !$temporalWithoutPunches
+        ? \App\Services\ChecadorAttendanceProjection::administrativeEffectLabels($attendanceRow)
+        : [];
+    $administrativeEffectLabels = array_values(array_filter($administrativeEffectLabels, static fn(string $label): bool => $label !== $status[0]));
+    $secondaryAttendanceLabels = $criticalSyncStatusLabel !== null
+        ? [$criticalSyncStatusLabel]
+        : array_values(array_unique(array_filter([$punctualityLabel, ...$administrativeEffectLabels], 'is_string')));
     $latenessDetailState = match (true) {
         $latenessStatus === 'RETARDO' && !empty($lateness['justified']) => 'Retardo justificado',
         $latenessStatus === 'RETARDO' => 'Retardo',
@@ -504,6 +523,7 @@ foreach ($attendanceRows as $rowIndex => $attendanceRow) {
         'automatic_lateness' => $lateness,
         'temporary_attendance' => $temporaryAttendance,
         'punctuality_label' => $punctualityLabel,
+        'secondary_attendance_label' => $secondaryAttendanceLabels === [] ? null : implode(' · ', $secondaryAttendanceLabels),
         'critical_sync_status_label' => $criticalSyncStatusLabel,
         'lateness_detail_state' => $latenessDetailState,
         'lateness_scheduled_local' => $latenessScheduledLocal,
@@ -650,7 +670,7 @@ if ($rosterFallbackDisplayed) {
                                     <?php endforeach; ?>
                                     <td>
                                         <span class="badge checador-attendance-status-badge rounded-pill fw-semibold d-inline-flex align-items-center gap-1 <?= $esc($viewRow['status'][1]) ?>"><i class="ti <?= $esc($viewRow['status'][2]) ?>" aria-hidden="true"></i><?= $esc($viewRow['status'][0]) ?></span>
-                                        <?php if (is_string($viewRow['critical_sync_status_label'] ?? null)): ?><span class="d-block small text-muted mt-1"><?= $esc($viewRow['critical_sync_status_label']) ?></span><?php elseif (is_string($viewRow['punctuality_label'] ?? null)): ?><span class="d-block small text-muted mt-1"><?= $esc($viewRow['punctuality_label']) ?></span><?php endif; ?>
+                                        <?php if (is_string($viewRow['secondary_attendance_label'] ?? null)): ?><span class="d-block small text-muted mt-1"><?= $esc($viewRow['secondary_attendance_label']) ?></span><?php endif; ?>
                                     </td>
                                     <td class="text-center">
                                         <?php if ($viewRow['incidence_count'] !== null): ?>

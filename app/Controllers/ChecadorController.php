@@ -141,6 +141,7 @@ final class ChecadorController extends BaseController
                     $id = (int) $workerId;
                     $rows[$id]['worker_id'] = $id;
                     $rows[$id]['name'] = (string) ($row['full_name'] ?? 'Nombre no disponible');
+                    $row['weekly_administrative_status_label'] = \App\Services\ChecadorAttendanceProjection::weeklyAdministrativeStatusLabel($row);
                     $rows[$id]['days'][$date] = $row;
                 }
             }
@@ -1135,6 +1136,7 @@ final class ChecadorController extends BaseController
             'adjustmentFilters' => $filters, 'adjustmentPagination' => $pagination, 'adjustmentSearch' => $adjustmentSearch,
             'adjustmentWorkers' => $workers, 'adjustmentWorkerOptionsMessage' => $workerOptionsMessage,
             'adjustmentExcludedUnverified' => $excludedUnverified,
+            'adjustmentWriteFeedback' => Session::pull('checador_adjustment_write_feedback', null),
             'adjustmentTypes' => [
                 'OVERRIDE_STATUS' => 'Ajuste de estado', 'INTERPRETED_ENTRY_TIME' => 'Hora de entrada interpretada',
                 'INTERPRETED_EXIT_TIME' => 'Hora de salida interpretada', 'JUSTIFY_LATENESS' => 'Justificación de retardo',
@@ -1152,6 +1154,75 @@ final class ChecadorController extends BaseController
             ],
             'help' => false,
         ], 'departamento-operativo');
+    }
+
+    /** B03 adjustments are written only through the published API facade. */
+    public function createAdministrativeAdjustment(): void
+    {
+        $input = Request::all();
+        $workplaceId = self::positiveInteger($input['workplace_id'] ?? null);
+        $workerId = self::positiveInteger($input['worker_id'] ?? null);
+        $workDate = is_string($input['work_date'] ?? null) ? trim($input['work_date']) : '';
+        $key = is_string($input['idempotency_key'] ?? null) ? trim($input['idempotency_key']) : '';
+        $redirect = '/departamento-operativo/recursos-humanos/checador/ajustes?' . http_build_query(array_filter([
+            'workplace_id' => $workplaceId, 'start_date' => $workDate, 'end_date' => $workDate,
+            'worker_id' => $workerId,
+        ], static fn(mixed $value): bool => $value !== null && $value !== ''));
+        $feedback = static function (string $type, string $message) use ($workplaceId, $workerId, $workDate): void {
+            Session::set('checador_adjustment_write_feedback', [
+                'type' => $type, 'message' => $message, 'workplace_id' => $workplaceId,
+                'worker_id' => $workerId, 'work_date' => $workDate,
+            ]);
+        };
+        $csrf = trim((string) ($input['_csrf_token'] ?? $_SERVER['HTTP_X_CSRF_TOKEN'] ?? ''));
+        if (!CsrfToken::validate($csrf)) {
+            $feedback('error', 'La sesión del formulario venció. Actualiza la página antes de continuar.');
+            self::redirect($redirect);
+            return;
+        }
+        if ($workplaceId === null || $workerId === null || !self::isCivilDate($workDate)
+            || !preg_match('/\A[\x21-\x7e]{1,64}\z/D', $key)
+            || (string) ($input['confirm_adjustment'] ?? '') !== '1') {
+            $feedback('error', 'La operación requiere referencias canónicas válidas y confirmación explícita.');
+            self::redirect($redirect);
+            return;
+        }
+        $authorization = ChecadorAccessService::authorizeAdjustmentWrite($workplaceId);
+        if (!($authorization['allowed'] ?? false)) {
+            $feedback('error', 'No tienes permiso efectivo para registrar ajustes en esta estación.');
+            self::redirect($redirect);
+            return;
+        }
+        if (!ChecadorDailyReadService::administrativeAdjustmentApiPostOperationsEnabled()) {
+            $feedback('error', 'La escritura de ajustes B03 no está habilitada para este ambiente.');
+            self::redirect($redirect);
+            return;
+        }
+        $actor = Auth::user();
+        if (!$actor) {
+            $feedback('error', 'La sesión ya no es válida. Inicia sesión nuevamente.');
+            self::redirect($redirect);
+            return;
+        }
+        $result = (new ChecadorDailyReadService())->createAdministrativeAdjustment($actor, $input, $key);
+        if (!($result['ok'] ?? false)) {
+            $error = (string) ($result['error']['kind'] ?? 'api_unavailable');
+            $message = match ($error) {
+                'bad_request' => 'Revisa los datos y las referencias canónicas del ajuste.',
+                'api_authorization', 'level2_authorization' => 'El API rechazó el permiso o el alcance de esta operación.',
+                'api_post_disabled' => 'La escritura B03 no está habilitada en este ambiente.',
+                'api_unavailable', 'connectivity', 'transport_failure' => 'No fue posible confirmar el ajuste en el API.',
+                default => 'El API no confirmó el ajuste. Actualiza la consulta antes de reintentar.',
+            };
+            $feedback('error', $message);
+            self::redirect($redirect);
+            return;
+        }
+        $data = $result['data'] ?? [];
+        $feedback('success', !empty($data['idempotent_replay'])
+            ? 'El API confirmó el mismo ajuste previamente registrado.'
+            : 'El API confirmó el ajuste administrativo. Revisión: ' . (int) ($data['revision_number'] ?? 0) . '.');
+        self::redirect($redirect);
     }
 
     public function temporaryAccess(): void
@@ -5616,6 +5687,9 @@ final class ChecadorController extends BaseController
         $expectedCalculationId = self::positiveInteger($input['expected_calculation_revision_id'] ?? null);
         $idempotencyKey = is_string($input['idempotency_key'] ?? null) ? trim($input['idempotency_key']) : '';
         $authorizeFalta = (string) ($input['authorize_falta'] ?? '') === '1';
+        $humanDecisionReason = is_string($input['human_decision_reason'] ?? null)
+            ? trim($input['human_decision_reason'])
+            : '';
         $action = $authorizeFalta ? 'authorize_falta' : 'evaluate';
         $redirect = '/departamento-operativo/recursos-humanos/checador/ajustes?' . http_build_query(array_filter([
             'workplace_id' => $workplaceId,
@@ -5637,6 +5711,7 @@ final class ChecadorController extends BaseController
 
         if ($workerId === null || $workplaceId === null || $date === ''
             || !preg_match('/\A[A-Za-z0-9._:-]{1,64}\z/', $idempotencyKey)
+            || ($authorizeFalta && ($humanDecisionReason === '' || strlen($humanDecisionReason) > 2000))
             || (string) ($input['confirm_evaluation'] ?? '') !== '1') {
             $feedback('error', 'La evaluación requiere una acción y confirmación explícitas.');
             self::redirect($redirect);
@@ -5658,8 +5733,8 @@ final class ChecadorController extends BaseController
             self::redirect($redirect);
         }
         if (!ChecadorDailyReadService::demoModeEnabled()
-            && !ChecadorDailyReadService::realApiPostOperationsEnabled()) {
-            $feedback('error', 'La evaluación real está deshabilitada hasta validar el ambiente, la autenticación y los permisos del servicio.');
+            && !ChecadorDailyReadService::administrativeEvaluationApiPostOperationsEnabled()) {
+            $feedback('error', 'La evaluación administrativa no está habilitada para este ambiente.');
             self::redirect($redirect);
         }
 
@@ -5672,7 +5747,8 @@ final class ChecadorController extends BaseController
                 $date,
                 $idempotencyKey,
                 $expectedCalculationId,
-                $authorizeFalta
+                $authorizeFalta,
+                $humanDecisionReason
             );
             if (($result['ok'] ?? false) === true) {
                 // The POST response is not the permanent UI authority. Read
@@ -5680,6 +5756,7 @@ final class ChecadorController extends BaseController
                 $readback = $reader->readAdministrativeEvaluation($user, $workerId, $workplaceId, $date);
                 if (($readback['ok'] ?? false) === true) {
                     $status = (string) ($readback['data']['evaluation']['administrative_status'] ?? 'UNKNOWN');
+                    $humanReview = is_array($readback['data']['evaluation'] ?? null) ? $readback['data']['evaluation'] : [];
                     $statusLabel = match ($status) {
                         'REVIEW_REQUIRED', 'OVERLAP_CONFLICT' => 'Requiere revisión humana',
                         'DATA_INCOMPLETE' => 'Información incompleta',
@@ -5687,9 +5764,14 @@ final class ChecadorController extends BaseController
                         'FALTA' => 'Clasificación FALTA autorizada explícitamente',
                         default => 'Estado administrativo disponible',
                     };
+                    $auditLabel = $status === 'FALTA' && $authorizeFalta
+                        ? ' Atribución: usuario ' . (int) ($humanReview['actor_user_id'] ?? 0)
+                            . ', puesto ' . (int) ($humanReview['actor_position_id'] ?? 0)
+                            . '. Motivo: ' . trim((string) ($humanReview['human_decision_reason'] ?? ''))
+                        : '';
                     $feedback('success', $reader->isDemoMode()
                         ? 'Resultado sintético confirmado mediante relectura de demostración. Estado: ' . $statusLabel . '.'
-                        : 'Evaluación administrativa confirmada por la API. Estado: ' . $statusLabel . '.');
+                        : 'Evaluación administrativa confirmada por la API. Estado: ' . $statusLabel . '.' . $auditLabel);
                     self::redirect($redirect);
                 }
                 $feedback('error', 'La evaluación fue enviada pero la lectura canónica no pudo confirmarse.', [
@@ -7078,6 +7160,9 @@ final class ChecadorController extends BaseController
                 $journey,
                 $timezone
             );
+            $row['authorized_early_departure'] = is_array($journey)
+                ? ($journey['authorized_early_departure'] ?? null)
+                : null;
             if (($persistedJourneyRead['ok'] ?? false) !== true) {
                 $row['status'] = 'journey_unavailable';
                 $row['journey_status'] = 'RESULT_NOT_AVAILABLE';
@@ -7364,8 +7449,6 @@ final class ChecadorController extends BaseController
     {
         return match ($error) {
             'permission_denied' => 'No tienes permiso efectivo para esta operación en la localidad seleccionada.',
-            'own_attendance_forbidden' => 'No puedes resolver o cambiar tu propia asistencia.',
-            'actor_identity_unresolved' => 'No se pudo comprobar la identidad laboral de la persona que realiza la acción; no se guardó ningún cambio.',
             'worker_scope_unverified' => 'No se confirmó la adscripción canónica del trabajador durante todo el periodo.',
             'registration_deadline_expired' => 'El plazo de registro configurado para esta localidad ya venció.',
             'policy_unavailable', 'workplace_timezone_unresolved' => 'No se pudo confirmar la política M11 y zona horaria para el periodo.',

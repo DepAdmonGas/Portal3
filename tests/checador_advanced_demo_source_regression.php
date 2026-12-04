@@ -685,8 +685,12 @@ try {
 
     $controllerSource = file_get_contents(__DIR__ . '/../app/Controllers/ChecadorController.php') ?: '';
     $viewSource = file_get_contents(__DIR__ . '/../app/Views/departamento-operativo/2-recursos-humanos/checador/index.php') ?: '';
-    $aclPosition = strpos($controllerSource, 'ChecadorAccessService::authorize($requestedWorkplace)');
-    $demoPosition = strpos($controllerSource, 'ChecadorDailyReadService::demoModeEnabled()');
+    $workspaceStart = strpos($controllerSource, 'private function renderDashboardWorkspace(');
+    $workspaceEnd = $workspaceStart === false ? false : strpos($controllerSource, 'public function configuration(): void', $workspaceStart);
+    $workspaceControllerSource = $workspaceStart !== false && $workspaceEnd !== false
+        ? substr($controllerSource, $workspaceStart, $workspaceEnd - $workspaceStart) : '';
+    $aclPosition = strpos($workspaceControllerSource, 'ChecadorAccessService::authorize($requestedWorkplace)');
+    $demoPosition = strpos($workspaceControllerSource, 'ChecadorDailyReadService::demoModeEnabled()');
     $assert($aclPosition !== false && $demoPosition !== false && $aclPosition < $demoPosition, 'existing Portal3 station authorization executes before demo activation');
     $readSuccessPosition = strpos($controllerSource, '$events = $readResult[\'events\'];');
     $assert($readSuccessPosition !== false
@@ -731,7 +735,7 @@ try {
         && str_contains($dailyViewSource, 'event_uuid'),
         'M01 view has no synthetic/demo copy or actions and preserves neutral empty slots and event provenance');
     $assert(str_contains($journeyViewSource, 'Nunca se activa automáticamente una FALTA')
-        && str_contains($journeyViewSource, 'Detalle de auditoría')
+        && str_contains($journeyViewSource, 'Diagnóstico técnico')
         && str_contains($journeyViewSource, 'Zona horaria laboral')
         && str_contains($journeyViewSource, 'Marcaciones asociadas al pareo')
         && str_contains($journeyViewSource, 'Este conjunto no acredita por sí solo la completitud L2.'),

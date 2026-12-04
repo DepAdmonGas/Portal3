@@ -327,7 +327,7 @@ $checadorIndexConfig = $checadorIndexHandler instanceof Closure
 $assert(($checadorIndexRoute[0] ?? null) === \FastRoute\Dispatcher::FOUND
     && ($checadorIndexConfig['handler'] ?? null) === ['ChecadorController', 'index']
     && !preg_match('/PunchEvent::.*(save|update|delete)|insertRawPunch|updateRawPunch|deleteRawPunch/i', $serviceSource . $controllerSource), 'C15 grouped Checador route resolves to read shell without raw-punch mutation action');
-$reportStart = strpos($controllerSource, 'public function punchReport(): void');
+$reportStart = strpos($controllerSource, 'public function punchReport(');
 $crossStationDenial = is_int($reportStart)
     ? strpos($controllerSource, "renderAccessDenied('requested_station_out_of_scope'", $reportStart)
     : false;

@@ -11,6 +11,49 @@ use Throwable;
 /** Projects only the API's explicit P3-H role and segment metadata. */
 final class ChecadorAttendanceProjection
 {
+    /** Map only persisted administrative/M11 effects into concise user-facing labels. */
+    public static function administrativeEffectLabels(array $row): array
+    {
+        $evaluation = is_array($row['administrative_evaluation'] ?? null) ? $row['administrative_evaluation'] : [];
+        $lateness = is_array($row['automatic_lateness'] ?? null) ? $row['automatic_lateness'] : [];
+        $labels = [];
+        $evaluationStatus = strtoupper(trim((string) ($evaluation['status'] ?? '')));
+        foreach ([
+            'PERMISSION_APPLIED' => 'Permiso aplicado',
+            'VACATION_APPLIED' => 'Vacaciones aplicadas',
+            'DISABILITY_APPLIED' => 'Incapacidad aplicada',
+        ] as $status => $label) {
+            if ($evaluationStatus === $status) $labels[] = $label;
+        }
+        $latenessStatus = strtoupper(trim((string) ($lateness['status'] ?? '')));
+        $indicator = strtoupper(trim((string) ($lateness['provisional_indicator'] ?? '')));
+        if ($latenessStatus === 'RETARDO') {
+            $labels[] = !empty($lateness['justified']) ? 'Retardo justificado' : 'Retardo';
+        } elseif ($latenessStatus === 'PROVISIONAL' && $indicator === 'POSIBLE_RETARDO') {
+            $labels[] = 'Posible retardo';
+        } elseif ($latenessStatus === 'PROVISIONAL' && $indicator === 'SIN_POSIBLE_RETARDO') {
+            $labels[] = 'Dentro de tolerancia';
+        }
+        if (($row['authorized_early_departure'] ?? null) === true) $labels[] = 'Salida justificada';
+        return array_values(array_unique($labels));
+    }
+
+    /** Keep protected or unresolved daily states ahead of administrative overlays in P03. */
+    public static function weeklyAdministrativeStatusLabel(array $row): ?string
+    {
+        if (in_array((string) ($row['status'] ?? ''), [
+            'ambiguous', 'review', 'pending_review', 'journey_unavailable', 'punches_unavailable',
+            'calculation_unavailable', 'day_off_recorded', 'day_off_marked', 'unscheduled_marked',
+        ], true)) return null;
+        $evaluation = is_array($row['administrative_evaluation'] ?? null) ? $row['administrative_evaluation'] : [];
+        $evaluationStatus = strtoupper(trim((string) ($evaluation['status'] ?? '')));
+        $humanStatus = strtoupper(trim((string) ($evaluation['human_review_status'] ?? '')));
+        if ($evaluationStatus === 'FALTA' && $humanStatus !== 'REVIEWED_REJECTED') return 'Falta registrada';
+        if ($evaluationStatus === 'REVIEW_REQUIRED' || $humanStatus === 'PENDING_REVIEW') return null;
+        $labels = self::administrativeEffectLabels($row);
+        return $labels === [] ? null : implode(' · ', $labels);
+    }
+
     /** Describe only associations validated against the current persisted P1. */
     public static function recognizedAttendance(?array $journey, array $slots, string $status, ?int $now = null): ?string
     {
