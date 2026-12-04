@@ -6,9 +6,7 @@ use App\Services\ModuleStationService;
 use App\Core\Breadcrumb;
 use App\Models\Estacion;
 use App\Models\Sasisopa\RequisitosLegalesCalendario;
-use App\Models\Sasisopa\RequisitosLegalesMatriz;
 use App\Models\Sasisopa\InformeRevisionResultado;
-use App\Services\ReporteRequisitosLegalesService;
 
 use Dompdf\Dompdf;
 use Dompdf\Options;
@@ -63,32 +61,15 @@ private function estacionModulo(): ?int
         exit;
     }
 
-    $inicio = $_GET['inicio'] ?? null;
-    $fin    = $_GET['fin'] ?? null;
-
-    $matriz = $this->getMatrizCumplimiento(
-        $this->estacionModulo(),
-        $inicio,
-        $fin
+    $idEstacion = $this->estacionModulo();
+    $matriz = $this->getMatrizCumplimiento($idEstacion);
+    $grupos = collect($matriz)->groupBy('nivel_gobierno');
+    $totalCumplimiento = $grupos->sum(
+        fn ($items) => self::porcentajeGrupo($items->all()) * $items->count()
     );
+    $porcentajeGeneral = $matriz === [] ? 0 : (int) round($totalCumplimiento / count($matriz));
 
-    $grupos = collect($matriz)
-        ->groupBy('nivel_gobierno');
-
-    $porcentajeGeneral = (int) round(
-        $grupos
-            ->map(
-                fn ($items) => self::porcentajeGrupo(
-                    $items->toArray()
-                )
-            )
-            ->avg()
-    );
-     
-
-    $estacion = Estacion::find(
-            $this->estacionModulo()
-        );
+    $estacion = Estacion::find($idEstacion);
     $logo = $_ENV['APP_URL'] . '/assets/images/logos/Logo.png';
 
     $baseCheck = $_ENV['APP_URL'] . '/assets/images/svgs/success.svg';
@@ -126,6 +107,9 @@ private function estacionModulo(): ?int
                 text-align:center;
             }
 
+            .text-start{
+                text-align:left;
+            }
             .align-middle{
                 vertical-align:middle;
             }
@@ -240,7 +224,11 @@ private function estacionModulo(): ?int
             <tbody>
        ';
 
-       foreach ($grupos as $nivel => $items) {
+       foreach (RequisitosLegalesCalendario::NIVELES_GOBIERNO as $nivel) {
+            $items = $grupos->get($nivel);
+            if ($items === null) {
+                continue;
+            }
 
             $html .= self::renderFilasNivel(
                 $nivel,
@@ -305,17 +293,11 @@ private static function porcentajeGrupo(array $items): int
     );
 }
 
-public function getMatrizCumplimiento(
-    ?int $estacionId,
-    ?string $inicio = null,
-    ?string $fin = null
-): array {
-
-$service = new ReporteRequisitosLegalesService();
-
-    $requisitos = RequisitosLegalesCalendario::query()
-        ->where('id_estacion', $estacionId)
-        ->where('estado', 1)
+public function getMatrizCumplimiento(?int $estacionId): array
+{
+    $requisitos = RequisitosLegalesCalendario::paraCumplimiento($estacionId, 0)
+        ->with('requisito:id,permiso')
+        ->whereIn('nivel_gobierno', RequisitosLegalesCalendario::NIVELES_GOBIERNO)
         ->orderBy('nivel_gobierno')
         ->orderBy('id_requisito_legal')
         ->get();
@@ -324,46 +306,22 @@ $service = new ReporteRequisitosLegalesService();
 
     foreach ($requisitos as $requisito) {
 
-        if (!empty($inicio) && !empty($fin)) {
+        $registro = $requisito->matrizReciente;
 
-            // Utiliza exactamente la misma lógica del reporte principal
-            $ultima = $service->ultimaActualizacion(
-                $requisito->id,
-                $requisito->vigencia,
-                $inicio,
-                $fin
-            );
+        $acuse = trim((string) $registro?->acusepdf) !== '';
+        $legal = trim((string) $registro?->requisitolegalpdf) !== '';
+        $cumplimiento = RequisitosLegalesCalendario::puntajeCumplimiento($acuse, $legal);
 
-            $acuse = !empty($ultima['acusepdf']);
-            $legal = !empty($ultima['requisitolegalpdf']);
-
-        } else {
-
-            // Comportamiento anterior cuando no se envía rango
-            $registro = RequisitosLegalesMatriz::query()
-                ->where('idcalendario', $requisito->id)
-                ->latest('id')
-                ->first();
-
-            $acuse = !empty($registro?->acusepdf);
-            $legal = !empty($registro?->requisitolegalpdf);
+        $nombre = trim((string) $requisito->requisito?->permiso);
+        if ($nombre === '') {
+            $nombre = trim((string) $requisito->requisito_legal);
         }
-
-        $cumplimiento = match (true) {
-
-            !$acuse && !$legal => 0,
-
-            $acuse && !$legal => 50,
-
-            default => 100
-
-        };
 
         $data[] = [
 
             'nivel_gobierno' => $requisito->nivel_gobierno,
 
-            'requisito_legal' => $requisito->requisito_legal,
+            'requisito_legal' => $nombre !== '' ? $nombre : 'S/I',
 
             'vigencia' => $requisito->vigencia,
 
@@ -394,8 +352,8 @@ $service = new ReporteRequisitosLegalesService();
                 <td class="text-center align-middle">
                     '.$nivel.'
                 </td>
-                <td class="align-middle">
-                    '.$item['requisito_legal'].'
+                <td class="text-start align-middle">
+                    '.htmlspecialchars($item['requisito_legal'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8').'
                 </td>
                 <td class="text-center align-middle">
                     '.$item['vigencia'].'

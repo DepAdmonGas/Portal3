@@ -390,10 +390,12 @@ x-data="reporte('<?= $fechaInicio ?>', '<?= $fechaTermino ?>')">
 
                         </template>
 
-                        <template x-if="!item.acusepdf_disponible">
+                        <template x-if="item.acusepdf_registrado && !item.acusepdf_disponible">
+                            <i class="ti ti-file-off fs-6 text-muted" title="Archivo no disponible" aria-label="Archivo no disponible"></i>
+                        </template>
 
-                            <i class="ti ti-file-off fs-6 text-muted" title="Archivo no disponible"></i>
-
+                        <template x-if="!item.acusepdf_registrado">
+                            <i class="ti ti-x text-danger fs-6" title="Acuse sin registrar" aria-label="Acuse sin registrar"></i>
                         </template>
 
                     </td>
@@ -412,10 +414,12 @@ x-data="reporte('<?= $fechaInicio ?>', '<?= $fechaTermino ?>')">
 
                         </template>
 
-                        <template x-if="!item.requisitolegalpdf_disponible">
+                        <template x-if="item.requisitolegalpdf_registrado && !item.requisitolegalpdf_disponible">
+                            <i class="ti ti-file-off fs-6 text-muted" title="Archivo no disponible" aria-label="Archivo no disponible"></i>
+                        </template>
 
-                            <i class="ti ti-file-off fs-6 text-muted" title="Archivo no disponible"></i>
-
+                        <template x-if="!item.requisitolegalpdf_registrado">
+                            <i class="ti ti-x text-danger fs-6" title="Requisito legal sin registrar" aria-label="Requisito legal sin registrar"></i>
                         </template>
 
                     </td>
@@ -1725,7 +1729,7 @@ x-data="reporte('<?= $fechaInicio ?>', '<?= $fechaTermino ?>')">
 
 <h5>Evaluación y cumplimiento de requisitos legales</h5>
 
-<a class="card w-100 border-0 overflow-hidden position-relative card-hover text-decoration-none" href="/sasisopa/monitoreo-verificacion-evaluacion/evaluacion-cumplimiento-requisitos-legales/pdf?inicio=<?= $fechaInicio ?>&amp;fin=<?= $fechaTermino ?>">
+<a class="card w-100 border-0 overflow-hidden position-relative card-hover text-decoration-none" href="/sasisopa/monitoreo-verificacion-evaluacion/evaluacion-cumplimiento-requisitos-legales/pdf">
     <div class="card-body p-4 pb-0 mb-0 d-flex flex-column justify-content-between">
         <div class="d-flex align-items-center gap-3">
             <div class="rounded-circle bg-primary text-white fw-bold d-flex align-items-center justify-content-center flex-shrink-0" style="width: 60px; height: 60px; font-size: 1.1rem;">

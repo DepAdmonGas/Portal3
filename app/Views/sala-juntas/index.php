@@ -1,6 +1,6 @@
 <div id="container" class="pb-4"
     data-permisos="<?= htmlspecialchars(json_encode($permisos ?? []), ENT_QUOTES, 'UTF-8') ?>"
-    data-manual-disponible="<?= !empty($manualDisponible) ? 'true' : 'false' ?>"
+    data-archivo-manual="<?= htmlspecialchars($archivoManual ?? '', ENT_QUOTES, 'UTF-8') ?>"
     data-id-usuario="<?= (int)($idUsuario ?? 0) ?>"
     data-nombre-usuario="<?= htmlspecialchars((string)($nombreUsuario ?? ''), ENT_QUOTES, 'UTF-8') ?>"
     data-id-puesto-usuario="<?= (int)($idPuestoUsuario ?? 0) ?>"
@@ -56,9 +56,9 @@
             type="button"
             class="btn btn-outline-danger"
             @click="descargarManual()"
-            :disabled="!manualDisponible"
-            :title="manualDisponible ? 'Descargar manual' : 'Manual no disponible'">
-            <i :class="manualDisponible ? 'ti ti-file-type-pdf fs-6' : 'ti ti-file-off fs-6'"></i>
+            :disabled="!archivoManual"
+            :title="archivoManual ? 'Descargar manual' : 'Manual no disponible'">
+            <i :class="archivoManual ? 'ti ti-file-type-pdf fs-6' : 'ti ti-file-off fs-6'"></i>
             Descargar Manual
         </button>
 
@@ -131,14 +131,16 @@ x-text="junta.estatus || 'S/I'"></span>
 </td>
 
 <td class="text-center align-middle">
-<!-- Comentarios con el badge-historico -->
-<span class="btn-badge-historico position-relative d-inline-flex align-items-center justify-content-center"
-x-show="(junta.comentarios ?? 0) > 0"
-:title="junta.comentarios === 1 ? '1 comentario' : junta.comentarios + ' comentarios'">
-<i class="ti ti-message fs-7"></i>
+<button type="button"
+class="btn px-2 py-1 border-0 text-reset btn-badge-historico position-relative d-inline-flex align-items-center justify-content-center"
+@click.stop="abrirComentarios({ ...junta, fecha_label: fechaSeleccionada, puedeComentar: !!permisos.editar && junta.estatus !== 'Horario Solicitado' && junta.estatus !== 'Cancelada' })"
+:title="junta.comentarios === 1 ? '1 comentario' : (junta.comentarios ?? 0) + ' comentarios'"
+aria-label="Abrir comentarios">
+<i class="ti ti-message fs-7" aria-hidden="true"></i>
 <span class="badge-historico position-absolute top-0 start-100 translate-middle"
+x-show="(junta.comentarios ?? 0) > 0"
 x-text="junta.comentarios"></span>
-</span>
+</button>
 </td>
 
 </tr>

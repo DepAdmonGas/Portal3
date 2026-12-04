@@ -3,6 +3,7 @@
 namespace App\Models\Sasisopa;
 
 use App\Services\RequisitosLegalesStorageService;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -10,6 +11,8 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class RequisitosLegalesCalendario extends Model
 {
+    public const NIVELES_GOBIERNO = ['Municipal', 'Estatal', 'Federal', 'Varios'];
+
     protected $table = 'rl_requisitos_legales_calendario';
     protected $primaryKey = 'id';
     public $timestamps = false;
@@ -85,15 +88,27 @@ class RequisitosLegalesCalendario extends Model
 
     public static function ToRequisitosTodos($id, $modulo): array
     {
-        $niveles = ['Municipal', 'Estatal', 'Federal', 'Varios'];
 
         $result = [];
 
-        foreach ($niveles as $nivel) {
+        foreach (self::NIVELES_GOBIERNO as $nivel) {
             $result[$nivel] = self::ToRequisitos($id, $nivel, $modulo);
         }
 
         return $result;
+    }
+
+    public function scopeParaCumplimiento(Builder $query, ?int $idEstacion, int $modulo): Builder
+    {
+        return $query->with('matrizReciente')
+            ->where('id_estacion', $idEstacion)
+            ->where('estado', 1)
+            ->whereHas('requisito', fn (Builder $catalogo) => $catalogo->where('sgm', $modulo));
+    }
+
+    public static function puntajeCumplimiento(bool $acuse, bool $requisito): int
+    {
+        return $requisito ? 100 : ($acuse ? 50 : 0);
     }
 
     public static function ToRequisitos($id, $NGobierno, $modulo): array
@@ -101,13 +116,8 @@ class RequisitosLegalesCalendario extends Model
         $ToReFin = 0;
         $TotalCmp = 0;
 
-        $calendarios = self::with(['requisito', 'matrizReciente'])
-            ->where('id_estacion', $id)
+        $calendarios = self::paraCumplimiento($id, $modulo)
             ->where('nivel_gobierno', $NGobierno)
-            ->where('estado', 1)
-            ->whereHas('requisito', function ($q) use ($modulo) {
-                $q->where('sgm', $modulo);
-            })
             ->get();
 
         foreach ($calendarios as $calendario) {
@@ -122,20 +132,8 @@ class RequisitosLegalesCalendario extends Model
                 $requisito = trim($matriz->requisitolegalpdf ?? '');
             }
 
-            $cumplimiento = 0;
-            $finalizado = 0;
-
-            if ($acuse !== '') {
-                $cumplimiento += 50;
-            }
-
-            if ($requisito !== '') {
-                $cumplimiento = 100;
-                $finalizado = 1;
-            }
-
-            $ToReFin += $finalizado;
-            $TotalCmp += $cumplimiento;
+            $ToReFin += (int) ($requisito !== '');
+            $TotalCmp += self::puntajeCumplimiento($acuse !== '', $requisito !== '');
         }
 
         $total = $calendarios->count();
