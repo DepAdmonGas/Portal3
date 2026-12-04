@@ -268,12 +268,14 @@ $possibleVars['attendanceRows'][0]['automatic_lateness'] = [...$latenessVars['at
     'status' => 'PROVISIONAL', 'provisional_indicator' => 'POSIBLE_RETARDO', 'justified' => false];
 $possibleHtml = $render($possibleVars);
 preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $possibleHtml, $possibleRow);
-$assert(str_contains($possibleRow[1] ?? '', 'Entrada y salida registradas')
-    && str_contains($possibleRow[1] ?? '', 'Posible retardo')
+$possibleBadge = [];
+preg_match('/<span\\b[^>]*class="[^"]*checador-attendance-status-badge[^"]*"[^>]*>(.*?)<\\/span>/su', $possibleRow[1] ?? '', $possibleBadge);
+$possibleBadgeText = trim(preg_replace('/\\s+/u', ' ', strip_tags($possibleBadge[1] ?? '')) ?? '');
+$assert($possibleBadgeText === 'Posible retardo'
     && !str_contains($possibleRow[1] ?? '', 'Puntualidad:')
-    && substr_count($possibleRow[1] ?? '', 'bg-warning-subtle') === 0
-    && substr_count($possibleRow[1] ?? '', 'checador-attendance-status-badge') === 1,
-    'persisted possible lateness is a secondary label and does not replace the attendance status');
+    && substr_count($possibleRow[1] ?? '', 'checador-attendance-status-badge') === 1
+    && !str_contains($possibleRow[1] ?? '', 'Salida pendiente'),
+    'canonical provisional possible lateness is the single primary attendance status');
 $pendingRetardoVars = $possibleVars;
 $pendingRetardoVars['attendanceRows'][0]['status'] = 'incomplete';
 $pendingRetardoVars['attendanceRows'][0]['recognized_attendance'] = 'exit_pending';
@@ -282,10 +284,15 @@ $pendingRetardoVars['attendanceRows'][0]['slots']['EXIT:1']['event'] = null;
 $pendingRetardoVars['attendanceRows'][0]['slots']['EXIT:1']['time_local'] = null;
 $pendingRetardoHtml = $render($pendingRetardoVars);
 preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $pendingRetardoHtml, $pendingRetardoRow);
-$assert(str_contains($pendingRetardoRow[1] ?? '', 'Salida pendiente')
-    && str_contains($pendingRetardoRow[1] ?? '', 'Posible retardo')
+$pendingRetardoBadge = [];
+preg_match('/<span\\b[^>]*class="[^"]*checador-attendance-status-badge[^"]*"[^>]*>(.*?)<\\/span>/su', $pendingRetardoRow[1] ?? '', $pendingRetardoBadge);
+$pendingRetardoBadgeText = trim(preg_replace('/\\s+/u', ' ', strip_tags($pendingRetardoBadge[1] ?? '')) ?? '');
+$assert($pendingRetardoBadgeText === 'Posible retardo'
+    && !str_contains($pendingRetardoRow[1] ?? '', 'Salida pendiente')
+    && !str_contains($pendingRetardoRow[1] ?? '', 'Sincronización pendiente')
+    && !str_contains($pendingRetardoRow[1] ?? '', 'Puntualidad:')
     && substr_count($pendingRetardoRow[1] ?? '', 'checador-attendance-status-badge') === 1,
-    'persisted provisional lateness remains visible alongside a pending exit without claiming a final retardo');
+    'M11 possible lateness remains primary over a pending exit and ordinary sync incompleteness');
 $confirmedPendingRetardoVars = $pendingRetardoVars;
 $confirmedPendingRetardoVars['attendanceRows'][0]['automatic_lateness'] = [...$latenessVars['attendanceRows'][0]['automatic_lateness'],
     'status' => 'RETARDO', 'provisional_indicator' => null, 'justified' => false];
@@ -315,6 +322,35 @@ $assert(str_contains($absenceRow[1] ?? '', 'Falta registrada')
     && !str_contains($absenceRow[1] ?? '', 'Puntualidad:')
     && substr_count($absenceRow[1] ?? '', 'checador-attendance-status-badge') === 1,
     'authorized administrative absence remains the main attendance status while punctuality stays separate');
+$possibleInsideToleranceVars = $possibleVars;
+$possibleInsideToleranceVars['attendanceRows'][0]['automatic_lateness'] = [...$possibleVars['attendanceRows'][0]['automatic_lateness'],
+    'provisional_indicator' => 'SIN_POSIBLE_RETARDO'];
+$possibleInsideToleranceHtml = $render($possibleInsideToleranceVars);
+preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $possibleInsideToleranceHtml, $possibleInsideToleranceRow);
+$possibleInsideToleranceBadge = [];
+preg_match('/<span\\b[^>]*class="[^"]*checador-attendance-status-badge[^"]*"[^>]*>(.*?)<\\/span>/su', $possibleInsideToleranceRow[1] ?? '', $possibleInsideToleranceBadge);
+$assert(trim(preg_replace('/\\s+/u', ' ', strip_tags($possibleInsideToleranceBadge[1] ?? '')) ?? '') === 'Entrada y salida registradas'
+    && str_contains($possibleInsideToleranceRow[1] ?? '', 'Dentro de tolerancia')
+    && !str_contains($possibleInsideToleranceRow[1] ?? '', 'Retardo'),
+    'canonical provisional within-tolerance result does not replace or invent a lateness status');
+$criticalSyncVars = $possibleVars;
+$criticalSyncVars['attendanceRows'][0]['status'] = 'punches_unavailable';
+$criticalSyncHtml = $render($criticalSyncVars);
+preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $criticalSyncHtml, $criticalSyncRow);
+$criticalSyncBadge = [];
+preg_match('/<span\\b[^>]*class="[^"]*checador-attendance-status-badge[^"]*"[^>]*>(.*?)<\\/span>/su', $criticalSyncRow[1] ?? '', $criticalSyncBadge);
+$criticalSyncBadgeText = trim(preg_replace('/\\s+/u', ' ', strip_tags($criticalSyncBadge[1] ?? '')) ?? '');
+$assert($criticalSyncBadgeText === 'Marcaciones no disponibles',
+    'critical punch synchronization failure retains precedence over provisional lateness');
+$possibleAbsenceVars = $possibleVars;
+$possibleAbsenceVars['attendanceRows'][0]['administrative_evaluation'] = ['status' => 'FALTA', 'human_review_status' => 'REVIEWED_APPROVED'];
+$possibleAbsenceHtml = $render($possibleAbsenceVars);
+preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $possibleAbsenceHtml, $possibleAbsenceRow);
+$possibleAbsenceBadge = [];
+preg_match('/<span\\b[^>]*class="[^"]*checador-attendance-status-badge[^"]*"[^>]*>(.*?)<\\/span>/su', $possibleAbsenceRow[1] ?? '', $possibleAbsenceBadge);
+$possibleAbsenceBadgeText = trim(preg_replace('/\\s+/u', ' ', strip_tags($possibleAbsenceBadge[1] ?? '')) ?? '');
+$assert($possibleAbsenceBadgeText === 'Falta registrada',
+    'confirmed administrative absence retains precedence over a provisional lateness indicator');
 $temporaryCases = [
     ['ENTRADA_PENDIENTE', 'Entrada pendiente'],
     ['ENTRADA_VENCIDA', 'Entrada vencida'],
@@ -364,6 +400,15 @@ preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $ambiguousTempor
 $assert(str_contains($ambiguousTemporaryRow[1] ?? '', 'Pendiente de revisión')
     && !str_contains($ambiguousTemporaryRow[1] ?? '', 'Posible falta'),
     'an ambiguous M01 journey is not overwritten by a temporary M11 status');
+$ambiguousLatenessVars = $possibleVars;
+$ambiguousLatenessVars['attendanceRows'][0]['status'] = 'ambiguous';
+$ambiguousLatenessHtml = $render($ambiguousLatenessVars);
+preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $ambiguousLatenessHtml, $ambiguousLatenessRow);
+$ambiguousLatenessBadge = [];
+preg_match('/<span\\b[^>]*class="[^"]*checador-attendance-status-badge[^"]*"[^>]*>(.*?)<\\/span>/su', $ambiguousLatenessRow[1] ?? '', $ambiguousLatenessBadge);
+$ambiguousLatenessBadgeText = trim(preg_replace('/\\s+/u', ' ', strip_tags($ambiguousLatenessBadge[1] ?? '')) ?? '');
+$assert($ambiguousLatenessBadgeText === 'Pendiente de revisión',
+    'ambiguous identity or pairing retains precedence over a possible lateness projection');
 $absenceWithTemporaryVars = $absenceVars;
 $absenceWithTemporaryVars['attendanceRows'][0]['temporary_attendance'] = ['availability' => 'available', 'status' => 'POSIBLE_FALTA'];
 $absenceWithTemporaryHtml = $render($absenceWithTemporaryVars);

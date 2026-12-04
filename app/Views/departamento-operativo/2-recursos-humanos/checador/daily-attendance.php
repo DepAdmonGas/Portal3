@@ -98,6 +98,7 @@ $statusPresentation = static fn(string $status): array => match ($status) {
     'unscheduled_marked' => ['Sin horario asignado', 'bg-info-subtle border border-info-subtle text-body-emphasis', 'ti-calendar-off'],
     'day_off_marked' => ['Marcación en descanso', 'bg-primary-subtle border border-primary-subtle text-body-emphasis', 'ti-info-circle'],
     'automatic_lateness' => ['Retardo', 'bg-warning-subtle border border-warning-subtle text-body-emphasis', 'ti-clock-exclamation'],
+    'possible_lateness' => ['Posible retardo', 'bg-warning-subtle border border-warning-subtle text-body-emphasis', 'ti-clock-exclamation'],
     'justified_lateness' => ['Retardo justificado', 'bg-warning-subtle border border-warning-subtle text-body-emphasis', 'ti-circle-check'],
     'punches_unavailable' => ['Marcaciones no disponibles', 'bg-danger-subtle border border-danger-subtle text-body-emphasis', 'ti-alert-triangle'],
     'journey_unavailable' => ['Resultado de asistencia no disponible', 'bg-danger-subtle border border-danger-subtle text-body-emphasis', 'ti-alert-triangle'],
@@ -361,6 +362,10 @@ foreach ($attendanceRows as $rowIndex => $attendanceRow) {
         if ($officialCalculationPending) {
             $criticalSyncStatusLabel = 'Sincronización pendiente';
         }
+    } elseif ($latenessStatus === 'PROVISIONAL' && $latenessIndicator === 'POSIBLE_RETARDO'
+        && !$criticalAttendanceState && !$temporalWithoutPunches) {
+        $status = $statusPresentation('possible_lateness');
+        $punctualityLabel = null;
     }
     $latenessDetailState = match (true) {
         $latenessStatus === 'RETARDO' && !empty($lateness['justified']) => 'Retardo justificado',
