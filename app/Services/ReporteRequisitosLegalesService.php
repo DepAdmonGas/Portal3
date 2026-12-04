@@ -4,9 +4,73 @@ namespace App\Services;
 use App\Models\Sasisopa\RequisitosLegalesMatriz;
 use App\Models\Sasisopa\RequisitosLegalesCalendario;
 use Carbon\Carbon;
+use DateTimeImmutable;
+use DateTimeZone;
 
 class ReporteRequisitosLegalesService
 {
+    /** @return array{string, string}|null */
+    public static function normalizarRango(mixed $inicio, mixed $fin): ?array
+    {
+        $inicio = self::normalizarFechaLimite($inicio);
+        $fin = self::normalizarFechaLimite($fin);
+
+        return $inicio !== null && $fin !== null && $inicio <= $fin
+            ? [$inicio, $fin]
+            : null;
+    }
+
+    private static function normalizarFechaLimite(mixed $valor): ?string
+    {
+        if (!is_string($valor) && !is_int($valor)) {
+            return null;
+        }
+
+        $valor = (string) $valor;
+        if (preg_match('/\A(?:[0-9]{9,10}|[0-9]{12,13})\z/', $valor)) {
+            $segundos = strlen($valor) >= 12 ? substr($valor, 0, -3) : $valor;
+
+            // Conserva el día UTC de las fechas de calendario serializadas como época Unix.
+            return (new DateTimeImmutable('@' . $segundos))
+                ->setTimezone(new DateTimeZone('UTC'))
+                ->format('Y-m-d');
+        }
+
+        return self::fechaCalendario($valor);
+    }
+
+    private static function fechaCalendario(mixed $valor): ?string
+    {
+        if (!is_string($valor) || !preg_match(
+            '/\A([0-9]{4})-([0-9]{2})-([0-9]{2})(?:[ T](?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:\.[0-9]{1,6})?)?(?:Z|[+-](?:[01][0-9]|2[0-3]):?[0-5][0-9])?)?\z/',
+            $valor,
+            $partes
+        )) {
+            return null;
+        }
+
+        return checkdate((int) $partes[2], (int) $partes[3], (int) $partes[1])
+            ? substr($valor, 0, 10)
+            : null;
+    }
+
+    private function ultimaEmisionEnRango(int $idCalendario, string $inicio, string $fin): ?RequisitosLegalesMatriz
+    {
+        $registros = RequisitosLegalesMatriz::query()
+            ->where('idcalendario', $idCalendario)
+            ->whereBetween('fecha_emision', [$inicio, $fin . ' 23:59:59.999999'])
+            ->latest('id')
+            ->cursor();
+
+        foreach ($registros as $registro) {
+            $emision = self::fechaCalendario($registro->getRawOriginal('fecha_emision'));
+            if ($emision !== null && $emision >= $inicio && $emision <= $fin) {
+                return $registro;
+            }
+        }
+
+        return null;
+    }
 
     /**
      * Obtiene la última actualización de un requisito legal.
@@ -82,6 +146,11 @@ public function ultimaActualizacion(
         ->latest('id')
         ->first();
 
+    return $this->detalleActualizacion($registro);
+}
+
+private function detalleActualizacion(?RequisitosLegalesMatriz $registro): array
+{
     if (!$registro) {
 
         return [
@@ -366,13 +435,16 @@ public function obtenerNivel(
 
     foreach ($calendarios as $calendario) {
 
-    $ultima = $this->ultimaActualizacion(
+    $registro = $this->ultimaEmisionEnRango(
         $calendario->id,
-        $calendario->vigencia,
         $fechaInicio,
         $fechaTermino
     );
+    if ($registro === null) {
+        continue;
+    }
 
+    $ultima = $this->detalleActualizacion($registro);
 
     $cumplimiento = $this->calcularCumplimiento(
         !empty($ultima['acusepdf_disponible']) ? ($ultima['acusepdf'] ?? null) : null,
@@ -424,12 +496,14 @@ public function obtenerNivel(
 
         'matrix_id' => $ultima['matrix_id'] ?? null,
 
+        'acusepdf_registrado' => trim((string) ($ultima['acusepdf'] ?? '')) !== '',
         'acusepdf_disponible' => $ultima['acusepdf_disponible'] ?? false,
 
         'acusepdf_url' => $ultima['acusepdf_url'] ?? null,
 
         'requisitolegalpdf' => $ultima['requisitolegalpdf'] ?? null,
 
+        'requisitolegalpdf_registrado' => trim((string) ($ultima['requisitolegalpdf'] ?? '')) !== '',
         'requisitolegalpdf_disponible' => $ultima['requisitolegalpdf_disponible'] ?? false,
 
         'requisitolegalpdf_url' => $ultima['requisitolegalpdf_url'] ?? null,

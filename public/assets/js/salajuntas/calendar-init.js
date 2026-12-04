@@ -79,7 +79,7 @@ document.addEventListener('alpine:init', () => {
 
         // Permisos que llegan desde el backend; la vista tambien los usa.
         permisos: { leer: false, crear: false, editar: false, eliminar: false, descargar: false },
-        manualDisponible: false,
+        archivoManual: '',
 
         // Quien esta navigating: define "convoca" y los comentarios propios.
         idUsuarioActual: 0,
@@ -160,7 +160,7 @@ document.addEventListener('alpine:init', () => {
                       cont.dataset.permisos,
                       this.permisos
                   );
-                  this.manualDisponible = cont.dataset.manualDisponible === 'true';
+                  this.archivoManual = cont.dataset.archivoManual || '';
 
                   /*
                    * Quien esta navegando. "Convoca" siempre es esta persona,
@@ -1989,14 +1989,14 @@ document.addEventListener('alpine:init', () => {
          */
         descargarManual() {
 
-            if (!this.manualDisponible) {
+            if (!this.archivoManual) {
                 this.notify('error', 'El manual no está disponible.');
                 return;
             }
 
             this.download(
                 'sala-juntas',
-                'manual-sala-juntas-V1.pdf'
+                this.archivoManual
             );
 
         },
@@ -2683,9 +2683,6 @@ document.addEventListener('alpine:init', () => {
         /**
          * Abre el panel de comentarios (offcanvas) con el mismo diseno de
          * /departamento-operativo/solicitud-cheque.
-         *
-         * El offcanvas no necesita el dance de modales de Bootstrap, asi que
-         * puede convivir con el modal de detalle abierto.
          */
         abrirComentarios(junta) {
 
@@ -2723,23 +2720,14 @@ document.addEventListener('alpine:init', () => {
                 this.cargarComentarios();
             };
 
-            /*
-             * Bootstrap no tolera un modal y un offcanvas visibles a la vez:
-             * el backdrop del modal tapa el panel. Se cierra el detalle y
-             * solo despues se abre el panel de comentarios.
-             */
-            if (this.modalJunta) {
-
-                const detalle = document.getElementById('modalJunta');
-
-                if (detalle && detalle.classList.contains('show')) {
-
-                    detalle.addEventListener('hidden.bs.modal', mostrarPanel, { once: true });
-                    this.modalJunta.hide();
+            // Espera a que el modal de origen retire su fondo antes de abrir el panel.
+            for (const [id, modal] of [['modalJunta', this.modalJunta], ['modalDia', this.modalDia]]) {
+                const elemento = document.getElementById(id);
+                if (modal && elemento?.classList.contains('show')) {
+                    elemento.addEventListener('hidden.bs.modal', mostrarPanel, { once: true });
+                    modal.hide();
                     return;
-
                 }
-
             }
 
             mostrarPanel();
