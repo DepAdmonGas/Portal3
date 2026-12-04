@@ -342,17 +342,59 @@ $assert(str_contains($absenceWithTemporaryRow[1] ?? '', 'Falta registrada')
 $crossDateVars = $vars;
 $crossDateVars['attendanceRows'][0]['additional_events'][0]['local_time'] = ['date' => '2026-10-24', 'time' => '00:06', 'time_seconds' => '00:06:42'];
 $crossDateHtml = $render($crossDateVars);
+$pinVars = $partialVars;
+$pinVars['selectedDate'] = '2026-12-03';
+$pinVars['attendanceRows'][0]['schedule'] = [
+    'estado_jornada' => 'SCHEDULED',
+    'horario_local' => ['segmentos' => [['ordinal' => 1, 'tipo_segmento' => 'WORK',
+        'hora_inicio_local' => '19:30:00', 'hora_fin_local' => '03:30:00', 'dia_offset_fin' => 1]]],
+];
+$pinVars['attendanceRows'][0]['slots']['ENTRY:1']['event']['metodo_captura'] = 'TEMPORARY_CODE';
+$pinVars['attendanceRows'][0]['slots']['ENTRY:1']['time_local'] = ['date' => '2026-12-03', 'time' => '19:27', 'time_seconds' => '19:27:27'];
+$pinVars['attendanceRows'][0]['persisted_pairing_subset'] = true;
+$pinVars['attendanceRows'][0]['p1_coverage_status'] = 'PENDING_SYNC_COMPLETION';
+$pinVars['administrativeIncidences'][565] = [];
+$pinHtml = $render($pinVars);
+preg_match('/<div class="modal fade" id="daily-attendance-detail-565-0"[\s\S]*?<div class="modal-footer">/', $pinHtml, $pinModal);
+$pinDetail = $pinModal[0] ?? '';
+$additionalPosition = strpos($pinDetail, '<summary class="fw-semibold">Información adicional de la jornada</summary>');
+$assert(str_contains($pinDetail, 'Código temporal') && str_contains($pinDetail, 'Salida pendiente')
+    && str_contains($pinDetail, '2026-12-03 19:27:27') && str_contains($pinDetail, '19:30–03:30 (día siguiente)')
+    && str_contains($pinDetail, 'No se encontraron incidencias en esta consulta.')
+    && $additionalPosition !== false && strpos($pinDetail, 'fixture-entry-22') > $additionalPosition
+    && strpos($pinDetail, 'La cobertura del Lector no está confirmada') > $additionalPosition
+    && strpos($pinDetail, 'El resultado oficial de la jornada está pendiente') > $additionalPosition
+    && !str_contains(substr($pinDetail, 0, $additionalPosition), 'fixture-entry-22'),
+    'open PIN attendance retains its status and local seconds while coverage, pending calculation and reference are disclosed separately');
+$criticalVars = $vars;
+$criticalVars['attendanceRows'][0]['evaluated'] = true;
+$criticalVars['attendanceRows'][0]['evaluated_raw_event_count'] = 2;
+$criticalVars['attendanceRows'][0]['evaluated_raw_events'] = [];
+$criticalVars['administrativeErrors'][900001] = 'unavailable';
+$criticalHtml = $render($criticalVars);
+preg_match('/<div class="modal fade" id="daily-attendance-detail-900001-0"[\s\S]*?<div class="modal-footer">/', $criticalHtml, $criticalModal);
+$criticalDetail = $criticalModal[0] ?? '';
+$criticalAdditional = strpos($criticalDetail, '<summary class="fw-semibold">Información adicional de la jornada</summary>');
+$incompleteWarning = strpos($criticalDetail, 'No se pudo confirmar el total de marcaciones.');
+$incidenceWarning = strpos($criticalDetail, 'La consulta de incidencias no está disponible');
+$assert($criticalAdditional !== false
+    && $incompleteWarning !== false && $incompleteWarning < $criticalAdditional
+    && $incidenceWarning !== false && $incidenceWarning < $criticalAdditional,
+    'incomplete evidence and failed incidence reads retain visible warning messages');
 preg_match('/<section[^>]*-punches-title[\s\S]*?<\/section>/', $crossDateHtml, $crossDateSection);
 $operationalPunchTable = $crossDateSection[0] ?? '';
 $assert(str_contains($operationalPunchTable, 'table-responsive')
-    && str_contains($operationalPunchTable, 'title="Referencia abreviada"')
+    && !str_contains($operationalPunchTable, 'title="Referencia abreviada"')
+    && str_contains($crossDateHtml, 'Información adicional de la jornada')
+    && str_contains($crossDateHtml, 'title="Referencia abreviada"')
     && str_contains($operationalPunchTable, 'Detalle de marcaciones'),
     'operational punch details stay responsive and readable');
 $assert(str_contains($crossDateSection[0] ?? '', '00:06:42')
     && preg_match('/<td class="text-nowrap">2026-10-24 00:06:42<\/td>/', $crossDateSection[0] ?? '') === 1,
     'operational punches show the stored local time including seconds and the different local date');
 $assert(str_contains($mainTable, '08:00–17:00') && !str_contains($mainTable, 'Horario guardado para la fecha:')
-    && str_contains($html, 'Horario guardado para la fecha: 08:00–17:00')
+    && str_contains($html, '<p class="mb-1">08:00–17:00</p>')
+    && !str_contains($html, 'Horario guardado para la fecha:')
     && !str_contains($html, 'Información técnica'), 'table stays compact and the detail uses a plain schedule description');
 $scheduleStateVars = $vars;
 $scheduleStateVars['attendanceRows'][0]['schedule']['estado_jornada'] = 'UNSCHEDULED_DAY';
@@ -436,7 +478,8 @@ $assert(str_contains($mainTable, 'Ver detalle')
     && str_contains($html, '2026-10-23T14:00:00Z')
     && str_contains($html, 'Marcación adicional') && str_contains($html, 'Registro sin emparejar')
     && str_contains($html, '2026-10-23 19:06') && str_contains($html, '2026-10-23 20:11')
-    && str_contains($html, '>Estado</th>') && str_contains($html, '>Referencia</th>')
+    && str_contains($html, '>Estado</th>') && str_contains($html, 'Referencias de marcaciones')
+    && str_contains($html, 'Referencias de incidencias')
     && !str_contains($html, 'Integridad no verificada por Portal3'), 'detail modal preserves event references and additional/unmatched events with operational columns');
 $temporaryScriptsStart = strpos($dashboardWorkspaceSource, "...(\$workspace === 'temporary-access' ? [");
 $temporaryScriptsEnd = $temporaryScriptsStart === false ? false : strpos($dashboardWorkspaceSource, "] : []),", $temporaryScriptsStart);
@@ -550,7 +593,7 @@ $comodinVars = $vars;
 $comodinVars['attendanceRows'][0]['schedule']['source'] = 'persisted_coverage';
 $comodinVars['attendanceRows'][0]['schedule']['nombre'] = 'Cobertura de apoyo';
 $comodinHtml = $render($comodinVars);
-$assert(str_contains($comodinHtml, 'Horario de comodín: Cobertura de apoyo')
+$assert(str_contains($comodinHtml, 'Cobertura de comodín')
     && str_contains($comodinHtml, 'Horario habitual:') === false, 'persisted temporary coverage is labeled as a comodín schedule');
 $assert(str_contains($previewHtml, 'title="Referencia abreviada"')
     && str_contains($previewHtml, 'title="Valor completo"')
