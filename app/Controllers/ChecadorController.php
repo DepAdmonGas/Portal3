@@ -749,6 +749,15 @@ final class ChecadorController extends BaseController
                 $workers[] = $effective['worker_profile'];
             }
         }
+        $pathWorkerName = null;
+        if ($workerIdPath !== null) {
+            foreach ($workers as $worker) {
+                if ((int) ($worker['worker_id'] ?? 0) === (int) $workerIdPath) {
+                    $pathWorkerName = trim((string) ($worker['full_name'] ?? ''));
+                    break;
+                }
+            }
+        }
         $createAuthorization = ChecadorAccessService::authorizeIncidenceCreate($workplaceId);
         $canCreate = (bool) ($createAuthorization['allowed'] ?? false);
         $revisionAuthorization = ChecadorAccessService::authorizeIncidenceRevision($workplaceId);
@@ -811,6 +820,7 @@ final class ChecadorController extends BaseController
                 'incidenceFeedback' => $feedback,
                 'incidenceFormValues' => $formValues,
                 'incidencePathWorkerId' => $workerIdPath === null ? null : (int) $workerIdPath,
+                'incidencePathWorkerName' => $pathWorkerName,
                 'incidencePathDate' => $datePath,
                 'incidenceIdempotencyKey' => $retryKey,
                 'incidenceCategories' => [

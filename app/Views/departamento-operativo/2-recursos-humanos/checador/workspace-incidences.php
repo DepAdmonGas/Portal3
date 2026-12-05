@@ -38,6 +38,24 @@ $canManageIncidences = ($incidenceCanCreate ?? false) === true || $canReviseInci
             </div>
         </div>
         <div class="card-body">
+            <?php if (($incidencePathWorkerId ?? null) !== null && is_string($incidencePathDate ?? null) && $incidencePathDate !== ''): ?>
+                <div class="bg-body-tertiary border rounded p-3 mb-3" aria-label="Persona y fecha consultadas">
+                    <div class="row g-2">
+                        <div class="col-12 col-md-5">
+                            <div class="small text-body-secondary">Nombre completo</div>
+                            <div class="fw-semibold"><?= $esc(trim((string) ($incidencePathWorkerName ?? '')) ?: 'Nombre no disponible') ?></div>
+                        </div>
+                        <div class="col-12 col-md-3">
+                            <div class="small text-body-secondary">Fecha laboral</div>
+                            <div class="fw-semibold"><?= $esc($incidencePathDate) ?></div>
+                        </div>
+                        <div class="col-12 col-md-4">
+                            <div class="small text-body-secondary">Estación</div>
+                            <div class="fw-semibold"><?= $esc(trim((string) ($selectedWorkplaceName ?? '')) ?: 'Estación autorizada') ?></div>
+                        </div>
+                    </div>
+                </div>
+            <?php endif; ?>
             <?php if (!$m06WriterReady && $canManageIncidences): ?><div class="alert alert-warning d-flex align-items-start gap-2" role="status"><i class="ti ti-lock mt-1" aria-hidden="true"></i><span><?= $esc($writerBlockMessage) ?></span></div><?php endif; ?>
             <?php if ($feedbackMessage !== null): ?>
                 <?php $feedbackSuccess = ($feedback['type'] ?? '') === 'success'; ?>

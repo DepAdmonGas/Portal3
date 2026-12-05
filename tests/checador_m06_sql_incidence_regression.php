@@ -545,6 +545,22 @@ $assert(str_contains($view, 'card-header bg-primary text-white')
     && str_contains($view, 'btn btn-success')
     && str_contains($view, 'btn btn-primary'),
     'card, icon dropdown, modal headers and modal footer buttons reuse the referenced Portal3 components');
+$incidencePathWorkerId = 23;
+$incidencePathWorkerName = 'Trabajador Uno';
+$incidencePathDate = '2026-12-04';
+ob_start();
+require dirname(__DIR__) . '/app/Views/departamento-operativo/2-recursos-humanos/checador/workspace-incidences.php';
+$renderedIndividualIncidenceView = (string) ob_get_clean();
+$assert(str_contains($renderedIndividualIncidenceView, 'Nombre completo')
+    && str_contains($renderedIndividualIncidenceView, 'Trabajador Uno')
+    && str_contains($renderedIndividualIncidenceView, 'Fecha laboral')
+    && str_contains($renderedIndividualIncidenceView, '2026-12-04')
+    && str_contains($renderedIndividualIncidenceView, 'Estación')
+    && str_contains($renderedIndividualIncidenceView, 'Interlomas'),
+    'individual incidence view identifies authorized worker, selected work date and current station independently of incidence rows');
+$assert(!str_contains($renderedIncidenceView, 'Persona y fecha consultadas')
+    && str_contains($renderedIncidenceView, 'data-m06-workplace-name="Interlomas"'),
+    'general incidence listing keeps its current presentation and station context');
 $select2MethodStart = strpos($controller, 'public function incidences(?string $workerIdPath = null, ?string $datePath = null): void');
 $select2MethodEnd = strpos($controller, 'public function adjustments(): void', $select2MethodStart ?: 0);
 $incidencesMethod = $select2MethodStart !== false && $select2MethodEnd !== false
@@ -593,6 +609,8 @@ $incidenceCreateSource = $incidenceCreateStart !== false && $incidenceCreateEnd 
     ? substr($controller, $incidenceCreateStart, $incidenceCreateEnd - $incidenceCreateStart)
     : '';
 $assert(str_contains($incidenceGetSource, "if (\$query !== [])")
+    && str_contains($incidenceGetSource, "'incidencePathWorkerName' => \$pathWorkerName")
+    && str_contains($incidenceGetSource, "\$pathWorkerName = trim((string) (\$worker['full_name'] ?? ''))")
     && str_contains($incidenceGetSource, "self::redirect('/departamento-operativo/recursos-humanos/checador/incidencias')")
     && str_contains($incidenceCreateSource, "\$redirect = '/departamento-operativo/recursos-humanos/checador/incidencias';")
     && !str_contains($incidenceCreateSource, "'workplace_id' => \$workplaceId"),
