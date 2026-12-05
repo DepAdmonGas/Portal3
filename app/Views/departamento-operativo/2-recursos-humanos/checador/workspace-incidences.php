@@ -19,6 +19,10 @@ $lifecyclePermissions = is_array($incidenceLifecyclePermissions ?? null) ? $inci
 $canReviseIncidences = ($incidenceCanRevise ?? false) === true;
 $m06WriterReady = ($incidenceWriterReady ?? false) === true;
 $canManageIncidences = ($incidenceCanCreate ?? false) === true || $canReviseIncidences || in_array(true, $lifecyclePermissions, true);
+$individualIncidenceContext = ($incidencePathWorkerId ?? null) !== null && is_string($incidencePathDate ?? null) && $incidencePathDate !== '';
+$incidenceDataUrl = $individualIncidenceContext
+    ? '/departamento-operativo/recursos-humanos/checador/incidencias/' . (int) $incidencePathWorkerId . '/' . rawurlencode($incidencePathDate) . '/data'
+    : '/departamento-operativo/recursos-humanos/checador/incidencias/data';
 ?>
 <div id="container" class="mt-4 mb-5">
     <section class="card mb-4" aria-labelledby="incidence-workspace-heading">
@@ -38,7 +42,7 @@ $canManageIncidences = ($incidenceCanCreate ?? false) === true || $canReviseInci
             </div>
         </div>
         <div class="card-body">
-            <?php if (($incidencePathWorkerId ?? null) !== null && is_string($incidencePathDate ?? null) && $incidencePathDate !== ''): ?>
+            <?php if ($individualIncidenceContext): ?>
                 <div class="bg-body-tertiary border rounded p-3 mb-3" aria-label="Persona y fecha consultadas">
                     <div class="row g-2">
                         <div class="col-12 col-md-5">
@@ -54,6 +58,7 @@ $canManageIncidences = ($incidenceCanCreate ?? false) === true || $canReviseInci
                             <div class="fw-semibold"><?= $esc(trim((string) ($selectedWorkplaceName ?? '')) ?: 'Estación autorizada') ?></div>
                         </div>
                     </div>
+                    <div class="mt-3"><a class="btn btn-outline-secondary btn-sm" href="<?= $esc($incidenceAttendanceHref ?? '') ?>"><i class="ti ti-arrow-left me-1" aria-hidden="true"></i>Volver a Asistencia del día</a></div>
                 </div>
             <?php endif; ?>
             <?php if (!$m06WriterReady && $canManageIncidences): ?><div class="alert alert-warning d-flex align-items-start gap-2" role="status"><i class="ti ti-lock mt-1" aria-hidden="true"></i><span><?= $esc($writerBlockMessage) ?></span></div><?php endif; ?>
@@ -80,13 +85,14 @@ $canManageIncidences = ($incidenceCanCreate ?? false) === true || $canReviseInci
                            data-m06-workplace-id="<?= (int) ($selectedWorkplaceId ?? 0) ?>"
                            data-m06-initial-worker="<?= (int) ($incidencePathWorkerId ?? 0) ?>"
                            data-m06-initial-date="<?= $esc($incidencePathDate ?? '') ?>"
+                           data-m06-context-token="<?= $esc($incidenceContextToken ?? '') ?>"
                            data-m06-workplace-name="<?= $esc($selectedWorkplaceName ?? 'Localidad') ?>"
                            data-m06-can-revise="<?= $canReviseIncidences ? '1' : '0' ?>"
                            data-m06-can-resolve="<?= !empty($lifecyclePermissions['resolve']) ? '1' : '0' ?>"
                            data-m06-can-authorize="<?= !empty($lifecyclePermissions['authorize']) ? '1' : '0' ?>"
                            data-m06-can-reject="<?= !empty($lifecyclePermissions['reject']) ? '1' : '0' ?>"
                            data-m06-can-revoke="<?= !empty($lifecyclePermissions['revoke']) ? '1' : '0' ?>"
-                           data-m06-data-url="/departamento-operativo/recursos-humanos/checador/incidencias/data">
+                           data-m06-data-url="<?= $esc($incidenceDataUrl) ?>">
                         <caption class="visually-hidden">Incidencias administrativas de <?= $esc($selectedWorkplaceName ?? 'la localidad seleccionada') ?></caption>
                         <thead><tr>
                             <th scope="col">Trabajador / número de empleado</th><th scope="col">Localidad</th>
@@ -143,6 +149,7 @@ $canManageIncidences = ($incidenceCanCreate ?? false) === true || $canReviseInci
                 <input type="hidden" name="_csrf_token" value="<?= $esc(\App\Core\CsrfToken::token()) ?>">
                 <input type="hidden" name="workplace_id" value="">
                 <input type="hidden" name="expected_current_revision" value="">
+                <input type="hidden" name="incidence_context_token" value="">
                 <div class="col-12"><label class="form-label" for="m06-action-reason" data-m06-reason-label>Motivo</label><textarea class="form-control" id="m06-action-reason" name="reason" rows="3" maxlength="5000" data-m06-reason required></textarea></div>
                 <div class="col-12"><label class="form-label" for="m06-action-evidence">Referencia de evidencia (opcional)</label><input class="form-control" id="m06-action-evidence" name="evidence_reference" maxlength="100"></div>
                 <div class="col-12 col-md-6" data-m06-revision-date><label class="form-label" for="m06-action-start">Fecha de inicio</label><input class="form-control" type="date" id="m06-action-start" name="start_date"></div>
@@ -186,6 +193,7 @@ $canManageIncidences = ($incidenceCanCreate ?? false) === true || $canReviseInci
                 <input type="hidden" name="_csrf_token" value="<?= $esc(\App\Core\CsrfToken::token()) ?>">
                 <input type="hidden" name="workplace_id" value="<?= (int) ($selectedWorkplaceId ?? 0) ?>">
                 <input type="hidden" name="idempotency_key" value="<?= $esc($incidenceIdempotencyKey ?? '') ?>">
+                <input type="hidden" name="incidence_context_token" value="<?= $esc($incidenceContextToken ?? '') ?>">
                 <?php if (($incidenceRosterAvailable ?? false) !== true): ?><div class="col-12"><div class="alert alert-warning mb-0" role="status">No se pudo confirmar el padrón autorizado. No hay trabajadores disponibles para seleccionar.</div></div><?php endif; ?>
                 <div class="col-12"><label class="form-label" for="m06-create-worker">Trabajador</label><div class="select2-modal-field w-100"><select class="form-select w-100" id="m06-create-worker" name="worker_id" data-m06-worker-select="create" required <?= ($incidenceRosterAvailable ?? false) !== true ? 'disabled' : '' ?>><option value="">Selecciona un trabajador</option><?php foreach ($workers as $worker): ?><option value="<?= (int) ($worker['worker_id'] ?? 0) ?>" <?= (string) ($formValues['worker_id'] ?? '') === (string) ($worker['worker_id'] ?? '') ? 'selected' : '' ?>><?= $esc($worker['full_name'] ?? 'Nombre no disponible') ?> · ID <?= (int) ($worker['worker_id'] ?? 0) ?></option><?php endforeach; ?></select></div></div>
                 <div class="col-12 col-md-6"><label class="form-label" for="m06-create-category">Tipo</label><select class="form-select" id="m06-create-category" name="category" required><option value="">Selecciona</option><?php foreach ($categories as $code => $label): ?><option value="<?= $esc($code) ?>" <?= ($formValues['category'] ?? '') === $code ? 'selected' : '' ?>><?= $esc($label) ?></option><?php endforeach; ?></select></div>

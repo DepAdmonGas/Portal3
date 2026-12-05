@@ -423,6 +423,8 @@
                 form.action = endpoint;
                 form.querySelector('[name="workplace_id"]').value = trigger.getAttribute('data-m06-workplace') || '';
                 form.querySelector('[name="expected_current_revision"]').value = trigger.getAttribute('data-m06-current-revision') || '';
+                const table = document.querySelector('[data-checador-m06-incidences]');
+                form.querySelector('[name="incidence_context_token"]').value = table?.dataset.m06ContextToken || '';
                 reason.name = config[0];
                 reason.value = '';
                 reason.required = config[2];

@@ -401,6 +401,26 @@ $assert(($closedAction['error'] ?? '') === 'schema_preflight_failed'
 $pdo->exec('DROP TRIGGER m06_revision_no_update');
 $pdo->exec('DROP TRIGGER m06_revision_no_delete');
 
+$secondWorkerService = new ChecadorAdministrativeIncidenceSqlService(
+    authorizeRead: static fn(Usuario $user, int $workplace): bool => (int) $user->id === 7 && $workplace === 1,
+    authorizeCreate: static fn(Usuario $user, int $workplace): bool => (int) $user->id === 7 && $workplace === 1,
+    workerCoversPeriod: static fn(int $worker, int $workplace, string $start, string $end, string $timezone): bool => $worker === 41 && $workplace === 1,
+    readPolicy: $policy,
+    schemaPreflight: static fn(): bool => true,
+    clock: $clock,
+    writerGate: static fn(): bool => true
+);
+$otherWorkerIncidence = $secondWorkerService->create($actor, 1, 41, 'PERMISSION', '2026-11-19', '2026-11-19', 'Permiso de prueba', null, 'm06-test-second-worker');
+$allWorkerRows = $service->listForWorkplace($actor, 1, [], 1, 25);
+$individualWorkerRows = $service->listForWorkplace($actor, 1, [
+    'worker_id' => 23, 'start_date' => '2026-11-19', 'end_date' => '2026-11-19',
+], 1, 25);
+$assert(($otherWorkerIncidence['ok'] ?? false) === true
+    && count($allWorkerRows['data']['items'] ?? []) === 2
+    && count($individualWorkerRows['data']['items'] ?? []) === 1
+    && (int) ($individualWorkerRows['data']['items'][0]['worker_id'] ?? 0) === 23,
+    'the newly created incidence appears for its worker/date while a second worker remains outside the individual result');
+
 $controller = file_get_contents(dirname(__DIR__) . '/app/Controllers/ChecadorController.php') ?: '';
 $routeSource = file_get_contents(dirname(__DIR__) . '/routes/web.php') ?: '';
 $view = file_get_contents(dirname(__DIR__) . '/app/Views/departamento-operativo/2-recursos-humanos/checador/workspace-incidences.php') ?: '';
@@ -561,6 +581,17 @@ $assert(str_contains($renderedIndividualIncidenceView, 'Nombre completo')
 $assert(!str_contains($renderedIncidenceView, 'Persona y fecha consultadas')
     && str_contains($renderedIncidenceView, 'data-m06-workplace-name="Interlomas"'),
     'general incidence listing keeps its current presentation and station context');
+$incidenceContextToken = str_repeat('a', 48);
+$incidenceAttendanceHref = '/departamento-operativo/recursos-humanos/checador/asistencia?workplace_id=1&date=2026-12-04';
+$incidenceCanCreate = true;
+ob_start();
+require dirname(__DIR__) . '/app/Views/departamento-operativo/2-recursos-humanos/checador/workspace-incidences.php';
+$renderedIndividualIncidenceView = (string) ob_get_clean();
+$assert(str_contains($renderedIndividualIncidenceView, 'data-m06-data-url="/departamento-operativo/recursos-humanos/checador/incidencias/23/2026-12-04/data"')
+    && str_contains($renderedIndividualIncidenceView, 'name="incidence_context_token" value="' . $incidenceContextToken . '"')
+    && str_contains($renderedIndividualIncidenceView, 'href="' . str_replace('&', '&amp;', $incidenceAttendanceHref) . '"')
+    && str_contains($renderedIndividualIncidenceView, 'Volver a Asistencia del día'),
+    'individual view posts to the worker/date-scoped data endpoint and returns to the same attendance station/date');
 $select2MethodStart = strpos($controller, 'public function incidences(?string $workerIdPath = null, ?string $datePath = null): void');
 $select2MethodEnd = strpos($controller, 'public function adjustments(): void', $select2MethodStart ?: 0);
 $incidencesMethod = $select2MethodStart !== false && $select2MethodEnd !== false
@@ -599,7 +630,7 @@ $assert(str_contains($view, 'x-data="m06IncidenceFilters"')
     && !str_contains($view, '?workplace_id='),
     'M06 filters use Alpine state and Axios JSON POST with CSRF, server-side DataTables, stale-response protection, and no query-string filters');
 $incidenceGetStart = strpos($controller, 'public function incidences(?string $workerIdPath = null, ?string $datePath = null): void');
-$incidenceDataStart = strpos($controller, 'public function incidencesData(): void', $incidenceGetStart ?: 0);
+$incidenceDataStart = strpos($controller, 'public function incidencesData(?string $workerIdPath = null, ?string $datePath = null): void', $incidenceGetStart ?: 0);
 $incidenceCreateStart = strpos($controller, 'public function createIncidence(): void');
 $incidenceCreateEnd = $incidenceCreateStart === false ? false : strpos($controller, 'public function ', $incidenceCreateStart + 20);
 $incidenceGetSource = $incidenceGetStart !== false && $incidenceDataStart !== false
@@ -612,16 +643,43 @@ $assert(str_contains($incidenceGetSource, "if (\$query !== [])")
     && str_contains($incidenceGetSource, "'incidencePathWorkerName' => \$pathWorkerName")
     && str_contains($incidenceGetSource, "\$pathWorkerName = trim((string) (\$worker['full_name'] ?? ''))")
     && str_contains($incidenceGetSource, "self::redirect('/departamento-operativo/recursos-humanos/checador/incidencias')")
-    && str_contains($incidenceCreateSource, "\$redirect = '/departamento-operativo/recursos-humanos/checador/incidencias';")
+    && str_contains($incidenceCreateSource, 'm06IncidenceReturnLocation($contextToken, $workplaceId)')
     && !str_contains($incidenceCreateSource, "'workplace_id' => \$workplaceId"),
     'legacy query strings and create redirect now settle on the clean M06 URL without workplace/filter query parameters');
-$assert(str_contains($controller, 'public function incidencesData(): void')
+$assert(str_contains($controller, 'public function incidencesData(?string $workerIdPath = null, ?string $datePath = null): void')
     && str_contains($controller, 'normalizeM06IncidenceDataPayload($payload)')
     && str_contains($controller, 'authorizeIncidenceRead($workplaceId)')
     && str_contains($controller, 'selected_station_context_mismatch')
     && str_contains($routeSource, "'/recursos-humanos/checador/incidencias/data'")
     && str_contains($routeSource, "Route::auth(['ChecadorController', 'incidencesData'])"),
     'async M06 read route rechecks authenticated read ACL and selected session-locality context');
+$incidenceDataMethodStart = strpos($controller, 'public function incidencesData(?string $workerIdPath = null, ?string $datePath = null): void');
+$incidenceDataMethodEnd = strpos($controller, 'private static function storeM06IncidenceContext', $incidenceDataMethodStart ?: 0);
+$incidenceDataMethod = $incidenceDataMethodStart !== false && $incidenceDataMethodEnd !== false
+    ? substr($controller, $incidenceDataMethodStart, $incidenceDataMethodEnd - $incidenceDataMethodStart)
+    : '';
+$assert(str_contains($routeSource, "'/recursos-humanos/checador/incidencias/{workerId:\\d+}/{date:\\d{4}-\\d{2}-\\d{2}}/data'")
+    && str_contains($routeSource, "'/recursos-humanos/checador/incidencias/{workerId:\\d+}/{date:\\d{4}-\\d{2}-\\d{2}}/data', Route::auth(['ChecadorController', 'incidencesData'])")
+    && str_contains($incidenceDataMethod, 'isAuthorizedM06IncidencePathWorker($workplaceId, $pathWorkerId, (string) $datePath)')
+    && str_contains($incidenceDataMethod, "\$request['filters']['worker_id'] = \$pathWorkerId")
+    && str_contains($incidenceDataMethod, "\$request['filters']['start_date'] = \$datePath")
+    && str_contains($incidenceDataMethod, "\$request['filters']['end_date'] = \$datePath"),
+    'individual server read revalidates the worker and pins worker/date filters regardless of browser payload');
+$assert(str_contains($controller, 'm06IncidenceReturnLocation($contextToken, $workplaceId)')
+    && str_contains($controller, "return \$base . '/' . (int) \$context['worker_id'] . '/' . \$context['date']")
+    && str_contains($controller, "preg_match('/\\A[a-f0-9]{48}\\z/D', \$token)")
+    && str_contains($controller, "'Incidencia registrada correctamente. Pendiente de autorización'")
+    && str_contains($controller, '->create(')
+    && str_contains($controller, "'expires_at' => time() + 7200"),
+    'POST returns to a session-bound local context and keeps the established SQL create/readback flow with the requested confirmation');
+$assert(substr_count($controller, 'm06IncidenceReturnLocation(') >= 4
+    && str_contains($moduleJs, "form.querySelector('[name=\"incidence_context_token\"]').value = table?.dataset.m06ContextToken || ''"),
+    'revision and lifecycle actions propagate the server-issued source context while general-list actions remain context-free');
+$assert(str_contains($view, 'data-m06-context-token=')
+    && str_contains($view, 'Volver a Asistencia del día')
+    && str_contains($controller, "'workplace_id' => \$workplaceId")
+    && str_contains($controller, "'date' => \$datePath"),
+    'individual view retains station/date return navigation');
 $assert(str_contains($routeSource, "'/recursos-humanos/checador/incidencias/crear'")
     && str_contains($routeSource, "'/recursos-humanos/checador/incidencias/{uuidIncidencia:[0-9a-fA-F-]{36}}/revisiones'")
     && str_contains($routeSource, "/resolver'") && str_contains($routeSource, "/autorizar'")

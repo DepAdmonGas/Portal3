@@ -641,6 +641,7 @@ $r->addRoute('GET', '/recursos-humanos/checador/jornadas/{workerId:\d+}/{date:\d
 $r->addRoute('GET', '/recursos-humanos/checador/incidencias', Route::auth(['ChecadorController', 'incidences']));
 $r->addRoute('GET', '/recursos-humanos/checador/incidencias/{workerId:\d+}/{date:\d{4}-\d{2}-\d{2}}', Route::auth(['ChecadorController', 'incidences']));
 $r->addRoute('POST', '/recursos-humanos/checador/incidencias/data', Route::auth(['ChecadorController', 'incidencesData']));
+$r->addRoute('POST', '/recursos-humanos/checador/incidencias/{workerId:\d+}/{date:\d{4}-\d{2}-\d{2}}/data', Route::auth(['ChecadorController', 'incidencesData']));
 $r->addRoute('GET', '/recursos-humanos/checador/ajustes', Route::auth(['ChecadorController', 'adjustments']));
 $r->addRoute('POST', '/recursos-humanos/checador/ajustes/crear', Route::auth(['ChecadorController', 'createAdministrativeAdjustment']));
 $r->addRoute('GET', '/recursos-humanos/checador/acceso-temporal', Route::auth(['ChecadorController', 'temporaryAccess']));
