@@ -97,23 +97,24 @@
         const status = String(row.current_status || '');
         const terminal = ['CANCELLED', 'REVOKED', 'REJECTED'].includes(status);
         const canRevise = table.dataset.m06CanRevise === '1' && !terminal;
-        const canResolve = table.dataset.m06CanResolve === '1' && !['CANCELLED', 'REVOKED'].includes(status);
-        const canAuthorize = table.dataset.m06CanAuthorize === '1' && !['CANCELLED', 'REVOKED', 'REJECTED'].includes(status);
-        const canReject = table.dataset.m06CanReject === '1' && !['CANCELLED', 'REVOKED', 'REJECTED'].includes(status);
-        const canRevoke = table.dataset.m06CanRevoke === '1' && !['CANCELLED', 'REVOKED'].includes(status);
+        const canResolve = table.dataset.m06CanResolve === '1' && !['CANCELLED', 'REVOKED', 'REJECTED'].includes(status);
+        const canAuthorize = table.dataset.m06CanAuthorize === '1' && ['PENDING_APPROVAL', 'RESOLVED_PENDING_AUTHORIZATION'].includes(status);
+        const canReject = table.dataset.m06CanReject === '1' && ['PENDING_APPROVAL', 'RESOLVED_PENDING_AUTHORIZATION'].includes(status);
+        const canRevoke = table.dataset.m06CanRevoke === '1'
+            && ['PENDING_APPROVAL', 'RESOLVED_PENDING_AUTHORIZATION', 'REVIEW_REQUIRED', 'ACTIVE'].includes(status);
         const base = '/departamento-operativo/recursos-humanos/checador/incidencias/' + encodeURIComponent(uuid);
         let html = '<div class="dropdown"><button class="btn p-0 border-0 bg-transparent text-body" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Acciones para ' + escapeHtml(row.worker_name || 'trabajador') + '"><i class="ti ti-dots-vertical fs-5" aria-hidden="true"></i></button><ul class="dropdown-menu dropdown-menu-end shadow-sm">';
         html += '<li><button type="button" class="dropdown-item" data-m06-incidence-view="detail"><i class="ti ti-eye me-1" aria-hidden="true"></i>Ver detalle</button></li>';
         html += '<li><button type="button" class="dropdown-item" data-m06-incidence-view="history"><i class="ti ti-history me-1" aria-hidden="true"></i>Ver historial</button></li>';
         if (canRevise || canResolve || canAuthorize || canReject || canRevoke) html += '<li><hr class="dropdown-divider"></li>';
         function lifecycle(action, endpoint, label, icon, dates) {
-            return '<li><button type="button" class="dropdown-item" data-bs-toggle="modal" data-bs-target="#m06-incidence-action-modal" data-m06-open-action data-m06-action="' + action + '" data-m06-action-url="' + base + '/' + endpoint + '" data-m06-current-revision="' + revision + '" data-m06-workplace="' + workplaceId + '"' + (dates ? ' data-m06-start="' + escapeHtml(row.start_date || '') + '" data-m06-end="' + escapeHtml(row.end_date || '') + '"' : '') + '><i class="ti ' + icon + ' me-1" aria-hidden="true"></i>' + label + '</button></li>';
+            return '<li><button type="button" class="dropdown-item" data-bs-toggle="modal" data-bs-target="#m06-incidence-action-modal" data-m06-open-action data-m06-action="' + action + '" data-m06-action-url="' + base + '/' + endpoint + '" data-m06-current-revision="' + revision + '" data-m06-current-status="' + escapeHtml(status) + '" data-m06-workplace="' + workplaceId + '"' + (dates ? ' data-m06-start="' + escapeHtml(row.start_date || '') + '" data-m06-end="' + escapeHtml(row.end_date || '') + '"' : '') + '><i class="ti ' + icon + ' me-1" aria-hidden="true"></i>' + label + '</button></li>';
         }
-        if (canRevise) html += lifecycle('revision', 'revisiones', 'Crear revisión', 'ti-edit', true);
+        if (canRevise) html += lifecycle('revision', 'revisiones', 'Corregir datos', 'ti-edit', true);
         if (canResolve) html += lifecycle('resolve', 'resolver', 'Resolver', 'ti-check', false);
         if (canAuthorize) html += lifecycle('authorize', 'autorizar', 'Autorizar', 'ti-shield-check', false);
         if (canReject) html += lifecycle('reject', 'rechazar', 'Rechazar', 'ti-ban', false);
-        if (canRevoke) html += lifecycle('revoke', 'revocar', 'Revocar', 'ti-arrow-back-up', false);
+        if (canRevoke) html += lifecycle('revoke', 'revocar', status === 'ACTIVE' ? 'Revocar autorización' : 'Cancelar solicitud', 'ti-arrow-back-up', false);
         html += '</ul></div>';
         return html;
     }
@@ -404,11 +405,11 @@
             const confirmLabel = actionModal.querySelector('[data-m06-confirm-label]');
             const submitLabel = actionModal.querySelector('[data-m06-submit-label]');
             const reasonConfig = {
-                revision: ['reason', 'Motivo de la revisión', true, 'Crear revisión'],
+                revision: ['reason', 'Motivo de la corrección', true, 'Corregir datos de la incidencia'],
                 resolve: ['resolution_notes', 'Notas de resolución', true, 'Resolver incidencia'],
                 authorize: ['action_notes', 'Notas de autorización (opcional)', false, 'Autorizar incidencia'],
                 reject: ['rejection_reason', 'Motivo del rechazo', true, 'Rechazar incidencia'],
-                revoke: ['revocation_reason', 'Motivo de la revocación', true, 'Revocar incidencia']
+                revoke: ['revocation_reason', 'Motivo de la revocación', true, 'Revocar autorización']
             };
             document.addEventListener('click', function (event) {
                 const trigger = event.target.closest('[data-m06-open-action]');
@@ -428,16 +429,22 @@
                 reason.name = config[0];
                 reason.value = '';
                 reason.required = config[2];
-                reasonLabel.textContent = config[1];
+                const currentStatus = trigger.getAttribute('data-m06-current-status') || '';
+                reasonLabel.textContent = action === 'revoke' && currentStatus !== 'ACTIVE'
+                    ? 'Motivo de la cancelación'
+                    : config[1];
                 const revisionAction = action === 'revision';
                 dateFields.forEach(function (field) { field.hidden = !revisionAction; });
                 dateInputs.forEach(function (input, index) {
                     input.disabled = !revisionAction;
                     input.value = revisionAction ? (trigger.getAttribute(index === 0 ? 'data-m06-start' : 'data-m06-end') || '') : '';
                 });
-                if (actionTitle) actionTitle.textContent = config[3];
-                if (submitLabel) submitLabel.textContent = config[3];
-                if (confirmLabel) confirmLabel.textContent = 'Confirmo ' + config[3].toLowerCase() + ' para la revisión ' + (trigger.getAttribute('data-m06-current-revision') || '') + '.';
+                const actionLabel = action === 'revoke' && currentStatus !== 'ACTIVE'
+                    ? 'Cancelar solicitud'
+                    : config[3];
+                if (actionTitle) actionTitle.textContent = actionLabel;
+                if (submitLabel) submitLabel.textContent = actionLabel;
+                if (confirmLabel) confirmLabel.textContent = 'Confirmo ' + actionLabel.toLowerCase() + ' para la revisión ' + (trigger.getAttribute('data-m06-current-revision') || '') + '.';
                 const confirm = form.querySelector('[name="confirm_action"]');
                 if (confirm) confirm.checked = false;
             });

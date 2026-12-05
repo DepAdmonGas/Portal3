@@ -853,7 +853,7 @@ final class ChecadorController extends BaseController
                     '/assets/libs/datatables.net/js/jquery.dataTables.min.js',
                     '/assets/js/core/module-station-selector.js',
                     '/assets/js/departamento-operativo/2-recursos-humanos/checador.module-station.init.js?v=20261027-1',
-                    '/assets/js/departamento-operativo/2-recursos-humanos/checador.incidences.datatable.init.js?v=20261205-context-1',
+                    '/assets/js/departamento-operativo/2-recursos-humanos/checador.incidences.datatable.init.js?v=20261205-context-2',
                 ],
                 'help' => false,
             ],
@@ -5321,8 +5321,8 @@ final class ChecadorController extends BaseController
             return;
         }
         $store('success', !empty($result['data']['replayed'])
-            ? 'La revisión equivalente ya existe y se confirmó mediante lectura SQL.'
-            : 'La nueva revisión quedó guardada y confirmada mediante lectura SQL.');
+            ? 'Esta corrección ya estaba registrada.'
+            : 'Los datos de la incidencia se actualizaron correctamente.');
         self::redirect($redirect);
     }
 
@@ -5981,8 +5981,8 @@ final class ChecadorController extends BaseController
         $currentStatus = (string) ($incidence['current_status'] ?? '');
         $label = ChecadorPresentationFormatter::incidenceStatusLabel($currentStatus);
         $store('success', !empty($result['data']['replayed'])
-            ? 'La misma acción ya estaba registrada y se confirmó mediante lectura SQL. Estado actual: ' . $label . '.'
-            : 'La acción quedó registrada y confirmada mediante lectura SQL. Estado actual: ' . $label . '.');
+            ? 'Esta acción ya estaba registrada. Estado actual: ' . $label . '.'
+            : 'Acción completada correctamente. Estado actual: ' . $label . '.');
         self::redirect($redirect);
     }
 

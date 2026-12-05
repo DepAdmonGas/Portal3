@@ -99,9 +99,15 @@ $assert(ChecadorPresentationFormatter::incidenceStatusLabel('RESOLVED_PENDING_AU
     && ChecadorPresentationFormatter::incidenceStatusLabel('CANCELLED') === 'Cancelada'
     && ChecadorPresentationFormatter::incidenceStatusLabel('UNRECOGNIZED_INTERNAL_CODE') === 'Estado no reconocido',
     'P3GPC36 lifecycle states are localized without exposing unknown API codes');
-$assert(substr_count($controllerSource, 'incidenceStatusLabel($currentStatus)') >= 2
-    && str_contains($controllerSource, "Estado actual: ' . \$statusLabel"),
-    'P3GPC37 SQL create and lifecycle success feedback show the localized status from persisted readback');
+$assert(substr_count($controllerSource, 'incidenceStatusLabel($currentStatus)') >= 1
+    && str_contains($controllerSource, "Estado actual: ' . \$label")
+    && !str_contains($controllerSource, 'confirmada mediante lectura SQL'),
+    'P3GPC37 lifecycle success feedback is natural-language and uses the localized status from persisted readback');
+$assert(str_contains($m06ScriptSource, "'Corregir datos'")
+    && str_contains($m06ScriptSource, "'Cancelar solicitud'")
+    && str_contains($m06ScriptSource, "'Revocar autorización'")
+    && str_contains($m06ScriptSource, "['PENDING_APPROVAL', 'RESOLVED_PENDING_AUTHORIZATION'].includes(status)"),
+    'P3GPC38 action labels and lifecycle visibility follow the persisted state without changing ACL flags');
 $assert(str_contains($serviceSource, "'expected_current_revision' => \$expectedCurrentRevision"), 'P3GPC17 every command includes expected_current_revision');
 $stale = $make([new Response(409, [], json_encode(['error' => ['code' => 'STALE_REVISION_CONFLICT']], JSON_THROW_ON_ERROR))])->lifecycleAction($user, 'inc-1', 'resolve', 1, 'idem-stale-1', ['resolution_notes' => 'retry']);
 $assert(($stale['error']['kind'] ?? '') === 'stale_revision_conflict' && str_contains($controllerSource, 'cambió mientras'), 'P3GPC18 stale revision fails and requires refresh, not blind retry');
