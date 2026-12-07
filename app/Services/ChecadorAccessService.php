@@ -937,12 +937,7 @@ final class ChecadorAccessService
         return array_values(array_unique($ids));
     }
 
-    /**
-     * Resolve a lifecycle capability and the same canonical workplace scope
-     * used by the Checador shell. Missing or malformed dedicated ACLs deny.
-     *
-     * @return array{allowed:bool,reason:string,workplaces:array<int,array{id:int,nombre:string}>,namespace?:string}
-     */
+    /** Resolve an M06 lifecycle capability by the approved position matrix and canonical Checador scope. */
     public static function authorizeLifecycle(?int $requestedLocalityId, string $action): array
     {
         $deny = static fn(string $reason): array => [
@@ -965,32 +960,29 @@ final class ChecadorAccessService
             $user = Usuario::query()->where('id', (int) $authenticated->id)->where('estatus', 0)->first();
             if (!$user) return $deny('inactive_user');
             $positionId = (int) ($user->id_puesto ?? 0);
-            if (in_array($action, ['authorize', 'reject', 'revoke'], true)
-                && $positionId !== self::DIRECCION_OPERACIONES_PUESTO_ID) {
-                return $deny('direction_position_required');
-            }
-            if ($action === 'resolve' && $positionId !== self::ENCARGADO_PUESTO_ID) {
-                return $deny('manager_position_required');
-            }
-            $namespace = $action === 'resolve'
-                ? self::RESOLUTION_MODULE_KEY
-                : self::AUTHORIZATION_MODULE_KEY;
-            $permissions = ModuloDptoOperativoService::getPermiso((int) $user->id, $namespace);
-            $allowed = $action === 'revoke'
-                ? !empty($permissions['eliminar']) || !empty($permissions['editar'])
-                : !empty($permissions['editar']);
-            if (!$allowed) {
-                return $deny('lifecycle_permission_denied');
+            if (!self::lifecyclePositionAllows($positionId, $action)) {
+                return $deny($action === 'resolve' ? 'manager_position_required' : 'direction_position_required');
             }
             return [
                 'allowed' => true,
                 'reason' => 'authorized',
                 'workplaces' => $scope['workplaces'],
-                'namespace' => $namespace,
+                'capability' => $action,
             ];
         } catch (Throwable) {
             return $deny('authorization_lookup_failed');
         }
+    }
+
+    /** M06 lifecycle grants are functional capabilities, not physical ACL modules. */
+    private static function lifecyclePositionAllows(int $positionId, string $action): bool
+    {
+        $requiredPosition = match ($action) {
+            'resolve' => self::ENCARGADO_PUESTO_ID,
+            'authorize', 'reject', 'revoke' => self::DIRECCION_OPERACIONES_PUESTO_ID,
+            default => null,
+        };
+        return $requiredPosition !== null && $positionId === $requiredPosition;
     }
 
     /** M06 read uses the existing institutional Checador ACL and canonical locality scope. */

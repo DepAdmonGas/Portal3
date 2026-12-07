@@ -474,9 +474,17 @@ $resolutionDenied = ChecadorAccessService::authorizeLifecycle(201, 'resolve');
 $approvalDenied = ChecadorAccessService::authorizeLifecycle(201, 'authorize');
 $evaluationDenied = ChecadorAccessService::authorizeEvaluation(201);
 $faltaDenied = ChecadorAccessService::authorizeFalta(201);
-$assert(!$resolutionDenied['allowed'] && !$approvalDenied['allowed']
+$assert($resolutionDenied['allowed'] && !$approvalDenied['allowed']
     && !$evaluationDenied['allowed'] && !$faltaDenied['allowed'],
-    'M06 lifecycle approvals, evaluations and FALTA remain denied without their separate existing capabilities');
+    'M06 Encargado may resolve for review while final approval, evaluations and FALTA remain separately denied');
+$login(1300);
+$directionResolve = ChecadorAccessService::authorizeLifecycle(201, 'resolve');
+$directionAuthorize = ChecadorAccessService::authorizeLifecycle(201, 'authorize');
+$directionReject = ChecadorAccessService::authorizeLifecycle(201, 'reject');
+$directionRevoke = ChecadorAccessService::authorizeLifecycle(201, 'revoke');
+$assert(!$directionResolve['allowed'] && $directionAuthorize['allowed']
+    && $directionReject['allowed'] && $directionRevoke['allowed'],
+    'M06 Dirección may authorize, reject and revoke but cannot resolve for review');
 
 $controllerSource = file_get_contents(__DIR__ . '/../app/Controllers/ChecadorController.php') ?: '';
 $diagnosticStart = strpos($controllerSource, 'private static function logM06IncidenceAccessDenial(');

@@ -9,6 +9,7 @@ use App\Core\Auth;
 use App\Core\Session;
 use App\Services\ChecadorAdministrativeIncidenceWriterGate;
 use App\Services\ChecadorAdministrativeIncidenceSqlService;
+use App\Services\ChecadorAccessService;
 use Illuminate\Database\Capsule\Manager as Capsule;
 use Illuminate\Database\Schema\Blueprint;
 
@@ -800,10 +801,29 @@ $assert(str_contains($readCreateSource, '[self::ENCARGADO_PUESTO_ID, self::DIREC
     && $revisionAuthStart !== false
     && str_contains(substr($access, $revisionAuthStart, $evaluationAuthStart - $revisionAuthStart), 'return self::authorizeIncidenceCreate('),
     'M06 read is Checador-scope plus active roles 6/13; create and revision are Encargado-only without physical M06 ACL rows');
-$assert(str_contains($access, 'ModuloDptoOperativoService::getPermiso((int) $user->id, $namespace)')
+$lifecycleStart = strpos($access, 'public static function authorizeLifecycle(');
+$lifecycleEnd = $lifecycleStart === false ? false : strpos($access, 'private static function lifecyclePositionAllows(', $lifecycleStart);
+$lifecycleSource = $lifecycleStart !== false && $lifecycleEnd !== false
+    ? substr($access, $lifecycleStart, $lifecycleEnd - $lifecycleStart) : '';
+$positionCapability = new ReflectionMethod(ChecadorAccessService::class, 'lifecyclePositionAllows');
+$positionCapability->setAccessible(true);
+$functionalAclCases = [
+    [6, 'resolve', true], [6, 'authorize', false], [6, 'reject', false], [6, 'revoke', false],
+    [13, 'resolve', false], [13, 'authorize', true], [13, 'reject', true], [13, 'revoke', true],
+    [14, 'authorize', false], [13, 'unknown', false],
+];
+$functionalAclCasesPass = true;
+foreach ($functionalAclCases as [$position, $action, $expected]) {
+    if ($positionCapability->invoke(null, $position, $action) !== $expected) { $functionalAclCasesPass = false; break; }
+}
+$assert($functionalAclCasesPass
+    && str_contains($lifecycleSource, 'self::authorize($requestedLocalityId)')
+    && str_contains($lifecycleSource, "where('estatus', 0)")
+    && str_contains($lifecycleSource, 'lifecyclePositionAllows($positionId, $action)')
+    && !str_contains($lifecycleSource, 'ModuloDptoOperativoService::getPermiso')
     && str_contains($access, 'authorizeEvaluation(')
     && str_contains($access, 'authorizeFalta('),
-    'resolution/approval, evaluation and FALTA retain their separate authorization checks');
+    'M06 lifecycle follows the approved position matrix after active-user and Checador-scope checks; evaluation and FALTA remain separate');
 $assert(str_contains($controller, 'CsrfToken::validate($csrf)')
     && str_contains($controller, 'authorizeIncidenceCreate($workplaceId)')
     && str_contains($controller, '->create('),
