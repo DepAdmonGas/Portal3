@@ -207,6 +207,8 @@
                         categoryLabel: categoryLabels[item.category] || 'Incidencia administrativa',
                         statusLabel: statusLabels[item.status] || 'Estado no disponible',
                         statusClass: item.status === 'ACTIVE' ? 'text-bg-success' : (item.status === 'PENDING_APPROVAL' || item.status === 'RESOLVED_PENDING_AUTHORIZATION' ? 'text-bg-warning' : 'text-bg-secondary'),
+                        revisionLabel: Number.isInteger(item.revision) && item.revision > 0 ? 'Revisión ' + item.revision : '',
+                        href: typeof item.href === 'string' && item.href.startsWith('/departamento-operativo/recursos-humanos/checador/incidencias/') ? item.href : '',
                         reason: item.reason || '',
                     }));
                     const m01Incidences = (Array.isArray(source.incidences) ? source.incidences : []).map((item) => {
@@ -224,6 +226,7 @@
                         statusClass: statusClass(source.attendance_status),
                         resultLabel: Number.isInteger(source.confirmed_seconds) ? 'Resultado definitivo' : 'Resultado provisional o pendiente',
                         resultClass: Number.isInteger(source.confirmed_seconds) ? 'text-bg-success' : 'text-bg-info',
+                        administrativeStatus: typeof source.administrative_status === 'string' ? source.administrative_status : '',
                         technicalLabel,
                         confirmedHours: Number.isInteger(source.confirmed_seconds)
                             ? 'Horas confirmadas: ' + this.formatSeconds(source.confirmed_seconds)

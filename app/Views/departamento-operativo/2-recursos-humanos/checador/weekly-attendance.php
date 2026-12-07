@@ -3,24 +3,14 @@ declare(strict_types=1);
 
 $escape = static fn(mixed $value): string => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
 $formatSeconds = static fn(int $seconds): string => intdiv($seconds, 3600) . ' h ' . str_pad((string) intdiv($seconds % 3600, 60), 2, '0', STR_PAD_LEFT) . ' min';
-$labels = [
-    'evaluated' => 'Evaluación disponible', 'incomplete' => 'Resultado provisional',
-    'day_off_recorded' => 'Descanso registrado', 'no_observed_event' => 'Sin marcación observada',
-    'classification_pending' => 'Pendiente de clasificación', 'pending_review' => 'Pendiente de revisión',
-    'review' => 'Requiere revisión', 'ambiguous' => 'Información por revisar',
-    'journey_unavailable' => 'Resultado no disponible', 'journey_not_evaluated' => 'Pendiente de evaluación',
-    'calculation_pending' => 'Evaluación pendiente', 'calculation_unavailable' => 'Cálculo no disponible',
-];
 $start = $weekDates !== [] ? new DateTimeImmutable($weekStart, new DateTimeZone('UTC')) : null;
 $previousWeek = $start?->modify('-7 days')->format('Y-m-d') ?? '';
 $nextWeek = $start?->modify('+7 days')->format('Y-m-d') ?? '';
-$weekdayNames = ['Monday' => 'Lunes', 'Tuesday' => 'Martes', 'Wednesday' => 'Miércoles', 'Thursday' => 'Jueves', 'Friday' => 'Viernes', 'Saturday' => 'Sábado', 'Sunday' => 'Domingo'];
-$timeLabel = static function (array $daily, string $slotKey): string {
+$weekdayNames = ['MONDAY' => 'Lun', 'TUESDAY' => 'Mar', 'WEDNESDAY' => 'Mié', 'THURSDAY' => 'Jue', 'FRIDAY' => 'Vie', 'SATURDAY' => 'Sáb', 'SUNDAY' => 'Dom'];
+$timeValue = static function (array $daily, string $slotKey): array {
     $slot = is_array($daily['slots'][$slotKey] ?? null) ? $daily['slots'][$slotKey] : [];
-    if (($slot['ambiguous'] ?? false) === true) return 'Revisar';
     $local = is_array($slot['time_local'] ?? null) ? $slot['time_local'] : [];
-    $time = trim((string) ($local['time'] ?? ''));
-    return $time !== '' ? $time : '—';
+    return ['time' => trim((string) ($local['time'] ?? '')), 'ambiguous' => ($slot['ambiguous'] ?? false) === true];
 };
 $scheduleTimes = static function (array $schedule): string {
     $segments = $schedule['horario_local']['segmentos'] ?? null;
@@ -37,29 +27,51 @@ $scheduleTimes = static function (array $schedule): string {
     }
     return implode(' · ', $times);
 };
+$longDate = static function (string $date): string {
+    if (preg_match('/\A(\d{4})-(\d{2})-(\d{2})\z/', $date, $parts) !== 1
+        || !checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1])) return $date;
+    $months = [1 => 'ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+    return (int) $parts[3] . ' ' . $months[(int) $parts[2]] . ' ' . $parts[1];
+};
+$firstWeekDate = $weekDates[0]['date'] ?? '';
+$lastWeekDate = $weekDates[6]['date'] ?? '';
 ?>
 <div id="weekly-attendance-container" class="mt-3 mb-5" x-data="as01WeeklyAttendance()"
      data-week-start="<?= $escape($weekStart) ?>"
      data-workplace-id="<?= (int) ($selectedWorkplaceId ?? 0) ?>"
      data-data-url="<?= $escape($weeklyDataUrl ?? '') ?>"
      data-detail-url="<?= $escape($weeklyDetailUrl ?? '') ?>">
-    <section class="card mb-3" aria-label="Filtros de asistencia semanal">
-        <div class="card-body d-flex flex-wrap align-items-end gap-3">
-            <div class="me-auto">
-                <div class="small text-body-secondary">Localidad autorizada</div>
-                <div class="fw-semibold" data-weekly-workplace-name><?= $escape(trim((string) ($selectedWorkplaceName ?? '')) ?: 'Sin localidad seleccionada') ?></div>
-            </div>
-            <form class="d-flex flex-wrap align-items-end gap-2" x-on:submit.prevent="loadWeek()">
-                <div>
-                    <label class="form-label mb-1" for="weekly-start">Semana desde el lunes</label>
-                    <input class="form-control form-control-sm" type="date" id="weekly-start" name="week_start" value="<?= $escape($weekStart) ?>" required x-model="weekStart">
-                </div>
-                <button class="btn btn-primary btn-sm" type="submit" x-bind:disabled="loading"><i class="ti ti-search me-1" aria-hidden="true"></i>Consultar</button>
-                <?php if ($start !== null): ?>
-                    <button class="btn btn-outline-primary btn-sm" type="button" aria-label="Semana anterior" x-on:click="changeWeek('<?= $escape($previousWeek) ?>')"><i class="ti ti-chevron-left" aria-hidden="true"></i><span class="visually-hidden">Semana anterior</span></button>
-                    <button class="btn btn-outline-primary btn-sm" type="button" aria-label="Semana siguiente" x-on:click="changeWeek('<?= $escape($nextWeek) ?>')"><i class="ti ti-chevron-right" aria-hidden="true"></i><span class="visually-hidden">Semana siguiente</span></button>
+    <section class="card shadow-sm mb-3" aria-label="Filtros de asistencia semanal">
+        <div class="card-body py-2">
+            <div class="d-flex flex-wrap align-items-center gap-3">
+                <?php if (!empty($moduleStationSelectorInline) && !empty($moduleStationSelector)): ?>
+                    <div class="flex-shrink-0" style="width: min(18rem, 100%)" data-weekly-locality-selector><?= $moduleStationSelector ?></div>
                 <?php endif; ?>
-            </form>
+                <div class="me-auto small text-body-secondary" aria-label="Contexto de consulta">
+                    <?php if ($firstWeekDate !== '' && $lastWeekDate !== ''): ?>
+                        <span class="fw-semibold text-body">Semana:</span> <span><?= $escape($longDate($firstWeekDate)) ?> — <?= $escape($longDate($lastWeekDate)) ?></span>
+                    <?php else: ?>
+                        <span>Selecciona una semana</span>
+                    <?php endif; ?>
+                </div>
+                <form class="d-flex flex-wrap align-items-end gap-2" x-on:submit.prevent="loadWeek()">
+                    <?php if ($start !== null): ?>
+                        <button class="btn btn-outline-secondary btn-sm" type="button" aria-label="Semana anterior" title="Semana anterior" x-on:click="changeWeek('<?= $escape($previousWeek) ?>')"><i class="ti ti-chevron-left" aria-hidden="true"></i></button>
+                    <?php endif; ?>
+                    <div>
+                        <label class="form-label small mb-1" for="weekly-start">Semana laboral</label>
+                        <input class="form-control form-control-sm" type="date" id="weekly-start" name="week_start" value="<?= $escape($weekStart) ?>" required x-model="weekStart">
+                    </div>
+                    <button class="btn btn-primary btn-sm" type="submit" x-bind:disabled="loading"><i class="ti ti-search me-1" aria-hidden="true"></i>Consultar</button>
+                    <?php if ($start !== null): ?>
+                        <button class="btn btn-outline-secondary btn-sm" type="button" aria-label="Semana siguiente" title="Semana siguiente" x-on:click="changeWeek('<?= $escape($nextWeek) ?>')"><i class="ti ti-chevron-right" aria-hidden="true"></i></button>
+                    <?php endif; ?>
+                </form>
+                <div class="input-group input-group-sm" style="max-width: 18rem">
+                    <span class="input-group-text"><i class="ti ti-search" aria-hidden="true"></i></span>
+                    <input class="form-control" type="search" id="weekly-worker-search" placeholder="Colaborador o número" aria-label="Buscar por nombre o número de empleado" x-model="workerSearch" x-on:input.debounce.200ms="filterWorker()">
+                </div>
+            </div>
         </div>
     </section>
 
@@ -68,45 +80,31 @@ $scheduleTimes = static function (array $schedule): string {
     <?php if ($stateMessage !== ''): ?><div class="alert alert-warning py-2" role="status"><?= $escape($stateMessage) ?></div><?php endif; ?>
 
     <div class="card" data-weekly-results>
-        <div class="card-body">
-            <div class="d-flex flex-wrap align-items-end justify-content-between gap-3 mb-3">
-                <div class="d-flex flex-wrap gap-2 small" aria-label="Periodo consultado">
-                    <?php if ($weekDates !== []): ?>
-                        <span class="badge text-bg-light border"><strong class="text-body">Semana:</strong> <?= $escape($weekStart) ?> — <?= $escape((string) end($weekDates)['date']) ?></span>
-                    <?php endif; ?>
-                    <span class="badge text-bg-light border"><strong class="text-body">Localidad:</strong> <?= $escape(trim((string) ($selectedWorkplaceName ?? '')) ?: 'No confirmada') ?></span>
-                </div>
-                <div class="d-flex align-items-center gap-2">
-                    <label class="form-label small mb-0" for="weekly-worker-search">Colaborador</label>
-                    <input class="form-control form-control-sm" style="min-width: 15rem" type="search" id="weekly-worker-search" placeholder="Nombre o número de empleado" aria-label="Buscar por nombre o número de empleado" x-model="workerSearch" x-on:input.debounce.200ms="filterWorker()">
-                </div>
+        <div class="card-header py-2 bg-transparent border-bottom">
+            <div class="d-flex flex-wrap align-items-center gap-2 small" aria-label="Estados de asistencia">
+                <span class="badge text-bg-success">Confirmado</span><span class="badge text-bg-info">Provisional</span>
+                <span class="badge text-bg-primary">Descanso</span><span class="badge text-bg-warning">Incidencia</span>
+                <span class="badge text-bg-secondary">Sin marcación</span>
             </div>
-
-            <div class="d-flex flex-wrap gap-2 small mb-3" aria-label="Estados de asistencia">
-                <span class="badge text-bg-success">Confirmado</span>
-                <span class="badge text-bg-info">Provisional</span>
-                <span class="badge text-bg-primary">Descanso</span>
-                <span class="badge text-bg-warning">Incidencia administrativa</span>
-                <span class="badge text-bg-secondary">No confirmado</span>
-            </div>
-
+        </div>
+        <div class="card-body p-2 p-md-3">
             <?php if ($weeklyRows !== [] && $weekDates !== []): ?>
                 <div class="table-responsive" data-weekly-table-scroll>
-                    <table class="table table-striped table-bordered align-middle mb-0 w-100 portal-table" id="checador-weekly-attendance-table" style="font-size: .8rem; min-width: 1180px" data-weekly-attendance-table data-portal-table-selection="false">
-                        <caption class="visually-hidden">Marcaciones observadas y proyecciones persistidas de asistencia semanal por colaborador</caption>
+                    <table class="table table-striped table-bordered align-middle mb-0 w-100 portal-table" id="checador-weekly-attendance-table" style="font-size: .8rem; min-width: 1120px" data-weekly-attendance-table data-portal-table-selection="false">
+                        <caption class="visually-hidden">Resumen semanal de asistencia por colaborador. Selecciona Detalle para consultar la información del día.</caption>
                         <thead><tr>
-                            <th scope="col" class="text-nowrap bg-body" style="position: sticky; left: 0; top: 0; z-index: 4; min-width: 15rem">Colaborador</th>
+                            <th scope="col" class="text-nowrap bg-body" style="position: sticky; left: 0; top: 0; z-index: 4; min-width: 14rem">Colaborador</th>
                             <?php foreach ($weekDates as $day): ?>
-                                <th scope="col" class="text-center text-nowrap bg-body" style="position: sticky; top: 0; z-index: 3; min-width: 9rem">
-                                    <?= $escape($weekdayNames[$day['weekday'] ?? ''] ?? $day['label']) ?><div class="small text-body-secondary fw-normal"><?= $escape($day['date']) ?></div>
+                                <th scope="col" class="text-center text-nowrap bg-body" style="position: sticky; top: 0; z-index: 3; min-width: 7rem">
+                                    <?= $escape($weekdayNames[strtoupper((string) ($day['weekday'] ?? ''))] ?? $day['label']) ?><div class="small text-body-secondary fw-normal"><?= $escape($longDate((string) $day['date'])) ?></div>
                                 </th>
                             <?php endforeach; ?>
-                            <th scope="col" class="text-nowrap bg-body" style="position: sticky; top: 0; z-index: 3; min-width: 10rem">Horas confirmadas</th>
+                            <th scope="col" class="text-nowrap bg-body" style="position: sticky; top: 0; z-index: 3; min-width: 8rem">Total semanal</th>
                         </tr></thead>
                         <tbody>
                         <?php foreach ($weeklyRows as $row): ?>
                             <tr>
-                                <th scope="row" class="bg-body" style="position: sticky; left: 0; z-index: 2; min-width: 15rem">
+                                <th scope="row" class="bg-body" style="position: sticky; left: 0; z-index: 2; min-width: 14rem">
                                     <span class="fw-semibold d-block"><?= $escape($row['name']) ?></span>
                                     <?php if (trim((string) ($row['employee_number'] ?? '')) !== ''): ?><span class="small text-body-secondary"><?= $escape($row['employee_number']) ?></span><?php endif; ?>
                                 </th>
@@ -116,49 +114,57 @@ $scheduleTimes = static function (array $schedule): string {
                                     $projected = $row['projection']['days'][$date] ?? [];
                                     $schedule = is_array($daily['schedule'] ?? null) ? $daily['schedule'] : [];
                                     $scheduleClock = $scheduleTimes($schedule);
-                                    $finalExit = $timeLabel(is_array($daily) ? $daily : [], is_array($daily['slots']['EXIT:2'] ?? null) && is_array($daily['slots']['EXIT:2']['time_local'] ?? null) ? 'EXIT:2' : 'EXIT:1');
-                                    $arrival = $timeLabel(is_array($daily) ? $daily : [], 'ENTRY:1');
                                     $status = (string) ($daily['status'] ?? 'journey_unavailable');
-                                    $statusLabel = $labels[$status] ?? 'Resultado no confirmado';
-                                    $statusClass = match ($status) {
-                                        'evaluated', 'day_off_recorded' => 'text-bg-success',
-                                        'incomplete', 'journey_not_evaluated', 'calculation_pending' => 'text-bg-info',
-                                        'ambiguous', 'review', 'pending_review', 'classification_pending' => 'text-bg-warning',
-                                        'no_observed_event' => 'text-bg-secondary',
-                                        'journey_unavailable', 'calculation_unavailable' => 'text-bg-danger',
-                                        default => 'text-bg-light border text-body',
+                                    $slotValues = [
+                                        'ENTRY:1' => ['time' => '', 'ambiguous' => false], 'EXIT:1' => ['time' => '', 'ambiguous' => false],
+                                        'ENTRY:2' => ['time' => '', 'ambiguous' => false], 'EXIT:2' => ['time' => '', 'ambiguous' => false],
+                                    ];
+                                    if (is_array($daily)) $slotValues = array_replace($slotValues, [
+                                        'ENTRY:1' => $timeValue($daily, 'ENTRY:1'), 'EXIT:1' => $timeValue($daily, 'EXIT:1'),
+                                        'ENTRY:2' => $timeValue($daily, 'ENTRY:2'), 'EXIT:2' => $timeValue($daily, 'EXIT:2'),
+                                    ]);
+                                    $entry = $slotValues['ENTRY:1']['time'] !== '' ? $slotValues['ENTRY:1']['time'] : $slotValues['ENTRY:2']['time'];
+                                    $exit = $slotValues['EXIT:2']['time'] !== '' ? $slotValues['EXIT:2']['time'] : $slotValues['EXIT:1']['time'];
+                                    $hasTimedMark = array_filter($slotValues, static fn(array $slot): bool => $slot['time'] !== '') !== [];
+                                    $hasMarks = $hasTimedMark || array_filter($slotValues, static fn(array $slot): bool => $slot['ambiguous']) !== [];
+                                    $hasAmbiguousMark = array_filter($slotValues, static fn(array $slot): bool => $slot['ambiguous']) !== [];
+                                    $markSummary = $hasTimedMark
+                                        ? ($entry !== '' && $exit !== '' ? $entry . ' — ' . $exit : ($entry !== '' ? $entry : $exit))
+                                        : ($hasAmbiguousMark ? 'Marcación por revisar' : '');
+                                    $hasIncident = !empty($daily['authorized_lateness']) || (int) ($daily['incidence_count'] ?? 0) > 0;
+                                    $isRest = ($schedule['estado_jornada'] ?? '') === 'DAY_OFF' || ($projected['status'] ?? '') === 'rest';
+                                    $secondsConfirmed = is_int($projected['seconds'] ?? null);
+                                    $unavailable = in_array($status, ['ambiguous', 'journey_unavailable', 'punches_unavailable', 'calculation_unavailable'], true);
+                                    $dayState = match (true) {
+                                        $daily === null => ['No confirmado', 'text-bg-secondary'],
+                                        !empty($daily['authorized_lateness']) => ['Retardo autorizado', 'text-bg-warning'],
+                                        $hasIncident => ['Incidencia', 'text-bg-warning'],
+                                        $isRest => ['Descanso', 'text-bg-primary'],
+                                        $secondsConfirmed => ['Confirmado', 'text-bg-success'],
+                                        $hasMarks && !$unavailable => ['Provisional', 'text-bg-info'],
+                                        !$hasMarks && $status === 'no_observed_event' => ['Sin marcación', 'text-bg-secondary'],
+                                        default => ['No confirmado', 'text-bg-secondary'],
                                     };
+                                    $scheduleStatus = strtoupper((string) ($schedule['estado_jornada'] ?? ''));
+                                    $scheduleText = $scheduleStatus === 'DAY_OFF' ? 'Descanso programado'
+                                        : ($scheduleClock !== '' ? $scheduleClock
+                                            : (in_array($scheduleStatus, ['UNSCHEDULED', 'UNSCHEDULED_DAY'], true)
+                                                || ($schedule === [] && ($daily['schedule_error'] ?? '') === 'unassigned') ? 'Sin programación'
+                                                : (trim((string) ($schedule['nombre'] ?? '')) !== '' ? (string) $schedule['nombre'] : '')));
                                 ?>
                                     <td class="text-center" data-order="<?= $escape($date) ?>">
-                                        <?php if (!is_array($daily)): ?>
-                                            <span class="badge text-bg-secondary">No confirmado</span>
-                                        <?php else: ?>
-                                            <?php if (($schedule['estado_jornada'] ?? '') === 'DAY_OFF'): ?>
-                                                <div><span class="badge text-bg-primary">Descanso programado</span></div>
-                                            <?php elseif (trim((string) ($schedule['nombre'] ?? '')) !== ''): ?>
-                                                <div class="small text-body-secondary text-truncate" title="<?= $escape($schedule['nombre']) ?>"><?= $escape($schedule['nombre']) ?></div>
-                                            <?php elseif (!empty($daily['schedule_error'])): ?>
-                                                <div class="small text-body-secondary">Horario no confirmado</div>
-                                            <?php endif; ?>
-                                            <?php if ($scheduleClock !== ''): ?><div class="small text-body-secondary">Horario: <?= $escape($scheduleClock) ?></div><?php endif; ?>
-                                            <div class="small text-nowrap">Entrada <strong><?= $escape($arrival) ?></strong></div>
-                                            <div class="small text-nowrap">Salida <strong><?= $escape($finalExit) ?></strong></div>
-                                            <span class="badge rounded-pill <?= $escape($statusClass) ?> mt-1"><?= $escape($statusLabel) ?></span>
-                                            <div><span class="badge rounded-pill <?= is_int($projected['seconds'] ?? null) ? 'text-bg-success' : 'text-bg-info' ?> mt-1"><?= is_int($projected['seconds'] ?? null) ? 'Resultado definitivo' : 'Resultado provisional o pendiente' ?></span></div>
-                                            <?php if (is_int($projected['seconds'] ?? null)): ?><div class="small fw-semibold mt-1"><?= $escape($formatSeconds($projected['seconds'])) ?> confirmadas</div><?php endif; ?>
-                                            <?php if (!empty($daily['authorized_lateness'])): ?><div class="mt-1"><span class="badge rounded-pill text-bg-success">Retardo autorizado</span></div><?php endif; ?>
-                                            <?php if (empty($daily['authorized_lateness']) && is_string($daily['weekly_administrative_status_label'] ?? null) && $daily['weekly_administrative_status_label'] !== ''): ?><div class="small text-body-secondary mt-1">Resultado técnico: <?= $escape($daily['weekly_administrative_status_label']) ?></div><?php endif; ?>
-                                            <?php if (($daily['incidence_count'] ?? null) !== null && $daily['incidence_count'] > 0): ?><div class="small text-body-secondary mt-1"><?= (int) $daily['incidence_count'] ?> incidencia<?= $daily['incidence_count'] === 1 ? '' : 's' ?></div><?php elseif (($daily['incidence_count'] ?? null) === null): ?><div class="small text-body-secondary mt-1">Incidencias no confirmadas</div><?php endif; ?>
-                                            <button type="button" class="btn btn-link btn-sm p-0 mt-1" data-weekly-detail data-worker-id="<?= (int) $row['worker_id'] ?>" data-date="<?= $escape($date) ?>">Ver detalle</button>
-                                        <?php endif; ?>
+                                        <?php if ($scheduleText !== ''): ?><div class="small text-body-secondary text-truncate mb-1" title="<?= $escape($scheduleText) ?>"><?= $escape($scheduleText) ?></div><?php endif; ?>
+                                        <?php if ($markSummary !== ''): ?><div class="small fw-semibold text-nowrap mb-1"><?= $escape($markSummary) ?></div><?php endif; ?>
+                                        <?php if (empty($daily['authorized_lateness']) && $hasIncident && (int) ($daily['incidence_count'] ?? 0) > 1): ?><span class="badge rounded-pill <?= $escape($dayState[1]) ?>" title="Incidencias administrativas"><?= (int) $daily['incidence_count'] ?> incidencias</span>
+                                        <?php else: ?><span class="badge rounded-pill <?= $escape($dayState[1]) ?>"><?= $escape($dayState[0]) ?></span><?php endif; ?>
+                                        <div><button type="button" class="btn btn-link btn-sm p-0 mt-1" data-weekly-detail data-worker-id="<?= (int) $row['worker_id'] ?>" data-date="<?= $escape($date) ?>">Detalle</button></div>
                                     </td>
                                 <?php endforeach; ?>
                                 <td>
                                     <?php if (is_int($row['total_seconds'] ?? null)): ?>
-                                        <span class="badge text-bg-success">Total confirmado</span><div class="fw-semibold mt-1"><?= $escape($formatSeconds($row['total_seconds'])) ?></div>
+                                        <span class="badge text-bg-success">Confirmado</span><div class="fw-semibold mt-1 text-nowrap"><?= $escape($formatSeconds($row['total_seconds'])) ?></div>
                                     <?php else: ?>
-                                        <span class="badge text-bg-info">Total parcial o pendiente</span>
-                                        <?php if (is_int($row['projection']['partial_seconds'] ?? null)): ?><div class="fw-semibold mt-1"><?= $escape($formatSeconds($row['projection']['partial_seconds'])) ?> parciales</div><?php else: ?><div class="small text-body-secondary mt-1">No hay total semanal confirmado</div><?php endif; ?>
+                                        <?php if (is_int($row['projection']['partial_seconds'] ?? null)): ?><span class="badge text-bg-info">Parcial</span><div class="fw-semibold mt-1 text-nowrap"><?= $escape($formatSeconds($row['projection']['partial_seconds'])) ?></div><?php else: ?><span class="badge text-bg-secondary">Pendiente</span><?php endif; ?>
                                     <?php endif; ?>
                                 </td>
                             </tr>
@@ -166,7 +172,7 @@ $scheduleTimes = static function (array $schedule): string {
                         </tbody>
                     </table>
                 </div>
-                <p class="small text-body-secondary mt-2 mb-0">Las horas confirmadas proceden de resultados persistidos. Los días no confirmados no se suman ni se consideran cero.</p>
+                <p class="small text-body-secondary mt-2 mb-0">El total suma únicamente resultados semanales confirmados.</p>
             <?php elseif ($stateMessage === '' && $weekDates !== []): ?>
                 <p class="text-muted mb-0" role="status">No se encontraron colaboradores confirmados para esta semana.</p>
             <?php else: ?>
@@ -197,18 +203,21 @@ $scheduleTimes = static function (array $schedule): string {
                         </section>
                         <section class="mb-3" aria-labelledby="as01-detail-result-heading">
                             <h3 class="h6" id="as01-detail-result-heading">Resultado de asistencia</h3>
-                            <span class="badge rounded-pill" x-bind:class="detail.statusClass" x-text="detail.statusLabel"></span>
-                            <span class="badge rounded-pill ms-1" x-bind:class="detail.resultClass" x-text="detail.resultLabel"></span>
-                            <span class="badge rounded-pill text-bg-success ms-1" x-show="detail.authorizedLateness">Retardo autorizado</span>
-                            <div class="small mt-2" x-show="detail.confirmedHours" x-text="detail.confirmedHours"></div>
-                            <div class="small text-body-secondary mt-1" x-show="detail.technicalLabel" x-text="detail.technicalLabel"></div>
+                            <div class="d-flex flex-wrap gap-2">
+                                <span class="badge rounded-pill" x-bind:class="detail.statusClass" x-text="detail.statusLabel"></span>
+                                <span class="badge rounded-pill" x-bind:class="detail.resultClass" x-text="detail.resultLabel"></span>
+                                <span class="badge rounded-pill text-bg-success" x-show="detail.authorizedLateness">Retardo autorizado</span>
+                            </div>
+                            <p class="small mb-0 mt-2" x-show="detail.technicalLabel"><strong>Técnico:</strong> <span x-text="detail.technicalLabel"></span></p>
+                            <p class="small text-body-secondary mb-0 mt-1" x-show="detail.administrativeStatus"><strong>Administrativo:</strong> <span x-text="detail.administrativeStatus"></span></p>
+                            <p class="small fw-semibold mb-0 mt-2" x-show="detail.confirmedHours" x-text="detail.confirmedHours"></p>
                         </section>
                         <section aria-labelledby="as01-detail-incidences-heading">
                             <h3 class="h6" id="as01-detail-incidences-heading">Incidencias administrativas</h3>
                             <template x-if="detail.incidences.length === 0 && detail.incidenceReasonStatus === 'ready'"><p class="text-body-secondary">No se encontraron incidencias para este colaborador y fecha.</p></template>
                             <template x-if="detail.incidenceReasonStatus === 'not_authorized'"><p class="text-body-secondary">El motivo administrativo no está disponible para este perfil.</p></template>
                             <template x-if="detail.incidenceReasonStatus === 'unavailable'"><p class="alert alert-warning py-2" role="status">No se pudo confirmar la lectura de motivos administrativos.</p></template>
-                            <div class="list-group" x-show="detail.incidences.length > 0"><template x-for="(incidence, index) in detail.incidences" :key="index"><div class="list-group-item px-0"><div class="d-flex flex-wrap gap-2 align-items-center"><span class="fw-semibold" x-text="incidence.categoryLabel"></span><span class="badge rounded-pill" x-bind:class="incidence.statusClass" x-text="incidence.statusLabel"></span></div><p class="mb-0 mt-1" x-text="incidence.reason || 'Motivo original no disponible'"></p></div></template></div>
+                            <div class="list-group" x-show="detail.incidences.length > 0"><template x-for="(incidence, index) in detail.incidences" :key="index"><div class="list-group-item px-0"><div class="d-flex flex-wrap gap-2 align-items-center"><span class="fw-semibold" x-text="incidence.categoryLabel"></span><span class="badge rounded-pill" x-bind:class="incidence.statusClass" x-text="incidence.statusLabel"></span><span class="small text-body-secondary" x-show="incidence.revisionLabel" x-text="incidence.revisionLabel"></span><a class="small" x-show="incidence.href" x-bind:href="incidence.href">Ver incidencia</a></div><p class="mb-0 mt-1" x-text="incidence.reason || 'Motivo original no disponible'"></p></div></template></div>
                             <template x-if="detail.m01Incidences.length > 0"><p class="small text-body-secondary mt-2 mb-0" x-text="detail.m01Incidences.join(' · ')"></p></template>
                         </section>
                     </div>

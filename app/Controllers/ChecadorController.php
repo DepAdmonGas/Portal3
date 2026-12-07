@@ -125,6 +125,11 @@ final class ChecadorController extends BaseController
             ? self::weeklyAttendanceModel($workplaceId, $weekStart, $dates, $authorizedIds)
             : ['rows' => [], 'message' => ''];
         if (($model['message'] ?? '') !== '') $message = (string) $model['message'];
+        Breadcrumb::add('Home', '/home');
+        Breadcrumb::add('Dirección de Operaciones', '/departamento-operativo');
+        Breadcrumb::add('Recursos Humanos', '/departamento-operativo/recursos-humanos');
+        Breadcrumb::add('Checador', '/departamento-operativo/recursos-humanos/checador');
+        Breadcrumb::add('Asistencia semanal', '');
         $this->renderWeeklyAttendance($access, $workplaceId, $weekStart, $dates, $model['rows'] ?? [], $message);
     }
 
@@ -210,7 +215,9 @@ final class ChecadorController extends BaseController
                 $incidenceReasons[] = [
                     'category' => (string) ($incidence['category'] ?? ''),
                     'status' => (string) ($incidence['current_status'] ?? ''),
+                    'revision' => (int) ($incidence['current_revision'] ?? 0),
                     'reason' => is_string($revisions[0]['reason'] ?? null) ? $revisions[0]['reason'] : null,
+                    'href' => '/departamento-operativo/recursos-humanos/checador/incidencias/' . $workerId . '/' . rawurlencode($date),
                 ];
             }
         }
@@ -268,6 +275,8 @@ final class ChecadorController extends BaseController
             'title' => 'Asistencia semanal',
             'moduleStationKey' => ChecadorAccessService::MODULE_KEY,
             'moduleStationForceSelector' => (int) ($access['position_id'] ?? 0) === 13,
+            'moduleStationSelectorInline' => true,
+            'nombreBadgeEstacion' => $workplaceName,
             'selectedWorkplaceId' => $workplaceId,
             'selectedWorkplaceName' => $workplaceName,
             'weekStart' => $weekStart,
