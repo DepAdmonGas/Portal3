@@ -2976,6 +2976,8 @@ final class ChecadorController extends BaseController
         $capabilityGrantAccess = $user !== null
             ? (new ChecadorPermissionGrantAdminService())->actorAccess((int) $user->id)
             : ['can_read' => false, 'can_write' => false];
+        $canEditIncidenceAuthorizationRules = $workplaceId !== null
+            && (ChecadorAccessService::authorizeIncidenceAuthorizationRules($workplaceId)['allowed'] ?? false) === true;
 
         Breadcrumb::add('Home', '/home');
         Breadcrumb::add('Dirección de Operaciones', '/departamento-operativo');
@@ -2992,6 +2994,7 @@ final class ChecadorController extends BaseController
                 'selectedWorkplaceName' => $workplaceName,
                 'configuration' => $configuration,
                 'persistedIncidencePolicy' => $persistedIncidencePolicy,
+                'canEditIncidenceAuthorizationRules' => $canEditIncidenceAuthorizationRules,
                 'deviceLink' => $deviceLink,
                 'administrativePinPanel' => $administrativePinPanel,
                 'administrativePinFeedback' => $administrativePinFeedback,
@@ -2999,7 +3002,7 @@ final class ChecadorController extends BaseController
                 'configurationFeedback' => Session::pull('checador_configuration_feedback', null),
                 'attendancePolicyWritesEnabled' => !$demoMode
                     && !empty($configuration['permissions']['policy_edit'])
-                    && \App\Services\ChecadorDailyReadService::attendancePolicyApiPostOperationsEnabled(),
+                    && \App\Services\ChecadorAttendancePolicyStoreService::writesEnabled(),
                 'm11ConfigurationWritesEnabled' => !$demoMode && (
                     !empty($configuration['permissions']['positions_edit'])
                     || !empty($configuration['permissions']['reader_profile_edit'])
@@ -3764,13 +3767,43 @@ final class ChecadorController extends BaseController
         $toleranceText = is_scalar($tolerance) ? trim((string) $tolerance) : '';
         $toleranceInteger = preg_match('/\A(?:0|[1-9][0-9]*)\z/D', $toleranceText) === 1
             ? filter_var($toleranceText, FILTER_VALIDATE_INT) : false;
+        $deadlineText = is_scalar($deadline) ? trim((string) $deadline) : '';
+        $deadlineInteger = preg_match('/\A(?:0|[1-9][0-9]*)\z/D', $deadlineText) === 1
+            ? filter_var($deadlineText, FILTER_VALIDATE_INT) : false;
         $thresholdInteger = $thresholdProvided && preg_match('/\A(?:0|[1-9][0-9]*)\z/D', $thresholdText) === 1
             ? filter_var($thresholdText, FILTER_VALIDATE_INT) : false;
         $thresholdValid = !$thresholdFieldPresent
             || (is_scalar($thresholdRaw) && ($thresholdText === ''
                 || ($toleranceInteger !== false && $thresholdInteger !== false && (int) $thresholdInteger > (int) $toleranceInteger)));
         $classificationFields = ['early_entry_allowed_minutes', 'duplicate_punch_window_minutes', 'exit_priority_window_minutes'];
-        $classificationInput = array_intersect_key($input, array_flip($classificationFields));
+        $classificationRaw = array_intersect_key($input, array_flip($classificationFields));
+        $classificationInput = [];
+        foreach ($classificationRaw as $field => $rawValue) {
+            $text = is_scalar($rawValue) ? trim((string) $rawValue) : '';
+            $classificationInput[$field] = preg_match('/\A(?:0|[1-9][0-9]*)\z/D', $text) === 1
+                ? filter_var($text, FILTER_VALIDATE_INT) : false;
+        }
+        $ruleTypes = ['AUTHORIZED_LATENESS', 'AUTHORIZED_EARLY_DEPARTURE', 'VACATION', 'PERMISSION', 'DISABILITY', 'OFFICIAL_MISSION'];
+        $rulesRaw = $input['incidence_authorization_rules'] ?? null;
+        $rulesProvided = array_key_exists('incidence_authorization_rules', $input);
+        $incidenceRules = null;
+        $rulesValid = true;
+        if ($rulesProvided) {
+            if (!is_array($rulesRaw) || count($rulesRaw) !== count($ruleTypes)) {
+                $rulesValid = false;
+            } else {
+                $incidenceRules = [];
+                foreach ($ruleTypes as $type) {
+                    $value = $rulesRaw[$type] ?? null;
+                    if (!in_array($value, ['0', '1', 0, 1, false, true], true)) {
+                        $rulesValid = false;
+                        break;
+                    }
+                    $incidenceRules[$type] = in_array($value, ['1', 1, true], true);
+                }
+                foreach (array_keys($rulesRaw) as $type) if (!in_array($type, $ruleTypes, true)) $rulesValid = false;
+            }
+        }
         $idempotencyKey = is_string($input['idempotency_key'] ?? null) ? trim($input['idempotency_key']) : '';
         $redirect = self::configurationHref($workplaceId);
         $jsonFail = static function (int $status, string $code, string $message, array $metadata = []): never {
@@ -3785,7 +3818,14 @@ final class ChecadorController extends BaseController
 
         if ($workplaceId === null || !self::isCivilDate($effectiveDate)
             || !is_scalar($tolerance) || !is_scalar($deadline)
+            || $toleranceInteger === false || $toleranceInteger > 120
+            || $deadlineInteger === false || $deadlineInteger > 30
             || !$thresholdValid
+            || !$rulesValid
+            || (count($classificationInput) > 0 && (count($classificationInput) !== 3
+                || $classificationInput['early_entry_allowed_minutes'] === false || $classificationInput['early_entry_allowed_minutes'] > 10
+                || $classificationInput['duplicate_punch_window_minutes'] === false || $classificationInput['duplicate_punch_window_minutes'] < 1 || $classificationInput['duplicate_punch_window_minutes'] > 10
+                || $classificationInput['exit_priority_window_minutes'] === false || $classificationInput['exit_priority_window_minutes'] < 30 || $classificationInput['exit_priority_window_minutes'] > 120))
             || !preg_match('/\A[A-Za-z0-9._:-]{1,64}\z/', $idempotencyKey)
             || (string) ($input['confirm_policy'] ?? '') !== '1') {
             $message = !$thresholdValid
@@ -3803,14 +3843,19 @@ final class ChecadorController extends BaseController
             self::configurationFeedback('error', 'No tienes permiso específico para editar políticas en el centro seleccionado.', $workplaceId);
             self::redirect($redirect);
         }
+        if ($rulesProvided && !ChecadorAccessService::authorizeIncidenceAuthorizationRules($workplaceId)['allowed']) {
+            if ($wantsJson) $jsonFail(403, 'direction_rules_permission_required', 'Sólo Dirección autorizada puede editar las reglas de autorización de incidencias.');
+            self::configurationFeedback('error', 'Sólo Dirección autorizada puede editar las reglas de autorización de incidencias.', $workplaceId);
+            self::redirect($redirect);
+        }
         if (ChecadorDailyReadService::demoModeEnabled()) {
             if ($wantsJson) $jsonFail(403, 'demo_mode', 'El modo demostración no permite guardar políticas operativas.');
             self::configurationFeedback('error', 'El modo demostración no permite guardar políticas operativas.', $workplaceId);
             self::redirect($redirect);
         }
-        if (!ChecadorDailyReadService::attendancePolicyApiPostOperationsEnabled()) {
-            if ($wantsJson) $jsonFail(403, 'api_post_disabled', 'La edición de políticas M11 no está habilitada en este entorno.');
-            self::configurationFeedback('error', 'La edición de políticas M11 no está habilitada en este entorno.', $workplaceId);
+        if (!\App\Services\ChecadorAttendancePolicyStoreService::writesEnabled()) {
+            if ($wantsJson) $jsonFail(403, 'm11_writer_cut_not_enabled', 'La edición M11 sigue cerrada hasta confirmar el corte coordinado del escritor API.');
+            self::configurationFeedback('error', 'La edición M11 sigue cerrada hasta confirmar el corte coordinado del escritor API.', $workplaceId);
             self::redirect($redirect);
         }
         $user = Auth::user();
@@ -3819,38 +3864,37 @@ final class ChecadorController extends BaseController
             self::configurationFeedback('error', 'La sesión ya no es válida. Inicia sesión nuevamente.', $workplaceId);
             self::redirect($redirect);
         }
-        $saved = (new ChecadorDailyReadService())->createAttendancePolicy(
-            $user, $workplaceId, $effectiveDate, $tolerance, $deadline,
-            $thresholdProvided ? $thresholdText : null, $thresholdProvided, $idempotencyKey,
-            $classificationInput === [] ? null : $classificationInput
+        $saved = (new \App\Services\ChecadorAttendancePolicyStoreService())->createVersion(
+            (int) $user->id, $workplaceId, $effectiveDate, (int) $toleranceInteger, (int) $deadlineInteger,
+            $thresholdProvided ? (int) $thresholdInteger : null,
+            $classificationInput === [] ? null : $classificationInput,
+            $incidenceRules,
+            $idempotencyKey
         );
         if (!($saved['ok'] ?? false)) {
-            $errorData = is_array($saved['error'] ?? null) ? $saved['error'] : [];
-            $error = (string) ($errorData['kind'] ?? $saved['error'] ?? 'attendance_policy_write_failed');
-            $apiCode = (string) ($errorData['api_code'] ?? '');
-            $apiHttpStatus = (int) ($errorData['status'] ?? 0);
+            $error = (string) ($saved['error'] ?? 'attendance_policy_write_failed');
             $status = match ($error) {
-                'api_authorization', 'permission_denied', 'api_post_disabled', 'demo_operation_blocked' => 403,
-                'idempotency_conflict', 'administrative_conflict' => 409,
-                'bad_request', 'policy_validation' => 422,
-                'api_authentication' => 401,
+                'workplace_not_found' => 404,
+                'idempotency_conflict', 'policy_version_date_conflict' => 409,
+                'invalid_policy_input', 'policy_must_be_prospective', 'policy_threshold_incompatible', 'incidence_rules_not_configured', 'classification_policy_not_configured' => 422,
+                'm11_writer_cut_not_enabled', 'workplace_timezone_unresolved' => 403,
                 default => 503,
             };
             $message = match ($error) {
-                'permission_denied' => 'No tienes autorización efectiva para editar la política de esta localidad.',
-                'api_authorization' => 'El API no autorizó la localidad o la edición de esta política.',
-                'api_post_disabled' => 'La edición de políticas M11 no está habilitada en este entorno.',
-                'demo_operation_blocked' => 'El modo demostración no permite guardar políticas operativas.',
-                'api_authentication' => 'La autenticación para consultar el escritor de asistencia no está disponible.',
-                'idempotency_conflict', 'administrative_conflict' => 'La solicitud entra en conflicto con una versión existente. Conserva la clave sólo para reintentar los mismos valores.',
-                'bad_request', 'policy_validation' => 'El API rechazó la fecha o los valores de la nueva versión. Revisa la tolerancia y el umbral.',
-                'attendance_policy_readback_mismatch' => 'El API aceptó la solicitud, pero la lectura posterior no confirmó los mismos valores.',
-                default => 'No fue posible confirmar la política mediante el escritor de asistencia. Consulta el estado antes de reintentar.',
+                'workplace_not_found' => 'La localidad ya no está disponible.',
+                'm11_writer_cut_not_enabled' => 'La escritura M11 sigue cerrada hasta completar el corte del escritor API.',
+                'idempotency_conflict' => 'La clave ya fue usada con otros valores; conserva la clave sólo para reintentar los mismos datos.',
+                'policy_version_date_conflict' => 'La vigencia debe ser posterior a la última versión guardada.',
+                'policy_must_be_prospective' => 'La vigencia debe iniciar en una fecha futura de la localidad.',
+                'incidence_rules_not_configured' => 'Dirección debe definir las seis reglas al crear la primera política.',
+                'classification_policy_not_configured' => 'Completa los valores de clasificación de marcaciones para crear la primera política.',
+                'policy_threshold_incompatible' => 'El umbral de posible falta debe ser mayor que la tolerancia.',
+                'invalid_policy_input' => 'Revisa los valores y las seis reglas canónicas de autorización.',
+                'policy_readback_mismatch', 'policy_readback_failed' => 'No se confirmó la lectura posterior de la versión; consulta su estado antes de reintentar.',
+                default => 'No fue posible guardar y confirmar la nueva versión M11.',
             };
             $metadata = ['retry_idempotency_key' => $idempotencyKey];
-            if ($apiCode !== '') $metadata['api_error_code'] = $apiCode;
-            if ($apiHttpStatus > 0) $metadata['api_http_status'] = $apiHttpStatus;
-            if (in_array($error, ['api_unavailable', 'timeout', 'connectivity', 'attendance_policy_readback_mismatch'], true)) {
+            if (in_array($error, ['policy_readback_failed', 'attendance_policy_write_failed'], true)) {
                 $metadata['consult_url'] = $redirect;
             }
             if ($wantsJson) $jsonFail($status, $error, $message, $metadata);
@@ -3859,8 +3903,8 @@ final class ChecadorController extends BaseController
         }
 
         $message = !empty($saved['created'])
-            ? 'La nueva vigencia se guardó y se confirmó mediante una consulta posterior.'
-            : 'La vigencia ya existía con esos valores y se confirmó mediante una consulta posterior; no se creó otra versión.';
+            ? 'La nueva vigencia se guardó y se confirmó mediante lectura posterior.'
+            : 'La vigencia ya existía con esos valores y se confirmó mediante lectura posterior; no se creó otra versión.';
         if ($wantsJson) JsonResponse::send([
             'ok' => true,
             'message' => $message,

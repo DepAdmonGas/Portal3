@@ -17,6 +17,7 @@ final class ChecadorV2PermissionService
     public const JOURNEY_READ = 'checador.jornadas.leer';
     public const ATTENDANCE_POLICY_READ = 'checador.configuracion.leer';
     public const ATTENDANCE_POLICY_EDIT = 'checador.configuracion.retardo_incidencias.editar';
+    public const INCIDENCE_AUTHORIZATION_EDIT = 'checador.configuracion.incidencias_autorizacion.editar';
     public const READER_PROFILE_READ = 'checador.configuracion.lectores.leer';
     public const READER_PROFILE_EDIT = 'checador.configuracion.lectores.editar';
     public const POSITION_CATALOG_READ = 'checador.configuracion.puestos.leer';
@@ -33,7 +34,7 @@ final class ChecadorV2PermissionService
 
     private const PERMISSIONS = [
         self::SCHEDULE_READ, self::SCHEDULE_EDIT, self::TEMPLATE_ADMIN, self::STATION_TEMPLATE_ADMIN, self::JOURNEY_READ,
-        self::ATTENDANCE_POLICY_READ, self::ATTENDANCE_POLICY_EDIT,
+        self::ATTENDANCE_POLICY_READ, self::ATTENDANCE_POLICY_EDIT, self::INCIDENCE_AUTHORIZATION_EDIT,
         self::READER_PROFILE_READ, self::READER_PROFILE_EDIT,
         self::POSITION_CATALOG_READ, self::POSITION_CATALOG_EDIT,
         self::DEVICE_READ, self::DEVICE_LINK, self::DEVICE_BIOMETRIC_ADMIN,

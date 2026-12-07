@@ -97,6 +97,11 @@ document.addEventListener('alpine:init', () => {
             form.elements.incidence_deadline_days.value = this.editorDefaults.incidence_deadline_days;
             form.elements.possible_absence_threshold_minutes.value = this.editorDefaults.possible_absence_threshold_minutes;
             for (const field of ['early_entry_allowed_minutes', 'duplicate_punch_window_minutes', 'exit_priority_window_minutes']) form.elements[field].value = this.editorDefaults[field];
+            const rules = policy.incidence_authorization_rules || {};
+            for (const select of form.querySelectorAll('[name^="incidence_authorization_rules["]')) {
+                const match = /^incidence_authorization_rules\[([A-Z_]+)\]$/.exec(select.name);
+                if (match && Object.prototype.hasOwnProperty.call(rules, match[1])) select.value = rules[match[1]] ? '1' : '0';
+            }
             form.elements.confirm_policy.checked = false;
         },
 

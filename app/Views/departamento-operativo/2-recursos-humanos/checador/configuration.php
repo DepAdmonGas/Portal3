@@ -18,6 +18,12 @@ $activeAttendancePolicy = $policyRecord;
 $persistedIncidencePolicyData = is_array($persistedIncidencePolicy ?? null) ? $persistedIncidencePolicy : ['status' => 'unavailable', 'policy' => null];
 $persistedIncidenceRules = is_array($persistedIncidencePolicyData['policy']['incidence_authorization_rules'] ?? null)
     ? $persistedIncidencePolicyData['policy']['incidence_authorization_rules'] : null;
+$initialApprovedIncidenceRules = [
+    'AUTHORIZED_LATENESS' => false, 'AUTHORIZED_EARLY_DEPARTURE' => false,
+    'VACATION' => true, 'PERMISSION' => true, 'DISABILITY' => true, 'OFFICIAL_MISSION' => true,
+];
+$incidenceRulesEditorValues = $persistedIncidenceRules
+    ?? (($persistedIncidencePolicyData['status'] ?? '') === 'not_configured' ? $initialApprovedIncidenceRules : []);
 $latestAttendancePolicy = [];
 $attendancePolicyFormDefaults = [
     'retardo_tolerance_minutes' => isset($policyRecord['retardo_tolerance_minutes']) ? (string) $policyRecord['retardo_tolerance_minutes'] : '',
@@ -30,6 +36,7 @@ $policyHistoryComplete = false;
 $canReadAttendancePolicy = !empty($permissions['policy_read']);
 $canEditAttendancePolicy = !empty($permissions['policy_edit']);
 $attendancePolicyPostEnabled = !empty($attendancePolicyWritesEnabled);
+$canEditIncidenceAuthorizationRules = !empty($canEditIncidenceAuthorizationRules);
 $canReadReaderProfiles = !empty($permissions['reader_profile_read']);
 $canEditReaderProfiles = !empty($permissions['reader_profile_edit']);
 $canReadPositionCatalog = !empty($permissions['positions_read']);
@@ -394,6 +401,27 @@ $readerProfileItemsJson = htmlspecialchars(
                                             <label class="form-label" for="policy-early">Entrada anticipada permitida (minutos)</label><input id="policy-early" class="form-control" type="number" min="0" max="10" step="1" name="early_entry_allowed_minutes" :value="(next || current)?.early_entry_allowed_minutes ?? ''" required><p class="small text-muted mb-2">Minutos antes del horario en que el trabajador puede registrar su entrada.</p>
                                             <label class="form-label" for="policy-duplicate">Intervalo de repetición (minutos)</label><input id="policy-duplicate" class="form-control" type="number" min="1" max="10" step="1" name="duplicate_punch_window_minutes" :value="(next || current)?.duplicate_punch_window_minutes ?? ''" required><p class="small text-muted mb-2">Minutos utilizados para identificar posibles marcaciones repetidas.</p>
                                             <label class="form-label" for="policy-exit">Ventana prioritaria de salida (minutos)</label><input id="policy-exit" class="form-control" type="number" min="30" max="120" step="1" name="exit_priority_window_minutes" :value="(next || current)?.exit_priority_window_minutes ?? ''" required><p class="small text-muted mb-0">Minutos anteriores al término del turno utilizados para priorizar la clasificación de salida.</p>
+                                        </div>
+                                        <div class="col-12">
+                                            <h5 class="h6">Autorización de incidencias</h5>
+                                            <p class="small text-muted">Sólo Dirección autorizada puede cambiar estas reglas. La versión se aplica prospectivamente.</p>
+                                            <?php $ruleLabelsForEditor = [
+                                                'AUTHORIZED_LATENESS' => 'Retardo autorizado',
+                                                'AUTHORIZED_EARLY_DEPARTURE' => 'Salida anticipada autorizada',
+                                                'VACATION' => 'Vacaciones', 'PERMISSION' => 'Permiso',
+                                                'DISABILITY' => 'Incapacidad', 'OFFICIAL_MISSION' => 'Comisión oficial',
+                                            ]; ?>
+                                            <div class="table-responsive"><table class="table table-sm table-bordered align-middle mb-0">
+                                                <thead><tr><th>Tipo de incidencia</th><th>Requiere autorización de Dirección</th></tr></thead><tbody>
+                                                    <?php foreach ($ruleLabelsForEditor as $type => $label): ?>
+                                                        <tr><th scope="row"><?= $esc($label) ?></th><td><select class="form-select form-select-sm" name="incidence_authorization_rules[<?= $esc($type) ?>]" <?= $canEditIncidenceAuthorizationRules ? 'required' : 'disabled aria-disabled="true"' ?>>
+                                                            <option value="" <?= !array_key_exists($type, $incidenceRulesEditorValues) ? 'selected' : '' ?>>Sin configurar</option>
+                                                            <option value="0" <?= array_key_exists($type, $incidenceRulesEditorValues) && $incidenceRulesEditorValues[$type] === false ? 'selected' : '' ?>>No</option>
+                                                            <option value="1" <?= array_key_exists($type, $incidenceRulesEditorValues) && $incidenceRulesEditorValues[$type] === true ? 'selected' : '' ?>>Sí</option>
+                                                        </select></td></tr>
+                                                    <?php endforeach; ?>
+                                                </tbody>
+                                            </table></div>
                                         </div>
                                         <div class="col-12">
                                             <div class="form-check">

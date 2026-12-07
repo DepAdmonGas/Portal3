@@ -564,6 +564,26 @@ final class ChecadorAccessService
         );
     }
 
+    /** Rule changes require Direction identity, the specific M11 grant, base policy edit, and locality scope. */
+    public static function authorizeIncidenceAuthorizationRules(?int $requestedLocalityId): array
+    {
+        $rules = self::authorizeM11StationCapability(
+            $requestedLocalityId,
+            'editar',
+            ChecadorV2PermissionService::ATTENDANCE_POLICY_READ,
+            ChecadorV2PermissionService::INCIDENCE_AUTHORIZATION_EDIT,
+            'incidence_authorization_rules'
+        );
+        if (!($rules['allowed'] ?? false) || (int) ($rules['position_id'] ?? 0) !== self::DIRECCION_OPERACIONES_PUESTO_ID) {
+            return ['allowed' => false, 'reason' => 'direction_rules_permission_required', 'workplaces' => []];
+        }
+        $policyEdit = self::authorizeAttendancePolicy($requestedLocalityId, 'editar');
+        if (!($policyEdit['allowed'] ?? false) || (int) ($policyEdit['position_id'] ?? 0) !== self::DIRECCION_OPERACIONES_PUESTO_ID) {
+            return ['allowed' => false, 'reason' => 'direction_policy_edit_permission_required', 'workplaces' => []];
+        }
+        return $rules;
+    }
+
     /** Reader application profiles are independently permissioned and station-scoped. */
     public static function authorizeReaderProfiles(?int $requestedLocalityId, string $action = 'leer'): array
     {
