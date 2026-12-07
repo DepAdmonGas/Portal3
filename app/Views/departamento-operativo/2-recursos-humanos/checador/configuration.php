@@ -18,6 +18,10 @@ $activeAttendancePolicy = $policyRecord;
 $persistedIncidencePolicyData = is_array($persistedIncidencePolicy ?? null) ? $persistedIncidencePolicy : ['status' => 'unavailable', 'policy' => null];
 $persistedIncidenceRules = is_array($persistedIncidencePolicyData['policy']['incidence_authorization_rules'] ?? null)
     ? $persistedIncidencePolicyData['policy']['incidence_authorization_rules'] : null;
+$nextPersistedIncidencePolicy = is_array($persistedIncidencePolicyData['next_policy'] ?? null)
+    ? $persistedIncidencePolicyData['next_policy'] : null;
+$nextPersistedIncidenceRules = is_array($nextPersistedIncidencePolicy['incidence_authorization_rules'] ?? null)
+    ? $nextPersistedIncidencePolicy['incidence_authorization_rules'] : null;
 $initialApprovedIncidenceRules = [
     'AUTHORIZED_LATENESS' => false, 'AUTHORIZED_EARLY_DEPARTURE' => false,
     'VACATION' => true, 'PERMISSION' => true, 'DISABILITY' => true, 'OFFICIAL_MISSION' => true,
@@ -331,8 +335,8 @@ $readerProfileItemsJson = htmlspecialchars(
 
                 <div class="mt-4" id="incidence-authorization-rules">
                     <h3 class="h6 mb-2">Autorización de incidencias</h3>
-                    <p class="small text-muted">Reglas de la versión M11 persistida para la localidad. Esta pantalla sólo consulta esta configuración.</p>
-                    <?php if (($persistedIncidencePolicyData['status'] ?? '') === 'ready' && $persistedIncidenceRules !== null): ?>
+                    <p class="small text-muted">Reglas de la versión M11 vigente y de la próxima versión programada para la localidad.</p>
+                    <?php if (($persistedIncidencePolicyData['status'] ?? '') === 'ready'): ?>
                         <?php $incidenceRuleLabels = [
                             'AUTHORIZED_LATENESS' => 'Retardo autorizado',
                             'AUTHORIZED_EARLY_DEPARTURE' => 'Salida anticipada autorizada',
@@ -342,9 +346,19 @@ $readerProfileItemsJson = htmlspecialchars(
                             'OFFICIAL_MISSION' => 'Comisión oficial',
                         ]; ?>
                         <div class="table-responsive"><table class="table table-sm table-striped table-bordered align-middle mb-0">
-                            <thead><tr><th>Tipo</th><th>Requiere autorización de Dirección</th></tr></thead><tbody>
+                            <thead><tr>
+                                <th>Tipo</th>
+                                <th>Vigente<?= is_array($persistedIncidencePolicyData['policy'] ?? null) ? ' · V' . (int) ($persistedIncidencePolicyData['policy']['policy_version'] ?? 0) . ' · desde ' . $esc($persistedIncidencePolicyData['policy']['effective_from_local_date'] ?? '') : '' ?></th>
+                                <th>Próxima<?= $nextPersistedIncidencePolicy !== null ? ' · V' . (int) ($nextPersistedIncidencePolicy['policy_version'] ?? 0) . ' · desde ' . $esc($nextPersistedIncidencePolicy['effective_from_local_date'] ?? '') : '' ?></th>
+                            </tr></thead><tbody>
                                 <?php foreach ($incidenceRuleLabels as $ruleCode => $ruleLabel): ?>
-                                    <tr><th scope="row"><?= $esc($ruleLabel) ?></th><td><?= array_key_exists($ruleCode, $persistedIncidenceRules) ? (!empty($persistedIncidenceRules[$ruleCode]) ? 'Sí' : 'No') : 'No disponible' ?></td></tr>
+                                    <tr><th scope="row"><?= $esc($ruleLabel) ?></th>
+                                        <td><?= is_array($persistedIncidencePolicyData['policy'] ?? null)
+                                            ? (is_array($persistedIncidenceRules) && array_key_exists($ruleCode, $persistedIncidenceRules) ? (!empty($persistedIncidenceRules[$ruleCode]) ? 'Sí' : 'No') : 'Sin configurar')
+                                            : 'Sin política vigente' ?></td>
+                                        <td><?= $nextPersistedIncidencePolicy === null ? 'No programada'
+                                            : (is_array($nextPersistedIncidenceRules) && array_key_exists($ruleCode, $nextPersistedIncidenceRules) ? (!empty($nextPersistedIncidenceRules[$ruleCode]) ? 'Sí' : 'No') : 'Sin configurar') ?></td>
+                                    </tr>
                                 <?php endforeach; ?>
                             </tbody>
                         </table></div>

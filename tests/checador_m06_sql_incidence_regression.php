@@ -40,6 +40,7 @@ $capsule->table('tb_usuarios')->insert([
 $schema->create('op_rh_v2_attendance_policy_versions', static function (Blueprint $table): void {
     $table->increments('id');
     $table->integer('workplace_id');
+    $table->unsignedInteger('policy_version');
     $table->text('incidence_authorization_rules_json')->nullable();
 });
 $schema->create('op_rh_personal', static function (Blueprint $table): void {
@@ -101,7 +102,11 @@ $canonicalRulesJson = json_encode([
     'VACATION' => true, 'PERMISSION' => true, 'DISABILITY' => true, 'OFFICIAL_MISSION' => true,
 ], JSON_THROW_ON_ERROR);
 Capsule::table('op_rh_v2_attendance_policy_versions')->insert([
-    'id' => 1, 'workplace_id' => 1, 'incidence_authorization_rules_json' => $canonicalRulesJson,
+    ['id' => 1, 'workplace_id' => 1, 'policy_version' => 1, 'incidence_authorization_rules_json' => $canonicalRulesJson],
+    ['id' => 2, 'workplace_id' => 1, 'policy_version' => 2, 'incidence_authorization_rules_json' => null],
+    ['id' => 3, 'workplace_id' => 1, 'policy_version' => 3, 'incidence_authorization_rules_json' => '{invalid-json'],
+    ['id' => 4, 'workplace_id' => 1, 'policy_version' => 4, 'incidence_authorization_rules_json' => $canonicalRulesJson],
+    ['id' => 5, 'workplace_id' => 1, 'policy_version' => 5, 'incidence_authorization_rules_json' => null],
 ]);
 $actor = new Usuario();
 $actor->id = 7;
@@ -168,6 +173,59 @@ $unversionedPolicyService = new ChecadorAdministrativeIncidenceSqlService(
 );
 $assert(($policyForPeriodMethod->invoke($unversionedPolicyService, 1, '2026-11-19', '2026-11-19')['error'] ?? '') === 'policy_unavailable',
     'M06 fails closed when no versioned historical M11 policy exists');
+$nullRulesPolicy = static fn(int $workplace, string $date): array => ['ok' => true, 'data' => [
+    'status' => 'VERSIONED', 'timezone_id' => 'America/Mexico_City',
+    'policy' => ['id' => 2, 'incidence_deadline_days' => 7, 'incidence_authorization_rules' => null],
+]];
+$legacyPolicyService = new ChecadorAdministrativeIncidenceSqlService(
+    authorizeRead: static fn(Usuario $user, int $workplace): bool => in_array((int) $user->id, [7, 8], true) && $workplace === 1,
+    authorizeCreate: static fn(Usuario $user, int $workplace): bool => (int) $user->id === 7 && $workplace === 1,
+    workerCoversPeriod: static fn(int $worker, int $workplace, string $start, string $end, string $timezone): bool => $worker === 23 && $workplace === 1,
+    readPolicy: $nullRulesPolicy,
+    schemaPreflight: static fn(): bool => true,
+    clock: $clock,
+    authorizeLifecycle: static fn(Usuario $user, int $workplace, string $action): bool => (int) $user->id === 8
+        && $workplace === 1 && in_array($action, ['authorize', 'reject'], true),
+    writerGate: static fn(): bool => true
+);
+$legacyPolicyResult = $policyForPeriodMethod->invoke($legacyPolicyService, 1, '2026-11-19', '2026-11-19');
+$legacyIncidence = $legacyPolicyService->create($actor, 1, 23, 'AUTHORIZED_LATENESS', '2026-11-19', '2026-11-19', 'Retardo histórico', null, 'm06-legacy-null-rules');
+$legacyUuid = (string) ($legacyIncidence['data']['incidence']['uuid_incidencia'] ?? '');
+$legacyApproval = $legacyUuid !== ''
+    ? $legacyPolicyService->transition($directionActor, 1, $legacyUuid, 'authorize', 1, 'Revisada por Dirección')
+    : ['ok' => false];
+$malformedHistoricalPolicy = new ChecadorAdministrativeIncidenceSqlService(
+    readPolicy: static fn(int $workplace, string $date): array => ['ok' => true, 'data' => [
+        'status' => 'VERSIONED', 'timezone_id' => 'America/Mexico_City',
+        'policy' => ['id' => 3, 'incidence_deadline_days' => 7, 'incidence_authorization_rules' => null],
+    ]],
+    clock: $clock
+);
+$unconfiguredCurrentPolicy = new ChecadorAdministrativeIncidenceSqlService(
+    readPolicy: static fn(int $workplace, string $date): array => ['ok' => true, 'data' => [
+        'status' => 'VERSIONED', 'timezone_id' => 'America/Mexico_City',
+        'policy' => ['id' => 5, 'incidence_deadline_days' => 7, 'incidence_authorization_rules' => null],
+    ]],
+    clock: $clock
+);
+$assert(($legacyPolicyResult['ok'] ?? false) === true
+    && ($legacyPolicyResult['legacy_rules_unconfigured'] ?? false) === true
+    && ($legacyPolicyResult['rules']['AUTHORIZED_LATENESS'] ?? false) === true
+    && ($legacyPolicyResult['rules']['VACATION'] ?? false) === true
+    && ($legacyIncidence['data']['incidence']['current_status'] ?? '') === 'PENDING_APPROVAL'
+    && ($legacyIncidence['data']['incidence']['revisions'][0]['policy_id'] ?? 0) === 2
+    && ($legacyApproval['data']['incidence']['current_status'] ?? '') === 'ACTIVE'
+    && ($legacyApproval['data']['incidence']['revisions'][1]['approved_by_user_id'] ?? 0) === 8,
+    'historical SQL NULL rules preserve M06 creation as pending and allow a separate Direction authorization against the pinned historical policy');
+$legacyMasterId = Capsule::table('op_rh_v2_incidencias_maestro')->where('uuid_incidencia', $legacyUuid)->value('id');
+if ($legacyMasterId !== null) {
+    Capsule::table('op_rh_v2_incidencias_revisiones')->where('id_incidencia_maestro', (int) $legacyMasterId)->delete();
+    Capsule::table('op_rh_v2_incidencias_maestro')->where('id', (int) $legacyMasterId)->delete();
+}
+$assert(($policyForPeriodMethod->invoke($malformedHistoricalPolicy, 1, '2026-11-19', '2026-11-19')['error'] ?? '') === 'policy_unavailable',
+    'malformed historical rule JSON remains unavailable and is never treated as a valid legacy NULL');
+$assert(($policyForPeriodMethod->invoke($unconfiguredCurrentPolicy, 1, '2026-11-19', '2026-11-19')['error'] ?? '') === 'policy_unavailable',
+    'a NULL policy without a later configured M11 version is not replaced by global authorization defaults');
 
 $assert($service->writeReadiness()['ready'] === true, 'isolated test writer can exercise the reviewed preflight path');
 $closedByDefault = (new ChecadorAdministrativeIncidenceSqlService())->writeReadiness();

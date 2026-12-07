@@ -2942,18 +2942,20 @@ final class ChecadorController extends BaseController
             }
         }
 
-        // M06 already reads the append-only M11 policy table through this SQL
-        // boundary. Keep the authorization-rule display tied to that persisted
-        // source; the existing API-owned policy writer remains untouched.
+        // Show both the policy effective today and its next scheduled version.
+        // Historical NULL rule JSON is valid persisted data, not a SQL error.
         $persistedIncidencePolicy = ['status' => 'permission_denied', 'policy' => null];
         if (!$demoMode && $workplaceId !== null
             && !empty($configuration['permissions']['policy_read'])) {
             $policyRead = (new \App\Services\ChecadorAttendancePolicyStoreService())->readCurrent($workplaceId);
             $persistedPolicy = $policyRead['data']['policy'] ?? null;
+            $nextPersistedPolicy = $policyRead['data']['next_scheduled_policy'] ?? null;
+            $hasPersistedPolicy = is_array($persistedPolicy) || is_array($nextPersistedPolicy);
             $persistedIncidencePolicy = [
-                'status' => ($policyRead['ok'] ?? false) === true && is_array($persistedPolicy)
-                    ? 'ready' : (($policyRead['ok'] ?? false) === true ? 'not_configured' : 'unavailable'),
+                'status' => ($policyRead['ok'] ?? false) !== true
+                    ? 'unavailable' : ($hasPersistedPolicy ? 'ready' : 'not_configured'),
                 'policy' => is_array($persistedPolicy) ? $persistedPolicy : null,
+                'next_policy' => is_array($nextPersistedPolicy) ? $nextPersistedPolicy : null,
             ];
         }
 

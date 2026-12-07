@@ -193,6 +193,11 @@ $assert(str_contains($controller, 'ChecadorAttendancePolicyStoreService())->read
     && str_contains($view, 'Sin configurar')
     && str_contains($controller, 'ChecadorAttendancePolicyStoreService())->createVersion('),
     'M11 exposes six persisted rule controls, requires Direction for edits, and writes immutable SQL versions through the gated service');
+$assert(str_contains($controller, "'next_policy' => is_array(\$nextPersistedPolicy) ? \$nextPersistedPolicy : null")
+    && str_contains($view, 'Próxima<?=')
+    && str_contains($view, 'Sin configurar')
+    && str_contains($view, 'Sin política vigente'),
+    'the configuration display differentiates a successful historical NULL from read failure and includes the next scheduled rules/version');
 
 printf("CHECADOR_M11_ATTENDANCE_POLICY_API_RESULT: %d PASS / %d FAIL (Guzzle mock responses; no database writes)\n", $passes, $fails);
 exit($fails === 0 ? 0 : 1);

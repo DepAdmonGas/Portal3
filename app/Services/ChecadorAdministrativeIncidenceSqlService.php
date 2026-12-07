@@ -824,10 +824,25 @@ final class ChecadorAdministrativeIncidenceSqlService
                 || $endData['policy']['incidence_deadline_days'] > 30) {
                 return ['ok' => false, 'error' => 'policy_unavailable'];
             }
-            $rules = is_array($startPolicy) ? ($startPolicy['incidence_authorization_rules'] ?? null) : null;
             if (($startData['status'] ?? '') !== 'VERSIONED' || !is_array($startPolicy)
-                || !is_int($startPolicy['id'] ?? null) || $startPolicy['id'] < 1
-                || !self::isCanonicalAuthorizationRules($rules)) {
+                || !is_int($startPolicy['id'] ?? null) || $startPolicy['id'] < 1) {
+                return ['ok' => false, 'error' => 'policy_unavailable'];
+            }
+            $rules = $startPolicy['incidence_authorization_rules'] ?? null;
+            $legacyRulesUnconfigured = false;
+            if (self::isCanonicalAuthorizationRules($rules)) {
+                // Use the policy effective on the incidence start date.
+            } elseif (array_key_exists('incidence_authorization_rules', $startPolicy) && $rules === null) {
+                $resolvedRules = $this->readPolicyAuthorizationRules((int) $startPolicy['id'], $workplaceId);
+                if (($resolvedRules['status'] ?? '') === 'legacy_null') {
+                    $rules = $resolvedRules['rules'];
+                    $legacyRulesUnconfigured = true;
+                } elseif (($resolvedRules['status'] ?? '') === 'configured') {
+                    $rules = $resolvedRules['rules'];
+                } else {
+                    return ['ok' => false, 'error' => 'policy_unavailable'];
+                }
+            } else {
                 return ['ok' => false, 'error' => 'policy_unavailable'];
             }
             $deadlineDays = $endData['policy']['incidence_deadline_days'];
@@ -841,6 +856,7 @@ final class ChecadorAdministrativeIncidenceSqlService
                 'deadline_date' => $cutoffDate,
                 'policy_id' => (int) $startPolicy['id'],
                 'rules' => $rules,
+                'legacy_rules_unconfigured' => $legacyRulesUnconfigured,
             ];
         } catch (Throwable) {
             return ['ok' => false, 'error' => 'policy_unavailable'];
@@ -856,16 +872,50 @@ final class ChecadorAdministrativeIncidenceSqlService
 
     private function readPinnedPolicyRules(mixed $connection, int $policyId, int $workplaceId): ?array
     {
+        $resolved = $this->readPolicyAuthorizationRules($policyId, $workplaceId, $connection);
+        return in_array(($resolved['status'] ?? ''), ['configured', 'legacy_null'], true)
+            && is_array($resolved['rules'] ?? null) ? $resolved['rules'] : null;
+    }
+
+    /** A genuinely NULL historical JSON remains conservative: all six types require Direction. */
+    private function readPolicyAuthorizationRules(int $policyId, int $workplaceId, mixed $connection = null): array
+    {
+        if ($policyId < 1 || $workplaceId < 1) return ['status' => 'unavailable'];
         try {
+            $connection ??= Capsule::connection('default');
             $row = $connection->table('op_rh_v2_attendance_policy_versions')
                 ->where('id', $policyId)->where('workplace_id', $workplaceId)
-                ->first(['incidence_authorization_rules_json']);
-            if ($row === null || !is_string($row->incidence_authorization_rules_json ?? null)) return null;
-            $rules = json_decode($row->incidence_authorization_rules_json, true);
-            return self::isCanonicalAuthorizationRules($rules) ? $rules : null;
+                ->first(['policy_version', 'incidence_authorization_rules_json']);
+            if ($row === null) return ['status' => 'unavailable'];
+            $json = $row->incidence_authorization_rules_json ?? null;
+            if ($json === null) {
+                $futureRows = $connection->table('op_rh_v2_attendance_policy_versions')
+                    ->where('workplace_id', $workplaceId)
+                    ->where('policy_version', '>', (int) ($row->policy_version ?? 0))
+                    ->orderBy('policy_version')->get(['incidence_authorization_rules_json']);
+                foreach ($futureRows as $futureRow) {
+                    $futureJson = $futureRow->incidence_authorization_rules_json ?? null;
+                    if (!is_string($futureJson) || $futureJson === '') continue;
+                    $futureRules = json_decode($futureJson, true);
+                    if (self::isCanonicalAuthorizationRules($futureRules)) {
+                        return ['status' => 'legacy_null', 'rules' => self::legacyDirectionRequiredRules()];
+                    }
+                }
+                return ['status' => 'unconfigured'];
+            }
+            if (!is_string($json) || $json === '') return ['status' => 'invalid'];
+            $rules = json_decode($json, true);
+            return self::isCanonicalAuthorizationRules($rules)
+                ? ['status' => 'configured', 'rules' => $rules] : ['status' => 'invalid'];
         } catch (Throwable) {
-            return null;
+            return ['status' => 'unavailable'];
         }
+    }
+
+    /** @return array<string,bool> */
+    private static function legacyDirectionRequiredRules(): array
+    {
+        return array_fill_keys(self::RULE_TYPES, true);
     }
 
     private function canonicalWorkerCoversPeriod(int $workerId, int $workplaceId, string $startDate, string $endDate, string $timezone): bool
