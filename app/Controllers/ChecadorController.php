@@ -13,6 +13,7 @@ use App\Core\Request;
 use App\Core\Session;
 use App\Core\View;
 use App\Services\ChecadorAccessService;
+use App\Services\ChecadorAttendanceProjection;
 use App\Services\ChecadorAttendanceRosterService;
 use App\Services\ChecadorAttendancePolicyStoreService;
 use App\Services\ChecadorRolComodinesService;
@@ -29,6 +30,7 @@ use App\Services\ChecadorJourneySqlReadService;
 use App\Services\ChecadorAdjustmentSqlReadService;
 use App\Services\ChecadorWeeklyScheduleSqlReadService;
 use App\Services\ChecadorWeeklyScheduleService;
+use App\Services\ChecadorWeeklyAttendanceProjection;
 use App\Services\ChecadorRawPunchReadService;
 use App\Services\ChecadorAdministrativePinSqlService;
 use App\Services\ChecadorPermissionGrantAdminService;
@@ -291,6 +293,7 @@ final class ChecadorController extends BaseController
     {
         $rows = [];
         $days = [];
+        $message = '';
         foreach ($dates as $day) {
             $date = (string) ($day['date'] ?? '');
             $result = self::readDailySqlAttendance($workplaceId, $date, null, false, $authorizedIds, ['workers' => []], null);
