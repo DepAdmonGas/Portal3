@@ -227,6 +227,10 @@ $assert(($policyForPeriodMethod->invoke($malformedHistoricalPolicy, 1, '2026-11-
     'malformed historical rule JSON remains unavailable and is never treated as a valid legacy NULL');
 $assert(($policyForPeriodMethod->invoke($unconfiguredCurrentPolicy, 1, '2026-11-19', '2026-11-19')['error'] ?? '') === 'policy_unavailable',
     'a NULL policy without a later configured M11 version is not replaced by global authorization defaults');
+Capsule::table('op_rh_v2_attendance_policy_versions')->insert([
+    'id' => 6, 'workplace_id' => 1, 'policy_version' => 6,
+    'incidence_authorization_rules_json' => $canonicalRulesJson,
+]);
 
 $assert($service->writeReadiness()['ready'] === true, 'isolated test writer can exercise the reviewed preflight path');
 $closedByDefault = (new ChecadorAdministrativeIncidenceSqlService())->writeReadiness();
@@ -470,6 +474,86 @@ $invalidTransition = $service->transition($actor, 1, $uuid, 'authorize', 6, 'No 
 $assert(($invalidTransition['error'] ?? '') === 'invalid_lifecycle_transition'
     && Capsule::table('op_rh_v2_incidencias_revisiones')->count() === $beforeInvalidTransition,
     'a lifecycle transition from CANCELLED is rejected without adding a revision');
+
+$legacyReadDates = [];
+$legacyNullPolicyService = new ChecadorAdministrativeIncidenceSqlService(
+    authorizeRead: static fn(Usuario $user, int $workplace): bool => in_array((int) $user->id, [7, 8], true) && $workplace === 1,
+    authorizeLifecycle: static fn(Usuario $user, int $workplace, string $action): bool => (int) $user->id === 8
+        && $workplace === 1 && in_array($action, ['authorize', 'reject', 'revoke'], true),
+    readPolicy: static function (int $workplace, string $date) use (&$legacyReadDates, $canonicalRules): array {
+        $legacyReadDates[] = $date;
+        if ($workplace !== 1 || $date === '2025-10-03') return ['ok' => false, 'error' => 'policy_unavailable'];
+        $policyId = $date < '2026-01-01' ? 2 : 6;
+        return ['ok' => true, 'data' => [
+            'status' => 'VERSIONED', 'timezone_id' => 'America/Mexico_City',
+            'policy' => [
+                'id' => $policyId, 'incidence_deadline_days' => 7,
+                'incidence_authorization_rules' => $policyId === 2 ? null : $canonicalRules,
+            ],
+        ]];
+    },
+    schemaPreflight: static fn(): bool => true,
+    clock: $clock,
+    writerGate: static fn(): bool => true
+);
+$seedPreMigrationIncidence = static function (int $workerId, string $category, string $reason, string $date): string {
+    $uuid = ChecadorAdministrativeIncidenceSqlService::uuidV5ForIdempotencyKey('m06-pre-migration-' . $workerId . '-' . $category . '-' . $date);
+    $createdAt = $date . ' 18:00:00';
+    $masterId = Capsule::table('op_rh_v2_incidencias_maestro')->insertGetId([
+        'uuid_incidencia' => $uuid, 'id_personal' => $workerId, 'id_estacion' => null, 'id_localidad' => 1,
+        'tipo_incidencia' => $category, 'alcance_incidencia' => 'WORKER',
+        'fecha_inicio_local' => $date, 'fecha_fin_local' => $date, 'estado_actual' => 'PENDING_APPROVAL',
+        'revision_actual' => 1, 'creado_at_utc' => $createdAt, 'actualizado_at_utc' => $createdAt,
+    ]);
+    Capsule::table('op_rh_v2_incidencias_revisiones')->insert([
+        'id_incidencia_maestro' => $masterId, 'revision_numero' => 1, 'estado_revision' => 'PENDING_APPROVAL',
+        'motivo' => $reason, 'folio_evidencia' => null, 'creado_por_usuario_id' => 7,
+        'aprobado_por_usuario_id' => null, 'id_politica_m11' => null, 'creado_at_utc' => $createdAt,
+    ]);
+    return $uuid;
+};
+$legacyVacationUuid = $seedPreMigrationIncidence(23, 'VACATION', 'Vacaciones solicitadas', '2025-10-01');
+$legacyPermissionUuid = $seedPreMigrationIncidence(41, 'PERMISSION', 'No aplicar retardo se le dio permiso', '2025-10-02');
+$legacyVacationManagerAttempt = $legacyNullPolicyService->transition($actor, 1, $legacyVacationUuid, 'authorize', 1, 'Intento de Encargado');
+$legacyVacationApproval = $legacyNullPolicyService->transition(
+    $directionActor, 1, $legacyVacationUuid, 'authorize', 1, 'Autorización histórica de vacaciones'
+);
+$legacyPermissionApproval = $legacyNullPolicyService->transition(
+    $directionActor, 1, $legacyPermissionUuid, 'authorize', 1, 'Autorización histórica de permiso'
+);
+$legacyVacationMasterId = (int) Capsule::table('op_rh_v2_incidencias_maestro')->where('uuid_incidencia', $legacyVacationUuid)->value('id');
+$legacyPermissionMasterId = (int) Capsule::table('op_rh_v2_incidencias_maestro')->where('uuid_incidencia', $legacyPermissionUuid)->value('id');
+$legacyVacationRows = Capsule::table('op_rh_v2_incidencias_revisiones')->where('id_incidencia_maestro', $legacyVacationMasterId)->orderBy('revision_numero')->get();
+$legacyPermissionRows = Capsule::table('op_rh_v2_incidencias_revisiones')->where('id_incidencia_maestro', $legacyPermissionMasterId)->orderBy('revision_numero')->get();
+$legacyApprovalChecks = [
+    ($legacyVacationManagerAttempt['error'] ?? '') === 'permission_denied',
+    ($legacyVacationApproval['ok'] ?? false) === true, ($legacyPermissionApproval['ok'] ?? false) === true,
+    ($legacyVacationApproval['data']['incidence']['current_revision'] ?? 0) === 2,
+    ($legacyPermissionApproval['data']['incidence']['current_revision'] ?? 0) === 2,
+    ($legacyVacationApproval['data']['incidence']['revisions'][0]['policy_id'] ?? 0) === 0,
+    ($legacyVacationApproval['data']['incidence']['revisions'][1]['policy_id'] ?? 0) === 2,
+    ($legacyPermissionApproval['data']['incidence']['revisions'][1]['policy_id'] ?? 0) === 2,
+    $legacyVacationRows[0]->id_politica_m11 === null, (int) $legacyVacationRows[1]->id_politica_m11 === 2,
+    $legacyPermissionRows[0]->id_politica_m11 === null, (int) $legacyPermissionRows[1]->id_politica_m11 === 2,
+    ($legacyVacationApproval['data']['incidence']['current_status'] ?? '') === 'ACTIVE',
+    ($legacyPermissionApproval['data']['incidence']['current_status'] ?? '') === 'ACTIVE',
+    !in_array('2026-01-01', $legacyReadDates, true), count($legacyReadDates) >= 2,
+];
+$assert(!in_array(false, $legacyApprovalChecks, true)
+    && count($legacyVacationRows) === 2 && count($legacyPermissionRows) === 2,
+    'pre-migration NULL-policy VACATION and PERMISSION rows resolve policy at their original period, append policy-2 Direction approvals, preserve originals and never apply policy 6');
+$unverifiableUuid = $seedPreMigrationIncidence(23, 'VACATION', 'Política no verificable', '2025-10-03');
+$unverifiableLegacyApproval = $legacyNullPolicyService->transition(
+    $directionActor, 1, $unverifiableUuid, 'authorize', 1, 'No debe generarse revisión'
+);
+$unverifiableMasterId = (int) Capsule::table('op_rh_v2_incidencias_maestro')->where('uuid_incidencia', $unverifiableUuid)->value('id');
+$unverifiableLegacyRows = Capsule::table('op_rh_v2_incidencias_revisiones')->where('id_incidencia_maestro', $unverifiableMasterId)->orderBy('revision_numero')->get();
+$assert(($unverifiableLegacyApproval['error'] ?? '') === 'historical_policy_unavailable'
+    && count($unverifiableLegacyRows) === 1 && $unverifiableLegacyRows[0]->id_politica_m11 === null
+    && (int) Capsule::table('op_rh_v2_incidencias_maestro')->where('uuid_incidencia', $unverifiableUuid)->value('revision_actual') === 1,
+    'a pre-migration NULL-policy incidence without a verifiable period policy stays pending and writes no revision');
+$beforeInvalidTransition = Capsule::table('op_rh_v2_incidencias_revisiones')->count();
+
 $noRevisionPermission = new ChecadorAdministrativeIncidenceSqlService(
     authorizeRead: static fn(Usuario $user, int $workplace): bool => true,
     schemaPreflight: static fn(): bool => true,
@@ -507,7 +591,7 @@ $individualWorkerRows = $service->listForWorkplace($actor, 1, [
     'worker_id' => 23, 'start_date' => '2026-11-19', 'end_date' => '2026-11-19',
 ], 1, 25);
 $assert(($otherWorkerIncidence['ok'] ?? false) === true
-    && count($allWorkerRows['data']['items'] ?? []) === 3
+    && count($allWorkerRows['data']['items'] ?? []) === 6
     && count($individualWorkerRows['data']['items'] ?? []) === 2
     && (int) ($individualWorkerRows['data']['items'][0]['worker_id'] ?? 0) === 23,
     'the newly created incidence appears for its worker/date while a second worker remains outside the individual result');
@@ -561,6 +645,19 @@ $assert(str_contains($moduleJs, 'showIncidence(row,')
 $assert(str_contains($renderedIncidenceView, 'class="btn-close btn-close-white" data-bs-dismiss="modal"')
     && !str_contains($renderedIncidenceView, '>Cerrar</button></div>'),
     'shared detail/history modal uses the right-aligned Portal3 red-soft close button');
+$writeErrorMessage = new ReflectionMethod(\App\Controllers\ChecadorController::class, 'm06WriteErrorMessage');
+$writeErrorMessage->setAccessible(true);
+$historicalPolicyMessage = (string) $writeErrorMessage->invoke(null, 'historical_policy_unavailable');
+$incidenceFeedback = ['type' => 'error', 'message' => $historicalPolicyMessage];
+ob_start();
+require dirname(__DIR__) . '/app/Views/departamento-operativo/2-recursos-humanos/checador/workspace-incidences.php';
+$renderedHistoricalPolicyError = (string) ob_get_clean();
+$incidenceFeedback = null;
+$assert(str_contains($historicalPolicyMessage, 'No se generó una nueva revisión')
+    && str_contains($historicalPolicyMessage, 'pendiente de autorización de Dirección')
+    && str_contains($renderedHistoricalPolicyError, htmlspecialchars($historicalPolicyMessage, ENT_QUOTES, 'UTF-8'))
+    && str_contains($renderedHistoricalPolicyError, 'role="status"'),
+    'unverifiable historical policy failure is shown in the lifecycle feedback alert with a clear no-write and pending-review message');
 $assert(str_contains($controller, 'm06AdministrativeIncidenceSqlService()')
     && !str_contains($controller, '$reader->createIncidence($user')
     && !str_contains($controller, '$reader->readApplicableIncidences($user, $workerId, $requestedWorkplace, $date)'),

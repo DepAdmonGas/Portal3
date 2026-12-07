@@ -7638,6 +7638,7 @@ final class ChecadorController extends BaseController
             'worker_scope_unverified' => 'No se confirmó la adscripción canónica del trabajador durante todo el periodo.',
             'registration_deadline_expired' => 'El plazo de registro configurado para esta localidad ya venció.',
             'policy_unavailable', 'workplace_timezone_unresolved' => 'No se pudo confirmar la política M11 y zona horaria para el periodo.',
+            'historical_policy_unavailable' => 'No se pudo verificar la política M11 vigente en el periodo original. No se generó una nueva revisión y la solicitud sigue pendiente de autorización de Dirección.',
             'idempotency_conflict' => 'La clave de reintento ya corresponde a otros datos. No se creó otra incidencia.',
             'schema_preflight_failed' => 'La estructura SQL requerida no está disponible; no se guardó el cambio.',
             'readback_unconfirmed' => 'No se confirmó el cambio mediante lectura SQL; no se muestra éxito.',

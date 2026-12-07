@@ -512,10 +512,41 @@ final class ChecadorAdministrativeIncidenceSqlService
                 $nextStatus = $targetStatus ?? (string) $master->estado_actual;
                 $approvedBy = in_array($action, ['authorize', 'reject', 'revoke'], true) ? (int) $actor->id : null;
                 $policyId = $latest->id_politica_m11 === null ? null : (int) $latest->id_politica_m11;
-                if ($policyId === null || $policyId < 1) throw new DomainException('policy_unavailable');
+                $legacyPolicyResolved = $policyId === null || $policyId < 1;
+                if ($legacyPolicyResolved) {
+                    $originalTimestamp = (string) $master->creado_at_utc;
+                    $timestampFormat = str_contains($originalTimestamp, '.') ? 'Y-m-d H:i:s.u' : 'Y-m-d H:i:s';
+                    $originalCreatedAt = DateTimeImmutable::createFromFormat(
+                        '!' . $timestampFormat, $originalTimestamp, new DateTimeZone('UTC')
+                    );
+                    if (!$originalCreatedAt || $originalCreatedAt->format('Y-m-d H:i:s') !== substr($originalTimestamp, 0, 19)
+                        || !preg_match('/\\A\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?\\z/D', $originalTimestamp)) {
+                        throw new DomainException('historical_policy_unavailable');
+                    }
+                    $historicalPolicy = $this->policyForPeriod(
+                        $workplaceId,
+                        (string) $master->fecha_inicio_local,
+                        (string) $master->fecha_fin_local,
+                        $originalCreatedAt,
+                        false
+                    );
+                    if (!($historicalPolicy['ok'] ?? false)
+                        || !is_int($historicalPolicy['policy_id'] ?? null)
+                        || $historicalPolicy['policy_id'] < 1
+                        || !is_bool($historicalPolicy['rules'][(string) $master->tipo_incidencia] ?? null)) {
+                        throw new DomainException('historical_policy_unavailable');
+                    }
+                    $policyId = $historicalPolicy['policy_id'];
+                }
+                if ($policyId === null || $policyId < 1) throw new DomainException('historical_policy_unavailable');
                 $pinnedRules = $this->readPinnedPolicyRules($connection, $policyId, $workplaceId);
                 $requiresDirection = $pinnedRules[(string) $master->tipo_incidencia] ?? null;
-                if (!is_bool($requiresDirection)) throw new DomainException('policy_unavailable');
+                if (!is_bool($requiresDirection)) {
+                    throw new DomainException($legacyPolicyResolved ? 'historical_policy_unavailable' : 'policy_unavailable');
+                }
+                // Pre-migration pending incidences must remain subject to Direction review,
+                // even when their original revision did not persist the M11 policy ID.
+                if ($legacyPolicyResolved) $requiresDirection = true;
                 if ($currentNumber === $newRevision && $this->matchesSemanticReplay(
                     $master, $latest, $actor, $nextStatus, $reason, $evidenceReference,
                     $effectiveStart, $effectiveEnd, $approvedBy
@@ -801,8 +832,14 @@ final class ChecadorAdministrativeIncidenceSqlService
         return ['ok' => true, 'deadline_date' => $policy['deadline_date'], 'expired' => !($policy['ok'] ?? false)];
     }
 
-    /** @return array{ok:bool,timezone?:string,deadline_date?:string,error?:string} */
-    private function policyForPeriod(int $workplaceId, string $startDate, string $endDate, ?DateTimeImmutable $asOf = null): array
+    /** @return array{ok:bool,timezone?:string,deadline_date?:string,policy_id?:int,rules?:array<string,bool>,legacy_rules_unconfigured?:bool,error?:string} */
+    private function policyForPeriod(
+        int $workplaceId,
+        string $startDate,
+        string $endDate,
+        ?DateTimeImmutable $asOf = null,
+        bool $enforceDeadline = true
+    ): array
     {
         try {
             $start = ($this->readPolicy)($workplaceId, $startDate);
@@ -849,7 +886,7 @@ final class ChecadorAdministrativeIncidenceSqlService
             $cutoffDate = (new DateTimeImmutable($endDate, new DateTimeZone($timezone)))
                 ->modify('+' . $deadlineDays . ' days')->format('Y-m-d');
             $today = ($asOf ?? ($this->clock)())->setTimezone(new DateTimeZone($timezone))->format('Y-m-d');
-            if ($today > $endDate && $today > $cutoffDate) return ['ok' => false, 'error' => 'registration_deadline_expired', 'timezone' => $timezone, 'deadline_date' => $cutoffDate];
+            if ($enforceDeadline && $today > $endDate && $today > $cutoffDate) return ['ok' => false, 'error' => 'registration_deadline_expired', 'timezone' => $timezone, 'deadline_date' => $cutoffDate];
             return [
                 'ok' => true,
                 'timezone' => $timezone,
