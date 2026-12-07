@@ -202,24 +202,68 @@ final class ChecadorController extends BaseController
             ? $result['administrative_incidences'][$workerId] : [];
         $administrativeReasonStatus = 'not_authorized';
         $incidenceReasons = [];
+        $authorizedLateness = false;
         $actor = Auth::user();
         if ($actor !== null && (ChecadorAccessService::authorizeIncidenceRead($workplaceId)['allowed'] ?? false) === true) {
             $m06Read = (new \App\Services\ChecadorAdministrativeIncidenceSqlService())->listForWorkplace(
                 $actor, $workplaceId, ['worker_id' => $workerId, 'start_date' => $date, 'end_date' => $date],
                 1, 100, 'start_date', 'asc'
             );
-            $administrativeReasonStatus = ($m06Read['ok'] ?? false) === true ? 'ready' : 'unavailable';
-            foreach ($m06Read['data']['items'] ?? [] as $incidence) {
-                if (!is_array($incidence) || (int) ($incidence['worker_id'] ?? 0) !== $workerId) continue;
+            $m06Data = is_array($m06Read['data'] ?? null) ? $m06Read['data'] : [];
+            $m06Items = is_array($m06Data['items'] ?? null) ? $m06Data['items'] : [];
+            $pagination = is_array($m06Data['pagination'] ?? null) ? $m06Data['pagination'] : [];
+            $totalRecords = filter_var($pagination['total_records'] ?? null, FILTER_VALIDATE_INT);
+            $totalPages = filter_var($pagination['total_pages'] ?? null, FILTER_VALIDATE_INT);
+            $m06ReadComplete = ($m06Read['ok'] ?? false) === true
+                && (int) ($pagination['page'] ?? 0) === 1
+                && (int) ($pagination['per_page'] ?? 0) === 100
+                && $totalRecords !== false && $totalRecords >= 0
+                && $totalPages !== false && $totalPages === ($totalRecords === 0 ? 0 : (int) ceil($totalRecords / 100))
+                && $totalPages <= 1 && count($m06Items) === $totalRecords;
+            $authorizedLatenessCandidate = false;
+            foreach ($m06Items as $incidence) {
+                if (!is_array($incidence)
+                    || (int) ($incidence['worker_id'] ?? 0) !== $workerId
+                    || (int) ($incidence['workplace_id'] ?? 0) !== $workplaceId
+                    || !self::isCivilDate((string) ($incidence['start_date'] ?? ''))
+                    || !self::isCivilDate((string) ($incidence['end_date'] ?? ''))
+                    || (string) $incidence['start_date'] > $date
+                    || (string) $incidence['end_date'] < $date
+                    || !in_array($incidence['category'] ?? null, \App\Services\ChecadorAdministrativeIncidenceSqlService::CATEGORIES, true)
+                    || !in_array($incidence['current_status'] ?? null, ['PENDING_APPROVAL', 'RESOLVED_PENDING_AUTHORIZATION', 'ACTIVE', 'CANCELLED', 'SUPERSEDED', 'REVIEW_REQUIRED', 'REJECTED', 'REVOKED'], true)) {
+                    $m06ReadComplete = false;
+                    continue;
+                }
                 $revisions = is_array($incidence['revisions'] ?? null) ? $incidence['revisions'] : [];
+                $currentRevision = (int) ($incidence['current_revision'] ?? 0);
+                $activeRevision = null;
+                foreach ($revisions as $revision) {
+                    if (is_array($revision) && (int) ($revision['revision_number'] ?? 0) === $currentRevision) {
+                        $activeRevision = $revision;
+                        break;
+                    }
+                }
+                if ($currentRevision < 1 || !is_array($activeRevision)
+                    || ($activeRevision['status'] ?? null) !== ($incidence['current_status'] ?? null)) {
+                    $m06ReadComplete = false;
+                    continue;
+                }
+                if (($incidence['scope'] ?? null) === 'WORKER'
+                    && ($incidence['category'] ?? null) === 'AUTHORIZED_LATENESS'
+                    && ($incidence['current_status'] ?? null) === 'ACTIVE'
+                    && (int) ($activeRevision['approved_by_user_id'] ?? 0) > 0) {
+                    $authorizedLatenessCandidate = true;
+                }
                 $incidenceReasons[] = [
                     'category' => (string) ($incidence['category'] ?? ''),
                     'status' => (string) ($incidence['current_status'] ?? ''),
-                    'revision' => (int) ($incidence['current_revision'] ?? 0),
+                    'revision' => $currentRevision,
                     'reason' => is_string($revisions[0]['reason'] ?? null) ? $revisions[0]['reason'] : null,
                     'href' => '/departamento-operativo/recursos-humanos/checador/incidencias/' . $workerId . '/' . rawurlencode($date),
                 ];
             }
+            $administrativeReasonStatus = $m06ReadComplete ? 'ready' : 'unavailable';
+            $authorizedLateness = $m06ReadComplete && $authorizedLatenessCandidate;
         }
         $times = [];
         foreach (['ENTRY:1', 'EXIT:1', 'ENTRY:2', 'EXIT:2'] as $slotKey) {
@@ -235,9 +279,9 @@ final class ChecadorController extends BaseController
         foreach ($access['workplaces'] ?? [] as $workplace) {
             if ((int) ($workplace['id'] ?? 0) === $workplaceId) $workplaceName = (string) ($workplace['nombre'] ?? '');
         }
-        $authorizedLateness = array_values(array_filter($administrativeIncidences, static fn(mixed $item): bool =>
-            is_array($item) && ($item['category'] ?? '') === 'AUTHORIZED_LATENESS' && ($item['current_status'] ?? '') === 'ACTIVE')) !== [];
         JsonResponse::send(['success' => true, 'data' => [
+            'worker_id' => $workerId,
+            'workplace_id' => $workplaceId,
             'worker_name' => (string) ($daily['full_name'] ?? 'Nombre no disponible'),
             'employee_number' => is_string($daily['employee_number'] ?? null) ? $daily['employee_number'] : null,
             'workplace_name' => $workplaceName !== '' ? $workplaceName : 'Localidad autorizada',
@@ -246,7 +290,6 @@ final class ChecadorController extends BaseController
             'schedule_error' => (string) ($daily['schedule_error'] ?? ''),
             'times' => $times,
             'attendance_status' => (string) ($daily['status'] ?? 'unknown'),
-            'administrative_status' => ChecadorAttendanceProjection::weeklyAdministrativeStatusLabel($daily),
             'automatic_lateness' => is_array($daily['automatic_lateness'] ?? null) ? $daily['automatic_lateness'] : null,
             'administrative_evaluation' => is_array($daily['administrative_evaluation'] ?? null) ? $daily['administrative_evaluation'] : null,
             'confirmed_seconds' => is_int($dayProjection['seconds'] ?? null) ? $dayProjection['seconds'] : null,

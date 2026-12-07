@@ -36,6 +36,36 @@
         };
     }
 
+    function formatNaturalDate(value) {
+        if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return String(value || '');
+        const date = new Date(value + 'T12:00:00Z');
+        if (!Number.isFinite(date.getTime())) return value;
+        return new Intl.DateTimeFormat('es-MX', {
+            day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC',
+        }).format(date);
+    }
+
+    function currentLocalDate() {
+        const parts = new Intl.DateTimeFormat('en-CA', {
+            year: 'numeric', month: '2-digit', day: '2-digit',
+        }).formatToParts(new Date());
+        const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+        return values.year && values.month && values.day
+            ? values.year + '-' + values.month + '-' + values.day
+            : '';
+    }
+
+    function highlightCurrentDay(root) {
+        const today = currentLocalDate();
+        root?.querySelectorAll('[data-weekly-date]').forEach((header) => {
+            const current = header.dataset.weeklyDate === today;
+            header.classList.toggle('bg-primary-subtle', current);
+            header.classList.toggle('border-primary-subtle', current);
+            if (current) header.setAttribute('aria-current', 'date');
+            else header.removeAttribute('aria-current');
+        });
+    }
+
     function statusClass(status) {
         if (status === 'evaluated') return 'bg-success-subtle border border-success-subtle text-body-emphasis';
         if (status === 'day_off_recorded') return 'bg-primary-subtle border border-primary-subtle text-body-emphasis';
@@ -58,10 +88,11 @@
             searching: true,
             paging: true,
             info: true,
-            lengthChange: false,
+            lengthChange: true,
             pageLength: 25,
+            lengthMenu: [25, 50, 75, 100],
             order: [[0, 'asc']],
-            dom: 'rt<"d-flex flex-wrap align-items-center justify-content-between gap-2 mt-2"ip>',
+            dom: 'lrt<"d-flex flex-wrap align-items-center justify-content-between gap-2 mt-2"ip>',
             language: { url: '/assets/libs/datatables.net/js/es-ES.json' },
             columnDefs: [{ targets: [1, 2, 3, 4, 5, 6, 7, 8], orderable: false }],
         });
@@ -78,11 +109,14 @@
             error: '',
             detailError: '',
             detail: null,
+            detailRequestSequence: 0,
+            detailRequestContext: null,
             init() {
                 this.root = this.$root;
                 this.weekStart = this.root.dataset.weekStart || '';
                 this.workplaceId = Number(this.root.dataset.workplaceId || 0);
                 initializeTable(this.root);
+                highlightCurrentDay(this.root);
             },
             filterWorker() {
                 const table = this.root?.querySelector('[data-weekly-attendance-table]');
@@ -130,6 +164,7 @@
                     const hasTable = Boolean(nextResults.querySelector('[data-weekly-attendance-table]'));
                     const table = initializeTable(nextResults);
                     if (hasTable && !table) throw new Error('No se pudo inicializar la tabla semanal.');
+                    highlightCurrentDay(nextResults);
                     this.filterWorker();
                     const params = new URLSearchParams(window.location.search);
                     params.set('week_start', this.weekStart);
@@ -154,12 +189,20 @@
                 await this.loadDetail(Number(cell.dataset.workerId || 0), cell.dataset.date || '');
             },
             async loadDetail(workerId, date) {
-                if (!workerId || !date || this.detailLoading) return;
+                if (!workerId || !date) return;
                 const token = csrfToken();
                 if (!token || !window.axios?.post) {
                     this.detailError = 'El detalle no está disponible. Recarga la página e inténtalo de nuevo.';
                     return;
                 }
+                const requestSequence = ++this.detailRequestSequence;
+                const requestContext = {
+                    workplaceId: this.workplaceId,
+                    weekStart: this.weekStart,
+                    workerId,
+                    date,
+                };
+                this.detailRequestContext = requestContext;
                 this.detail = null;
                 this.detailError = '';
                 this.detailLoading = true;
@@ -170,13 +213,22 @@
                 modal?.show();
                 try {
                     const response = await window.axios.post(this.root.dataset.detailUrl, {
-                        workplace_id: this.workplaceId,
-                        week_start: this.weekStart,
-                        worker_id: workerId,
-                        date,
+                        workplace_id: requestContext.workplaceId,
+                        week_start: requestContext.weekStart,
+                        worker_id: requestContext.workerId,
+                        date: requestContext.date,
                     }, requestConfig());
+                    if (requestSequence !== this.detailRequestSequence
+                        || requestContext.weekStart !== this.weekStart
+                        || requestContext.workplaceId !== this.workplaceId) return;
                     const source = response?.data?.data;
                     if (response?.data?.success !== true || !source) throw new Error('No fue posible confirmar el detalle del día.');
+                    if (Number(source.worker_id) !== requestContext.workerId
+                        || Number(source.workplace_id) !== requestContext.workplaceId
+                        || source.date !== requestContext.date
+                        || this.detailRequestContext !== requestContext) {
+                        throw new Error('La respuesta no corresponde al colaborador, localidad y fecha seleccionados.');
+                    }
                     const automatic = source.automatic_lateness || {};
                     let technicalLabel = '';
                     if (automatic.status === 'PROVISIONAL' && automatic.provisional_indicator === 'POSIBLE_RETARDO') {
@@ -184,7 +236,7 @@
                     } else if (automatic.status === 'PROVISIONAL' && automatic.provisional_indicator === 'SIN_POSIBLE_RETARDO') {
                         technicalLabel = 'Indicador técnico provisional: Dentro de tolerancia';
                     } else if (automatic.status === 'RETARDO') {
-                        technicalLabel = 'Resultado técnico persistido: ' + (automatic.justified ? 'Retardo justificado' : 'Retardo');
+                        technicalLabel = 'Resultado técnico persistido: ' + (automatic.justified === true ? 'Retardo justificado' : 'Retardo');
                     }
                     const schedule = source.schedule || {};
                     const scheduleSegments = schedule.horario_local?.segmentos;
@@ -232,30 +284,58 @@
                     const m01Incidences = (Array.isArray(source.incidences) ? source.incidences : []).map((item) => {
                         const label = categoryLabels[item.category] || 'Incidencia administrativa';
                         const status = statusLabels[item.current_status] || 'Estado no disponible';
-                        if (item.category === 'AUTHORIZED_LATENESS' && item.current_status === 'ACTIVE') return 'Retardo autorizado';
+                        if (item.category === 'AUTHORIZED_LATENESS') {
+                            return item.current_status === 'ACTIVE' && source.authorized_lateness === true
+                                ? 'Retardo autorizado'
+                                : (source.authorized_lateness === false && item.current_status === 'ACTIVE'
+                                    ? 'Retardo · autorización no confirmada'
+                                    : label + ': ' + status);
+                        }
                         return label + ': ' + status;
                     });
+                    const administrativeEvaluation = source.administrative_evaluation || {};
+                    const evaluationStatus = String(administrativeEvaluation.status || '').toUpperCase();
+                    const humanReviewStatus = String(administrativeEvaluation.human_review_status || '').toUpperCase();
+                    const administrativeLabels = {
+                        FALTA: 'Falta registrada',
+                        PERMISSION_APPLIED: 'Permiso aplicado',
+                        VACATION_APPLIED: 'Vacaciones aplicadas',
+                        DISABILITY_APPLIED: 'Incapacidad aplicada',
+                        REVIEW_REQUIRED: 'Pendiente de revisión',
+                    };
+                    let administrativeStatus = administrativeLabels[evaluationStatus] || '';
+                    if (humanReviewStatus === 'PENDING_REVIEW') administrativeStatus = 'Pendiente de revisión';
+                    else if (evaluationStatus === 'FALTA' && humanReviewStatus === 'REVIEWED_REJECTED') administrativeStatus = 'Clasificación rechazada';
+                    else if (evaluationStatus === 'FALTA' && humanReviewStatus !== 'REVIEWED_APPROVED') administrativeStatus = '';
+                    const confirmed = Number.isInteger(source.confirmed_seconds);
+                    const confirmedRest = schedule.estado_jornada === 'DAY_OFF' && timeRows.length === 0;
                     this.detail = {
                         ...source,
+                        authorizedLateness: source.authorized_lateness === true,
                         timesList: timeRows,
-                        scheduleLabel,
+                        scheduleLabel: confirmedRest ? '' : scheduleLabel,
+                        dateLabel: formatNaturalDate(source.date),
                         scheduleError: source.schedule_error ? 'No fue posible confirmar el horario programado.' : '',
-                        statusLabel: attendanceLabels[source.attendance_status] || 'Resultado no confirmado',
-                        statusClass: statusClass(source.attendance_status),
-                        resultLabel: Number.isInteger(source.confirmed_seconds) ? 'Resultado definitivo' : 'Resultado provisional o pendiente',
-                        resultClass: Number.isInteger(source.confirmed_seconds) ? 'bg-success-subtle border border-success-subtle text-body-emphasis' : 'bg-info-subtle border border-info-subtle text-body-emphasis',
-                        administrativeStatus: typeof source.administrative_status === 'string' ? source.administrative_status : '',
+                        statusLabel: confirmedRest
+                            ? (confirmed ? 'Descanso confirmado' : 'Descanso programado')
+                            : (confirmed ? 'Resultado definitivo' : (attendanceLabels[source.attendance_status] || 'Resultado no confirmado')),
+                        statusClass: confirmedRest
+                            ? 'bg-primary-subtle border border-primary-subtle text-body-emphasis'
+                            : (confirmed ? 'bg-success-subtle border border-success-subtle text-body-emphasis' : statusClass(source.attendance_status)),
+                        administrativeStatus,
                         technicalLabel,
-                        confirmedHours: Number.isInteger(source.confirmed_seconds)
+                        confirmedHours: Number.isInteger(source.confirmed_seconds) && !confirmedRest
                             ? 'Horas confirmadas: ' + this.formatSeconds(source.confirmed_seconds)
                             : '',
                         incidences,
                         m01Incidences,
                     };
                 } catch (error) {
-                    this.detailError = error?.response?.data?.message || error?.message || 'No fue posible consultar el detalle.';
+                    if (requestSequence === this.detailRequestSequence) {
+                        this.detailError = error?.response?.data?.message || error?.message || 'No fue posible consultar el detalle.';
+                    }
                 } finally {
-                    this.detailLoading = false;
+                    if (requestSequence === this.detailRequestSequence) this.detailLoading = false;
                 }
             },
             formatSeconds(seconds) {

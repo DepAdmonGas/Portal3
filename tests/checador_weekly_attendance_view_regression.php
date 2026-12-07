@@ -29,6 +29,11 @@ $checks = [
     'compact cell shows schedule, identified real marks and authorized incidence' => str_contains($html, 'E 08:10 · S 17:05') && str_contains($html, '08:00–12:00') && str_contains($html, '13:00–17:00') && str_contains($html, 'Retardo autorizado') && str_contains($html, 'data-weekly-detail-modal') && str_contains($html, 'role="button"') && !str_contains($html, '>Detalle</button>') && !str_contains($html, 'btn-link'),
     'weekly view uses native compact table and soft institutional badges without inline styles' => str_contains($html, 'table table-sm table-striped table-bordered') && str_contains($html, 'portal-table')
         && str_contains($html, 'bg-success-subtle border border-success-subtle text-body-emphasis') && !str_contains($html, 'style='),
+    'DataTables restores 25 row selector, ascending name order and subtle current-day header hook' => str_contains((string) file_get_contents(__DIR__ . '/../public/assets/js/departamento-operativo/2-recursos-humanos/checador.weekly-attendance.init.js'), 'lengthChange: true')
+        && str_contains((string) file_get_contents(__DIR__ . '/../public/assets/js/departamento-operativo/2-recursos-humanos/checador.weekly-attendance.init.js'), 'lengthMenu: [25, 50, 75, 100]')
+        && str_contains((string) file_get_contents(__DIR__ . '/../public/assets/js/departamento-operativo/2-recursos-humanos/checador.weekly-attendance.init.js'), "order: [[0, 'asc']]")
+        && str_contains($html, 'data-weekly-date='),
+    'search control is compact and aligned to the right with existing utilities' => str_contains($html, 'w-auto flex-grow-0 ms-auto'),
     'weekly detail button semantics support keyboard activation in existing script' => str_contains((string) file_get_contents(__DIR__ . '/../public/assets/js/departamento-operativo/2-recursos-humanos/checador.weekly-attendance.init.js'), "['Enter', ' ']")
         && str_contains((string) file_get_contents(__DIR__ . '/../public/assets/js/departamento-operativo/2-recursos-humanos/checador.weekly-attendance.init.js'), 'handleKeydown(event)'),
     'navigation contains no hash detail links' => str_contains($html, 'Semana anterior') && str_contains($html, 'Semana siguiente') && !str_contains($html, '#detalle='),
@@ -57,6 +62,34 @@ $weekDates = \App\Services\ChecadorWeeklyScheduleService::dates($weekStart);
 ob_start();
 require __DIR__ . '/../app/Views/departamento-operativo/2-recursos-humanos/checador/weekly-attendance.php';
 $futureHtml = (string) ob_get_clean();
-if (substr_count($futureHtml, 'ti-clock" aria-hidden="true"></i>Pendiente</span>') !== 7) throw new RuntimeException('future days are presented as missing punches');
+if (substr_count($futureHtml, 'ti-clock" aria-hidden="true"></i>Horario no confirmado</span>') !== 7
+    || str_contains($futureHtml, '>Programado</span>')) throw new RuntimeException('future days are presented as missing punches or scheduled without confirmation');
 echo "PASS future dates are not presented as missing punches\n";
-echo "RESULT: 13 PASS / 0 FAIL\n";
+$weekStart = (new DateTimeImmutable('next monday', new DateTimeZone('UTC')))->format('Y-m-d');
+$weekDates = \App\Services\ChecadorWeeklyScheduleService::dates($weekStart);
+$firstFutureDate = $weekDates[0]['date'];
+$weeklyRows[0]['days'] = [$firstFutureDate => [
+    'status' => 'no_observed_event',
+    'schedule' => ['estado_jornada' => 'SCHEDULED', 'nombre' => 'Turno matutino', 'horario_local' => ['segmentos' => [
+        ['tipo_segmento' => 'WORK', 'hora_inicio_local' => '08:00', 'hora_fin_local' => '14:00'],
+    ]]],
+    'slots' => [], 'incidence_count' => 0,
+]];
+ob_start();
+require __DIR__ . '/../app/Views/departamento-operativo/2-recursos-humanos/checador/weekly-attendance.php';
+$scheduledFutureHtml = (string) ob_get_clean();
+if (!str_contains($scheduledFutureHtml, '08:00–14:00') || str_contains($scheduledFutureHtml, '>Programado</span>')) {
+    throw new RuntimeException('future scheduled cells repeat a Programado badge');
+}
+echo "PASS future scheduled cells show only the schedule text\n";
+$weeklyRows[0]['days'] = [$firstFutureDate => [
+    'status' => 'no_observed_event', 'schedule' => ['estado_jornada' => 'DAY_OFF'], 'slots' => [], 'incidence_count' => 0,
+]];
+ob_start();
+require __DIR__ . '/../app/Views/departamento-operativo/2-recursos-humanos/checador/weekly-attendance.php';
+$restHtml = (string) ob_get_clean();
+if (str_contains($restHtml, 'Descanso programado') || !str_contains($restHtml, '>Descanso</span>')) {
+    throw new RuntimeException('rest day repeats both the schedule text and badge');
+}
+echo "PASS rest day does not repeat schedule text and badge\n";
+echo "RESULT: 17 PASS / 0 FAIL\n";

@@ -19,8 +19,8 @@ namespace App\Core {
 
     final class Auth
     {
-        public static function user(): ?object { return null; }
-        public static function check(): bool { return false; }
+        public static function user(): ?object { return $GLOBALS['as01_actor'] ?? null; }
+        public static function check(): bool { return self::user() !== null; }
     }
 
     final class CsrfToken
@@ -67,6 +67,13 @@ namespace App\Core {
     }
 }
 
+namespace App\Models {
+    final class Usuario
+    {
+        public int $id = 65001;
+    }
+}
+
 namespace App\Controllers {
     class BaseController {}
 }
@@ -77,6 +84,8 @@ namespace App\Services {
         public const MODULE_KEY = 'checador';
         public static function authorize(?int $workplaceId = null): array
         { return ['allowed' => true, 'workplaces' => [['id' => 1, 'nombre' => 'Localidad de prueba']], 'position_id' => 6]; }
+        public static function authorizeIncidenceRead(int $workplaceId): array { return ['allowed' => $workplaceId === 1]; }
+        public static function authorizeEvaluation(int $workplaceId): array { return ['allowed' => false]; }
     }
 
     final class ModuleStationService
@@ -110,11 +119,41 @@ namespace App\Services {
     {
         public function resolveAssignments(int $workerId, string $occurredAt): array { return ['status' => 'RESOLVED_NONE', 'assignments' => []]; }
     }
+
+    final class ChecadorM01IncidenceReadService
+    {
+        public function readForWorker(object $actor, int $workplaceId, string $localDate, int $workerId, array $authorizedIds): array
+        { return ['ok' => true, 'data' => ['items' => $GLOBALS['as01_incidence_items'] ?? [], 'count' => count($GLOBALS['as01_incidence_items'] ?? [])]]; }
+    }
+
+    final class ChecadorAdministrativeIncidenceSqlService
+    {
+        public const CATEGORIES = ['VACATION', 'PERMISSION', 'DISABILITY', 'AUTHORIZED_LATENESS', 'AUTHORIZED_EARLY_DEPARTURE', 'OFFICIAL_MISSION'];
+        public function listForWorkplace(object $actor, int $workplaceId, array $filters, int $page, int $perPage, string $sortBy, string $sortDirection): array
+        {
+            $items = $GLOBALS['as01_incidence_items'] ?? [];
+            $total = count($items);
+            $pagination = array_replace([
+                'page' => $page, 'per_page' => $perPage, 'total_records' => $total,
+                'total_pages' => $total === 0 ? 0 : (int) ceil($total / $perPage),
+            ], $GLOBALS['as01_pagination_override'] ?? []);
+            return ['ok' => true, 'data' => ['items' => $items, 'pagination' => $pagination]];
+        }
+    }
+
+    final class ChecadorWeeklyScheduleSqlReadService
+    {
+        public function __construct(?callable $authorizeRead = null) {}
+        public function readWeek(\App\Models\Usuario $user, int $workplaceId, string $monday, array $workers): array
+        { return ['ok' => true, 'data' => ['assignments_by_worker' => [], 'templates_by_id' => []]]; }
+    }
 }
 
 namespace {
     require_once __DIR__ . '/../vendor/autoload.php';
     require_once __DIR__ . '/../app/Controllers/ChecadorController.php';
+    $GLOBALS['as01_actor'] = new \App\Models\Usuario();
+    $GLOBALS['as01_incidence_items'] = [];
 
     function as01Assert(bool $condition, string $message): void
     {
@@ -168,11 +207,53 @@ namespace {
         }
     }
 
+    $detailRoute = $dispatcher->dispatch('POST', '/departamento-operativo/recursos-humanos/checador/asistencia-semanal/detalle');
+    $readDetail = static function (array $items) use ($detailRoute): array {
+        $GLOBALS['as01_incidence_items'] = $items;
+        $_SERVER['REQUEST_METHOD'] = 'POST';
+        $_SERVER['REQUEST_URI'] = '/departamento-operativo/recursos-humanos/checador/asistencia-semanal/detalle';
+        $_SERVER['CONTENT_TYPE'] = 'application/json';
+        $_SERVER['HTTP_X_REQUESTED_WITH'] = 'XMLHttpRequest';
+        $_SERVER['HTTP_X_CSRF_TOKEN'] = 'as01-runtime-token';
+        $GLOBALS['as01_json'] = ['workplace_id' => 1, 'worker_id' => 101, 'week_start' => '2026-11-30', 'date' => '2026-11-30'];
+        try { ($detailRoute[1])(...array_values($detailRoute[2])); }
+        catch (App\Core\ResponseSent $response) { return $response->payload['data'] ?? []; }
+        throw new RuntimeException('El controlador no respondió al detalle M06 sintético.');
+    };
+    $activeLateness = static fn(array $overrides = []): array => array_replace([
+        'worker_id' => 101, 'workplace_id' => 1, 'scope' => 'WORKER', 'category' => 'AUTHORIZED_LATENESS',
+        'start_date' => '2026-11-30', 'end_date' => '2026-11-30', 'current_status' => 'ACTIVE', 'current_revision' => 2,
+        'revisions' => [
+            ['revision_number' => 1, 'status' => 'PENDING_APPROVAL', 'approved_by_user_id' => null, 'reason' => 'Original'],
+            ['revision_number' => 2, 'status' => 'ACTIVE', 'approved_by_user_id' => 13, 'reason' => 'Autorizada'],
+        ],
+    ], $overrides);
+    as01Assert(($readDetail([])['authorized_lateness'] ?? null) === false, 'sin incidencia M06, el retardo autorizado queda desactivado');
+    foreach (['PENDING_APPROVAL', 'REJECTED', 'REVOKED', 'UNKNOWN'] as $status) {
+        $item = $activeLateness(['current_status' => $status, 'revisions' => [
+            ['revision_number' => 2, 'status' => $status, 'approved_by_user_id' => null, 'reason' => null],
+        ]]);
+        as01Assert(($readDetail([$item])['authorized_lateness'] ?? null) === false, "M06 {$status} no habilita el retardo autorizado");
+    }
+    as01Assert(($readDetail([$activeLateness()])['authorized_lateness'] ?? null) === true, 'M06 ACTIVE con revisión vigente aprobada y contexto exacto habilita el retardo autorizado');
+    $GLOBALS['as01_pagination_override'] = ['total_records' => 101, 'total_pages' => 2];
+    $incompleteRead = $readDetail([$activeLateness()]);
+    as01Assert(($incompleteRead['authorized_lateness'] ?? null) === false
+        && ($incompleteRead['incidence_reason_status'] ?? '') === 'unavailable', 'lectura M06 incompleta no afirma una autorización');
+    unset($GLOBALS['as01_pagination_override']);
+    foreach ([
+        ['worker_id' => 102], ['workplace_id' => 2], ['start_date' => '2026-12-01'], ['scope' => 'WORKPLACE'],
+        ['revisions' => [['revision_number' => 2, 'status' => 'ACTIVE', 'approved_by_user_id' => null, 'reason' => null]]],
+    ] as $invalidContext) {
+        as01Assert(($readDetail([array_replace($activeLateness(), $invalidContext)])['authorized_lateness'] ?? null) === false,
+            'contexto o aprobación M06 incompletos no habilitan el retardo autorizado');
+    }
+
     as01Assert(class_exists(App\Services\ChecadorAttendanceProjection::class)
         && class_exists(App\Services\ChecadorWeeklyAttendanceProjection::class),
         'los dos proyectores AS01 se resuelven por autoload en ejecución');
     $weekly = App\Services\ChecadorWeeklyAttendanceProjection::summarize('2026-11-30', []);
     as01Assert(($weekly['days']['2026-11-30']['status'] ?? '') === 'unavailable',
         'la proyección semanal ejecuta su contrato PHP con una semana vacía');
-    echo "AS01_CONTROLLER_RUNTIME: 8 PASS / 0 FAIL\n";
+    echo "AS01_CONTROLLER_RUNTIME: 20 PASS / 0 FAIL\n";
 }

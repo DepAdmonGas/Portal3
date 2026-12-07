@@ -65,7 +65,7 @@ $todayUtc = gmdate('Y-m-d');
                         <button class="btn btn-outline-secondary btn-sm" type="button" aria-label="Semana siguiente" title="Semana siguiente" x-on:click="changeWeek('<?= $escape($nextWeek) ?>')"><i class="ti ti-chevron-right" aria-hidden="true"></i></button>
                     <?php endif; ?>
                 </form>
-                <div class="input-group input-group-sm w-auto flex-grow-1">
+                <div class="input-group input-group-sm w-auto flex-grow-0 ms-auto">
                     <span class="input-group-text"><i class="ti ti-search" aria-hidden="true"></i></span>
                     <input class="form-control" type="search" id="weekly-worker-search" placeholder="Colaborador o número" aria-label="Buscar por nombre o número de empleado" x-model="workerSearch" x-on:input.debounce.200ms="filterWorker()">
                 </div>
@@ -95,7 +95,7 @@ $todayUtc = gmdate('Y-m-d');
                         <thead><tr>
                             <th scope="col" class="text-nowrap bg-body sticky-top">Colaborador</th>
                             <?php foreach ($weekDates as $day): ?>
-                                <th scope="col" class="text-center text-nowrap bg-body sticky-top">
+                                <th scope="col" class="text-center text-nowrap bg-body sticky-top" data-weekly-date="<?= $escape((string) $day['date']) ?>">
                                     <?= $escape($weekdayNames[strtoupper((string) ($day['weekday'] ?? ''))] ?? $day['label']) ?><div class="small text-body-secondary fw-normal"><?= $escape($longDate((string) $day['date'])) ?></div>
                                 </th>
                             <?php endforeach; ?>
@@ -151,10 +151,15 @@ $todayUtc = gmdate('Y-m-d');
                                     $isUnscheduled = in_array($scheduleStatus, ['UNSCHEDULED', 'UNSCHEDULED_DAY'], true)
                                         || ($schedule === [] && ($daily['schedule_error'] ?? '') === 'unassigned');
                                     $hasKnownSchedule = $schedule !== [] && !$isUnscheduled;
+                                    $scheduleUnavailable = $schedule === [] && !$isUnscheduled;
+                                    $showFutureScheduleOnly = $isFuture && !$hasMarks && $hasKnownSchedule && !$isRest
+                                        && empty($daily['authorized_lateness']) && !$hasIncident;
                                     $dayState = match (true) {
-                                        $isFuture && !$hasMarks && $hasKnownSchedule && !$isRest => ['Programado', 'bg-body-secondary border text-body-emphasis', 'ti-calendar-event'],
+                                        $showFutureScheduleOnly => null,
                                         $isFuture && !$hasMarks && $isUnscheduled => ['Sin programación', 'bg-info-subtle border border-info-subtle text-body-emphasis', 'ti-calendar-off'],
+                                        $isFuture && !$hasMarks && $scheduleUnavailable => ['Horario no confirmado', 'bg-body-secondary border text-body-emphasis', 'ti-clock'],
                                         $isFuture && !$hasMarks && !$isRest => ['Pendiente', 'bg-body-secondary border text-body-emphasis', 'ti-clock'],
+                                        $scheduleUnavailable && !$hasMarks && !$isRest => ['Horario no confirmado', 'bg-body-secondary border text-body-emphasis', 'ti-clock'],
                                         $daily === null => ['Pendiente', 'bg-body-secondary border text-body-emphasis', 'ti-clock'],
                                         !empty($daily['authorized_lateness']) => ['Retardo autorizado', 'bg-success-subtle border border-success-subtle text-body-emphasis', 'ti-circle-check'],
                                         $hasIncident => ['Incidencia', 'bg-warning-subtle border border-warning-subtle text-body-emphasis', 'ti-alert-triangle'],
@@ -164,7 +169,7 @@ $todayUtc = gmdate('Y-m-d');
                                         !$hasMarks && $status === 'no_observed_event' => ['Sin marcación', 'bg-body-secondary border text-body-emphasis', 'ti-minus'],
                                         default => ['No confirmado', 'bg-body-secondary border text-body-emphasis', 'ti-clock'],
                                     };
-                                    $scheduleText = $scheduleStatus === 'DAY_OFF' ? 'Descanso programado'
+                                    $scheduleText = $scheduleStatus === 'DAY_OFF' || ($isFuture && ($isUnscheduled || $scheduleUnavailable)) ? ''
                                         : ($scheduleClock !== '' ? $scheduleClock
                                             : (in_array($scheduleStatus, ['UNSCHEDULED', 'UNSCHEDULED_DAY'], true)
                                                 || ($schedule === [] && ($daily['schedule_error'] ?? '') === 'unassigned') ? 'Sin programación'
@@ -173,7 +178,7 @@ $todayUtc = gmdate('Y-m-d');
                                     <td class="text-center pointer focus-ring" tabindex="0" role="button" aria-label="Abrir detalle de <?= $escape($row['name']) ?>, <?= $escape($longDate($date)) ?>" title="Consultar detalle" data-weekly-detail data-worker-id="<?= (int) $row['worker_id'] ?>" data-date="<?= $escape($date) ?>" data-order="<?= $escape($date) ?>">
                                         <?php if ($scheduleText !== ''): ?><div class="small text-body-secondary mb-1" title="<?= $escape($scheduleText) ?>"><?= $escape($scheduleText) ?></div><?php endif; ?>
                                         <?php if ($markSummary !== ''): ?><div class="small fw-semibold mb-1"><?= $escape($markSummary) ?></div><?php endif; ?>
-                                        <span class="badge checador-attendance-status-badge rounded-pill fw-semibold d-inline-flex align-items-center gap-1 <?= $escape($dayState[1]) ?>"><i class="ti <?= $escape($dayState[2]) ?>" aria-hidden="true"></i><?= $escape($dayState[0]) ?></span>
+                                        <?php if (is_array($dayState)): ?><span class="badge checador-attendance-status-badge rounded-pill fw-semibold d-inline-flex align-items-center gap-1 <?= $escape($dayState[1]) ?>"><i class="ti <?= $escape($dayState[2]) ?>" aria-hidden="true"></i><?= $escape($dayState[0]) ?></span><?php endif; ?>
                                     </td>
                                 <?php endforeach; ?>
                                 <td>
@@ -200,7 +205,7 @@ $todayUtc = gmdate('Y-m-d');
     <div class="modal fade" id="as01-weekly-detail-modal" tabindex="-1" aria-labelledby="as01-weekly-detail-title" aria-hidden="true" data-weekly-detail-modal>
         <div class="modal-dialog modal-dialog-scrollable modal-lg"><div class="modal-content">
             <div class="modal-header modal-colored-header bg-primary text-white">
-                <div><h2 class="modal-title h5 text-white mb-0" id="as01-weekly-detail-title" x-text="detail ? detail.worker_name : 'Detalle de asistencia'"></h2><p class="small text-white-50 mb-0" x-show="detail" x-text="detail ? detail.workplace_name + ' · ' + detail.date : ''"></p></div>
+                <div><h2 class="modal-title h5 text-white mb-0" id="as01-weekly-detail-title" x-text="detail ? detail.worker_name : 'Detalle de asistencia'"></h2><p class="small text-white-50 mb-0" x-show="detail" x-text="detail ? detail.workplace_name + ' · ' + detail.dateLabel : ''"></p></div>
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Cerrar detalle"></button>
             </div>
             <div class="modal-body">
@@ -220,8 +225,7 @@ $todayUtc = gmdate('Y-m-d');
                         <section class="mb-3" aria-labelledby="as01-detail-result-heading">
                             <h3 class="h6" id="as01-detail-result-heading">Resultado de asistencia</h3>
                             <div class="d-flex flex-wrap gap-2">
-                                <span class="badge rounded-pill" x-bind:class="detail.statusClass" x-text="detail.statusLabel"></span>
-                                <span class="badge rounded-pill" x-bind:class="detail.resultClass" x-text="detail.resultLabel"></span>
+                                <span class="badge checador-attendance-status-badge rounded-pill fw-semibold d-inline-flex align-items-center gap-1" x-bind:class="detail.statusClass"><i class="ti ti-info-circle" aria-hidden="true"></i><span x-text="detail.statusLabel"></span></span>
                                 <span class="badge checador-attendance-status-badge rounded-pill fw-semibold d-inline-flex align-items-center gap-1 bg-success-subtle border border-success-subtle text-body-emphasis" x-show="detail.authorizedLateness"><i class="ti ti-circle-check" aria-hidden="true"></i>Retardo autorizado</span>
                             </div>
                             <p class="small mb-0 mt-2" x-show="detail.technicalLabel"><strong>Técnico:</strong> <span x-text="detail.technicalLabel"></span></p>
