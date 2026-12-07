@@ -5794,7 +5794,11 @@ final class ChecadorController extends BaseController
             return;
         }
 
-        $storeFeedback('success', 'Incidencia registrada correctamente. Pendiente de autorización');
+        $persistedStatus = (string) ($result['data']['incidence']['current_status'] ?? '');
+        $message = $persistedStatus === 'ACTIVE'
+            ? 'Incidencia registrada correctamente. Aplicación directa autorizada; evaluación administrativa pendiente.'
+            : 'Incidencia registrada correctamente. Pendiente de autorización';
+        $storeFeedback('success', $message, false);
         self::redirect($redirect);
     }
 

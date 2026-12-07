@@ -35,7 +35,13 @@ $schema->create('tb_usuarios', static function (Blueprint $table): void {
 });
 $capsule->table('tb_usuarios')->insert([
     ['id' => 7, 'nombre' => 'Encargada de prueba'],
+    ['id' => 8, 'nombre' => 'Dirección de prueba'],
 ]);
+$schema->create('op_rh_v2_attendance_policy_versions', static function (Blueprint $table): void {
+    $table->increments('id');
+    $table->integer('workplace_id');
+    $table->text('incidence_authorization_rules_json')->nullable();
+});
 $schema->create('op_rh_personal', static function (Blueprint $table): void {
     $table->increments('id');
     $table->string('nombre_completo');
@@ -77,6 +83,7 @@ $schema->create('op_rh_v2_incidencias_revisiones', static function (Blueprint $t
     $table->string('folio_evidencia', 100)->nullable();
     $table->integer('creado_por_usuario_id');
     $table->integer('aprobado_por_usuario_id')->nullable();
+    $table->integer('id_politica_m11')->nullable();
     $table->dateTime('creado_at_utc');
     $table->unique(['id_incidencia_maestro', 'revision_numero']);
 });
@@ -89,23 +96,40 @@ Capsule::table('op_rh_personal')->insert([
     ['id' => 23, 'nombre_completo' => 'Trabajador Uno', 'no_colaborador' => 'A23', 'estado' => 1],
     ['id' => 41, 'nombre_completo' => 'Trabajador Dos', 'no_colaborador' => 'B41', 'estado' => 1],
 ]);
+$canonicalRulesJson = json_encode([
+    'AUTHORIZED_LATENESS' => false, 'AUTHORIZED_EARLY_DEPARTURE' => false,
+    'VACATION' => true, 'PERMISSION' => true, 'DISABILITY' => true, 'OFFICIAL_MISSION' => true,
+], JSON_THROW_ON_ERROR);
+Capsule::table('op_rh_v2_attendance_policy_versions')->insert([
+    'id' => 1, 'workplace_id' => 1, 'incidence_authorization_rules_json' => $canonicalRulesJson,
+]);
 $actor = new Usuario();
 $actor->id = 7;
+$directionActor = new Usuario();
+$directionActor->id = 8;
 $clock = static fn(): DateTimeImmutable => new DateTimeImmutable('2026-11-20 18:00:00', new DateTimeZone('UTC'));
+$canonicalRules = [
+    'AUTHORIZED_LATENESS' => false,
+    'AUTHORIZED_EARLY_DEPARTURE' => false,
+    'VACATION' => true,
+    'PERMISSION' => true,
+    'DISABILITY' => true,
+    'OFFICIAL_MISSION' => true,
+];
 $policy = static fn(int $workplaceId, string $date): array => ['ok' => true, 'data' => [
     'status' => 'VERSIONED',
     'timezone_id' => 'America/Mexico_City',
-    'policy' => ['incidence_deadline_days' => 7],
+    'policy' => ['id' => 1, 'incidence_deadline_days' => 7, 'incidence_authorization_rules' => $canonicalRules],
 ]];
 $service = new ChecadorAdministrativeIncidenceSqlService(
-    authorizeRead: static fn(Usuario $user, int $workplace): bool => (int) $user->id === 7 && $workplace === 1,
+    authorizeRead: static fn(Usuario $user, int $workplace): bool => in_array((int) $user->id, [7, 8], true) && $workplace === 1,
     authorizeCreate: static fn(Usuario $user, int $workplace): bool => (int) $user->id === 7 && $workplace === 1,
     workerCoversPeriod: static fn(int $worker, int $workplace, string $start, string $end, string $timezone): bool => $worker === 23 && $workplace === 1,
     readPolicy: $policy,
     schemaPreflight: static fn(): bool => true,
     clock: $clock,
     authorizeRevision: static fn(Usuario $user, int $workplace): bool => (int) $user->id === 7 && $workplace === 1,
-    authorizeLifecycle: static fn(Usuario $user, int $workplace, string $action): bool => (int) $user->id === 7 && $workplace === 1
+    authorizeLifecycle: static fn(Usuario $user, int $workplace, string $action): bool => in_array((int) $user->id, [7, 8], true) && $workplace === 1
         && in_array($action, ['resolve', 'authorize', 'reject', 'revoke'], true),
     writerGate: static fn(): bool => true
 );
@@ -113,11 +137,11 @@ $policyForPeriodMethod = new ReflectionMethod(ChecadorAdministrativeIncidenceSql
 $policyForPeriodMethod->setAccessible(true);
 $policyDatesRead = [];
 $historicalPolicyService = new ChecadorAdministrativeIncidenceSqlService(
-    readPolicy: static function (int $workplace, string $date) use (&$policyDatesRead): array {
+    readPolicy: static function (int $workplace, string $date) use (&$policyDatesRead, $canonicalRules): array {
         $policyDatesRead[] = $date;
         return ['ok' => true, 'data' => [
             'status' => 'VERSIONED', 'timezone_id' => 'America/Mexico_City',
-            'policy' => ['incidence_deadline_days' => $date < '2026-11-27' ? 7 : 10],
+            'policy' => ['id' => $date < '2026-11-27' ? 1 : 2, 'incidence_deadline_days' => $date < '2026-11-27' ? 7 : 10, 'incidence_authorization_rules' => $canonicalRules],
         ]];
     },
     clock: static fn(): DateTimeImmutable => new DateTimeImmutable('2026-11-27 05:59:59.999999', new DateTimeZone('UTC'))
@@ -340,16 +364,24 @@ $assert(($revisionConflict['error'] ?? '') === 'stale_revision_conflict'
 
 $resolved = $service->transition($actor, 1, $uuid, 'resolve', 2, 'Revisión de resolución', 'FOLIO-RES-1');
 $resolveReplay = $service->transition($actor, 1, $uuid, 'resolve', 2, 'Revisión de resolución', 'FOLIO-RES-1');
-$authorized = $service->transition($actor, 1, $uuid, 'authorize', 3, 'Autorización revisada', 'FOLIO-AUTH-1');
-$rejected = $service->transition($actor, 1, $uuid, 'reject', 4, 'Rechazo documentado', 'FOLIO-REJ-1');
-$revoked = $service->transition($actor, 1, $uuid, 'revoke', 5, 'Revocación documentada', 'FOLIO-REV-2');
+$authorized = $service->transition($directionActor, 1, $uuid, 'authorize', 3, 'Autorización revisada', 'FOLIO-AUTH-1');
+$authorizeReplay = $service->transition($directionActor, 1, $uuid, 'authorize', 3, 'Autorización revisada', 'FOLIO-AUTH-1');
+$revoked = $service->transition($directionActor, 1, $uuid, 'revoke', 4, 'Revocación documentada', 'FOLIO-REV-2');
+$rejectRequest = $service->create($actor, 1, 23, 'PERMISSION', '2026-11-19', '2026-11-19', 'Solicitud para rechazar', null, 'm06-test-reject-request');
+$rejectUuid = (string) ($rejectRequest['data']['incidence']['uuid_incidencia'] ?? '');
+$beforeSelfAuthorization = Capsule::table('op_rh_v2_incidencias_revisiones')->count();
+$selfAuthorization = $service->transition($actor, 1, $rejectUuid, 'authorize', 1, 'Autorización propia');
+$assert(($selfAuthorization['error'] ?? '') === 'invalid_lifecycle_transition'
+    && Capsule::table('op_rh_v2_incidencias_revisiones')->count() === $beforeSelfAuthorization,
+    'the requester cannot authorize their own pending incidence');
+$rejected = $service->transition($directionActor, 1, $rejectUuid, 'reject', 1, 'Rechazo documentado', 'FOLIO-REJ-1');
 $revisionCountBeforeSelfCheck = Capsule::table('op_rh_v2_incidencias_revisiones')->count();
 $actorTraceSource = file_get_contents(dirname(__DIR__) . '/app/Services/ChecadorAdministrativeIncidenceSqlService.php') ?: '';
 $assert(Capsule::table('op_rh_v2_incidencias_revisiones')->count() === $revisionCountBeforeSelfCheck
     && !str_contains($actorTraceSource, 'actorWorkerResolver')
     && !str_contains($actorTraceSource, 'own_attendance_forbidden')
     && ($resolved['data']['incidence']['revisions'][2]['created_by_user_id'] ?? 0) === 7
-    && ($authorized['data']['incidence']['revisions'][3]['approved_by_user_id'] ?? 0) === 7,
+    && ($authorized['data']['incidence']['revisions'][3]['approved_by_user_id'] ?? 0) === 8,
     'lifecycle keeps authenticated institutional actor and approval audit without correlating independent worker identity domains');
 $actorCheck = new ReflectionMethod(ChecadorAdministrativeIncidenceSqlService::class, 'authenticatedActorMatches');
 $actorCheck->setAccessible(true);
@@ -365,9 +397,9 @@ $assert(($resolved['ok'] ?? false) === true
     && ($resolved['data']['incidence']['current_status'] ?? '') === 'RESOLVED_PENDING_AUTHORIZATION'
     && ($resolveReplay['data']['replayed'] ?? false) === true,
     'resolve appends its pending-authorization state and semantically replays without duplication');
-$assert(($authorized['ok'] ?? false) === true
+$assert(($authorized['ok'] ?? false) === true && ($authorizeReplay['data']['replayed'] ?? false) === true
     && ($authorized['data']['incidence']['current_status'] ?? '') === 'ACTIVE'
-    && ($authorized['data']['incidence']['revisions'][3]['approved_by_user_id'] ?? 0) === 7,
+    && ($authorized['data']['incidence']['revisions'][3]['approved_by_user_id'] ?? 0) === 8,
     'authorize persists ACTIVE with the authenticated actor in the approval audit field');
 $assert(($rejected['ok'] ?? false) === true
     && ($rejected['data']['incidence']['current_status'] ?? '') === 'REJECTED'
@@ -416,8 +448,8 @@ $individualWorkerRows = $service->listForWorkplace($actor, 1, [
     'worker_id' => 23, 'start_date' => '2026-11-19', 'end_date' => '2026-11-19',
 ], 1, 25);
 $assert(($otherWorkerIncidence['ok'] ?? false) === true
-    && count($allWorkerRows['data']['items'] ?? []) === 2
-    && count($individualWorkerRows['data']['items'] ?? []) === 1
+    && count($allWorkerRows['data']['items'] ?? []) === 3
+    && count($individualWorkerRows['data']['items'] ?? []) === 2
     && (int) ($individualWorkerRows['data']['items'][0]['worker_id'] ?? 0) === 23,
     'the newly created incidence appears for its worker/date while a second worker remains outside the individual result');
 
@@ -739,13 +771,13 @@ $assert(str_contains($serviceSource, "connection('default')")
     'writer uses default SQL connection, transaction, canonical locality and readback');
 
 $lateService = new ChecadorAdministrativeIncidenceSqlService(
-    authorizeRead: static fn(Usuario $user, int $workplace): bool => (int) $user->id === 7 && $workplace === 1,
+    authorizeRead: static fn(Usuario $user, int $workplace): bool => in_array((int) $user->id, [7, 8], true) && $workplace === 1,
     authorizeCreate: static fn(Usuario $user, int $workplace): bool => (int) $user->id === 7 && $workplace === 1,
     workerCoversPeriod: static fn(int $worker, int $workplace, string $start, string $end, string $timezone): bool => $worker === 23 && $workplace === 1,
     readPolicy: $policy, schemaPreflight: static fn(): bool => true,
     clock: static fn(): DateTimeImmutable => new DateTimeImmutable('2026-11-30 18:00:00', new DateTimeZone('UTC')),
     authorizeRevision: static fn(Usuario $user, int $workplace): bool => (int) $user->id === 7 && $workplace === 1,
-    authorizeLifecycle: static fn(Usuario $user, int $workplace, string $action): bool => (int) $user->id === 7 && $workplace === 1,
+    authorizeLifecycle: static fn(Usuario $user, int $workplace, string $action): bool => in_array((int) $user->id, [7, 8], true) && $workplace === 1,
     writerGate: static fn(): bool => true
 );
 $preview = $lateService->registrationDeadline($actor, 1, 23, '2026-11-19', '2026-11-19');
@@ -783,9 +815,40 @@ $assert(($timely['ok'] ?? false) && ($backdate['error'] ?? '') === 'registration
     'revision cannot backdate an incidence to a period already expired at original registration');
 $lateRevision = $lateService->appendRevision($actor, 1, $timelyUuid, 1, 'Revisión posterior');
 $lateResolve = $lateService->transition($actor, 1, $timelyUuid, 'resolve', 2, 'Revisión completa');
-$lateAuthorize = $lateService->transition($actor, 1, $timelyUuid, 'authorize', 3, 'Autorizada');
+$lateAuthorize = $lateService->transition($directionActor, 1, $timelyUuid, 'authorize', 3, 'Autorizada');
 $assert(($lateRevision['ok'] ?? false) && ($lateResolve['ok'] ?? false) && ($lateAuthorize['ok'] ?? false),
     'timely incidence remains reviewable and authorizable after the deadline');
+$direct = $service->create($actor, 1, 23, 'AUTHORIZED_LATENESS', '2026-11-19', '2026-11-19', 'Autorización directa según M11', null, 'm06-test-direct-lateness');
+$assert(($direct['ok'] ?? false) === true
+    && ($direct['data']['incidence']['current_status'] ?? '') === 'ACTIVE'
+    && ($direct['data']['incidence']['revisions'][0]['status'] ?? '') === 'ACTIVE'
+    && ($direct['data']['incidence']['revisions'][0]['policy_id'] ?? 0) === 1
+    && ($direct['data']['incidence']['revisions'][0]['approved_by_user_id'] ?? 0) === 7,
+    'M11 false rule creates direct ACTIVE lateness with pinned policy and creator/approver attribution');
+$deniedRulePolicy = static function (int $workplaceId, string $date) use ($canonicalRules): array {
+    $rules = $canonicalRules;
+    $rules['OFFICIAL_MISSION'] = false;
+    return ['ok' => true, 'data' => ['status' => 'VERSIONED', 'timezone_id' => 'America/Mexico_City',
+        'policy' => ['id' => 2, 'incidence_deadline_days' => 7, 'incidence_authorization_rules' => $rules]]];
+};
+$invalidDirectService = new ChecadorAdministrativeIncidenceSqlService(
+    authorizeRead: static fn(Usuario $user, int $workplace): bool => true,
+    authorizeCreate: static fn(Usuario $user, int $workplace): bool => true,
+    workerCoversPeriod: static fn(int $worker, int $workplace, string $start, string $end, string $timezone): bool => true,
+    readPolicy: $deniedRulePolicy,
+    schemaPreflight: static fn(): bool => true,
+    clock: $clock,
+    writerGate: static fn(): bool => true
+);
+$unauthorizedDirect = $invalidDirectService->create($actor, 1, 23, 'OFFICIAL_MISSION', '2026-11-19', '2026-11-19', 'No debe ser directa', null, 'm06-test-invalid-direct');
+$assert(($unauthorizedDirect['ok'] ?? false) === false
+    && ($unauthorizedDirect['error'] ?? '') === 'policy_unavailable',
+    'M11 false rule cannot grant direct authority to a category outside the two approved types');
+$directEarlyDeparture = $service->create($actor, 1, 23, 'AUTHORIZED_EARLY_DEPARTURE', '2026-11-19', '2026-11-19', 'Salida directa según M11', null, 'm06-test-direct-early-departure');
+$assert(($directEarlyDeparture['ok'] ?? false) === true
+    && ($directEarlyDeparture['data']['incidence']['current_status'] ?? '') === 'ACTIVE'
+    && ($directEarlyDeparture['data']['incidence']['revisions'][0]['policy_id'] ?? 0) === 1,
+    'M11 false rule also permits direct early-departure registration with policy provenance');
 
 printf("\nM06_SQL_INCIDENCE_ISOLATED: %d PASS / %d FAIL\n", $passes, $fails);
 exit($fails === 0 ? 0 : 1);

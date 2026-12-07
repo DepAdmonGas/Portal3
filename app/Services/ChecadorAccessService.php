@@ -940,8 +940,18 @@ final class ChecadorAccessService
         }
 
         try {
-            $user = Auth::user();
-            if (!$user) return $deny('unauthenticated');
+            $authenticated = Auth::user();
+            if (!$authenticated || !Auth::check()) return $deny('unauthenticated');
+            $user = Usuario::query()->where('id', (int) $authenticated->id)->where('estatus', 0)->first();
+            if (!$user) return $deny('inactive_user');
+            $positionId = (int) ($user->id_puesto ?? 0);
+            if (in_array($action, ['authorize', 'reject', 'revoke'], true)
+                && $positionId !== self::DIRECCION_OPERACIONES_PUESTO_ID) {
+                return $deny('direction_position_required');
+            }
+            if ($action === 'resolve' && $positionId !== self::ENCARGADO_PUESTO_ID) {
+                return $deny('manager_position_required');
+            }
             $namespace = $action === 'resolve'
                 ? self::RESOLUTION_MODULE_KEY
                 : self::AUTHORIZATION_MODULE_KEY;

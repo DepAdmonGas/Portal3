@@ -34,6 +34,11 @@ final class ChecadorAdministrativeIncidenceSqlService
     private const STATUS_ACTIVE = 'ACTIVE';
     private const STATUS_REJECTED = 'REJECTED';
     private const STATUS_CANCELLED = 'CANCELLED';
+    private const DIRECT_CATEGORIES = ['AUTHORIZED_LATENESS', 'AUTHORIZED_EARLY_DEPARTURE'];
+    private const RULE_TYPES = [
+        'AUTHORIZED_LATENESS', 'AUTHORIZED_EARLY_DEPARTURE', 'VACATION',
+        'PERMISSION', 'DISABILITY', 'OFFICIAL_MISSION',
+    ];
 
     /** @var callable(Usuario,int):bool */
     private $authorizeRead;
@@ -139,19 +144,25 @@ final class ChecadorAdministrativeIncidenceSqlService
             if ($masterIds !== []) {
                 $readStage = 'fetch_revisions';
                 $actorNameColumn = self::actorDisplayNameColumn();
+                $hasPolicyProvenance = Capsule::schema('default')->hasColumn('op_rh_v2_incidencias_revisiones', 'id_politica_m11');
+                $revisionSelect = [
+                    'id_incidencia_maestro', 'revision_numero', 'estado_revision', 'motivo', 'folio_evidencia',
+                    'creado_por_usuario_id', 'aprobado_por_usuario_id', 'creado_at_utc',
+                    "created_actor.{$actorNameColumn} as created_by_user_name", "decision_actor.{$actorNameColumn} as approved_by_user_name",
+                ];
+                if ($hasPolicyProvenance) $revisionSelect[] = 'id_politica_m11';
                 $revisionRows = Capsule::connection('default')->table('op_rh_v2_incidencias_revisiones')
                     ->leftJoin('tb_usuarios as created_actor', 'created_actor.id', '=', 'op_rh_v2_incidencias_revisiones.creado_por_usuario_id')
                     ->leftJoin('tb_usuarios as decision_actor', 'decision_actor.id', '=', 'op_rh_v2_incidencias_revisiones.aprobado_por_usuario_id')
                     ->whereIn('id_incidencia_maestro', $masterIds)->orderBy('id_incidencia_maestro')->orderBy('revision_numero')
-                    ->get(['id_incidencia_maestro', 'revision_numero', 'estado_revision', 'motivo', 'folio_evidencia',
-                        'creado_por_usuario_id', 'aprobado_por_usuario_id', 'creado_at_utc',
-                        "created_actor.{$actorNameColumn} as created_by_user_name", "decision_actor.{$actorNameColumn} as approved_by_user_name"]);
+                    ->get($revisionSelect);
                 foreach ($revisionRows as $revision) {
                     $revisionMap[(int) $revision->id_incidencia_maestro][] = [
                         'revision_number' => (int) $revision->revision_numero,
                         'status' => (string) $revision->estado_revision,
                         'reason' => $revision->motivo === null ? null : (string) $revision->motivo,
                         'evidence_reference' => $revision->folio_evidencia === null ? null : (string) $revision->folio_evidencia,
+                        'policy_id' => !$hasPolicyProvenance || $revision->id_politica_m11 === null ? null : (int) $revision->id_politica_m11,
                         'created_by_user_id' => (int) $revision->creado_por_usuario_id,
                         'created_by_user_name' => trim((string) ($revision->created_by_user_name ?? '')) ?: null,
                         'approved_by_user_id' => $revision->aprobado_por_usuario_id === null ? null : (int) $revision->aprobado_por_usuario_id,
@@ -217,20 +228,24 @@ final class ChecadorAdministrativeIncidenceSqlService
                 ])->first();
             if ($master === null) return ['ok' => false, 'error' => 'not_found'];
             $actorNameColumn = self::actorDisplayNameColumn();
+            $hasPolicyProvenance = Capsule::schema('default')->hasColumn('op_rh_v2_incidencias_revisiones', 'id_politica_m11');
+            $revisionSelect = [
+                'revision_numero', 'estado_revision', 'motivo', 'folio_evidencia',
+                'creado_por_usuario_id', 'aprobado_por_usuario_id', 'creado_at_utc',
+                "created_actor.{$actorNameColumn} as created_by_user_name", "decision_actor.{$actorNameColumn} as approved_by_user_name",
+            ];
+            if ($hasPolicyProvenance) $revisionSelect[] = 'id_politica_m11';
             $revisions = Capsule::connection('default')->table('op_rh_v2_incidencias_revisiones')
                 ->leftJoin('tb_usuarios as created_actor', 'created_actor.id', '=', 'op_rh_v2_incidencias_revisiones.creado_por_usuario_id')
                 ->leftJoin('tb_usuarios as decision_actor', 'decision_actor.id', '=', 'op_rh_v2_incidencias_revisiones.aprobado_por_usuario_id')
                 ->where('id_incidencia_maestro', (int) $master->id)
                 ->orderBy('revision_numero')
-                ->get([
-                    'revision_numero', 'estado_revision', 'motivo', 'folio_evidencia',
-                    'creado_por_usuario_id', 'aprobado_por_usuario_id', 'creado_at_utc',
-                    "created_actor.{$actorNameColumn} as created_by_user_name", "decision_actor.{$actorNameColumn} as approved_by_user_name",
-                ])->map(static fn(object $row): array => [
+                ->get($revisionSelect)->map(static fn(object $row): array => [
                     'revision_number' => (int) $row->revision_numero,
                     'status' => (string) $row->estado_revision,
                     'reason' => $row->motivo === null ? null : (string) $row->motivo,
                     'evidence_reference' => $row->folio_evidencia === null ? null : (string) $row->folio_evidencia,
+                    'policy_id' => !$hasPolicyProvenance || $row->id_politica_m11 === null ? null : (int) $row->id_politica_m11,
                     'created_by_user_id' => (int) $row->creado_por_usuario_id,
                     'created_by_user_name' => trim((string) ($row->created_by_user_name ?? '')) ?: null,
                     'approved_by_user_id' => $row->aprobado_por_usuario_id === null ? null : (int) $row->aprobado_por_usuario_id,
@@ -287,6 +302,13 @@ final class ChecadorAdministrativeIncidenceSqlService
         $uuid = self::uuidV5ForIdempotencyKey($idempotencyKey);
         $policy = $this->policyForPeriod($workplaceId, $startDate, $endDate);
         if (!($policy['ok'] ?? false)) return ['ok' => false, 'error' => (string) ($policy['error'] ?? 'policy_unavailable')];
+        $requiresDirection = $policy['rules'][$category] ?? null;
+        if (!is_bool($requiresDirection) || (int) ($policy['policy_id'] ?? 0) < 1
+            || (!$requiresDirection && !in_array($category, self::DIRECT_CATEGORIES, true))) {
+            return ['ok' => false, 'error' => 'policy_unavailable'];
+        }
+        $initialStatus = $requiresDirection ? self::STATUS_PENDING : self::STATUS_ACTIVE;
+        $initialApprover = $requiresDirection ? null : (int) $actor->id;
         if (!(($this->workerCoversPeriod)($workerId, $workplaceId, $startDate, $endDate, (string) $policy['timezone']))) {
             return ['ok' => false, 'error' => 'worker_scope_unverified'];
         }
@@ -295,7 +317,7 @@ final class ChecadorAdministrativeIncidenceSqlService
         try {
             $created = $connection->transaction(function () use (
                 $connection, $actor, $workplaceId, $workerId, $category, $startDate, $endDate,
-                $reason, $evidenceReference, $uuid
+                $reason, $evidenceReference, $uuid, $initialStatus, $initialApprover, $policy, $requiresDirection
             ): array {
                 $locality = RhLocalidad::query()->whereKey($workplaceId)->lockForUpdate()->first();
                 if ($locality === null) throw new DomainException('workplace_not_found');
@@ -309,7 +331,7 @@ final class ChecadorAdministrativeIncidenceSqlService
                         ->where('id_incidencia_maestro', (int) $existing->id)
                         ->where('revision_numero', 1)->lockForUpdate()->first();
                     if (!self::sameCreatePayload($existing, $revision, $actor, $workplaceId, $workerId, $category,
-                        $startDate, $endDate, $reason, $evidenceReference)) {
+                        $startDate, $endDate, $reason, $evidenceReference, $initialStatus, (int) $policy['policy_id'])) {
                         throw new DomainException('idempotency_conflict');
                     }
                     return ['uuid' => $uuid, 'replayed' => true];
@@ -319,6 +341,10 @@ final class ChecadorAdministrativeIncidenceSqlService
                 // request that crossed local midnight cannot authorize a late write.
                 $currentPolicy = $this->policyForPeriod($workplaceId, $startDate, $endDate);
                 if (!($currentPolicy['ok'] ?? false)) throw new DomainException((string) ($currentPolicy['error'] ?? 'policy_unavailable'));
+                if ((int) ($currentPolicy['policy_id'] ?? 0) !== (int) $policy['policy_id']
+                    || ($currentPolicy['rules'][$category] ?? null) !== $requiresDirection) {
+                    throw new DomainException('policy_changed_retry');
+                }
                 if (!(($this->workerCoversPeriod)($workerId, $workplaceId, $startDate, $endDate, (string) $currentPolicy['timezone']))) {
                     throw new DomainException('worker_scope_unverified');
                 }
@@ -333,7 +359,7 @@ final class ChecadorAdministrativeIncidenceSqlService
                     'alcance_incidencia' => 'WORKER',
                     'fecha_inicio_local' => $startDate,
                     'fecha_fin_local' => $endDate,
-                    'estado_actual' => self::STATUS_PENDING,
+                    'estado_actual' => $initialStatus,
                     'revision_actual' => 1,
                     'creado_at_utc' => $createdAt,
                     'actualizado_at_utc' => $createdAt,
@@ -342,11 +368,12 @@ final class ChecadorAdministrativeIncidenceSqlService
                 Capsule::connection('default')->table('op_rh_v2_incidencias_revisiones')->insert([
                     'id_incidencia_maestro' => $masterId,
                     'revision_numero' => 1,
-                    'estado_revision' => self::STATUS_PENDING,
+                    'estado_revision' => $initialStatus,
                     'motivo' => $reason,
                     'folio_evidencia' => $evidenceReference,
                     'creado_por_usuario_id' => (int) $actor->id,
-                    'aprobado_por_usuario_id' => null,
+                    'aprobado_por_usuario_id' => $initialApprover,
+                    'id_politica_m11' => (int) $policy['policy_id'],
                     'creado_at_utc' => $createdAt,
                 ]);
                 return ['uuid' => $uuid, 'replayed' => false];
@@ -369,13 +396,15 @@ final class ChecadorAdministrativeIncidenceSqlService
             || (string) ($data['scope'] ?? '') !== 'WORKER'
             || (string) ($data['start_date'] ?? '') !== $startDate
             || (string) ($data['end_date'] ?? '') !== $endDate
-            || (string) ($data['current_status'] ?? '') !== self::STATUS_PENDING
+            || (string) ($data['current_status'] ?? '') !== $initialStatus
             || (int) ($data['current_revision'] ?? 0) !== 1
             || (int) ($first['revision_number'] ?? 0) !== 1
-            || (string) ($first['status'] ?? '') !== self::STATUS_PENDING
+            || (string) ($first['status'] ?? '') !== $initialStatus
+            || (int) ($first['policy_id'] ?? 0) !== (int) $policy['policy_id']
             || (int) ($first['created_by_user_id'] ?? 0) !== (int) $actor->id
             || (string) ($first['reason'] ?? '') !== $reason
-            || ($first['evidence_reference'] ?? null) !== $evidenceReference) {
+            || ($first['evidence_reference'] ?? null) !== $evidenceReference
+            || (int) ($first['approved_by_user_id'] ?? 0) !== (int) ($initialApprover ?? 0)) {
             return ['ok' => false, 'error' => 'readback_unconfirmed'];
         }
         return ['ok' => true, 'data' => ['incidence' => $data, 'replayed' => (bool) ($created['replayed'] ?? false)]];
@@ -482,13 +511,30 @@ final class ChecadorAdministrativeIncidenceSqlService
                 $effectiveEnd = $endDate ?? (string) $master->fecha_fin_local;
                 $nextStatus = $targetStatus ?? (string) $master->estado_actual;
                 $approvedBy = in_array($action, ['authorize', 'reject', 'revoke'], true) ? (int) $actor->id : null;
-
+                $policyId = $latest->id_politica_m11 === null ? null : (int) $latest->id_politica_m11;
+                if ($policyId === null || $policyId < 1) throw new DomainException('policy_unavailable');
+                $pinnedRules = $this->readPinnedPolicyRules($connection, $policyId, $workplaceId);
+                $requiresDirection = $pinnedRules[(string) $master->tipo_incidencia] ?? null;
+                if (!is_bool($requiresDirection)) throw new DomainException('policy_unavailable');
                 if ($currentNumber === $newRevision && $this->matchesSemanticReplay(
                     $master, $latest, $actor, $nextStatus, $reason, $evidenceReference,
                     $effectiveStart, $effectiveEnd, $approvedBy
                 )) {
-                    return ['revision' => $newRevision, 'status' => $nextStatus, 'replayed' => true];
+                    return ['revision' => $newRevision, 'status' => $nextStatus, 'policy_id' => $policyId, 'replayed' => true];
                 }
+                if ($action === 'authorize'
+                    && (!$requiresDirection || (int) $latest->creado_por_usuario_id === (int) $actor->id
+                        || !in_array((string) $master->estado_actual, [self::STATUS_PENDING, self::STATUS_RESOLVED], true))) {
+                    throw new DomainException('invalid_lifecycle_transition');
+                }
+                if ($action === 'reject' && (!$requiresDirection
+                    || !in_array((string) $master->estado_actual, [self::STATUS_PENDING, self::STATUS_RESOLVED], true))) {
+                    throw new DomainException('invalid_lifecycle_transition');
+                }
+                if ($action === 'revoke' && (string) $master->estado_actual !== self::STATUS_ACTIVE) {
+                    throw new DomainException('invalid_lifecycle_transition');
+                }
+
                 if ($currentNumber !== $expectedRevision) throw new DomainException('stale_revision_conflict');
                 if ($effectiveEnd < $effectiveStart) throw new DomainException('invalid_request');
                 $blockedStatuses = match ($action) {
@@ -511,9 +557,22 @@ final class ChecadorAdministrativeIncidenceSqlService
                     $periodPolicy = $this->policyForPeriod($workplaceId, $effectiveStart, $effectiveEnd, $originalCreatedAt);
                     if (!($periodPolicy['ok'] ?? false)) throw new DomainException((string) ($periodPolicy['error'] ?? 'policy_unavailable'));
                     $timezone = (string) $periodPolicy['timezone'];
+                    $policyId = (int) $periodPolicy['policy_id'];
+                    $requiresDirection = $periodPolicy['rules'][(string) $master->tipo_incidencia] ?? null;
+                    if (!is_bool($requiresDirection)
+                        || (!$requiresDirection && !in_array((string) $master->tipo_incidencia, self::DIRECT_CATEGORIES, true))) {
+                        throw new DomainException('policy_unavailable');
+                    }
+                    $nextStatus = $requiresDirection ? self::STATUS_PENDING : self::STATUS_ACTIVE;
+                    $approvedBy = $requiresDirection ? null : (int) $actor->id;
                     if (!(($this->workerCoversPeriod)(
                         (int) $master->id_personal, $workplaceId, $effectiveStart, $effectiveEnd, $timezone
                     ))) throw new DomainException('worker_scope_unverified');
+                }
+
+                if ($action === null) {
+                    $nextStatus = $requiresDirection ? self::STATUS_PENDING : self::STATUS_ACTIVE;
+                    $approvedBy = $requiresDirection ? null : (int) $actor->id;
                 }
 
                 $createdAt = ($this->clock)()->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
@@ -525,6 +584,7 @@ final class ChecadorAdministrativeIncidenceSqlService
                     'folio_evidencia' => $evidenceReference,
                     'creado_por_usuario_id' => (int) $actor->id,
                     'aprobado_por_usuario_id' => $approvedBy,
+                    'id_politica_m11' => $policyId,
                     'creado_at_utc' => $createdAt,
                 ]);
                 $updated = $connection->table('op_rh_v2_incidencias_maestro')
@@ -538,7 +598,7 @@ final class ChecadorAdministrativeIncidenceSqlService
                         'actualizado_at_utc' => $createdAt,
                     ]);
                 if ($updated !== 1) throw new DomainException('stale_revision_conflict');
-                return ['revision' => $newRevision, 'status' => $nextStatus, 'replayed' => false];
+                return ['revision' => $newRevision, 'status' => $nextStatus, 'policy_id' => $policyId, 'replayed' => false];
             });
         } catch (DomainException $exception) {
             return ['ok' => false, 'error' => $exception->getMessage()];
@@ -560,6 +620,7 @@ final class ChecadorAdministrativeIncidenceSqlService
             || (string) ($data['end_date'] ?? '') !== $expectedEnd
             || (int) ($latestRead['revision_number'] ?? 0) !== (int) $write['revision']
             || (string) ($latestRead['status'] ?? '') !== $target
+            || (int) ($latestRead['policy_id'] ?? 0) !== (int) ($write['policy_id'] ?? 0)
             || (int) ($latestRead['created_by_user_id'] ?? 0) !== (int) $actor->id
             || (string) ($latestRead['reason'] ?? '') !== $reason
             || ($latestRead['evidence_reference'] ?? null) !== $evidenceReference
@@ -647,12 +708,13 @@ final class ChecadorAdministrativeIncidenceSqlService
                 ],
                 'op_rh_v2_incidencias_revisiones' => [
                     'id', 'id_incidencia_maestro', 'revision_numero', 'estado_revision', 'motivo', 'folio_evidencia',
-                    'creado_por_usuario_id', 'aprobado_por_usuario_id', 'creado_at_utc',
+                    'creado_por_usuario_id', 'aprobado_por_usuario_id', 'id_politica_m11', 'creado_at_utc',
                 ],
             ];
             foreach ($required as $table => $columns) {
                 foreach ($columns as $column) if (!$schema->hasColumn($table, $column)) return false;
             }
+            if (!$schema->hasColumn('op_rh_v2_attendance_policy_versions', 'incidence_authorization_rules_json')) return false;
             $nullableColumns = $connection->select(
                 "SELECT TABLE_NAME, COLUMN_NAME, IS_NULLABLE FROM information_schema.COLUMNS "
                 . "WHERE TABLE_SCHEMA = DATABASE() AND ((TABLE_NAME = ? AND COLUMN_NAME = ?) "
@@ -748,6 +810,7 @@ final class ChecadorAdministrativeIncidenceSqlService
             if (!($start['ok'] ?? false) || !($end['ok'] ?? false)) return ['ok' => false, 'error' => 'policy_unavailable'];
             $startData = $start['data'] ?? [];
             $endData = $end['data'] ?? [];
+            $startPolicy = $startData['policy'] ?? null;
             $timezone = (string) ($endData['timezone_id'] ?? '');
             if (!ChecadorOperationalPeriod::isIanaTimezone($timezone)
                 || !ChecadorOperationalPeriod::isIanaTimezone((string) ($startData['timezone_id'] ?? ''))
@@ -761,14 +824,47 @@ final class ChecadorAdministrativeIncidenceSqlService
                 || $endData['policy']['incidence_deadline_days'] > 30) {
                 return ['ok' => false, 'error' => 'policy_unavailable'];
             }
+            $rules = is_array($startPolicy) ? ($startPolicy['incidence_authorization_rules'] ?? null) : null;
+            if (($startData['status'] ?? '') !== 'VERSIONED' || !is_array($startPolicy)
+                || !is_int($startPolicy['id'] ?? null) || $startPolicy['id'] < 1
+                || !self::isCanonicalAuthorizationRules($rules)) {
+                return ['ok' => false, 'error' => 'policy_unavailable'];
+            }
             $deadlineDays = $endData['policy']['incidence_deadline_days'];
             $cutoffDate = (new DateTimeImmutable($endDate, new DateTimeZone($timezone)))
                 ->modify('+' . $deadlineDays . ' days')->format('Y-m-d');
             $today = ($asOf ?? ($this->clock)())->setTimezone(new DateTimeZone($timezone))->format('Y-m-d');
             if ($today > $endDate && $today > $cutoffDate) return ['ok' => false, 'error' => 'registration_deadline_expired', 'timezone' => $timezone, 'deadline_date' => $cutoffDate];
-            return ['ok' => true, 'timezone' => $timezone, 'deadline_date' => $cutoffDate];
+            return [
+                'ok' => true,
+                'timezone' => $timezone,
+                'deadline_date' => $cutoffDate,
+                'policy_id' => (int) $startPolicy['id'],
+                'rules' => $rules,
+            ];
         } catch (Throwable) {
             return ['ok' => false, 'error' => 'policy_unavailable'];
+        }
+    }
+
+    private static function isCanonicalAuthorizationRules(mixed $rules): bool
+    {
+        if (!is_array($rules) || array_is_list($rules) || count($rules) !== count(self::RULE_TYPES)) return false;
+        foreach (self::RULE_TYPES as $type) if (!array_key_exists($type, $rules) || !is_bool($rules[$type])) return false;
+        return true;
+    }
+
+    private function readPinnedPolicyRules(mixed $connection, int $policyId, int $workplaceId): ?array
+    {
+        try {
+            $row = $connection->table('op_rh_v2_attendance_policy_versions')
+                ->where('id', $policyId)->where('workplace_id', $workplaceId)
+                ->first(['incidence_authorization_rules_json']);
+            if ($row === null || !is_string($row->incidence_authorization_rules_json ?? null)) return null;
+            $rules = json_decode($row->incidence_authorization_rules_json, true);
+            return self::isCanonicalAuthorizationRules($rules) ? $rules : null;
+        } catch (Throwable) {
+            return null;
         }
     }
 
@@ -973,7 +1069,9 @@ final class ChecadorAdministrativeIncidenceSqlService
         string $startDate,
         string $endDate,
         string $reason,
-        ?string $evidenceReference
+        ?string $evidenceReference,
+        string $expectedStatus,
+        int $expectedPolicyId
     ): bool {
         return $revision !== null
             && (int) $master->id_personal === $workerId
@@ -983,14 +1081,15 @@ final class ChecadorAdministrativeIncidenceSqlService
             && (string) $master->alcance_incidencia === 'WORKER'
             && (string) $master->fecha_inicio_local === $startDate
             && (string) $master->fecha_fin_local === $endDate
-            && (string) $master->estado_actual === self::STATUS_PENDING
+            && (string) $master->estado_actual === $expectedStatus
             && (int) $master->revision_actual === 1
             && (int) $revision->revision_numero === 1
-            && (string) $revision->estado_revision === self::STATUS_PENDING
+            && (string) $revision->estado_revision === $expectedStatus
             && (string) ($revision->motivo ?? '') === $reason
             && ($revision->folio_evidencia === null ? null : (string) $revision->folio_evidencia) === $evidenceReference
             && (int) $revision->creado_por_usuario_id === (int) $actor->id
-            && $revision->aprobado_por_usuario_id === null;
+            && (int) ($revision->id_politica_m11 ?? 0) === $expectedPolicyId
+            && (int) ($revision->aprobado_por_usuario_id ?? 0) === ($expectedStatus === self::STATUS_ACTIVE ? (int) $actor->id : 0);
     }
 
     private static function isCivilDate(string $value): bool
