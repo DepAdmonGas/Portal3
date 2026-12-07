@@ -197,6 +197,7 @@
                 }
                 const requestSequence = ++this.detailRequestSequence;
                 const requestContext = {
+                    requestSequence,
                     workplaceId: this.workplaceId,
                     weekStart: this.weekStart,
                     workerId,
@@ -223,10 +224,16 @@
                         || requestContext.workplaceId !== this.workplaceId) return;
                     const source = response?.data?.data;
                     if (response?.data?.success !== true || !source) throw new Error('No fue posible confirmar el detalle del día.');
-                    if (Number(source.worker_id) !== requestContext.workerId
-                        || Number(source.workplace_id) !== requestContext.workplaceId
+                    const activeContext = this.detailRequestContext;
+                    if (source.worker_id !== requestContext.workerId
+                        || source.workplace_id !== requestContext.workplaceId
                         || source.date !== requestContext.date
-                        || this.detailRequestContext !== requestContext) {
+                        || !activeContext
+                        || activeContext.requestSequence !== requestContext.requestSequence
+                        || activeContext.workerId !== requestContext.workerId
+                        || activeContext.workplaceId !== requestContext.workplaceId
+                        || activeContext.weekStart !== requestContext.weekStart
+                        || activeContext.date !== requestContext.date) {
                         throw new Error('La respuesta no corresponde al colaborador, localidad y fecha seleccionados.');
                     }
                     const automatic = source.automatic_lateness || {};

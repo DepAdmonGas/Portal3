@@ -27,12 +27,36 @@ vm.runInNewContext(fs.readFileSync(sourcePath, 'utf8'), context, { filename: sou
 context.Alpine = { data(name, callback) { assert.equal(name, 'as01WeeklyAttendance'); factory = callback; } };
 alpineInit();
 
-function createComponent() {
-    const component = factory();
+function reactiveLikeAlpine(target, cache = new WeakMap()) {
+    return new Proxy(target, {
+        get(object, key, receiver) {
+            const value = Reflect.get(object, key, receiver);
+            if (!value || typeof value !== 'object') return value;
+            if (!cache.has(value)) cache.set(value, reactiveLikeAlpine(value, cache));
+            return cache.get(value);
+        },
+    });
+}
+
+function createComponent({ alpineReactive = false } = {}) {
+    const state = factory();
+    const component = alpineReactive ? reactiveLikeAlpine(state) : state;
     component.root = { dataset: { detailUrl: '/weekly/detail' } };
     component.weekStart = '2026-12-07';
     component.workplaceId = 1;
     return component;
+}
+
+const controllerJsonLines = process.env.AS01_CONTROLLER_JSON_FILE
+    ? fs.readFileSync(process.env.AS01_CONTROLLER_JSON_FILE, 'utf8').trim().split(/\r?\n/)
+    : [];
+
+function controllerJson(scenario, positionId) {
+    const expectedPrefix = `${scenario}|${positionId}|`;
+    const index = controllerJsonLines.findIndex((line) => line.startsWith(expectedPrefix));
+    assert.notEqual(index, -1, `PHP-generated controller JSON exists for ${scenario}, position ${positionId}`);
+    const [, , json] = controllerJsonLines.splice(index, 1)[0].split('|');
+    return JSON.parse(json);
 }
 
 function dateInLocalZone() {
@@ -75,6 +99,28 @@ async function load(component, workerId, date, payload) {
 }
 
 async function run() {
+    // This exercises the deployed PHP route/controller response as the JS
+    // consumer receives it, including native integer IDs and string date.
+    for (const [scenario, positionId, expectedAuthorized] of [
+        ['none', 6, false],
+        ['active', 6, true],
+        ['pending', 6, false],
+        ['active', 13, true],
+        ['pending', 13, false],
+    ]) {
+        const envelope = controllerJson(scenario, positionId);
+        assert.equal(envelope.success, true, `${scenario} controller JSON is successful for position ${positionId}`);
+        assert.equal(typeof envelope.data.worker_id, 'number', 'controller emits worker_id as a JSON integer');
+        assert.equal(typeof envelope.data.workplace_id, 'number', 'controller emits workplace_id as a JSON integer');
+        assert.equal(typeof envelope.data.date, 'string', 'controller emits date as a JSON string');
+        const actual = createComponent({ alpineReactive: true });
+        actual.weekStart = '2026-11-30';
+        await load(actual, 101, '2026-11-30', envelope.data);
+        assert.equal(actual.detail?.worker_id, 101, `real controller JSON opens modal for position ${positionId}`);
+        assert.equal(actual.detail?.authorizedLateness, expectedAuthorized, `${scenario} authorization state is preserved for position ${positionId}`);
+        assert.equal(actual.detailError, '', 'Alpine reactive request context matches using stable scalar fields');
+    }
+
     const currentHeaderClasses = new Set();
     const oldHeaderClasses = new Set();
     const makeHeader = (date, classSet) => ({
@@ -177,7 +223,21 @@ async function run() {
     assert.equal(mismatched.detail, null, 'mismatched worker/date response is rejected');
     assert.match(mismatched.detailError, /no corresponde/);
 
-    console.log('AS01_MODAL_REGRESSION: 35 PASS / 0 FAIL');
+    const wrongLocality = createComponent();
+    const wrongLocalityIndex = requests.length;
+    const wrongLocalityRequest = wrongLocality.loadDetail(565, '2026-12-07');
+    requests[wrongLocalityIndex].resolve({ data: { success: true, data: response(565, '2026-12-07', { workplace_id: 2 }) } });
+    await wrongLocalityRequest;
+    assert.equal(wrongLocality.detail, null, 'response for another locality is rejected');
+
+    const wrongIdType = createComponent();
+    const wrongIdTypeIndex = requests.length;
+    const wrongIdTypeRequest = wrongIdType.loadDetail(565, '2026-12-07');
+    requests[wrongIdTypeIndex].resolve({ data: { success: true, data: response('565', '2026-12-07') } });
+    await wrongIdTypeRequest;
+    assert.equal(wrongIdType.detail, null, 'string worker ID is rejected when the request ID is an integer');
+
+    console.log('AS01_MODAL_REGRESSION: PASS (controller integration and modal regressions)');
 }
 
 run().catch((error) => {

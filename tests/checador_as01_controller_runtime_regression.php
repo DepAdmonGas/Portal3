@@ -83,7 +83,7 @@ namespace App\Services {
     {
         public const MODULE_KEY = 'checador';
         public static function authorize(?int $workplaceId = null): array
-        { return ['allowed' => true, 'workplaces' => [['id' => 1, 'nombre' => 'Localidad de prueba']], 'position_id' => 6]; }
+        { return ['allowed' => true, 'workplaces' => [['id' => 1, 'nombre' => 'Localidad de prueba']], 'position_id' => (int) ($GLOBALS['as01_position_id'] ?? 6)]; }
         public static function authorizeIncidenceRead(int $workplaceId): array { return ['allowed' => $workplaceId === 1]; }
         public static function authorizeEvaluation(int $workplaceId): array { return ['allowed' => false]; }
     }
@@ -228,6 +228,41 @@ namespace {
             ['revision_number' => 2, 'status' => 'ACTIVE', 'approved_by_user_id' => 13, 'reason' => 'Autorizada'],
         ],
     ], $overrides);
+    $jsonScenario = getenv('AS01_EMIT_DETAIL_JSON');
+    if (is_string($jsonScenario) && $jsonScenario !== '') {
+        $date = getenv('AS01_DETAIL_DATE') ?: '2026-11-30';
+        $weekStart = getenv('AS01_DETAIL_WEEK_START') ?: ($date === '2026-12-08' ? '2026-12-07' : '2026-11-30');
+        $GLOBALS['as01_position_id'] = (int) (getenv('AS01_POSITION_ID') ?: 6);
+        $GLOBALS['as01_json'] = [
+            'workplace_id' => 1,
+            'worker_id' => 101,
+            'week_start' => $weekStart,
+            'date' => $date,
+        ];
+        $GLOBALS['as01_incidence_items'] = match ($jsonScenario) {
+            'active' => [$activeLateness(['start_date' => $date, 'end_date' => $date])],
+            'pending' => [$activeLateness([
+                'start_date' => $date,
+                'end_date' => $date,
+                'current_status' => 'PENDING_APPROVAL',
+                'revisions' => [['revision_number' => 2, 'status' => 'PENDING_APPROVAL', 'approved_by_user_id' => null, 'reason' => 'Pendiente']],
+            ])],
+            default => [],
+        };
+        $_SERVER['REQUEST_METHOD'] = 'POST';
+        $_SERVER['REQUEST_URI'] = '/departamento-operativo/recursos-humanos/checador/asistencia-semanal/detalle';
+        $_SERVER['CONTENT_TYPE'] = 'application/json';
+        $_SERVER['HTTP_X_REQUESTED_WITH'] = 'XMLHttpRequest';
+        $_SERVER['HTTP_X_CSRF_TOKEN'] = 'as01-runtime-token';
+        $emitRoute = $dispatcher->dispatch('POST', $_SERVER['REQUEST_URI']);
+        try {
+            ($emitRoute[1])(...array_values($emitRoute[2]));
+        } catch (App\Core\ResponseSent $response) {
+            echo 'AS01_CONTROLLER_JSON=' . json_encode($response->payload, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE) . "\n";
+            exit($response->status === 200 ? 0 : 1);
+        }
+        throw new RuntimeException('El controlador no respondió al modo de integración JSON.');
+    }
     as01Assert(($readDetail([])['authorized_lateness'] ?? null) === false, 'sin incidencia M06, el retardo autorizado queda desactivado');
     foreach (['PENDING_APPROVAL', 'REJECTED', 'REVOKED', 'UNKNOWN'] as $status) {
         $item = $activeLateness(['current_status' => $status, 'revisions' => [
