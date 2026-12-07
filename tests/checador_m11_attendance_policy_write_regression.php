@@ -176,6 +176,15 @@ $assert(str_contains($configuration, 'readCurrentAttendancePolicy($user, $workpl
     && str_contains($view, 'name="possible_absence_threshold_minutes"')
     && str_contains($view, 'No genera una falta administrativa.'),
     'the configuration screen reads the API policy and presents the temporary-threshold distinction');
+$assert(str_contains($controller, 'ChecadorAttendancePolicyStoreService())->readCurrent($workplaceId)')
+    && str_contains($view, 'Autorización de incidencias')
+    && str_contains($view, 'AUTHORIZED_LATENESS')
+    && str_contains($view, 'AUTHORIZED_EARLY_DEPARTURE')
+    && str_contains($view, 'OFFICIAL_MISSION')
+    && str_contains($view, 'Esta pantalla sólo consulta esta configuración.')
+    && !str_contains($view, 'name="incidence_authorization_rules')
+    && !str_contains($controller, 'AttendancePolicyStoreService())->create('),
+    'M11 incidence rules are read from the persisted SQL policy and exposed as a read-only six-rule table without a competing writer');
 
 printf("CHECADOR_M11_ATTENDANCE_POLICY_API_RESULT: %d PASS / %d FAIL (Guzzle mock responses; no database writes)\n", $passes, $fails);
 exit($fails === 0 ? 0 : 1);

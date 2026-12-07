@@ -4,10 +4,8 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../vendor/autoload.php';
 
-use App\Core\Database;
 use App\Controllers\ChecadorController;
 use App\Services\ChecadorJourneySqlReadService;
-use Dotenv\Dotenv;
 
 $passes = 0;
 $fails = 0;
@@ -28,7 +26,7 @@ $viewSource = file_get_contents($base . '/app/Views/departamento-operativo/2-rec
 $m06ViewSource = file_get_contents($base . '/app/Views/departamento-operativo/2-recursos-humanos/checador/workspace-incidences.php') ?: '';
 $jsSource = file_get_contents($base . '/public/assets/js/departamento-operativo/2-recursos-humanos/checador.journeys.datatable.init.js') ?: '';
 $m06JsSource = file_get_contents($base . '/public/assets/js/departamento-operativo/2-recursos-humanos/checador.incidences.datatable.init.js') ?: '';
-$journeyMethod = preg_match('/public function journeys\(\): void([\s\S]*?)(?=\n    public function incidences\()/m', $controllerSource, $match) === 1 ? $match[1] : '';
+$journeyMethod = preg_match('/public function journeys\([^)]*\): void([\s\S]*?)(?=\n    public function incidences\()/m', $controllerSource, $match) === 1 ? $match[1] : '';
 $rosterMethod = preg_match('/private static function journeyWorkerRosterOptions\([\s\S]*?\n    }(?=\n\n    public function incidences\()/m', $controllerSource, $rosterMatch) === 1 ? $rosterMatch[0] : '';
 
 $assert(str_contains($serviceSource, "Capsule::connection('default')") && !preg_match('/Guzzle|curl_|api\/v2|Http::/i', $serviceSource), 'C01 reader uses only the Portal3 default SQL connection, without API HTTP');
@@ -487,45 +485,28 @@ $assert(str_contains($controllerSource, '$rosterById[$profileId] = $rosterById[$
     && str_contains($controllerSource, '$attendanceRows[$workerId] = $row;'),
     'M01 roster and attendance projections key rows by canonical worker ID to prevent duplicate collaborators');
 
-Dotenv::createImmutable($base)->safeLoad();
-Database::initialize();
-$realRead = (new ChecadorJourneySqlReadService(
-    static fn(int $id): bool => true,
-    static fn(int $workerId, int $workplaceId, string $effective, string $recorded): array => [
-        'status' => 'RESOLVED_SINGLE',
-        'assignments' => [['workplace_id' => $workplaceId]],
-    ],
-    static fn(): DateTimeImmutable => new DateTimeImmutable('2026-11-20 12:00:00', new DateTimeZone('UTC'))
-))->read(1, '2026-11-19', '2026-11-19');
-$assert(($realRead['ok'] ?? false) === true, 'real MariaDB default read completes without mutation');
-if (($realRead['ok'] ?? false) !== true) echo 'C01_REAL_READ_ERROR: ' . preg_replace('/[^a-z0-9_]/i', '', (string) ($realRead['error'] ?? 'unknown')) . "\n";
-if (($realRead['ok'] ?? false) === true) {
-    $assert(isset($realRead['data']['pagination']) && is_array($realRead['data']['journeys'] ?? null), 'real MariaDB result has stable rows and pagination shape');
-    if ((int) ($realRead['data']['pagination']['total_records'] ?? -1) === 0) {
-        $assert(($realRead['data']['journeys'] ?? null) === [], 'real zero-row MariaDB result is a legitimate empty result');
+// Real SQL checks are performed by the explicit isolated MariaDB runner. This
+// regression must never load the developer's .env or query an external roster.
+if (!getenv('CHECADOR_C01_ISOLATED_DB')) {
+    echo "SKIP isolated MariaDB assertions (run tests/run_checador_c01_isolated_mariadb.sh)\n";
+} else {
+    require_once __DIR__ . '/support/checador_c01_isolated_database.php';
+    $isolated = checadorC01InitializeIsolatedDatabase();
+    if (($isolated['ok'] ?? false) !== true) echo 'C01_ISOLATION_ERROR: ' . preg_replace('/[^a-z0-9_]/i', '', (string) ($isolated['error'] ?? 'unknown')) . "\n";
+    if (($isolated['ok'] ?? false) !== true && isset($isolated['data_dir_ok'])) echo 'C01_ISOLATION_CHECKS: ' . implode(',', array_map(static fn(string $key): string => $key . '=' . ((bool) $isolated[$key] ? '1' : '0'), ['data_dir_ok', 'socket_ok', 'network_ok', 'port_ok', 'database_ok'])) . "\n";
+    $assert(($isolated['ok'] ?? false) === true, 'isolated MariaDB is verified before C01 SQL reads');
+    if (($isolated['ok'] ?? false) === true) {
+        $realRead = (new ChecadorJourneySqlReadService(
+            static fn(int $id): bool => true,
+            static fn(int $workerId, int $workplaceId, string $effective, string $recorded): array => [
+                'status' => 'RESOLVED_SINGLE', 'assignments' => [['workplace_id' => $workplaceId]],
+            ],
+            static fn(): DateTimeImmutable => new DateTimeImmutable('2026-11-20 12:00:00', new DateTimeZone('UTC'))
+        ))->read(1, '2026-11-19', '2026-11-19');
+        $assert(($realRead['ok'] ?? false) === true, 'isolated MariaDB C01 read completes without mutation');
+        $assert(isset($realRead['data']['pagination']) && is_array($realRead['data']['journeys'] ?? null), 'isolated MariaDB result has stable rows and pagination shape');
     }
 }
-$utcNow = new DateTimeImmutable('now', new DateTimeZone('UTC'));
-$timezoneReader = new App\Services\ChecadorWeeklyScheduleSqlReadService();
-$timezone = $timezoneReader->timezoneForDate(1, $utcNow->format('Y-m-d'));
-if ($timezone !== null) {
-    $localToday = $utcNow->setTimezone(new DateTimeZone($timezone))->format('Y-m-d');
-    $timezone = $timezoneReader->timezoneForDate(1, $localToday);
-}
-$today = $timezone === null ? null : new DateTimeImmutable($localToday, new DateTimeZone('UTC'));
-$from = $today?->modify('-1 day')->format('Y-m-d');
-$to = $today?->format('Y-m-d');
-$rosterMethod = new ReflectionMethod(ChecadorController::class, 'journeyWorkerRosterOptions');
-$rosterMethod->setAccessible(true);
-$liveRoster = $timezone === null ? ['workers' => [], 'message' => 'timezone_unresolved'] : $rosterMethod->invoke(null, 1, $from, $to);
-$liveRosterWorkers = is_array($liveRoster['workers'] ?? null) ? $liveRoster['workers'] : [];
-$assert($timezone !== null && count($liveRosterWorkers) > 0
-    && array_reduce($liveRosterWorkers, static fn(bool $valid, mixed $worker): bool => $valid
-        && is_array($worker) && (int) ($worker['worker_id'] ?? 0) > 0
-        && (int) ($worker['worker_id'] ?? 0) !== 900001
-        && !str_contains(mb_strtolower((string) ($worker['full_name'] ?? '')), 'demostración'), true),
-    'real Interlomas roster loads without persisted journeys and contains only canonical worker identities');
-if ($liveRosterWorkers !== []) echo 'C01_INTERLOMAS_AUTHORIZED_ROSTER_COUNT: ' . count($liveRosterWorkers) . "\n";
 
 printf("CHECADOR_C01_SQL_READ_RESULT: %d PASS / %d FAIL\n", $passes, $fails);
 exit($fails === 0 ? 0 : 1);

@@ -15,6 +15,9 @@ $attendancePolicyState = [
 ];
 $attendancePolicy = $policyData;
 $activeAttendancePolicy = $policyRecord;
+$persistedIncidencePolicyData = is_array($persistedIncidencePolicy ?? null) ? $persistedIncidencePolicy : ['status' => 'unavailable', 'policy' => null];
+$persistedIncidenceRules = is_array($persistedIncidencePolicyData['policy']['incidence_authorization_rules'] ?? null)
+    ? $persistedIncidencePolicyData['policy']['incidence_authorization_rules'] : null;
 $latestAttendancePolicy = [];
 $attendancePolicyFormDefaults = [
     'retardo_tolerance_minutes' => isset($policyRecord['retardo_tolerance_minutes']) ? (string) $policyRecord['retardo_tolerance_minutes'] : '',
@@ -318,6 +321,34 @@ $readerProfileItemsJson = htmlspecialchars(
                 <div class="table-responsive mt-3" x-show="history.length" x-cloak><h3 class="h6">Historial de versiones (hasta 200)</h3><table class="table table-striped table-bordered align-middle"><thead><tr><th>Versión</th><th>Vigencia</th><th>Tolerancia</th><th>Umbral posible falta</th><th>Incidencias</th><th>Entrada anticipada</th><th>Repetición</th><th>Salida prioritaria</th></tr></thead><tbody>
                     <template x-for="item in history" :key="item.id"><tr><td x-text="item.policy_version"></td><td x-text="item.effective_from_local_date"></td><td x-text="item.retardo_tolerance_minutes"></td><td x-text="item.possible_absence_threshold_minutes ?? 'Sin configurar'"></td><td x-text="item.incidence_deadline_days"></td><td x-text="item.early_entry_allowed_minutes ?? 'No configurado'"></td><td x-text="item.duplicate_punch_window_minutes ?? 'No configurado'"></td><td x-text="item.exit_priority_window_minutes ?? 'No configurado'"></td></tr></template>
                 </tbody></table></div>
+
+                <div class="mt-4" id="incidence-authorization-rules">
+                    <h3 class="h6 mb-2">Autorización de incidencias</h3>
+                    <p class="small text-muted">Reglas de la versión M11 persistida para la localidad. Esta pantalla sólo consulta esta configuración.</p>
+                    <?php if (($persistedIncidencePolicyData['status'] ?? '') === 'ready' && $persistedIncidenceRules !== null): ?>
+                        <?php $incidenceRuleLabels = [
+                            'AUTHORIZED_LATENESS' => 'Retardo autorizado',
+                            'AUTHORIZED_EARLY_DEPARTURE' => 'Salida anticipada autorizada',
+                            'VACATION' => 'Vacaciones',
+                            'PERMISSION' => 'Permiso',
+                            'DISABILITY' => 'Incapacidad',
+                            'OFFICIAL_MISSION' => 'Comisión oficial',
+                        ]; ?>
+                        <div class="table-responsive"><table class="table table-sm table-striped table-bordered align-middle mb-0">
+                            <thead><tr><th>Tipo</th><th>Requiere autorización de Dirección</th></tr></thead><tbody>
+                                <?php foreach ($incidenceRuleLabels as $ruleCode => $ruleLabel): ?>
+                                    <tr><th scope="row"><?= $esc($ruleLabel) ?></th><td><?= array_key_exists($ruleCode, $persistedIncidenceRules) ? (!empty($persistedIncidenceRules[$ruleCode]) ? 'Sí' : 'No') : 'No disponible' ?></td></tr>
+                                <?php endforeach; ?>
+                            </tbody>
+                        </table></div>
+                    <?php elseif (($persistedIncidencePolicyData['status'] ?? '') === 'not_configured'): ?>
+                        <p class="alert alert-info py-2 mb-0" role="status">No hay una versión M11 persistida para esta localidad.</p>
+                    <?php elseif (($persistedIncidencePolicyData['status'] ?? '') === 'permission_denied'): ?>
+                        <p class="small text-muted mb-0">No tienes permiso para consultar estas reglas.</p>
+                    <?php else: ?>
+                        <p class="alert alert-warning py-2 mb-0" role="status">No fue posible leer las reglas M11 persistidas.</p>
+                    <?php endif; ?>
+                </div>
             <?php endif; ?>
 
             <?php if (!empty($canEditAttendancePolicy) && !empty($attendancePolicyPostEnabled) && ($demoMode ?? false) !== true): ?>

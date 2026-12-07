@@ -2942,6 +2942,21 @@ final class ChecadorController extends BaseController
             }
         }
 
+        // M06 already reads the append-only M11 policy table through this SQL
+        // boundary. Keep the authorization-rule display tied to that persisted
+        // source; the existing API-owned policy writer remains untouched.
+        $persistedIncidencePolicy = ['status' => 'permission_denied', 'policy' => null];
+        if (!$demoMode && $workplaceId !== null
+            && !empty($configuration['permissions']['policy_read'])) {
+            $policyRead = (new \App\Services\ChecadorAttendancePolicyStoreService())->readCurrent($workplaceId);
+            $persistedPolicy = $policyRead['data']['policy'] ?? null;
+            $persistedIncidencePolicy = [
+                'status' => ($policyRead['ok'] ?? false) === true && is_array($persistedPolicy)
+                    ? 'ready' : (($policyRead['ok'] ?? false) === true ? 'not_configured' : 'unavailable'),
+                'policy' => is_array($persistedPolicy) ? $persistedPolicy : null,
+            ];
+        }
+
         $deviceLink = is_array($configuration['device_link'] ?? null)
             ? $configuration['device_link']
             : ['ok' => false, 'status' => $demoMode ? 'not_read_in_demo' : 'unavailable', 'items' => [], 'can_manage' => false];
@@ -2976,6 +2991,7 @@ final class ChecadorController extends BaseController
                 'selectedWorkplaceId' => $workplaceId,
                 'selectedWorkplaceName' => $workplaceName,
                 'configuration' => $configuration,
+                'persistedIncidencePolicy' => $persistedIncidencePolicy,
                 'deviceLink' => $deviceLink,
                 'administrativePinPanel' => $administrativePinPanel,
                 'administrativePinFeedback' => $administrativePinFeedback,
