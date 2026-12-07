@@ -275,7 +275,6 @@ final class ChecadorController extends BaseController
             'title' => 'Asistencia semanal',
             'moduleStationKey' => ChecadorAccessService::MODULE_KEY,
             'moduleStationForceSelector' => (int) ($access['position_id'] ?? 0) === 13,
-            'moduleStationSelectorInline' => true,
             'nombreBadgeEstacion' => $workplaceName,
             'selectedWorkplaceId' => $workplaceId,
             'selectedWorkplaceName' => $workplaceName,

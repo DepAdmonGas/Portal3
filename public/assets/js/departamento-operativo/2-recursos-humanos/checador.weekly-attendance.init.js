@@ -37,11 +37,12 @@
     }
 
     function statusClass(status) {
-        if (['evaluated', 'day_off_recorded'].includes(status)) return 'text-bg-success';
-        if (['incomplete', 'journey_not_evaluated', 'calculation_pending'].includes(status)) return 'text-bg-info';
-        if (['ambiguous', 'review', 'pending_review', 'classification_pending'].includes(status)) return 'text-bg-warning';
-        if (['journey_unavailable', 'calculation_unavailable'].includes(status)) return 'text-bg-danger';
-        return 'text-bg-secondary';
+        if (status === 'evaluated') return 'bg-success-subtle border border-success-subtle text-body-emphasis';
+        if (status === 'day_off_recorded') return 'bg-primary-subtle border border-primary-subtle text-body-emphasis';
+        if (['incomplete', 'journey_not_evaluated', 'calculation_pending'].includes(status)) return 'bg-info-subtle border border-info-subtle text-body-emphasis';
+        if (['ambiguous', 'review', 'pending_review', 'classification_pending'].includes(status)) return 'bg-warning-subtle border border-warning-subtle text-body-emphasis';
+        if (['journey_unavailable', 'calculation_unavailable'].includes(status)) return 'bg-danger-subtle border border-danger-subtle text-body-emphasis';
+        return 'bg-body-secondary border text-body-emphasis';
     }
 
     function initializeTable(root) {
@@ -141,9 +142,16 @@
                 }
             },
             async handleClick(event) {
-                const button = event.target?.closest?.('[data-weekly-detail]');
-                if (!button || !this.root?.contains(button)) return;
-                await this.loadDetail(Number(button.dataset.workerId || 0), button.dataset.date || '');
+                const cell = event.target?.closest?.('[data-weekly-detail]');
+                if (!cell || !this.root?.contains(cell)) return;
+                await this.loadDetail(Number(cell.dataset.workerId || 0), cell.dataset.date || '');
+            },
+            async handleKeydown(event) {
+                if (!['Enter', ' '].includes(event.key)) return;
+                const cell = event.target?.closest?.('[data-weekly-detail]');
+                if (!cell || !this.root?.contains(cell)) return;
+                event.preventDefault();
+                await this.loadDetail(Number(cell.dataset.workerId || 0), cell.dataset.date || '');
             },
             async loadDetail(workerId, date) {
                 if (!workerId || !date || this.detailLoading) return;
@@ -178,19 +186,13 @@
                     } else if (automatic.status === 'RETARDO') {
                         technicalLabel = 'Resultado técnico persistido: ' + (automatic.justified ? 'Retardo justificado' : 'Retardo');
                     }
-                    const times = source.times || {};
-                    const timeRows = [
-                        ['Entrada', times['ENTRY:1']], ['Salida a comida', times['EXIT:1']],
-                        ['Regreso', times['ENTRY:2']], ['Salida', times['EXIT:2']],
-                    ].map(([label, item]) => ({
-                        label,
-                        time: item?.ambiguous ? 'Requiere revisión' : (item?.time || 'No confirmada'),
-                    }));
                     const schedule = source.schedule || {};
                     const scheduleSegments = schedule.horario_local?.segmentos;
-                    const scheduleTimes = Array.isArray(scheduleSegments)
-                        ? scheduleSegments.map((segment) => {
-                            if (String(segment?.tipo_segmento || 'WORK').toUpperCase() !== 'WORK') return '';
+                    const workSegments = Array.isArray(scheduleSegments)
+                        ? scheduleSegments.filter((segment) => String(segment?.tipo_segmento || 'WORK').toUpperCase() === 'WORK')
+                        : [];
+                    const scheduleTimes = workSegments.length > 0
+                        ? workSegments.map((segment) => {
                             const start = String(segment?.hora_inicio_local || '');
                             const end = String(segment?.hora_fin_local || '');
                             const validTime = /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/;
@@ -203,10 +205,26 @@
                         ? 'Descanso programado'
                         : [schedule.nombre, scheduleTimes].filter(Boolean).join(' · ')
                             || (source.schedule_error ? 'Horario no confirmado' : 'Horario disponible');
+                    const times = source.times || {};
+                    const slots = [
+                        ['ENTRY:1', 'Entrada'], ['EXIT:1', workSegments.length === 1 ? 'Salida' : 'Salida a comida'],
+                        ['ENTRY:2', 'Regreso'], ['EXIT:2', 'Salida'],
+                    ];
+                    const expectedSlots = schedule.estado_jornada === 'DAY_OFF'
+                        ? []
+                        : (workSegments.length === 1 ? slots.slice(0, 2) : (workSegments.length > 1 ? slots : []));
+                    const timeRows = slots
+                        .filter(([key]) => expectedSlots.some(([expectedKey]) => expectedKey === key)
+                            || (schedule.estado_jornada === 'DAY_OFF' && (times[key]?.time || times[key]?.ambiguous))
+                            || (!expectedSlots.length && schedule.estado_jornada !== 'DAY_OFF' && (times[key]?.time || times[key]?.ambiguous)))
+                        .map(([key, label]) => ({
+                            label,
+                            time: times[key]?.ambiguous ? 'Requiere revisión' : (times[key]?.time || 'No confirmada'),
+                        }));
                     const incidences = (Array.isArray(source.incidence_reasons) ? source.incidence_reasons : []).map((item) => ({
                         categoryLabel: categoryLabels[item.category] || 'Incidencia administrativa',
                         statusLabel: statusLabels[item.status] || 'Estado no disponible',
-                        statusClass: item.status === 'ACTIVE' ? 'text-bg-success' : (item.status === 'PENDING_APPROVAL' || item.status === 'RESOLVED_PENDING_AUTHORIZATION' ? 'text-bg-warning' : 'text-bg-secondary'),
+                        statusClass: item.status === 'ACTIVE' ? 'bg-success-subtle border border-success-subtle text-body-emphasis' : (item.status === 'PENDING_APPROVAL' || item.status === 'RESOLVED_PENDING_AUTHORIZATION' ? 'bg-warning-subtle border border-warning-subtle text-body-emphasis' : 'bg-body-secondary border text-body-emphasis'),
                         revisionLabel: Number.isInteger(item.revision) && item.revision > 0 ? 'Revisión ' + item.revision : '',
                         href: typeof item.href === 'string' && item.href.startsWith('/departamento-operativo/recursos-humanos/checador/incidencias/') ? item.href : '',
                         reason: item.reason || '',
@@ -225,7 +243,7 @@
                         statusLabel: attendanceLabels[source.attendance_status] || 'Resultado no confirmado',
                         statusClass: statusClass(source.attendance_status),
                         resultLabel: Number.isInteger(source.confirmed_seconds) ? 'Resultado definitivo' : 'Resultado provisional o pendiente',
-                        resultClass: Number.isInteger(source.confirmed_seconds) ? 'text-bg-success' : 'text-bg-info',
+                        resultClass: Number.isInteger(source.confirmed_seconds) ? 'bg-success-subtle border border-success-subtle text-body-emphasis' : 'bg-info-subtle border border-info-subtle text-body-emphasis',
                         administrativeStatus: typeof source.administrative_status === 'string' ? source.administrative_status : '',
                         technicalLabel,
                         confirmedHours: Number.isInteger(source.confirmed_seconds)
@@ -274,10 +292,16 @@
         const root = document.getElementById('weekly-attendance-container');
         if (!root) return;
         root.addEventListener('click', (event) => {
-            const button = event.target?.closest?.('[data-weekly-detail]');
-            if (!button) return;
+            const cell = event.target?.closest?.('[data-weekly-detail]');
+            if (!cell) return;
             const alpineData = window.Alpine?.$data?.(root);
             alpineData?.handleClick(event);
+        });
+        root.addEventListener('keydown', (event) => {
+            const cell = event.target?.closest?.('[data-weekly-detail]');
+            if (!cell) return;
+            const alpineData = window.Alpine?.$data?.(root);
+            alpineData?.handleKeydown(event);
         });
     });
 })();

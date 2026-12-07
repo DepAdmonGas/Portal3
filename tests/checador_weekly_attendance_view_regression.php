@@ -6,7 +6,6 @@ $weekStart = '2026-11-30';
 $weekDates = \App\Services\ChecadorWeeklyScheduleService::dates($weekStart);
 $selectedWorkplaceId = 1;
 $selectedWorkplaceName = 'Estación de prueba';
-$moduleStationSelectorInline = true;
 $moduleStationSelector = '<div data-station-control>Estación de prueba</div>';
 $stateMessage = '';
 $weeklyRows = [[
@@ -23,9 +22,15 @@ $html = (string) ob_get_clean();
 $checks = [
     'seven dates' => count($weekDates) === 7 && str_contains($html, '6 dic 2026'),
     'authorized worker identity and searchable employee number' => str_contains($html, 'Persona de prueba') && str_contains($html, 'E-007') && str_contains($html, 'Colaborador o número'),
-    'compact toolbar keeps locality, week navigation and search together' => str_contains($html, 'data-station-control') && str_contains($html, 'weekly-worker-search') && str_contains($html, 'Semana laboral'),
+    'institutional station selector stays in the shell, outside weekly filters' => !str_contains($html, 'data-station-control') && str_contains($html, 'weekly-worker-search') && str_contains($html, 'Semana laboral')
+        && str_contains((string) file_get_contents(__DIR__ . '/../app/Views/layouts/departamento-operativo.php'), 'if (!empty($moduleStationSelector)):')
+        && !str_contains((string) file_get_contents(__DIR__ . '/../app/Controllers/ChecadorController.php'), "'moduleStationSelectorInline' => true"),
     'persisted time and partial total' => str_contains($html, '8 h 00 min') && str_contains($html, 'Parcial'),
-    'compact cell shows schedule, real time and authorized incidence' => str_contains($html, '08:10 — 17:05') && str_contains($html, '08:00–12:00') && str_contains($html, '13:00–17:00') && str_contains($html, 'Retardo autorizado') && str_contains($html, 'data-weekly-detail-modal') && str_contains($html, '>Detalle</button>') && !str_contains($html, 'Entrada —'),
+    'compact cell shows schedule, identified real marks and authorized incidence' => str_contains($html, 'E 08:10 · S 17:05') && str_contains($html, '08:00–12:00') && str_contains($html, '13:00–17:00') && str_contains($html, 'Retardo autorizado') && str_contains($html, 'data-weekly-detail-modal') && str_contains($html, 'role="button"') && !str_contains($html, '>Detalle</button>') && !str_contains($html, 'btn-link'),
+    'weekly view uses native compact table and soft institutional badges without inline styles' => str_contains($html, 'table table-sm table-striped table-bordered') && str_contains($html, 'portal-table')
+        && str_contains($html, 'bg-success-subtle border border-success-subtle text-body-emphasis') && !str_contains($html, 'style='),
+    'weekly detail button semantics support keyboard activation in existing script' => str_contains((string) file_get_contents(__DIR__ . '/../public/assets/js/departamento-operativo/2-recursos-humanos/checador.weekly-attendance.init.js'), "['Enter', ' ']")
+        && str_contains((string) file_get_contents(__DIR__ . '/../public/assets/js/departamento-operativo/2-recursos-humanos/checador.weekly-attendance.init.js'), 'handleKeydown(event)'),
     'navigation contains no hash detail links' => str_contains($html, 'Semana anterior') && str_contains($html, 'Semana siguiente') && !str_contains($html, '#detalle='),
     'axios routes preserve authorized server scope' => str_contains((string) file_get_contents(__DIR__ . '/../app/Controllers/ChecadorController.php'), 'asistencia-semanal/data')
         && str_contains((string) file_get_contents(__DIR__ . '/../app/Controllers/ChecadorController.php'), 'asistencia-semanal/detalle')
@@ -37,7 +42,7 @@ $checks = [
         && str_contains((string) file_get_contents(__DIR__ . '/../app/Controllers/ChecadorController.php'), 'authorizeIncidenceRead')
         && str_contains((string) file_get_contents(__DIR__ . '/../app/Controllers/ChecadorController.php'), 'ChecadorWeeklyAttendanceProjection::summarize'),
     'institutional breadcrumbs and title are provided by Portal3 shell' => str_contains((string) file_get_contents(__DIR__ . '/../app/Controllers/ChecadorController.php'), "Breadcrumb::add('Asistencia semanal', '')")
-        && str_contains((string) file_get_contents(__DIR__ . '/../app/Views/layouts/departamento-operativo.php'), 'moduleStationSelectorInline'),
+        && !str_contains((string) file_get_contents(__DIR__ . '/../app/Views/layouts/departamento-operativo.php'), 'moduleStationSelectorInline'),
 ];
 foreach ($checks as $label => $ok) { if (!$ok) throw new RuntimeException($label); echo "PASS $label\n"; }
 $weeklyRows[0]['days']['2026-11-30']['weekly_administrative_status_label'] = 'Posible retardo';
@@ -47,4 +52,11 @@ require __DIR__ . '/../app/Views/departamento-operativo/2-recursos-humanos/checa
 $latenessHtml = (string) ob_get_clean();
 if (str_contains($latenessHtml, 'Posible retardo')) throw new RuntimeException('technical state remains in detail instead of every cell');
 echo "PASS weekly summary keeps technical detail out of repeated cells\n";
-echo "RESULT: 10 PASS / 0 FAIL\n";
+$weekStart = (new DateTimeImmutable('next monday', new DateTimeZone('UTC')))->format('Y-m-d');
+$weekDates = \App\Services\ChecadorWeeklyScheduleService::dates($weekStart);
+ob_start();
+require __DIR__ . '/../app/Views/departamento-operativo/2-recursos-humanos/checador/weekly-attendance.php';
+$futureHtml = (string) ob_get_clean();
+if (substr_count($futureHtml, 'ti-clock" aria-hidden="true"></i>Pendiente</span>') !== 7) throw new RuntimeException('future days are presented as missing punches');
+echo "PASS future dates are not presented as missing punches\n";
+echo "RESULT: 13 PASS / 0 FAIL\n";

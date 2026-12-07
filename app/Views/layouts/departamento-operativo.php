@@ -334,7 +334,7 @@ $idExcluido = in_array((int) ($user->id ?? 0), [635, 650], true);
                         </div>
                     <?php endif; ?>
 
-                    <?php if (!empty($moduleStationSelector) && empty($moduleStationSelectorInline)): ?>
+                    <?php if (!empty($moduleStationSelector)): ?>
                         <div class="d-flex justify-content-end w-100 mb-2"><?= $moduleStationSelector ?></div>
                     <?php endif; ?>
                     <?php if (isset($pendientesJson)): ?>
