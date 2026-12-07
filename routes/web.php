@@ -635,6 +635,8 @@ $r->addRoute('POST', '/recursos-humanos/checador/rol-comodines/coberturas/{cover
 $r->addRoute('GET', '/recursos-humanos/checador/programacion-semanal', Route::auth(['ChecadorController', 'scheduleWeek']));
 $r->addRoute('GET', '/recursos-humanos/checador/asistencia', Route::auth(['ChecadorController', 'dailyAttendance']));
 $r->addRoute('GET', '/recursos-humanos/checador/asistencia-semanal', Route::auth(['ChecadorController', 'weeklyAttendance']));
+$r->addRoute('POST', '/recursos-humanos/checador/asistencia-semanal/data', Route::auth(['ChecadorController', 'weeklyAttendanceData']));
+$r->addRoute('POST', '/recursos-humanos/checador/asistencia-semanal/detalle', Route::auth(['ChecadorController', 'weeklyAttendanceDetail']));
 $r->addRoute('POST', '/recursos-humanos/checador/asistencia', Route::auth(['ChecadorController', 'dailyAttendance']));
 $r->addRoute('GET', '/recursos-humanos/checador/jornadas', Route::auth(['ChecadorController', 'journeys']));
 $r->addRoute('GET', '/recursos-humanos/checador/jornadas/{workerId:\d+}/{date:\d{4}-\d{2}-\d{2}}', Route::auth(['ChecadorController', 'journeys']));
