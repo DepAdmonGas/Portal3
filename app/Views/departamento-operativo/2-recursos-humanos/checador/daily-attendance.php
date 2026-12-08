@@ -669,9 +669,8 @@ if ($rosterFallbackDisplayed) {
                                             <?php else: ?>—<?php endif; ?>
                                         </td>
                                     <?php endforeach; ?>
-                                    <td>
+                                    <td class="align-middle">
                                         <span class="badge checador-attendance-status-badge rounded-pill fw-semibold d-inline-flex align-items-center gap-1 <?= $esc($viewRow['status'][1]) ?>"><i class="ti <?= $esc($viewRow['status'][2]) ?>" aria-hidden="true"></i><?= $esc($viewRow['status'][0]) ?></span>
-                                        <?php if (is_string($viewRow['secondary_attendance_label'] ?? null)): ?><span class="d-block small text-muted mt-1"><?= $esc($viewRow['secondary_attendance_label']) ?></span><?php endif; ?>
                                     </td>
                                     <td class="text-center">
                                         <?php if ($viewRow['incidence_count'] !== null): ?>

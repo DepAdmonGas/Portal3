@@ -35,6 +35,20 @@ $mainRowCellTexts = static function (string $markup, int $workerId): array {
     preg_match_all('/<td(?:\\s[^>]*)?>([\\s\\S]*?)<\\/td>/', $rowMatch[1] ?? '', $cellMatches);
     return array_map(static fn(string $cell): string => trim(preg_replace('/\\s+/u', ' ', html_entity_decode(strip_tags($cell), ENT_QUOTES | ENT_HTML5, 'UTF-8')) ?? ''), $cellMatches[1] ?? []);
 };
+$statusCellsContainOnlyBadge = static function (string $markup): bool {
+    $rows = [];
+    preg_match_all('/<tr data-worker-id="\\d+">([\\s\\S]*?)<\\/tr>/', $markup, $rows);
+    foreach ($rows[1] ?? [] as $row) {
+        $cells = [];
+        preg_match_all('/<td(?:\\s[^>]*)?>([\\s\\S]*?)<\\/td>/', $row, $cells);
+        $statusCell = $cells[1][5] ?? null;
+        if (!is_string($statusCell) || !str_contains($cells[0][5] ?? '', 'align-middle')) return false;
+        $badges = [];
+        preg_match_all('/<span\\b[^>]*class="[^"]*checador-attendance-status-badge[^"]*"[^>]*>[\\s\\S]*?<\\/span>/su', $statusCell, $badges);
+        if (count($badges[0] ?? []) !== 1 || trim(str_replace($badges[0][0], '', $statusCell)) !== '') return false;
+    }
+    return ($rows[0] ?? []) !== [];
+};
 
 $event = static function (string $uuid, string $time, string $role, ?int $ordinal, string $status = 'RECEIVED'): array {
     return [
@@ -334,7 +348,7 @@ $confirmedPendingRetardoBadge = [];
 preg_match('/<span\\b[^>]*class="[^"]*checador-attendance-status-badge[^"]*"[^>]*>(.*?)<\\/span>/su', $confirmedPendingRetardoRow[1] ?? '', $confirmedPendingRetardoBadge);
 $confirmedPendingRetardoBadgeText = trim(preg_replace('/\\s+/u', ' ', strip_tags($confirmedPendingRetardoBadge[1] ?? '')) ?? '');
 $assert($confirmedPendingRetardoBadgeText === 'Retardo'
-    && str_contains($confirmedPendingRetardoRow[1] ?? '', 'Sincronización pendiente')
+    && !str_contains($confirmedPendingRetardoRow[1] ?? '', 'Sincronización pendiente')
     && !str_contains($confirmedPendingRetardoRow[1] ?? '', 'Salida pendiente')
     && !str_contains($confirmedPendingRetardoRow[1] ?? '', 'Puntualidad:')
     && substr_count($confirmedPendingRetardoRow[1] ?? '', 'checador-attendance-status-badge') === 1,
@@ -364,7 +378,7 @@ preg_match('/<span\\b[^>]*class="[^"]*checador-attendance-status-badge[^"]*"[^>]
 $effectiveM06BadgeText = trim(preg_replace('/\\s+/u', ' ', strip_tags($effectiveM06Badge[1] ?? '')) ?? '');
 $assert($effectiveM06BadgeText === 'Retardo autorizado'
     && str_contains($effectiveM06Html, 'Retardo autorizado.')
-    && str_contains($effectiveM06Row[1] ?? '', 'Sincronización pendiente')
+    && !str_contains($effectiveM06Row[1] ?? '', 'Sincronización pendiente')
     && !str_contains($effectiveM06Html, 'evaluación administrativa todavía no confirma la aplicación')
     && !str_contains($effectiveM06Html, 'Retardo pendiente de confirmación.')
     && str_contains($effectiveM06Html, 'No aplicar retardo'),
@@ -415,15 +429,15 @@ $earlyDepartureVars['attendanceRows'][0]['authorized_early_departure'] = true;
 $earlyDepartureHtml = $render($earlyDepartureVars);
 preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $earlyDepartureHtml, $earlyDepartureRow);
 $assert(str_contains($earlyDepartureRow[1] ?? '', 'Retardo')
-    && str_contains($earlyDepartureRow[1] ?? '', 'Salida justificada')
-    && substr_count($earlyDepartureRow[1] ?? '', 'd-block small text-muted mt-1') === 1,
-    'authorized early departure remains visible in the existing secondary line alongside persisted punctuality');
+    && !str_contains($earlyDepartureRow[1] ?? '', 'Salida justificada')
+    && substr_count($earlyDepartureRow[1] ?? '', 'checador-attendance-status-badge') === 1,
+    'authorized early departure does not add a secondary message to the attendance status cell');
 $absenceVars = $latenessVars;
 $absenceVars['attendanceRows'][0]['administrative_evaluation'] = ['status' => 'FALTA', 'human_review_status' => 'REVIEWED_APPROVED'];
 $absenceHtml = $render($absenceVars);
 preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $absenceHtml, $absenceRow);
 $assert(str_contains($absenceRow[1] ?? '', 'Falta registrada')
-    && str_contains($absenceRow[1] ?? '', 'Retardo')
+    && !str_contains($absenceRow[1] ?? '', 'Retardo')
     && !str_contains($absenceRow[1] ?? '', 'Puntualidad:')
     && substr_count($absenceRow[1] ?? '', 'checador-attendance-status-badge') === 1,
     'authorized administrative absence remains the main attendance status while punctuality stays separate');
@@ -435,7 +449,7 @@ preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $possibleInsideT
 $possibleInsideToleranceBadge = [];
 preg_match('/<span\\b[^>]*class="[^"]*checador-attendance-status-badge[^"]*"[^>]*>(.*?)<\\/span>/su', $possibleInsideToleranceRow[1] ?? '', $possibleInsideToleranceBadge);
 $assert(trim(preg_replace('/\\s+/u', ' ', strip_tags($possibleInsideToleranceBadge[1] ?? '')) ?? '') === 'Entrada y salida registradas'
-    && str_contains($possibleInsideToleranceRow[1] ?? '', 'Dentro de tolerancia')
+    && !str_contains($possibleInsideToleranceRow[1] ?? '', 'Dentro de tolerancia')
     && !str_contains($possibleInsideToleranceRow[1] ?? '', 'Retardo'),
     'canonical provisional within-tolerance result does not replace or invent a lateness status');
 $criticalSyncVars = $possibleVars;
@@ -978,8 +992,19 @@ preg_match('/<span\\b[^>]*class="[^"]*checador-attendance-status-badge[^"]*"[^>]
 $silvinoStatus = trim(preg_replace('/\\s+/u', ' ', strip_tags($silvinoBadge[1] ?? '')) ?? '');
 $assert(array_slice($silvinoCells, 1, 4) === ['08:29', '—', '—', '14:55']
     && $silvinoStatus === 'Posible retardo'
+    && !str_contains($silvinoRowMatch[1] ?? '', 'Retardo pendiente de confirmación.')
     && str_contains($silvinoHtml, 'Retardo pendiente de confirmación.'),
-    'SILVINO retains canonical Posible retardo with 08:29 Entrada and 14:55 Salida on the 2026-12-04 fixture');
+    'SILVINO keeps the Posible retardo badge and original punches while its detail retains provisional explanation');
+
+$statusOnlyHtml = [
+    $html, $partialHtml, $latenessHtml, $possibleHtml, $pendingRetardoHtml, $confirmedPendingRetardoHtml,
+    $effectiveM06Html, $ricardoHtml, $justifiedHtml, $earlyDepartureHtml, $absenceHtml,
+    $possibleInsideToleranceHtml, $criticalSyncHtml, $possibleAbsenceHtml, $temporaryHtml,
+    $recognizedHtml, $notApplicableHtml, $indeterminateHtml, $ambiguousTemporaryHtml,
+    $ambiguousLatenessHtml, $absenceWithTemporaryHtml, $pinHtml, $silvinoHtml,
+];
+$assert(count(array_filter($statusOnlyHtml, $statusCellsContainOnlyBadge)) === count($statusOnlyHtml),
+    'all daily status cells contain exactly one existing badge, vertically centered, with no outside text or icon');
 
 printf("CHECADOR_V8P_DAILY_ATTENDANCE_UI: %d PASS / %d FAIL\n", $assertions - $failures, $failures);
 exit($failures === 0 ? 0 : 1);
