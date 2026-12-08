@@ -27,9 +27,65 @@ Debes de seleccionar una estación del menú superior para poder visualizar los 
 <li>
 <a class="dropdown-item pointer" href="/sasisopa/requisitos-legales/calendario-pdf"><i class="ti ti-calendar"></i> Calendario</a>
 </li>
+<?php if ($esGestoria ?? false): ?>
+<li>
+<button type="button" class="dropdown-item pointer" data-bs-toggle="modal" data-bs-target="#modalCalendarioColor"><i class="ti ti-calendar-event"></i> Calendario de Requisitos Legales</button>
+</li>
+<?php endif; ?>
 </ul>
 </div>
 </div>
+
+<?php if ($esGestoria ?? false): ?>
+<div class="modal fade" id="modalCalendarioColor" tabindex="-1" aria-labelledby="modalCalendarioColorLabel" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header bg-primary">
+        <h5 class="modal-title text-white" id="modalCalendarioColorLabel">Color del encabezado</h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+      </div>
+      <div class="modal-body">
+        <p class="text-secondary mb-3">Elige el color para el encabezado del calendario.</p>
+        <div class="row text-center g-2">
+          <div class="col-4"><label class="w-100 border rounded p-2" for="colorCalendarioAzul" style="cursor:pointer"><span class="d-block rounded mb-2" style="height:32px;background:#0087ca"></span><input type="radio" name="colorEncabezadoCalendario" id="colorCalendarioAzul" value="0087ca" checked> Azul</label></div>
+          <div class="col-4"><label class="w-100 border rounded p-2" for="colorCalendarioVerde" style="cursor:pointer"><span class="d-block rounded mb-2" style="height:32px;background:#008b52"></span><input type="radio" name="colorEncabezadoCalendario" id="colorCalendarioVerde" value="008b52"> Verde</label></div>
+          <div class="col-4"><label class="w-100 border rounded p-2" for="colorCalendarioRojo" style="cursor:pointer"><span class="d-block rounded mb-2" style="height:32px;background:#da291c"></span><input type="radio" name="colorEncabezadoCalendario" id="colorCalendarioRojo" value="da291c"> Rojo</label></div>
+        </div>
+        <hr>
+        <p class="text-secondary mb-2">Formato de descarga</p>
+        <div class="form-check"><input class="form-check-input" type="radio" name="formatoCalendario" id="calendarioFormatoPredeterminado" value="predeterminada" checked><label class="form-check-label" for="calendarioFormatoPredeterminado">Predeterminada (una sola hoja extendida)</label></div>
+        <div class="form-check"><input class="form-check-input" type="radio" name="formatoCalendario" id="calendarioFormatoA4" value="a4"><label class="form-check-label" for="calendarioFormatoA4">Varias hojas tamaño A4</label></div>
+      </div>
+      <div class="modal-footer">
+        <div class="row g-0 ms-auto w-100 justify-content-end">
+          <div class="col-12 col-md-auto d-grid mb-1 mb-md-0">
+            <button type="button" class="btn bg-danger-subtle text-danger" data-bs-dismiss="modal">
+              <i class="ti ti-x me-1"></i>Cancelar
+            </button>
+          </div>
+          <div class="col-12 col-md-auto d-grid ms-0 ms-md-2">
+            <button type="button" class="btn btn-success" onclick="descargarCalendarioRequisitosLegales()">
+              <i class="ti ti-download me-1"></i>Descargar PDF
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+function descargarCalendarioRequisitosLegales() {
+  const color = document.querySelector('input[name="colorEncabezadoCalendario"]:checked')?.value;
+  const formato = document.querySelector('input[name="formatoCalendario"]:checked')?.value;
+  if (!color || !formato) return;
+  const query = new URLSearchParams({ color, formato });
+  const descarga = document.getElementById('descargarCalendarioRequisitosLegales');
+  descarga.href = '/sasisopa/requisitos-legales/calendario-requisitos-legales-pdf?' + query.toString();
+  descarga.click();
+}
+</script>
+<a id="descargarCalendarioRequisitosLegales" class="d-none" data-action-loader="download" aria-label="Descargar PDF"></a>
+<?php endif; ?>
 
 <div class="row mt-1 mb-3 g-3">
 
