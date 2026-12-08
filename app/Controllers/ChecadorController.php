@@ -14,6 +14,7 @@ use App\Core\Session;
 use App\Core\View;
 use App\Services\ChecadorAccessService;
 use App\Services\ChecadorAttendanceProjection;
+use App\Services\ChecadorAttendanceResultPresentation;
 use App\Services\ChecadorAttendanceRosterService;
 use App\Services\ChecadorAttendancePolicyStoreService;
 use App\Services\ChecadorRolComodinesService;
@@ -312,6 +313,42 @@ final class ChecadorController extends BaseController
             ];
         }
         $schedule = is_array($daily['schedule'] ?? null) ? $daily['schedule'] : null;
+        $attendanceStatus = (string) ($daily['status'] ?? 'unknown');
+        $automaticLateness = is_array($daily['automatic_lateness'] ?? null) ? $daily['automatic_lateness'] : null;
+        $confirmedSeconds = is_int($dayProjection['seconds'] ?? null) ? $dayProjection['seconds'] : null;
+        $hasObservedMarks = array_filter($times, static fn(array $time): bool => (string) ($time['time'] ?? '') !== '' || ($time['ambiguous'] ?? false) === true) !== [];
+        $scheduleState = strtoupper((string) ($schedule['estado_jornada'] ?? ''));
+        $isUnscheduled = in_array($scheduleState, ['UNSCHEDULED', 'UNSCHEDULED_DAY'], true)
+            || ($schedule === null && ($daily['schedule_error'] ?? '') === 'unassigned');
+        $isRest = $scheduleState === 'DAY_OFF' || ($dayProjection['status'] ?? '') === 'rest';
+        $hasAdministrativeIncidence = $authorizedLateness || (int) ($daily['incidence_count'] ?? 0) > 0 || $administrativeIncidences !== [];
+        $isFuture = $date > gmdate('Y-m-d');
+        $scheduleUnavailable = ($schedule === null || $schedule === []) && !$isUnscheduled;
+        $hasKnownSchedule = $schedule !== null && $schedule !== [] && !$isUnscheduled;
+        $showFutureScheduleOnly = $isFuture && !$hasObservedMarks && $hasKnownSchedule && !$isRest
+            && !$authorizedLateness && !$hasAdministrativeIncidence;
+        $missingSlotLabel = '';
+        if ($attendanceStatus === 'incomplete' && $hasObservedMarks) {
+            $hasEntry = (string) ($times['ENTRY:1']['time'] ?? '') !== '';
+            $hasExit = (string) ($times['EXIT:1']['time'] ?? '') !== '';
+            if ($hasEntry && !$hasExit) $missingSlotLabel = 'Salida no confirmada';
+            elseif ($hasExit && !$hasEntry) $missingSlotLabel = 'Entrada no confirmada';
+        }
+        $attendancePresentation = ChecadorAttendanceResultPresentation::classify([
+            'status' => $attendanceStatus,
+            'automatic_lateness' => $automaticLateness,
+            'authorized_lateness' => $authorizedLateness,
+            'confirmed_seconds' => $confirmedSeconds,
+            'has_marks' => $hasObservedMarks,
+            'is_rest' => $isRest,
+            'is_future' => $isFuture,
+            'is_unscheduled' => $isUnscheduled,
+            'schedule_unavailable' => $scheduleUnavailable,
+            'has_incident' => $hasAdministrativeIncidence,
+            'has_daily' => true,
+            'show_future_schedule_only' => false,
+            'missing_slot_label' => $missingSlotLabel,
+        ]);
         $workplaceName = '';
         foreach ($access['workplaces'] ?? [] as $workplace) {
             if ((int) ($workplace['id'] ?? 0) === $workplaceId) $workplaceName = (string) ($workplace['nombre'] ?? '');
@@ -326,10 +363,11 @@ final class ChecadorController extends BaseController
             'schedule' => $schedule,
             'schedule_error' => (string) ($daily['schedule_error'] ?? ''),
             'times' => $times,
-            'attendance_status' => (string) ($daily['status'] ?? 'unknown'),
-            'automatic_lateness' => is_array($daily['automatic_lateness'] ?? null) ? $daily['automatic_lateness'] : null,
+            'attendance_status' => $attendanceStatus,
+            'automatic_lateness' => $automaticLateness,
             'administrative_evaluation' => is_array($daily['administrative_evaluation'] ?? null) ? $daily['administrative_evaluation'] : null,
-            'confirmed_seconds' => is_int($dayProjection['seconds'] ?? null) ? $dayProjection['seconds'] : null,
+            'confirmed_seconds' => $confirmedSeconds,
+            'attendance_presentation' => $attendancePresentation,
             'incidences' => $administrativeIncidences,
             'authorized_lateness' => $authorizedLateness,
             'incidence_reason_status' => $administrativeReasonStatus,

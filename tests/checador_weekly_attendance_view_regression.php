@@ -47,8 +47,17 @@ $checks = [
         && str_contains((string) file_get_contents(__DIR__ . '/../app/Controllers/ChecadorController.php'), 'authorizeIncidenceRead')
         && str_contains((string) file_get_contents(__DIR__ . '/../app/Controllers/ChecadorController.php'), 'ChecadorWeeklyAttendanceProjection::summarize'),
     'table and modal consume the same persisted seconds projection' => substr_count((string) file_get_contents(__DIR__ . '/../app/Controllers/ChecadorController.php'), 'ChecadorWeeklyAttendanceProjection::summarize(') >= 2
-        && str_contains((string) file_get_contents(__DIR__ . '/../app/Controllers/ChecadorController.php'), "'confirmed_seconds' => is_int(\$dayProjection['seconds'] ?? null) ? \$dayProjection['seconds'] : null")
-        && str_contains((string) file_get_contents(__DIR__ . '/../public/assets/js/departamento-operativo/2-recursos-humanos/checador.weekly-attendance.init.js'), "'Horas confirmadas: ' + this.formatSeconds(source.confirmed_seconds)"),
+        && str_contains((string) file_get_contents(__DIR__ . '/../app/Controllers/ChecadorController.php'), "\$confirmedSeconds = is_int(\$dayProjection['seconds'] ?? null) ? \$dayProjection['seconds'] : null")
+        && str_contains((string) file_get_contents(__DIR__ . '/../app/Controllers/ChecadorController.php'), "'confirmed_seconds' => \$confirmedSeconds")
+        && str_contains((string) file_get_contents(__DIR__ . '/../app/Controllers/ChecadorController.php'), "'attendance_presentation' => \$attendancePresentation")
+        && str_contains((string) file_get_contents(__DIR__ . '/../public/assets/js/departamento-operativo/2-recursos-humanos/checador.weekly-attendance.init.js'), "this.formatSeconds(source.confirmed_seconds)")
+        && str_contains($html, 'Horas trabajadas') && str_contains($html, 'Estado de la jornada'),
+    'modal matches the weekly table badges without secondary technical labels' => str_contains((string) file_get_contents(__DIR__ . '/../app/Views/departamento-operativo/2-recursos-humanos/checador/weekly-attendance.php'), 'ChecadorAttendanceResultPresentation::classify')
+        && str_contains((string) file_get_contents(__DIR__ . '/../app/Services/ChecadorAttendanceResultPresentation.php'), "'bg-danger-subtle border border-danger-subtle text-body-emphasis'")
+        && str_contains((string) file_get_contents(__DIR__ . '/../public/assets/js/departamento-operativo/2-recursos-humanos/checador.weekly-attendance.init.js'), 'source.attendance_presentation')
+        && !str_contains($html, 'Técnico:') && !str_contains($html, 'Resultado técnico persistido')
+        && !str_contains($html, 'Indicador técnico provisional')
+        && !str_contains($html, 'template x-if="detail.authorizedLateness"'),
     'institutional breadcrumbs and title are provided by Portal3 shell' => str_contains((string) file_get_contents(__DIR__ . '/../app/Controllers/ChecadorController.php'), "Breadcrumb::add('Asistencia semanal', '')")
         && !str_contains((string) file_get_contents(__DIR__ . '/../app/Views/layouts/departamento-operativo.php'), 'moduleStationSelectorInline'),
 ];
@@ -194,8 +203,8 @@ $weeklyRows[0]['days'] = [$firstFutureDate => [
 ob_start();
 require __DIR__ . '/../app/Views/departamento-operativo/2-recursos-humanos/checador/weekly-attendance.php';
 $restHtml = (string) ob_get_clean();
-if (str_contains($restHtml, 'Descanso programado') || !str_contains($restHtml, '>Descanso</span>')) {
+if (str_contains($cellFor($restHtml, $firstFutureDate), 'Descanso programado') || !str_contains($cellFor($restHtml, $firstFutureDate), '>Descanso</span>')) {
     throw new RuntimeException('rest day repeats both the schedule text and badge');
 }
 echo "PASS rest day does not repeat schedule text and badge\n";
-echo "RESULT: 24 PASS / 0 FAIL\n";
+echo "RESULT: 25 PASS / 0 FAIL\n";

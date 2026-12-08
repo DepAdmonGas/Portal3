@@ -82,6 +82,10 @@ function response(workerId, date, overrides = {}) {
         confirmed_seconds: null,
         authorized_lateness: false,
         automatic_lateness: { status: 'PROVISIONAL', provisional_indicator: 'POSIBLE_RETARDO' },
+        attendance_presentation: {
+            label: 'Posible retardo', class: 'bg-info-subtle border border-info-subtle text-body-emphasis',
+            icon: 'ti-info-circle', journey_status: 'Provisional', rest_day: false, hours_confirmed: false,
+        },
         administrative_evaluation: null,
         incidence_reason_status: 'ready',
         incidence_reasons: [],
@@ -151,13 +155,66 @@ async function run() {
     const noIncidence = createComponent();
     let detail = await load(noIncidence, 565, '2026-12-07', response(565, '2026-12-07'));
     assert.equal(detail.authorizedLateness, false, 'no incidence cannot show authorization');
-    assert.equal(detail.statusLabel, 'Resultado provisional', 'one provisional result badge is retained');
-    assert.equal(detail.technicalLabel, 'Indicador técnico provisional: Posible retardo');
+    assert.equal(detail.statusLabel, 'Posible retardo', 'possible lateness is the primary attendance result');
+    assert.equal(detail.journeyStatus, 'Provisional');
+    assert.equal(detail.workedHours, 'Pendientes de confirmar');
+    assert.equal('technicalLabel' in detail, false, 'operational modal omits redundant technical text');
     assert.equal(detail.administrativeStatus, '', 'technical lateness is not mislabeled administrative');
     assert.equal('resultLabel' in detail, false, 'duplicate provisional result badge is removed');
     assert.equal(detail.dateLabel, '7 de diciembre de 2026', 'modal date is formatted naturally in Spanish');
 
-    for (const status of ['PENDING_APPROVAL', 'REJECTED', 'REVOKED', 'UNKNOWN']) {
+    const confirmedRetardo = createComponent();
+    detail = await load(confirmedRetardo, 565, '2026-12-07', response(565, '2026-12-07', {
+        attendance_status: 'evaluated', confirmed_seconds: 21181,
+        automatic_lateness: { status: 'RETARDO' },
+        attendance_presentation: {
+            label: 'Retardo', class: 'bg-danger-subtle border border-danger-subtle text-body-emphasis',
+            icon: 'ti-alert-triangle', journey_status: 'Confirmada', rest_day: false, hours_confirmed: true,
+        },
+        times: { 'ENTRY:1': { time: '08:49' }, 'EXIT:1': { time: '14:42' } },
+    }));
+    assert.equal(detail.statusLabel, 'Retardo', 'confirmed technical lateness is the primary result');
+    assert.match(detail.statusClass, /bg-danger-subtle/, 'retardo uses the same table badge color');
+    assert.equal(detail.workedHours, '5 h 53 min', 'worked time uses persisted seconds');
+    assert.equal(detail.journeyStatus, 'Confirmada');
+
+    const confirmedNormal = createComponent();
+    detail = await load(confirmedNormal, 565, '2026-12-03', response(565, '2026-12-03', {
+        attendance_status: 'evaluated', confirmed_seconds: 33646, automatic_lateness: null,
+        attendance_presentation: {
+            label: 'Confirmado', class: 'bg-success-subtle border border-success-subtle text-body-emphasis',
+            icon: 'ti-circle-check', journey_status: 'Confirmada', rest_day: false, hours_confirmed: true,
+        },
+    }));
+    assert.equal(detail.statusLabel, 'Confirmado', 'confirmed hours do not imply punctuality');
+    assert.equal(detail.journeyStatus, 'Confirmada');
+    assert.equal(detail.workedHours, '9 h 20 min');
+
+    const incompleteExit = createComponent();
+    detail = await load(incompleteExit, 565, '2026-12-02', response(565, '2026-12-02', {
+        attendance_status: 'incomplete', automatic_lateness: null, times: { 'ENTRY:1': { time: '08:00' } },
+        attendance_presentation: {
+            label: 'Salida no confirmada', class: 'bg-info-subtle border border-info-subtle text-body-emphasis',
+            icon: 'ti-clock', journey_status: 'Provisional', rest_day: false, hours_confirmed: false,
+        },
+    }));
+    assert.equal(detail.statusLabel, 'Salida no confirmada');
+    assert.equal(detail.workedHours, 'Pendientes de confirmar');
+    assert.equal(detail.journeyStatus, 'Provisional');
+
+    const futureUnknown = createComponent();
+    detail = await load(futureUnknown, 566, '2026-12-08', response(566, '2026-12-08', {
+        schedule: null, schedule_error: 'persisted_schedule_projection_unavailable', times: {},
+        attendance_status: 'journey_not_evaluated', confirmed_seconds: null, automatic_lateness: null,
+        attendance_presentation: {
+            label: 'Horario no confirmado', class: 'bg-body-secondary border text-body-emphasis',
+            icon: 'ti-clock', journey_status: 'No confirmada', rest_day: false, hours_confirmed: false,
+        },
+    }));
+    assert.equal(futureUnknown.detail.statusLabel, 'Horario no confirmado');
+    assert.equal(futureUnknown.detail.workedHours, 'Pendientes de confirmar');
+
+    for (const status of ['PENDING_APPROVAL', 'REJECTED', 'REVOKED', 'CANCELLED', 'UNKNOWN']) {
         const component = createComponent();
         detail = await load(component, 565, '2026-12-07', response(565, '2026-12-07', {
             incidences: [{ category: 'AUTHORIZED_LATENESS', current_status: status }],
@@ -167,17 +224,44 @@ async function run() {
     }
 
     const approved = createComponent();
-    detail = await load(approved, 565, '2026-12-07', response(565, '2026-12-07', {
+    detail = await load(approved, 565, '2026-12-04', response(565, '2026-12-04', {
         authorized_lateness: true,
+        attendance_status: 'evaluated', automatic_lateness: { status: 'RETARDO' }, confirmed_seconds: 23191,
+        times: { 'ENTRY:1': { time: '08:29' }, 'EXIT:1': { time: '14:55' } },
+        attendance_presentation: {
+            label: 'Retardo autorizado', class: 'bg-success-subtle border border-success-subtle text-body-emphasis',
+            icon: 'ti-circle-check', journey_status: 'Confirmada', rest_day: false, hours_confirmed: true,
+        },
         incidence_reasons: [{
-            worker_id: 565, workplace_id: 1, start_date: '2026-12-07', end_date: '2026-12-07',
+            worker_id: 565, workplace_id: 1, start_date: '2026-12-04', end_date: '2026-12-04',
             scope: 'WORKER', category: 'AUTHORIZED_LATENESS', status: 'ACTIVE', revision: 2, authorized: true,
             original_reason: 'No aplicar retardo se le dio permiso', authorization_reason: 'Autorizada',
         }],
     }));
     assert.equal(detail.authorizedLateness, true, 'only server-confirmed boolean authorization reaches the badge');
+    assert.equal(detail.statusLabel, 'Retardo autorizado', 'active administrative authorization is the primary result badge');
+    assert.equal(detail.journeyStatus, 'Confirmada');
+    assert.equal(detail.workedHours, '6 h 26 min');
     assert.equal(detail.incidences[0]?.originalReason, 'No aplicar retardo se le dio permiso', 'modal keeps the source reason');
     assert.equal(detail.incidences[0]?.authorizationReason, 'Autorizada', 'modal keeps the current authorization reason separately');
+    assert.equal(detail.incidences[0]?.revisionLabel, 'Revisión 2', 'modal preserves the effective source revision');
+    const provisionalApproved = createComponent();
+    detail = await load(provisionalApproved, 565, '2026-12-04', response(565, '2026-12-04', {
+        authorized_lateness: true,
+        automatic_lateness: { status: 'PROVISIONAL', provisional_indicator: 'POSIBLE_RETARDO' },
+        attendance_presentation: {
+            label: 'Retardo autorizado', class: 'bg-success-subtle border border-success-subtle text-body-emphasis',
+            icon: 'ti-circle-check', journey_status: 'Provisional', rest_day: false, hours_confirmed: false,
+        },
+        incidence_reasons: [{
+            worker_id: 565, workplace_id: 1, start_date: '2026-12-04', end_date: '2026-12-04',
+            scope: 'WORKER', category: 'AUTHORIZED_LATENESS', status: 'ACTIVE', revision: 2, authorized: true,
+            original_reason: 'No aplicar retardo se le dio permiso', authorization_reason: 'Autorizada',
+        }],
+    }));
+    assert.equal(provisionalApproved.detail.statusLabel, 'Retardo autorizado');
+    assert.equal(provisionalApproved.detail.journeyStatus, 'Provisional', 'authorization does not upgrade a provisional journey');
+    assert.equal(provisionalApproved.detail.workedHours, 'Pendientes de confirmar');
     const missingAdministrativeEvidence = createComponent();
     detail = await load(missingAdministrativeEvidence, 565, '2026-12-07', response(565, '2026-12-07', { authorized_lateness: true }));
     assert.equal(detail.authorizedLateness, false, 'a summary flag without a matching administrative incidence cannot show the badge');
@@ -205,11 +289,16 @@ async function run() {
     const rest = createComponent();
     detail = await load(rest, 567, '2026-12-06', response(567, '2026-12-06', {
         schedule: { estado_jornada: 'DAY_OFF' }, attendance_status: 'day_off_recorded', confirmed_seconds: 0,
+        attendance_presentation: {
+            label: 'Descanso', class: 'bg-primary-subtle border border-primary-subtle text-body-emphasis',
+            icon: 'ti-calendar-off', journey_status: '', rest_day: true, hours_confirmed: false,
+        },
     }));
     assert.equal(detail.scheduleLabel, '', 'rest status is not repeated as a schedule caption');
     assert.equal(detail.timesList.length, 0, 'rest without punches has no empty punch rows');
-    assert.equal(detail.statusLabel, 'Descanso confirmado');
-    assert.equal(detail.confirmedHours, '', 'zero-work rest does not add an hours label');
+    assert.equal(detail.statusLabel, 'Descanso');
+    assert.equal(detail.workedHours, 'No aplica', 'zero-work rest does not show zero hours');
+    assert.equal(detail.journeyStatus, '', 'rest without work does not show a provisional journey status');
 
     const oneSegment = createComponent();
     detail = await load(oneSegment, 565, '2026-12-07', response(565, '2026-12-07', {

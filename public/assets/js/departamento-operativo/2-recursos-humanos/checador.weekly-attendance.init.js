@@ -11,15 +11,6 @@
         RESOLVED_PENDING_AUTHORIZATION: 'Resuelta · pendiente de autorización',
         ACTIVE: 'Autorizada', REJECTED: 'Rechazada', CANCELLED: 'Cancelada', REVOKED: 'Revocada',
     };
-    const attendanceLabels = {
-        evaluated: 'Evaluación disponible', incomplete: 'Resultado provisional',
-        day_off_recorded: 'Descanso registrado', no_observed_event: 'Sin marcación observada',
-        classification_pending: 'Pendiente de clasificación', pending_review: 'Pendiente de revisión',
-        review: 'Requiere revisión', ambiguous: 'Información por revisar',
-        journey_unavailable: 'Resultado no disponible', journey_not_evaluated: 'Pendiente de evaluación',
-        calculation_pending: 'Evaluación pendiente', calculation_unavailable: 'Cálculo no disponible',
-    };
-
     function csrfToken() {
         return document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
     }
@@ -80,15 +71,6 @@
             if (current) header.setAttribute('aria-current', 'date');
             else header.removeAttribute('aria-current');
         });
-    }
-
-    function statusClass(status) {
-        if (status === 'evaluated') return 'bg-success-subtle border border-success-subtle text-body-emphasis';
-        if (status === 'day_off_recorded') return 'bg-primary-subtle border border-primary-subtle text-body-emphasis';
-        if (['incomplete', 'journey_not_evaluated', 'calculation_pending'].includes(status)) return 'bg-info-subtle border border-info-subtle text-body-emphasis';
-        if (['ambiguous', 'review', 'pending_review', 'classification_pending'].includes(status)) return 'bg-warning-subtle border border-warning-subtle text-body-emphasis';
-        if (['journey_unavailable', 'calculation_unavailable'].includes(status)) return 'bg-danger-subtle border border-danger-subtle text-body-emphasis';
-        return 'bg-body-secondary border text-body-emphasis';
     }
 
     function initializeTable(root) {
@@ -387,15 +369,6 @@
                         || activeContext.date !== requestContext.date) {
                         throw new Error('La respuesta no corresponde al colaborador, localidad y fecha seleccionados.');
                     }
-                    const automatic = source.automatic_lateness || {};
-                    let technicalLabel = '';
-                    if (automatic.status === 'PROVISIONAL' && automatic.provisional_indicator === 'POSIBLE_RETARDO') {
-                        technicalLabel = 'Indicador técnico provisional: Posible retardo';
-                    } else if (automatic.status === 'PROVISIONAL' && automatic.provisional_indicator === 'SIN_POSIBLE_RETARDO') {
-                        technicalLabel = 'Indicador técnico provisional: Dentro de tolerancia';
-                    } else if (automatic.status === 'RETARDO') {
-                        technicalLabel = 'Resultado técnico persistido: ' + (automatic.justified === true ? 'Retardo justificado' : 'Retardo');
-                    }
                     const schedule = source.schedule || {};
                     const scheduleSegments = schedule.horario_local?.segmentos;
                     const workSegments = Array.isArray(scheduleSegments)
@@ -413,8 +386,9 @@
                         : '';
                     const scheduleLabel = schedule.estado_jornada === 'DAY_OFF'
                         ? 'Descanso programado'
-                        : [schedule.nombre, scheduleTimes].filter(Boolean).join(' · ')
-                            || (source.schedule_error ? 'Horario no confirmado' : 'Horario disponible');
+                        : (source.schedule_error === 'unassigned' ? 'Sin programación'
+                            : ([schedule.nombre, scheduleTimes].filter(Boolean).join(' · ')
+                                || (source.schedule_error ? 'Horario no confirmado' : 'Horario disponible')));
                     const times = source.times || {};
                     const slots = [
                         ['ENTRY:1', 'Entrada'], ['EXIT:1', workSegments.length === 1 ? 'Salida' : 'Salida a comida'],
@@ -480,26 +454,33 @@
                     if (humanReviewStatus === 'PENDING_REVIEW') administrativeStatus = 'Pendiente de revisión';
                     else if (evaluationStatus === 'FALTA' && humanReviewStatus === 'REVIEWED_REJECTED') administrativeStatus = 'Clasificación rechazada';
                     else if (evaluationStatus === 'FALTA' && humanReviewStatus !== 'REVIEWED_APPROVED') administrativeStatus = '';
-                    const confirmed = Number.isInteger(source.confirmed_seconds);
-                    const confirmedRest = schedule.estado_jornada === 'DAY_OFF' && timeRows.length === 0;
+                    const presentation = source.attendance_presentation;
+                    if (!presentation || typeof presentation.label !== 'string' || typeof presentation.class !== 'string'
+                        || typeof presentation.icon !== 'string' || typeof presentation.journey_status !== 'string'
+                        || typeof presentation.rest_day !== 'boolean' || typeof presentation.hours_confirmed !== 'boolean') {
+                        throw new Error('No fue posible confirmar el resultado de asistencia para este día.');
+                    }
+                    if (presentation.label === 'Retardo autorizado' && !authorizedLatenessEvidence) {
+                        throw new Error('No fue posible confirmar la autorización administrativa de esta incidencia.');
+                    }
+                    const hoursConfirmed = presentation.hours_confirmed === true && Number.isInteger(source.confirmed_seconds);
                     this.detail = {
                         ...source,
                         authorizedLateness: authorizedLatenessEvidence,
                         timesList: timeRows,
-                        scheduleLabel: confirmedRest ? '' : scheduleLabel,
+                        scheduleLabel: presentation.rest_day ? '' : scheduleLabel,
                         dateLabel: formatNaturalDate(source.date),
-                        scheduleError: source.schedule_error ? 'No fue posible confirmar el horario programado.' : '',
-                        statusLabel: confirmedRest
-                            ? (confirmed ? 'Descanso confirmado' : 'Descanso programado')
-                            : (confirmed ? 'Resultado definitivo' : (attendanceLabels[source.attendance_status] || 'Resultado no confirmado')),
-                        statusClass: confirmedRest
-                            ? 'bg-primary-subtle border border-primary-subtle text-body-emphasis'
-                            : (confirmed ? 'bg-success-subtle border border-success-subtle text-body-emphasis' : statusClass(source.attendance_status)),
+                        scheduleError: source.schedule_error && source.schedule_error !== 'unassigned'
+                            ? 'No fue posible confirmar el horario programado.' : '',
+                        statusLabel: presentation.label,
+                        statusClass: presentation.class,
+                        statusIcon: presentation.icon,
+                        journeyStatus: presentation.journey_status,
+                        confirmedRest: presentation.rest_day,
                         administrativeStatus,
-                        technicalLabel,
-                        confirmedHours: Number.isInteger(source.confirmed_seconds) && !confirmedRest
-                            ? 'Horas confirmadas: ' + this.formatSeconds(source.confirmed_seconds)
-                            : '',
+                        workedHours: presentation.rest_day ? 'No aplica'
+                            : (hoursConfirmed ? this.formatSeconds(source.confirmed_seconds) : 'Pendientes de confirmar'),
+                        hasConfirmedHours: hoursConfirmed,
                         incidences,
                         m01Incidences,
                     };

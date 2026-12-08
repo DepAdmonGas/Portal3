@@ -162,6 +162,10 @@
             check(component.detail.incidences.some((item) => item.categoryLabel === 'Retardo autorizado' && item.revisionLabel === 'Revisión 2'), 'badge is backed by the same visible administrative revision');
             const authorizedBadge = Array.from(document.querySelectorAll('[data-weekly-detail-modal] .badge')).find((item) => item.textContent.trim() === 'Retardo autorizado');
             check(Boolean(authorizedBadge) && getComputedStyle(authorizedBadge).display !== 'none', `authorized badge is rendered and visible in the actual DOM (found=${Boolean(authorizedBadge)}, display=${authorizedBadge ? getComputedStyle(authorizedBadge).display : 'absent'})`);
+            const resultSection = document.getElementById('as01-detail-result-heading')?.closest('section');
+            check(resultSection?.querySelectorAll('.badge').length === 1, 'attendance result has one primary badge without a duplicate authorization badge');
+            check(resultSection?.textContent.includes('Horas trabajadas') && resultSection?.textContent.includes('Estado de la jornada'), 'modal presents hours and journey confirmation in separate columns');
+            check(!/Técnico:|Resultado técnico persistido|Indicador técnico provisional/.test(resultSection?.textContent || ''), 'technical processing text is absent from the operational result');
             check(component.detail.incidences[0]?.originalReason === 'Original' && component.detail.incidences[0]?.authorizationReason === 'Autorizada', 'original and effective authorization reasons remain separate in the modal data');
             window.bootstrap.Modal.getOrCreateInstance(document.querySelector('[data-weekly-detail-modal]')).hide();
             window.__as01DetailScenario = 'pending';

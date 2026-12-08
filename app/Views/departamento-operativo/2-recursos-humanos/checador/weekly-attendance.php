@@ -136,17 +136,8 @@ $todayUtc = gmdate('Y-m-d');
                                     }
                                     $markSummary = implode(' · ', $markParts);
                                     $authorizedLateness = ($daily['authorized_lateness'] ?? null) === true;
-                                    $automaticLateness = is_array($daily['automatic_lateness'] ?? null) ? $daily['automatic_lateness'] : [];
                                     $isRest = ($schedule['estado_jornada'] ?? '') === 'DAY_OFF' || ($projected['status'] ?? '') === 'rest';
                                     $secondsConfirmed = is_int($projected['seconds'] ?? null);
-                                    $unavailable = in_array($status, ['ambiguous', 'review', 'pending_review', 'journey_unavailable', 'punches_unavailable', 'calculation_unavailable'], true);
-                                    $confirmedTechnicalLateness = $secondsConfirmed
-                                        && strtoupper((string) ($automaticLateness['status'] ?? '')) === 'RETARDO';
-                                    $confirmedTechnicalLatenessLabel = ($automaticLateness['justified'] ?? null) === true
-                                        ? 'Retardo justificado' : 'Retardo';
-                                    $provisionalTechnicalLateness = !$unavailable
-                                        && strtoupper((string) ($automaticLateness['status'] ?? '')) === 'PROVISIONAL'
-                                        && strtoupper((string) ($automaticLateness['provisional_indicator'] ?? '')) === 'POSIBLE_RETARDO';
                                     $hasIncident = $authorizedLateness || (int) ($daily['incidence_count'] ?? 0) > 0;
                                     $isFuture = $date > $todayUtc;
                                     $scheduleStatus = strtoupper((string) ($schedule['estado_jornada'] ?? ''));
@@ -156,23 +147,28 @@ $todayUtc = gmdate('Y-m-d');
                                     $scheduleUnavailable = $schedule === [] && !$isUnscheduled;
                                     $showFutureScheduleOnly = $isFuture && !$hasMarks && $hasKnownSchedule && !$isRest
                                         && !$authorizedLateness && !$hasIncident;
-                                    $dayState = match (true) {
-                                        $showFutureScheduleOnly => null,
-                                        $isFuture && !$hasMarks && $isUnscheduled => ['Sin programación', 'bg-info-subtle border border-info-subtle text-body-emphasis', 'ti-calendar-off'],
-                                        $isFuture && !$hasMarks && $scheduleUnavailable => ['Horario no confirmado', 'bg-body-secondary border text-body-emphasis', 'ti-clock'],
-                                        $isFuture && !$hasMarks && !$isRest => ['Pendiente', 'bg-body-secondary border text-body-emphasis', 'ti-clock'],
-                                        $scheduleUnavailable && !$hasMarks && !$isRest => ['Horario no confirmado', 'bg-body-secondary border text-body-emphasis', 'ti-clock'],
-                                        $daily === null => ['Pendiente', 'bg-body-secondary border text-body-emphasis', 'ti-clock'],
-                                        $authorizedLateness => ['Retardo autorizado', 'bg-success-subtle border border-success-subtle text-body-emphasis', 'ti-circle-check'],
-                                        $confirmedTechnicalLateness => [$confirmedTechnicalLatenessLabel, 'bg-danger-subtle border border-danger-subtle text-body-emphasis', 'ti-alert-triangle'],
-                                        $provisionalTechnicalLateness => ['Posible retardo', 'bg-info-subtle border border-info-subtle text-body-emphasis', 'ti-info-circle'],
-                                        $hasIncident => ['Incidencia', 'bg-warning-subtle border border-warning-subtle text-body-emphasis', 'ti-alert-triangle'],
-                                        $isRest => ['Descanso', 'bg-primary-subtle border border-primary-subtle text-body-emphasis', 'ti-calendar-off'],
-                                        $secondsConfirmed => ['Confirmado', 'bg-success-subtle border border-success-subtle text-body-emphasis', 'ti-circle-check'],
-                                        $hasMarks && !$unavailable => ['Provisional', 'bg-info-subtle border border-info-subtle text-body-emphasis', 'ti-info-circle'],
-                                        !$hasMarks && $status === 'no_observed_event' => ['Sin marcación', 'bg-body-secondary border text-body-emphasis', 'ti-minus'],
-                                        default => ['No confirmado', 'bg-body-secondary border text-body-emphasis', 'ti-clock'],
-                                    };
+                                    $missingSlotLabel = '';
+                                    if ($status === 'incomplete' && $hasTimedMark) {
+                                        $hasEntry = $slotValues['ENTRY:1']['time'] !== '';
+                                        $hasExit = $slotValues['EXIT:1']['time'] !== '';
+                                        if ($hasEntry && !$hasExit) $missingSlotLabel = 'Salida no confirmada';
+                                        elseif ($hasExit && !$hasEntry) $missingSlotLabel = 'Entrada no confirmada';
+                                    }
+                                    $dayState = \App\Services\ChecadorAttendanceResultPresentation::classify([
+                                        'status' => $status,
+                                        'automatic_lateness' => $daily['automatic_lateness'] ?? null,
+                                        'authorized_lateness' => $authorizedLateness,
+                                        'confirmed_seconds' => $projected['seconds'] ?? null,
+                                        'has_marks' => $hasMarks,
+                                        'is_rest' => $isRest,
+                                        'is_future' => $isFuture,
+                                        'is_unscheduled' => $isUnscheduled,
+                                        'schedule_unavailable' => $scheduleUnavailable,
+                                        'has_incident' => $hasIncident,
+                                        'has_daily' => $daily !== null,
+                                        'show_future_schedule_only' => $showFutureScheduleOnly,
+                                        'missing_slot_label' => $missingSlotLabel,
+                                    ]);
                                     $scheduleText = $scheduleStatus === 'DAY_OFF' || ($isFuture && ($isUnscheduled || $scheduleUnavailable)) ? ''
                                         : ($scheduleClock !== '' ? $scheduleClock
                                             : (in_array($scheduleStatus, ['UNSCHEDULED', 'UNSCHEDULED_DAY'], true)
@@ -182,7 +178,7 @@ $todayUtc = gmdate('Y-m-d');
                                     <td class="text-center pointer focus-ring" tabindex="0" role="button" aria-label="Abrir detalle de <?= $escape($row['name']) ?>, <?= $escape($longDate($date)) ?>" title="Consultar detalle" data-weekly-detail data-worker-id="<?= (int) $row['worker_id'] ?>" data-date="<?= $escape($date) ?>" data-order="<?= $escape($date) ?>">
                                         <?php if ($scheduleText !== ''): ?><div class="small text-body-secondary mb-1" title="<?= $escape($scheduleText) ?>"><?= $escape($scheduleText) ?></div><?php endif; ?>
                                         <?php if ($markSummary !== ''): ?><div class="small fw-semibold mb-1"><?= $escape($markSummary) ?></div><?php endif; ?>
-                                        <?php if (is_array($dayState)): ?><span class="badge checador-attendance-status-badge rounded-pill fw-semibold d-inline-flex align-items-center gap-1 <?= $escape($dayState[1]) ?>"><i class="ti <?= $escape($dayState[2]) ?>" aria-hidden="true"></i><?= $escape($dayState[0]) ?></span><?php endif; ?>
+                                        <?php if (is_array($dayState)): ?><span class="badge checador-attendance-status-badge rounded-pill fw-semibold d-inline-flex align-items-center gap-1 <?= $escape($dayState['class']) ?>"><i class="ti <?= $escape($dayState['icon']) ?>" aria-hidden="true"></i><?= $escape($dayState['label']) ?></span><?php endif; ?>
                                         <?php if ($secondsConfirmed): ?><div class="small fw-semibold text-nowrap" aria-label="Horas trabajadas confirmadas: <?= $escape($formatSeconds($projected['seconds'])) ?>"><?= $escape($formatSeconds($projected['seconds'])) ?></div><?php endif; ?>
                                     </td>
                                 <?php endforeach; ?>
@@ -227,13 +223,18 @@ $todayUtc = gmdate('Y-m-d');
                         </section>
                         <section class="mb-3" aria-labelledby="as01-detail-result-heading">
                             <h3 class="h6" id="as01-detail-result-heading">Resultado de asistencia</h3>
-                            <div class="d-flex flex-wrap gap-2">
-                                <span class="badge checador-attendance-status-badge rounded-pill fw-semibold d-inline-flex align-items-center gap-1" x-bind:class="detail.statusClass"><i class="ti ti-info-circle" aria-hidden="true"></i><span x-text="detail.statusLabel"></span></span>
-                                <template x-if="detail.authorizedLateness"><span class="badge checador-attendance-status-badge rounded-pill fw-semibold d-inline-flex align-items-center gap-1 bg-success-subtle border border-success-subtle text-body-emphasis"><i class="ti ti-circle-check" aria-hidden="true"></i>Retardo autorizado</span></template>
+                            <p class="mb-2"><span class="badge checador-attendance-status-badge rounded-pill fw-semibold d-inline-flex align-items-center gap-1" x-bind:class="detail.statusClass"><i class="ti" x-bind:class="detail.statusIcon" aria-hidden="true"></i><span x-text="detail.statusLabel"></span></span></p>
+                            <p class="small text-body-secondary mb-2" x-show="detail.confirmedRest">Descanso programado para este día.</p>
+                            <div class="row g-3">
+                                <div class="col-12 col-md-6">
+                                    <h4 class="h6 mb-1">Horas trabajadas</h4>
+                                    <p class="fw-semibold mb-0" x-text="detail.workedHours"></p>
+                                </div>
+                                <div class="col-12 col-md-6" x-show="detail.journeyStatus">
+                                    <h4 class="h6 mb-1">Estado de la jornada</h4>
+                                    <p class="fw-semibold mb-0"><i class="ti ti-circle-check me-1" aria-hidden="true" x-show="detail.journeyStatus === 'Confirmada'"></i><span x-text="detail.journeyStatus"></span></p>
+                                </div>
                             </div>
-                            <p class="small mb-0 mt-2" x-show="detail.technicalLabel"><strong>Técnico:</strong> <span x-text="detail.technicalLabel"></span></p>
-                            <p class="small text-body-secondary mb-0 mt-1" x-show="detail.administrativeStatus"><strong>Administrativo:</strong> <span x-text="detail.administrativeStatus"></span></p>
-                            <p class="small fw-semibold mb-0 mt-2" x-show="detail.confirmedHours" x-text="detail.confirmedHours"></p>
                         </section>
                         <section aria-labelledby="as01-detail-incidences-heading" x-show="detail && (detail.incidences.length > 0 || detail.m01Incidences.length > 0 || detail.incidenceReasonStatus === 'ready' || detail.incidenceReasonStatus === 'unavailable')">
                             <h3 class="h6" id="as01-detail-incidences-heading">Incidencias administrativas</h3>

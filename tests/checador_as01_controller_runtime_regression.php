@@ -207,8 +207,11 @@ namespace {
                     'POST data ejecuta proyección y renderizado PHP con datos sintéticos aislados');
             } else {
                 as01Assert($response->status === 200 && ($response->payload['success'] ?? null) === true
-                    && (($response->payload['data']['worker_name'] ?? '') === 'Colaborador AS01 sintético'),
-                    'POST detalle ejecuta el controlador y proyecta su detalle');
+                    && (($response->payload['data']['worker_name'] ?? '') === 'Colaborador AS01 sintético')
+                    && is_array($response->payload['data']['attendance_presentation'] ?? null)
+                    && is_string($response->payload['data']['attendance_presentation']['label'] ?? null)
+                    && is_string($response->payload['data']['attendance_presentation']['class'] ?? null),
+                    'POST detalle ejecuta el controlador, proyecta el detalle y entrega la clasificación compartida');
             }
         }
     }
