@@ -23,7 +23,12 @@ $capsule->addConnection(['driver' => 'sqlite', 'database' => ':memory:', 'prefix
 $capsule->setAsGlobal();
 $capsule->bootEloquent();
 $schema = Capsule::schema();
-
+$schema->create('op_rh_localidades', static function (Blueprint $table): void {
+    $table->integer('id')->primary(); $table->integer('numlista')->unique();
+});
+$schema->create('tb_estaciones', static function (Blueprint $table): void {
+    $table->integer('id')->primary(); $table->integer('numlista')->unique(); $table->integer('estatus');
+});
 $schema->create('op_rh_v2_jornadas_programadas', static function (Blueprint $table): void {
     $table->integer('id')->primary(); $table->integer('id_personal'); $table->integer('id_estacion');
     $table->date('fecha_jornada_local'); $table->string('tipo_jornada');
@@ -70,6 +75,7 @@ $schema->create('op_rh_v2_incidencias_revisiones', static function (Blueprint $t
 });
 $schema->create('op_rh_v2_incidencias_maestro', static function (Blueprint $table): void {
     $table->integer('id')->primary(); $table->integer('id_personal'); $table->integer('id_estacion')->nullable();
+    $table->integer('id_localidad');
     $table->string('tipo_incidencia'); $table->string('alcance_incidencia'); $table->date('fecha_inicio_local');
     $table->date('fecha_fin_local'); $table->string('estado_actual'); $table->integer('revision_actual');
 });
@@ -81,6 +87,13 @@ $schema->create('op_rh_v2_ajustes_administrativos', static function (Blueprint $
     $table->string('estado_ajuste'); $table->integer('id_jornada_programada'); $table->integer('id_calculo_jornada');
     $table->string('tipo_ajuste'); $table->integer('aprobado_por_usuario_id')->nullable();
 });
+
+Capsule::table('op_rh_localidades')->insert([
+    ['id' => 1, 'numlista' => 101], ['id' => 2, 'numlista' => 102],
+]);
+Capsule::table('tb_estaciones')->insert([
+    ['id' => 1, 'numlista' => 101, 'estatus' => 0], ['id' => 2, 'numlista' => 102, 'estatus' => 0],
+]);
 
 Capsule::table('op_rh_v2_jornadas_programadas')->insert([
     'id' => 34, 'id_personal' => 565, 'id_estacion' => 1, 'fecha_jornada_local' => '2026-12-04',
@@ -187,10 +200,10 @@ Capsule::table('op_rh_v2_evaluaciones_administrativas')->where('id', 5)->update(
     'id_calculo_jornada' => 86, 'estado_evaluacion' => 'NORMAL_COMPLETED', 'estado_retardo_automatico' => 'RETARDO',
 ]);
 Capsule::table('op_rh_v2_incidencias_maestro')->insert([
-    ['id' => 1, 'id_personal' => 565, 'id_estacion' => 1, 'tipo_incidencia' => 'AUTHORIZED_LATENESS',
-        'alcance_incidencia' => 'WORKPLACE', 'fecha_inicio_local' => '2026-12-04', 'fecha_fin_local' => '2026-12-04',
+    ['id' => 1, 'id_personal' => 565, 'id_estacion' => null, 'id_localidad' => 1, 'tipo_incidencia' => 'AUTHORIZED_LATENESS',
+        'alcance_incidencia' => 'WORKER', 'fecha_inicio_local' => '2026-12-04', 'fecha_fin_local' => '2026-12-04',
         'estado_actual' => 'ACTIVE', 'revision_actual' => 1],
-    ['id' => 2, 'id_personal' => 565, 'id_estacion' => 1, 'tipo_incidencia' => 'AUTHORIZED_EARLY_DEPARTURE',
+    ['id' => 2, 'id_personal' => 565, 'id_estacion' => 1, 'id_localidad' => 1, 'tipo_incidencia' => 'AUTHORIZED_EARLY_DEPARTURE',
         'alcance_incidencia' => 'WORKPLACE', 'fecha_inicio_local' => '2026-12-04', 'fecha_fin_local' => '2026-12-04',
         'estado_actual' => 'ACTIVE', 'revision_actual' => 1],
 ]);
@@ -249,7 +262,8 @@ $assert(($definitiveApplied[34]['automatic_lateness']['status'] ?? '') === 'RETA
     'AUTHORIZED_LATENESS_APPLIED remains effective after current J2 and Level 2 become definitive');
 $contextCases = [
     'worker' => ['table' => 'op_rh_v2_incidencias_maestro', 'values' => ['id_personal' => 566], 'restore' => ['id_personal' => 565]],
-    'station' => ['table' => 'op_rh_v2_incidencias_maestro', 'values' => ['id_estacion' => 2], 'restore' => ['id_estacion' => 1]],
+    'station' => ['table' => 'op_rh_v2_incidencias_maestro', 'values' => ['id_estacion' => 2], 'restore' => ['id_estacion' => null]],
+    'locality' => ['table' => 'op_rh_v2_incidencias_maestro', 'values' => ['id_localidad' => 2], 'restore' => ['id_localidad' => 1]],
     'date' => ['table' => 'op_rh_v2_incidencias_maestro', 'values' => ['fecha_inicio_local' => '2026-12-05', 'fecha_fin_local' => '2026-12-05'], 'restore' => ['fecha_inicio_local' => '2026-12-04', 'fecha_fin_local' => '2026-12-04']],
     'policy' => ['table' => 'op_rh_v2_incidencias_revisiones', 'values' => ['id_politica_m11' => 99], 'restore' => ['id_politica_m11' => 4]],
     'application date' => ['table' => 'op_rh_v2_incidencias_aplicaciones', 'values' => ['fecha_jornada_local' => '2026-12-05'], 'restore' => ['fecha_jornada_local' => '2026-12-04']],
@@ -262,6 +276,23 @@ foreach ($contextCases as $contextLabel => $contextCase) {
         "a mismatched M06 {$contextLabel} is not projected as the current effect");
     Capsule::table($contextCase['table'])->where('id', 1)->update($contextCase['restore']);
 }
+$stationMapping = Capsule::table('tb_estaciones')->where('id', 1)->update(['id' => 5001]);
+Capsule::table('op_rh_v2_incidencias_maestro')->where('id', 1)->update([
+    'id_estacion' => 5001, 'alcance_incidencia' => 'WORKPLACE',
+]);
+$explicitStation = $journeys;
+$attach->invokeArgs($service, [&$explicitStation, []]);
+$assert(($explicitStation[34]['automatic_lateness']['m06_justified'] ?? false) === true,
+    'explicit M06 station resolves to its canonical locality through unique numlista instead of ID equality');
+Capsule::table('op_rh_v2_incidencias_maestro')->where('id', 1)->update(['id_estacion' => 1]);
+$unmappedStation = $journeys;
+$attach->invokeArgs($service, [&$unmappedStation, []]);
+$assert(($unmappedStation[34]['automatic_lateness']['m06_justified'] ?? false) !== true,
+    'explicit station without the canonical unique mapping is not treated as an effective M06 application');
+Capsule::table('tb_estaciones')->where('id', 5001)->update(['id' => 1]);
+Capsule::table('op_rh_v2_incidencias_maestro')->where('id', 1)->update([
+    'id_estacion' => null, 'alcance_incidencia' => 'WORKER',
+]);
 $staleApplied = $journeys;
 $staleApplied[34]['calculation']['id'] = 85;
 $attach->invokeArgs($service, [&$staleApplied, []]);

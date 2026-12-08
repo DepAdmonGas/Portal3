@@ -378,14 +378,14 @@ $ricardoVars['attendanceRows'][0]['status'] = 'incomplete';
 $ricardoVars['attendanceRows'][0]['schedule']['horario_local']['segmentos'][0]['hora_inicio_local'] = '14:00:00';
 $ricardoVars['attendanceRows'][0]['schedule']['horario_local']['segmentos'][0]['hora_fin_local'] = '20:00:00';
 $ricardoVars['attendanceRows'][0]['slots']['ENTRY:1']['time_local'] = [
-    'date' => '2026-12-08', 'time' => '14:43', 'utc' => '2026-12-08T20:43:00Z',
+    'date' => '2026-12-08', 'time' => '15:12:56', 'utc' => '2026-12-08T21:12:56Z',
 ];
-$ricardoVars['attendanceRows'][0]['slots']['ENTRY:1']['event']['ocurrido_at_utc'] = '2026-12-08T20:43:00Z';
+$ricardoVars['attendanceRows'][0]['slots']['ENTRY:1']['event']['ocurrido_at_utc'] = '2026-12-08T21:12:56Z';
 $ricardoVars['attendanceRows'][0]['slots']['EXIT:1'] = ['event' => null, 'time_local' => null, 'ambiguous' => false];
 $ricardoVars['attendanceRows'][0]['automatic_lateness'] = [
     ...$effectiveM06Vars['attendanceRows'][0]['automatic_lateness'],
-    'scheduled_start_utc' => '2026-12-08T20:00:00Z', 'entry_occurred_at_utc' => '2026-12-08T20:43:00Z',
-    'timezone' => 'America/Mexico_City', 'delta_seconds' => 2580, 'tolerance_seconds' => 1800,
+    'scheduled_start_utc' => '2026-12-08T20:00:00Z', 'entry_occurred_at_utc' => '2026-12-08T21:12:56Z',
+    'timezone' => 'America/Mexico_City', 'delta_seconds' => 4376, 'tolerance_seconds' => 1800,
 ];
 $ricardoVars['administrativeIncidences'][565] = [[
     'worker_id' => 565, 'workplace_id' => 14, 'scope' => 'WORKPLACE',
@@ -396,11 +396,12 @@ $ricardoVars['administrativeIncidences'][565] = [[
 $ricardoHtml = $render($ricardoVars);
 preg_match('/<tr data-worker-id="565">([\\s\\S]*?)<\\/tr>/', $ricardoHtml, $ricardoRow);
 $assert(str_contains($ricardoRow[1] ?? '', 'Ricardo Villa Mejía')
-    && str_contains($ricardoRow[1] ?? '', '14:00') && str_contains($ricardoRow[1] ?? '', '14:43')
+    && str_contains($ricardoRow[1] ?? '', '14:00') && str_contains($ricardoRow[1] ?? '', '15:12')
+    && str_contains($ricardoRow[1] ?? '', 'datetime="2026-12-08T21:12:56Z"')
     && str_contains($ricardoRow[1] ?? '', 'Retardo autorizado')
     && str_contains($ricardoHtml, 'No aplicar retardo')
     && !str_contains($ricardoHtml, 'Retardo pendiente de confirmación.'),
-    'Ricardo 2026-12-08 fixture keeps 14:43 actual entry and schedule while showing effective provisional authorization');
+    'Ricardo 2026-12-08 fixture keeps exact 15:12:56 actual entry and schedule while showing effective provisional authorization');
 $justifiedVars = $latenessVars;
 $justifiedVars['attendanceRows'][0]['automatic_lateness']['justified'] = true;
 $justifiedHtml = $render($justifiedVars);
@@ -698,6 +699,7 @@ $assert(!str_contains($authorizedHtml, 'Registrar incidencia')
     && str_contains($authorizedHtml, 'Ver detalle')
     && !str_contains($authorizedHtml, 'idempotency_key'), 'synthetic M01 menu exposes only detail preview and no administrative actions');
 $vars['demoMode'] = false;
+$_SESSION = [];
 $authorizedHtml = $render($vars);
 $assert(substr_count($authorizedHtml, 'method="post" action="/departamento-operativo/recursos-humanos/checador/incidencias"') === 1
     && str_contains($authorizedHtml, 'name="_csrf_token"')

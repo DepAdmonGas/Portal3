@@ -231,7 +231,10 @@ final class ChecadorJourneySqlReadService
             }
         }
         $m06JustificationAvailable = $justificationAvailable
-            && $connection->getSchemaBuilder()->hasColumn('op_rh_v2_incidencias_revisiones', 'id_politica_m11');
+            && $connection->getSchemaBuilder()->hasColumn('op_rh_v2_incidencias_revisiones', 'id_politica_m11')
+            && $connection->getSchemaBuilder()->hasColumn('op_rh_v2_incidencias_maestro', 'id_localidad')
+            && $connection->getSchemaBuilder()->hasColumns('op_rh_localidades', ['id', 'numlista'])
+            && $connection->getSchemaBuilder()->hasColumns('tb_estaciones', ['id', 'numlista', 'estatus']);
         $earlyDepartureAvailable = $justificationAvailable
             && $connection->getSchemaBuilder()->hasColumns('op_rh_v2_calculos_segmentos', [
                 'id_calculo_jornada', 'delta_salida_segundos',
@@ -279,8 +282,14 @@ final class ChecadorJourneySqlReadService
                 . " AND im.estado_actual='ACTIVE' AND im.revision_actual=ir.revision_numero\n"
                 . " AND ir.estado_revision='ACTIVE'\n"
                 . " AND im.fecha_inicio_local<=j.fecha_jornada_local AND im.fecha_fin_local>=j.fecha_jornada_local\n"
+                . " AND im.id_localidad=j.id_estacion\n"
                 . " AND ((im.alcance_incidencia='WORKER' AND im.id_estacion IS NULL)\n"
-                . " OR (im.alcance_incidencia='WORKPLACE' AND im.id_estacion=j.id_estacion)))\n"
+                . " OR (im.alcance_incidencia='WORKPLACE' AND EXISTS (SELECT 1 FROM tb_estaciones station\n"
+                . " JOIN op_rh_localidades locality ON locality.numlista=station.numlista\n"
+                . " WHERE station.id=im.id_estacion AND station.estatus=0\n"
+                . " AND locality.id=im.id_localidad AND station.numlista>0\n"
+                . " AND (SELECT COUNT(*) FROM tb_estaciones station_check WHERE station_check.numlista=station.numlista)=1\n"
+                . " AND (SELECT COUNT(*) FROM op_rh_localidades locality_check WHERE locality_check.numlista=locality.numlista)=1))))\n"
                 . " THEN 1 ELSE 0 END"
             : 'NULL';
         $earlyDepartureExpression = $earlyDepartureAvailable

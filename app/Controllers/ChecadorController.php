@@ -330,7 +330,7 @@ final class ChecadorController extends BaseController
             }
             $administrativeReasonStatus = $m06ReadComplete ? 'ready' : 'unavailable';
             $effectiveM06Lateness = \App\Services\ChecadorAttendanceProjection::hasEffectiveAuthorizedLateness(
-                $incidenceReasons, $automaticLateness ?? [], $workerId, $workplaceId, $date
+                $m06Items, $automaticLateness ?? [], $workerId, $workplaceId, $date
             );
             $authorizedLateness = $m06ReadComplete && $authorizedLatenessCandidate && $effectiveM06Lateness;
             $activeLatenessAwaitingEvaluation = $m06ReadComplete && $activeLatenessCandidate && !$effectiveM06Lateness;

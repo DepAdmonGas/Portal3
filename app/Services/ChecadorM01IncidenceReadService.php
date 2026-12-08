@@ -133,8 +133,7 @@ final class ChecadorM01IncidenceReadService
                 $uuid = strtolower(trim($item['uuid_incidencia']));
                 if (isset($seen[$uuid])) return self::failure('persisted_data_inconsistent');
                 $seen[$uuid] = true;
-                // Do not expose M06 reason, evidence, actors or revision history in M01.
-                $items[] = [
+                $projectedIncidence = [
                     'uuid_incidencia' => $uuid,
                     'worker_id' => $workerId,
                     'workplace_id' => $workplaceId,
@@ -143,6 +142,48 @@ final class ChecadorM01IncidenceReadService
                     'current_status' => (string) ($item['current_status'] ?? ''),
                     'current_revision' => (int) ($item['current_revision'] ?? 0),
                 ];
+                if (($item['category'] ?? null) === 'AUTHORIZED_LATENESS') {
+                    $scope = $item['scope'] ?? null;
+                    $currentRevision = (int) ($item['current_revision'] ?? 0);
+                    $revisionRows = $item['revisions'] ?? null;
+                    if (!in_array($scope, ['WORKER', 'WORKPLACE'], true) || !is_array($revisionRows)) {
+                        return self::failure('persisted_data_inconsistent');
+                    }
+                    $revisionsByNumber = [];
+                    foreach ($revisionRows as $revision) {
+                        if (!is_array($revision)) return self::failure('persisted_data_inconsistent');
+                        $number = filter_var($revision['revision_number'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+                        $status = $revision['status'] ?? null;
+                        $policyId = $revision['policy_id'] ?? null;
+                        if ($number === false || isset($revisionsByNumber[$number])
+                            || !is_string($status) || trim($status) === ''
+                            || ($policyId !== null && filter_var($policyId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) === false)) {
+                            return self::failure('persisted_data_inconsistent');
+                        }
+                        $revisionsByNumber[$number] = [
+                            'revision_number' => $number,
+                            'status' => $status,
+                            'policy_id' => $policyId === null ? null : (int) $policyId,
+                            'reason' => is_string($revision['reason'] ?? null) ? $revision['reason'] : null,
+                        ];
+                    }
+                    $activeRevision = $revisionsByNumber[$currentRevision] ?? null;
+                    $originalRevision = $revisionsByNumber[1] ?? null;
+                    if (!is_array($activeRevision) || !is_array($originalRevision)
+                        || $activeRevision['status'] !== $item['current_status']) {
+                        return self::failure('persisted_data_inconsistent');
+                    }
+                    // M01 receives only the source reason and the one revision
+                    // needed to validate an effective M06 lateness application.
+                    $projectedIncidence['scope'] = $scope;
+                    $projectedIncidence['revisions'] = [[
+                        'revision_number' => $activeRevision['revision_number'],
+                        'status' => $activeRevision['status'],
+                        'policy_id' => $activeRevision['policy_id'],
+                    ]];
+                    $projectedIncidence['reason'] = $originalRevision['reason'];
+                }
+                $items[] = $projectedIncidence;
             }
 
             if ($expectedPages === 0) {
