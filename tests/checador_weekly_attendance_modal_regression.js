@@ -163,8 +163,26 @@ async function run() {
     }
 
     const approved = createComponent();
-    detail = await load(approved, 565, '2026-12-07', response(565, '2026-12-07', { authorized_lateness: true }));
+    detail = await load(approved, 565, '2026-12-07', response(565, '2026-12-07', {
+        authorized_lateness: true,
+        incidence_reasons: [{
+            worker_id: 565, workplace_id: 1, start_date: '2026-12-07', end_date: '2026-12-07',
+            scope: 'WORKER', category: 'AUTHORIZED_LATENESS', status: 'ACTIVE', revision: 2, authorized: true,
+        }],
+    }));
     assert.equal(detail.authorizedLateness, true, 'only server-confirmed boolean authorization reaches the badge');
+    const missingAdministrativeEvidence = createComponent();
+    detail = await load(missingAdministrativeEvidence, 565, '2026-12-07', response(565, '2026-12-07', { authorized_lateness: true }));
+    assert.equal(detail.authorizedLateness, false, 'a summary flag without a matching administrative incidence cannot show the badge');
+    const wrongIncidenceRevision = createComponent();
+    detail = await load(wrongIncidenceRevision, 565, '2026-12-07', response(565, '2026-12-07', {
+        authorized_lateness: true,
+        incidence_reasons: [{
+            worker_id: 565, workplace_id: 1, start_date: '2026-12-07', end_date: '2026-12-07',
+            scope: 'WORKER', category: 'AUTHORIZED_LATENESS', status: 'ACTIVE', revision: 0, authorized: true,
+        }],
+    }));
+    assert.equal(wrongIncidenceRevision.detail.authorizedLateness, false, 'an incidence without a valid effective revision cannot authorize the badge');
     const stringBoolean = createComponent();
     detail = await load(stringBoolean, 565, '2026-12-07', response(565, '2026-12-07', { authorized_lateness: 'true' }));
     assert.equal(detail.authorizedLateness, false, 'string booleans and unknown types fail closed');

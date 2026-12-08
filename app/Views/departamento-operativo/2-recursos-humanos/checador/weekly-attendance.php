@@ -3,9 +3,6 @@ declare(strict_types=1);
 
 $escape = static fn(mixed $value): string => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
 $formatSeconds = static fn(int $seconds): string => intdiv($seconds, 3600) . ' h ' . str_pad((string) intdiv($seconds % 3600, 60), 2, '0', STR_PAD_LEFT) . ' min';
-$start = $weekDates !== [] ? new DateTimeImmutable($weekStart, new DateTimeZone('UTC')) : null;
-$previousWeek = $start?->modify('-7 days')->format('Y-m-d') ?? '';
-$nextWeek = $start?->modify('+7 days')->format('Y-m-d') ?? '';
 $weekdayNames = ['MONDAY' => 'Lun', 'TUESDAY' => 'Mar', 'WEDNESDAY' => 'Mié', 'THURSDAY' => 'Jue', 'FRIDAY' => 'Vie', 'SATURDAY' => 'Sáb', 'SUNDAY' => 'Dom'];
 $timeValue = static function (array $daily, string $slotKey): array {
     $slot = is_array($daily['slots'][$slotKey] ?? null) ? $daily['slots'][$slotKey] : [];
@@ -47,23 +44,19 @@ $todayUtc = gmdate('Y-m-d');
             <div class="d-flex flex-wrap align-items-center gap-2">
                 <div class="me-auto small text-body-secondary" aria-label="Contexto de consulta">
                     <?php if ($firstWeekDate !== '' && $lastWeekDate !== ''): ?>
-                        <span class="fw-semibold text-body">Semana:</span> <span><?= $escape($longDate($firstWeekDate)) ?> — <?= $escape($longDate($lastWeekDate)) ?></span>
+                        <span class="fw-semibold text-body">Semana:</span> <span data-weekly-context><?= $escape($longDate($firstWeekDate)) ?> — <?= $escape($longDate($lastWeekDate)) ?></span>
                     <?php else: ?>
-                        <span>Selecciona una semana</span>
+                        <span data-weekly-context>Selecciona una semana</span>
                     <?php endif; ?>
                 </div>
                 <form class="d-flex flex-wrap align-items-end gap-2" x-on:submit.prevent="loadWeek()">
-                    <?php if ($start !== null): ?>
-                        <button class="btn btn-outline-secondary btn-sm" type="button" aria-label="Semana anterior" title="Semana anterior" x-on:click="changeWeek('<?= $escape($previousWeek) ?>')"><i class="ti ti-chevron-left" aria-hidden="true"></i></button>
-                    <?php endif; ?>
+                    <button class="btn btn-outline-secondary btn-sm" type="button" aria-label="Semana anterior" title="Semana anterior" x-on:click="navigateWeek(-1)" x-bind:disabled="loading"><i class="ti ti-chevron-left" aria-hidden="true"></i></button>
                     <div>
                         <label class="form-label small mb-1" for="weekly-start">Semana laboral</label>
-                        <input class="form-control form-control-sm" type="date" id="weekly-start" name="week_start" value="<?= $escape($weekStart) ?>" required x-model="weekStart">
+                        <input class="form-control form-control-sm" type="date" id="weekly-start" name="week_start" value="<?= $escape($weekStart) ?>" required x-model="weekInput" x-bind:disabled="loading">
                     </div>
                     <button class="btn btn-primary btn-sm" type="submit" x-bind:disabled="loading"><i class="ti ti-search me-1" aria-hidden="true"></i>Consultar</button>
-                    <?php if ($start !== null): ?>
-                        <button class="btn btn-outline-secondary btn-sm" type="button" aria-label="Semana siguiente" title="Semana siguiente" x-on:click="changeWeek('<?= $escape($nextWeek) ?>')"><i class="ti ti-chevron-right" aria-hidden="true"></i></button>
-                    <?php endif; ?>
+                    <button class="btn btn-outline-secondary btn-sm" type="button" aria-label="Semana siguiente" title="Semana siguiente" x-on:click="navigateWeek(1)" x-bind:disabled="loading"><i class="ti ti-chevron-right" aria-hidden="true"></i></button>
                 </form>
                 <div class="input-group input-group-sm w-auto flex-grow-0 ms-auto">
                     <span class="input-group-text"><i class="ti ti-search" aria-hidden="true"></i></span>
@@ -88,9 +81,9 @@ $todayUtc = gmdate('Y-m-d');
             </div>
         </div>
         <div class="card-body p-2 p-md-3">
-            <?php if ($weeklyRows !== [] && $weekDates !== []): ?>
+            <?php if ($weekDates !== []): ?>
                 <div class="table-responsive" data-weekly-table-scroll>
-                    <table class="table table-sm table-striped table-bordered align-middle mb-0 w-100 portal-table" id="checador-weekly-attendance-table" data-weekly-attendance-table data-portal-table-selection="false">
+                    <table class="table table-sm table-striped table-bordered align-middle mb-0 w-100 portal-table" id="checador-weekly-attendance-table" data-weekly-attendance-table data-portal-table-selection="false" x-ignore>
                         <caption class="visually-hidden">Resumen semanal de asistencia por colaborador. Activa una celda diaria para consultar su detalle.</caption>
                         <thead><tr>
                             <th scope="col" class="text-nowrap bg-body sticky-top">Colaborador</th>
@@ -194,8 +187,6 @@ $todayUtc = gmdate('Y-m-d');
                     </table>
                 </div>
                 <p class="small text-body-secondary mt-2 mb-0">El total suma únicamente resultados semanales confirmados.</p>
-            <?php elseif ($stateMessage === '' && $weekDates !== []): ?>
-                <p class="text-muted mb-0" role="status">No se encontraron colaboradores confirmados para esta semana.</p>
             <?php else: ?>
                 <p class="text-muted mb-0" role="status">Selecciona una semana y una localidad autorizada para consultar.</p>
             <?php endif; ?>

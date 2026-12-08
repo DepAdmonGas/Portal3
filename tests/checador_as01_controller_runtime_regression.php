@@ -90,12 +90,17 @@ namespace App\Services {
 
     final class ModuleStationService
     {
-        public static function getContext(string $key): ?array { return null; }
-        public static function setChecadorWorkplaceContext(int $workplaceId): bool { return $workplaceId === 1; }
+        public static function getContext(string $key): ?array { return $GLOBALS['as01_context'] ?? null; }
+        public static function setContext(string $key, ?int $stationId, ?int $departmentId): void
+        { $GLOBALS['as01_context'] = $stationId !== null ? ['id_estacion' => $stationId] : ($departmentId !== null ? ['id_depto' => $departmentId] : null); }
+        public static function setChecadorWorkplaceContext(int $workplaceId): bool
+        { if ($workplaceId !== 1) return false; self::setContext('checador', 1, null); return true; }
     }
 
     final class ChecadorDailyAttendanceSqlReadService
     {
+        public function resolveCurrentLocalDay(int $workplaceId, array $authorizedWorkplaceIds): array
+        { return ['ok' => true, 'data' => ['local_date' => $GLOBALS['as01_current_date'] ?? '2026-11-30']]; }
         public function readDay(int $workplaceId, string $date, array $authorizedWorkplaceIds, ?int $workerId = null): array
         { return ['ok' => true, 'timezone' => 'America/Mexico_City', 'local_date' => $date, 'events' => [], 'from_utc' => $date . 'T00:00:00Z', 'to_utc' => $date . 'T23:59:59Z']; }
         public function readPersistedCoverageForDate(int $workplaceId, string $date, array $authorizedWorkplaceIds, ?int $workerId = null): array
@@ -154,6 +159,7 @@ namespace {
     require_once __DIR__ . '/../app/Controllers/ChecadorController.php';
     $GLOBALS['as01_actor'] = new \App\Models\Usuario();
     $GLOBALS['as01_incidence_items'] = [];
+    $GLOBALS['as01_context'] = ['id_estacion' => 1];
 
     function as01Assert(bool $condition, string $message): void
     {
@@ -173,7 +179,7 @@ namespace {
         $_SERVER['CONTENT_TYPE'] = $method === 'POST' ? 'application/json' : '';
         $_SERVER['HTTP_X_REQUESTED_WITH'] = $method === 'POST' ? 'XMLHttpRequest' : '';
         $_SERVER['HTTP_X_CSRF_TOKEN'] = $method === 'POST' ? 'as01-runtime-token' : '';
-        $_GET = $method === 'GET' ? ['workplace_id' => '1', 'week_start' => '2026-11-30'] : [];
+        $_GET = [];
         $GLOBALS['as01_json'] = match ($path) {
             '/departamento-operativo/recursos-humanos/checador/asistencia-semanal/data' => ['workplace_id' => 1, 'week_start' => '2026-11-30'],
             '/departamento-operativo/recursos-humanos/checador/asistencia-semanal/detalle' => ['workplace_id' => 1, 'worker_id' => 101, 'week_start' => '2026-11-30', 'date' => '2026-11-30'],
@@ -228,10 +234,31 @@ namespace {
             ['revision_number' => 2, 'status' => 'ACTIVE', 'approved_by_user_id' => 13, 'reason' => 'Autorizada'],
         ],
     ], $overrides);
+    $weeklyJsonScenario = getenv('AS01_EMIT_WEEKLY_JSON');
+    if (is_string($weeklyJsonScenario) && $weeklyJsonScenario !== '') {
+        $weekStart = getenv('AS01_WEEK_START') ?: '2026-11-30';
+        $GLOBALS['as01_position_id'] = (int) (getenv('AS01_POSITION_ID') ?: 6);
+        $GLOBALS['as01_context'] = ['id_estacion' => 1];
+        $GLOBALS['as01_json'] = ['workplace_id' => 1, 'week_start' => $weekStart];
+        $_SERVER['REQUEST_METHOD'] = 'POST';
+        $_SERVER['REQUEST_URI'] = '/departamento-operativo/recursos-humanos/checador/asistencia-semanal/data';
+        $_SERVER['CONTENT_TYPE'] = 'application/json';
+        $_SERVER['HTTP_X_REQUESTED_WITH'] = 'XMLHttpRequest';
+        $_SERVER['HTTP_X_CSRF_TOKEN'] = 'as01-runtime-token';
+        $_GET = [];
+        $emitRoute = $dispatcher->dispatch('POST', $_SERVER['REQUEST_URI']);
+        try {
+            ($emitRoute[1])(...array_values($emitRoute[2]));
+        } catch (App\Core\ResponseSent $response) {
+            echo 'AS01_WEEKLY_JSON=' . json_encode($response->payload, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE) . "\n";
+            exit($response->status === 200 ? 0 : 1);
+        }
+        throw new RuntimeException('El controlador no respondió al modo de integración semanal.');
+    }
     $jsonScenario = getenv('AS01_EMIT_DETAIL_JSON');
     if (is_string($jsonScenario) && $jsonScenario !== '') {
         $date = getenv('AS01_DETAIL_DATE') ?: '2026-11-30';
-        $weekStart = getenv('AS01_DETAIL_WEEK_START') ?: ($date === '2026-12-08' ? '2026-12-07' : '2026-11-30');
+        $weekStart = getenv('AS01_DETAIL_WEEK_START') ?: (string) \App\Services\ChecadorWeeklyScheduleService::monday($date);
         $GLOBALS['as01_position_id'] = (int) (getenv('AS01_POSITION_ID') ?: 6);
         $GLOBALS['as01_json'] = [
             'workplace_id' => 1,

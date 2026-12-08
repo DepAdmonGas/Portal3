@@ -92,6 +92,9 @@ final class ChecadorController extends BaseController
 
     public function weeklyAttendance(): void
     {
+        if (Request::query() !== []) {
+            self::redirect('/departamento-operativo/recursos-humanos/checador/asistencia-semanal');
+        }
         $access = ChecadorAccessService::authorize(null);
         if (empty($access['allowed'])) {
             self::renderAccessDenied((string) ($access['reason'] ?? 'authorization_lookup_failed'), null);
@@ -99,19 +102,16 @@ final class ChecadorController extends BaseController
         }
         $workplaces = is_array($access['workplaces'] ?? null) ? $access['workplaces'] : [];
         $authorizedIds = array_values(array_filter(array_map('intval', array_column($workplaces, 'id'))));
-        $query = Request::query();
-        $requested = $query['workplace_id'] ?? null;
-        $workplaceId = $requested === null || $requested === '' ? $this->sessionWorkplaceId($access) : self::positiveInteger($requested);
-        if (($requested !== null && $requested !== '' && $workplaceId === null)
-            || ($workplaceId !== null && (!in_array($workplaceId, $authorizedIds, true)
+        $workplaceId = $this->sessionWorkplaceId($access);
+        if (($workplaceId !== null && (!in_array($workplaceId, $authorizedIds, true)
                 || empty(ChecadorAccessService::authorize($workplaceId)['allowed'])
                 || !ModuleStationService::setChecadorWorkplaceContext($workplaceId)))) {
             self::renderAccessDenied('requested_station_out_of_scope', $workplaceId);
             return;
         }
         $message = '';
-        $weekStart = is_string($query['week_start'] ?? null) ? trim($query['week_start']) : '';
-        if ($workplaceId !== null && $weekStart === '') {
+        $weekStart = '';
+        if ($workplaceId !== null) {
             $today = (new ChecadorDailyAttendanceSqlReadService())->resolveCurrentLocalDay($workplaceId, $authorizedIds);
             if (($today['ok'] ?? false) === true) $weekStart = \App\Services\ChecadorWeeklyScheduleService::monday((string) $today['data']['local_date']);
             else $message = 'No fue posible confirmar la fecha local de la estación.';
@@ -248,17 +248,24 @@ final class ChecadorController extends BaseController
                     $m06ReadComplete = false;
                     continue;
                 }
-                if (($incidence['scope'] ?? null) === 'WORKER'
+                $hasValidApproval = ($incidence['scope'] ?? null) === 'WORKER'
                     && ($incidence['category'] ?? null) === 'AUTHORIZED_LATENESS'
                     && ($incidence['current_status'] ?? null) === 'ACTIVE'
-                    && (int) ($activeRevision['approved_by_user_id'] ?? 0) > 0) {
+                    && (int) ($activeRevision['approved_by_user_id'] ?? 0) > 0;
+                if ($hasValidApproval) {
                     $authorizedLatenessCandidate = true;
                 }
                 $incidenceReasons[] = [
+                    'worker_id' => (int) ($incidence['worker_id'] ?? 0),
+                    'workplace_id' => (int) ($incidence['workplace_id'] ?? 0),
+                    'start_date' => (string) ($incidence['start_date'] ?? ''),
+                    'end_date' => (string) ($incidence['end_date'] ?? ''),
+                    'scope' => (string) ($incidence['scope'] ?? ''),
                     'category' => (string) ($incidence['category'] ?? ''),
                     'status' => (string) ($incidence['current_status'] ?? ''),
                     'revision' => $currentRevision,
-                    'reason' => is_string($revisions[0]['reason'] ?? null) ? $revisions[0]['reason'] : null,
+                    'authorized' => $hasValidApproval,
+                    'reason' => is_string($activeRevision['reason'] ?? null) ? $activeRevision['reason'] : null,
                     'href' => '/departamento-operativo/recursos-humanos/checador/incidencias/' . $workerId . '/' . rawurlencode($date),
                 ];
             }

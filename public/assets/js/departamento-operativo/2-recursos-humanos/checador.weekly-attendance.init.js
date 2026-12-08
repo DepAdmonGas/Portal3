@@ -55,6 +55,22 @@
             : '';
     }
 
+    function normalizeMonday(value) {
+        if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return '';
+        const date = new Date(value + 'T00:00:00Z');
+        if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== value) return '';
+        date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7));
+        return date.toISOString().slice(0, 10);
+    }
+
+    function shiftWeek(value, offset) {
+        const monday = normalizeMonday(value);
+        if (!monday || !Number.isInteger(offset)) return '';
+        const date = new Date(monday + 'T00:00:00Z');
+        date.setUTCDate(date.getUTCDate() + (offset * 7));
+        return date.toISOString().slice(0, 10);
+    }
+
     function highlightCurrentDay(root) {
         const today = currentLocalDate();
         root?.querySelectorAll('[data-weekly-date]').forEach((header) => {
@@ -98,10 +114,63 @@
         });
     }
 
+    function copyTableHeaders(currentTable, nextTable) {
+        const currentHeaders = Array.from(currentTable.tHead?.rows?.[0]?.cells || []);
+        const nextHeaders = Array.from(nextTable.tHead?.rows?.[0]?.cells || []);
+        if (currentHeaders.length !== nextHeaders.length || currentHeaders.length !== 9) {
+            throw new Error('La estructura semanal recibida no coincide con la tabla activa.');
+        }
+        currentHeaders.forEach((current, index) => {
+            const next = nextHeaders[index];
+            current.replaceChildren(...Array.from(next.childNodes, (node) => node.cloneNode(true)));
+            current.className = next.className;
+            if (next.hasAttribute('data-weekly-date')) current.dataset.weeklyDate = next.dataset.weeklyDate;
+            else delete current.dataset.weeklyDate;
+            if (next.hasAttribute('scope')) current.setAttribute('scope', next.getAttribute('scope'));
+            if (next.hasAttribute('aria-label')) current.setAttribute('aria-label', next.getAttribute('aria-label'));
+            else current.removeAttribute('aria-label');
+        });
+    }
+
+    function updateDataTable(currentTable, nextTable) {
+        const api = window.jQuery(currentTable).DataTable();
+        const nextRows = Array.from(nextTable.tBodies?.[0]?.rows || []);
+        if (nextRows.some((row) => row.cells.length !== 9)) {
+            throw new Error('La tabla semanal recibida tiene columnas incompletas.');
+        }
+        const previousRows = api.rows().nodes().toArray();
+        const previousHeaders = Array.from(currentTable.tHead.rows[0].cells, (cell) => ({
+            html: cell.innerHTML,
+            className: cell.className,
+            weeklyDate: cell.dataset.weeklyDate || '',
+        }));
+        try {
+            copyTableHeaders(currentTable, nextTable);
+            api.clear();
+            api.rows.add(nextRows);
+            api.draw(false);
+            api.columns.adjust();
+            return api;
+        } catch (error) {
+            currentTable.tHead.rows[0].cells.forEach((cell, index) => {
+                const previous = previousHeaders[index];
+                cell.innerHTML = previous.html;
+                cell.className = previous.className;
+                if (previous.weeklyDate) cell.dataset.weeklyDate = previous.weeklyDate;
+                else delete cell.dataset.weeklyDate;
+            });
+            api.clear();
+            api.rows.add(previousRows);
+            api.draw(false);
+            throw error;
+        }
+    }
+
     document.addEventListener('alpine:init', () => {
         Alpine.data('as01WeeklyAttendance', () => ({
             root: null,
             weekStart: '',
+            weekInput: '',
             workplaceId: 0,
             workerSearch: '',
             loading: false,
@@ -111,9 +180,12 @@
             detail: null,
             detailRequestSequence: 0,
             detailRequestContext: null,
+            weekRequestSequence: 0,
+            weekAbortController: null,
             init() {
                 this.root = this.$root;
                 this.weekStart = this.root.dataset.weekStart || '';
+                this.weekInput = this.weekStart;
                 this.workplaceId = Number(this.root.dataset.workplaceId || 0);
                 initializeTable(this.root);
                 highlightCurrentDay(this.root);
@@ -125,15 +197,33 @@
                 }
             },
             async changeWeek(value) {
-                this.weekStart = value;
+                if (this.loading) return;
+                this.weekInput = normalizeMonday(value) || value;
                 await this.loadWeek();
             },
-            async loadWeek() {
+            async navigateWeek(offset) {
                 if (this.loading) return;
+                const nextWeek = shiftWeek(this.weekStart, offset);
+                if (!nextWeek) {
+                    this.error = 'No se pudo calcular la semana solicitada.';
+                    return;
+                }
+                this.weekInput = nextWeek;
+                const request = this.loadWeek();
+                await request;
+            },
+            async changeWorkplace(workplaceId) {
+                const nextWorkplaceId = Number(workplaceId);
+                if (this.loading || !Number.isSafeInteger(nextWorkplaceId) || nextWorkplaceId < 1) return;
+                if (nextWorkplaceId === this.workplaceId) return;
+                await this.loadWeek({ workplaceId: nextWorkplaceId });
+            },
+            async loadWeek(options = {}) {
                 const input = this.root?.querySelector('#weekly-start');
-                if (!this.weekStart || (input && !input.checkValidity())) {
+                const requestedWeek = normalizeMonday(this.weekInput);
+                if (!requestedWeek || (input && !input.checkValidity())) {
                     input?.reportValidity();
-                    this.error = 'Selecciona una semana válida que comience en lunes.';
+                    this.error = 'Selecciona una fecha válida para consultar su semana laboral.';
                     return;
                 }
                 const token = csrfToken();
@@ -141,39 +231,100 @@
                     this.error = 'La consulta semanal no está disponible. Recarga la página e inténtalo de nuevo.';
                     return;
                 }
+                const requestSequence = ++this.weekRequestSequence;
+                const requestedWorkplaceId = options.workplaceId ?? this.workplaceId;
+                if (!Number.isSafeInteger(requestedWorkplaceId) || requestedWorkplaceId < 1) {
+                    this.error = 'Selecciona una localidad autorizada.';
+                    return;
+                }
+                this.weekAbortController?.abort();
+                const abortController = new AbortController();
+                this.weekAbortController = abortController;
                 this.loading = true;
                 this.error = '';
                 try {
                     const response = await window.axios.post(this.root.dataset.dataUrl, {
-                        week_start: this.weekStart,
-                        workplace_id: this.workplaceId,
-                    }, requestConfig());
+                        week_start: requestedWeek,
+                        workplace_id: requestedWorkplaceId,
+                    }, { ...requestConfig(), signal: abortController.signal });
+                    if (requestSequence !== this.weekRequestSequence) return;
                     const result = response?.data;
                     if (!result || result.success !== true || typeof result.html !== 'string') throw new Error('Respuesta semanal no válida.');
                     const parsed = new DOMParser().parseFromString(result.html, 'text/html');
+                    const nextRoot = parsed.querySelector('#weekly-attendance-container');
                     const nextResults = parsed.querySelector('[data-weekly-results]');
                     const currentResults = this.root.querySelector('[data-weekly-results]');
-                    if (!nextResults || !currentResults) throw new Error('No se pudo actualizar la tabla semanal.');
-                    const oldTable = currentResults.querySelector('[data-weekly-attendance-table]');
-                    if (oldTable && window.jQuery?.fn?.DataTable && window.jQuery.fn.DataTable.isDataTable(oldTable)) {
-                        window.jQuery(oldTable).DataTable().destroy();
+                    if (!nextRoot || !nextResults || !currentResults
+                        || nextRoot.dataset.weekStart !== requestedWeek
+                        || Number(nextRoot.dataset.workplaceId) !== requestedWorkplaceId) {
+                        throw new Error('La respuesta semanal no corresponde a la semana y localidad solicitadas.');
                     }
-                    currentResults.replaceWith(nextResults);
-                    this.root.dataset.weekStart = this.weekStart;
-                    if (window.Alpine?.initTree) window.Alpine.initTree(nextResults);
-                    const hasTable = Boolean(nextResults.querySelector('[data-weekly-attendance-table]'));
-                    const table = initializeTable(nextResults);
-                    if (hasTable && !table) throw new Error('No se pudo inicializar la tabla semanal.');
-                    highlightCurrentDay(nextResults);
+                    const currentTable = currentResults.querySelector('[data-weekly-attendance-table]');
+                    const nextTable = nextResults.querySelector('[data-weekly-attendance-table]');
+                    const nextContext = nextRoot.querySelector('[data-weekly-context]');
+                    const currentContext = this.root.querySelector('[data-weekly-context]');
+                    if (!nextContext || !currentContext) throw new Error('La respuesta semanal no incluye su periodo visible.');
+                    if (currentTable && nextTable && window.jQuery?.fn?.DataTable
+                        && window.jQuery.fn.DataTable.isDataTable(currentTable)) {
+                        updateDataTable(currentTable, nextTable);
+                    } else if (!currentTable && nextTable) {
+                        currentResults.replaceWith(nextResults);
+                        const table = initializeTable(this.root);
+                        if (!table) throw new Error('No se pudo inicializar la tabla semanal.');
+                    } else if (!currentTable || !nextTable) {
+                        throw new Error('La respuesta semanal no contiene una tabla consultable.');
+                    }
+                    currentContext.textContent = nextContext.textContent;
+                    this.weekStart = requestedWeek;
+                    this.weekInput = requestedWeek;
+                    this.workplaceId = requestedWorkplaceId;
+                    this.root.dataset.weekStart = requestedWeek;
+                    this.root.dataset.workplaceId = String(requestedWorkplaceId);
+                    this.invalidateDetail();
                     this.filterWorker();
-                    const params = new URLSearchParams(window.location.search);
-                    params.set('week_start', this.weekStart);
-                    params.set('workplace_id', String(this.workplaceId));
-                    window.history.replaceState({}, '', window.location.pathname + '?' + params.toString());
+                    highlightCurrentDay(this.root);
                 } catch (error) {
-                    this.error = error?.response?.data?.message || error?.message || 'No fue posible consultar la asistencia semanal.';
+                    if (requestSequence !== this.weekRequestSequence || error?.code === 'ERR_CANCELED' || error?.name === 'AbortError') return;
+                    console.error('[AS01] No se pudo actualizar la asistencia semanal.', error);
+                    this.weekInput = this.weekStart;
+                    this.error = error?.response?.data?.message || 'No fue posible actualizar la semana. Se conserva la última consulta válida.';
+                    const attemptedWorkplaceId = options.workplaceId;
+                    if (attemptedWorkplaceId && attemptedWorkplaceId !== this.workplaceId) this.restoreWorkplaceSelection();
                 } finally {
-                    this.loading = false;
+                    if (requestSequence === this.weekRequestSequence) {
+                        this.weekAbortController = null;
+                        this.loading = false;
+                    }
+                }
+            },
+            restoreWorkplaceSelection() {
+                const selectorApi = typeof ModuleStationSelector !== 'undefined'
+                    ? ModuleStationSelector
+                    : window.ModuleStationSelector;
+                const selector = selectorApi?.init?.('checador');
+                const select = selector?.selector;
+                if (!select) return;
+                const option = Array.from(select.options).find((item) => {
+                    const value = Number(String(item.value).replace(/^(?:estacion_|depto_)/, ''));
+                    return value === this.workplaceId;
+                });
+                if (option) {
+                    select.value = option.value;
+                    selector.updateBadge?.();
+                    const saved = selector.saveContext?.();
+                    saved?.catch((error) => {
+                        console.error('[AS01] No se pudo restaurar la localidad anterior.', error);
+                    });
+                }
+            },
+            invalidateDetail() {
+                this.detailRequestSequence += 1;
+                this.detailRequestContext = null;
+                this.detail = null;
+                this.detailError = '';
+                const modalElement = document.querySelector('[data-weekly-detail-modal]');
+                if (modalElement && window.bootstrap?.Modal) {
+                    window.bootstrap.Modal.getOrCreateInstance(modalElement).hide();
                 }
             },
             async handleClick(event) {
@@ -280,7 +431,21 @@
                             label,
                             time: times[key]?.ambiguous ? 'Requiere revisión' : (times[key]?.time || 'No confirmada'),
                         }));
-                    const incidences = (Array.isArray(source.incidence_reasons) ? source.incidence_reasons : []).map((item) => ({
+                    const incidenceEvidence = (Array.isArray(source.incidence_reasons) ? source.incidence_reasons : []).filter((item) =>
+                        item && item.worker_id === requestContext.workerId
+                        && item.workplace_id === requestContext.workplaceId
+                        && typeof item.start_date === 'string' && typeof item.end_date === 'string'
+                        && item.start_date <= requestContext.date && item.end_date >= requestContext.date
+                        && typeof item.scope === 'string' && typeof item.category === 'string'
+                        && typeof item.status === 'string' && Number.isInteger(item.revision) && item.revision > 0
+                    );
+                    const authorizedLatenessEvidence = source.authorized_lateness === true
+                        && source.incidence_reason_status === 'ready'
+                        && incidenceEvidence.some((item) => item.scope === 'WORKER'
+                            && item.category === 'AUTHORIZED_LATENESS'
+                            && item.status === 'ACTIVE'
+                            && item.authorized === true);
+                    const incidences = incidenceEvidence.map((item) => ({
                         categoryLabel: categoryLabels[item.category] || 'Incidencia administrativa',
                         statusLabel: statusLabels[item.status] || 'Estado no disponible',
                         statusClass: item.status === 'ACTIVE' ? 'bg-success-subtle border border-success-subtle text-body-emphasis' : (item.status === 'PENDING_APPROVAL' || item.status === 'RESOLVED_PENDING_AUTHORIZATION' ? 'bg-warning-subtle border border-warning-subtle text-body-emphasis' : 'bg-body-secondary border text-body-emphasis'),
@@ -292,9 +457,9 @@
                         const label = categoryLabels[item.category] || 'Incidencia administrativa';
                         const status = statusLabels[item.current_status] || 'Estado no disponible';
                         if (item.category === 'AUTHORIZED_LATENESS') {
-                            return item.current_status === 'ACTIVE' && source.authorized_lateness === true
+                            return item.current_status === 'ACTIVE' && authorizedLatenessEvidence
                                 ? 'Retardo autorizado'
-                                : (source.authorized_lateness === false && item.current_status === 'ACTIVE'
+                                : (item.current_status === 'ACTIVE'
                                     ? 'Retardo · autorización no confirmada'
                                     : label + ': ' + status);
                         }
@@ -318,7 +483,7 @@
                     const confirmedRest = schedule.estado_jornada === 'DAY_OFF' && timeRows.length === 0;
                     this.detail = {
                         ...source,
-                        authorizedLateness: source.authorized_lateness === true,
+                        authorizedLateness: authorizedLatenessEvidence,
                         timesList: timeRows,
                         scheduleLabel: confirmedRest ? '' : scheduleLabel,
                         dateLabel: formatNaturalDate(source.date),
@@ -363,14 +528,12 @@
         selectorApi.init('checador', {
             customReload(selector) {
                 const selected = selector?.getValue?.() || {};
-                const value = selected.id_estacion ?? selected.id_depto;
-                if (!Number.isInteger(value) || value < 1) {
-                    window.location.assign(window.location.pathname);
-                    return;
+                const workplaceId = Number(selected.id_estacion ?? selected.id_depto);
+                const root = document.getElementById('weekly-attendance-container');
+                const component = root && window.Alpine?.$data?.(root);
+                if (Number.isSafeInteger(workplaceId) && workplaceId > 0 && component) {
+                    component.changeWorkplace(workplaceId);
                 }
-                const url = new URL(window.location.href);
-                url.searchParams.set('workplace_id', String(value));
-                window.location.assign(url.toString());
             },
         });
     });
