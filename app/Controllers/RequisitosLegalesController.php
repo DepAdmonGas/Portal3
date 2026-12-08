@@ -4,6 +4,7 @@ namespace App\Controllers;
 
 use App\Core\View;
 use App\Core\Breadcrumb;
+use App\Core\Auth;
 use App\Models\Estacion;
 use App\Models\Sasisopa\RequisitosLegalesCalendario;
 use App\Models\Sasisopa\RequisitosLegalesLista;
@@ -28,6 +29,11 @@ class RequisitosLegalesController extends BaseController
             $moduleKey = 'sasisopa';
         }
         return ModuleStationService::getContext($moduleKey)['id_estacion'] ?? null;
+    }
+
+    private function usuarioEsGestoria(): bool
+    {
+        return Auth::user()?->puesto?->tipo_puesto === 'Gestoria';
     }
 
     public function downloadRequisitoLegal(): void
@@ -61,6 +67,7 @@ class RequisitosLegalesController extends BaseController
         Breadcrumb::add($title, '');
 
         $idEstacion = $this->estacionModulo();
+        $esGestoria = $this->usuarioEsGestoria();
 
         $requisitos = RequisitosLegalesCalendario::ToRequisitosTodos($idEstacion, 0);
 
@@ -69,6 +76,7 @@ class RequisitosLegalesController extends BaseController
             'permisos' => $permisos,
             'modulo' => $this->modulo,
             'estacionId' => $idEstacion,
+            'esGestoria' => $esGestoria,
             'moduleStationKey' => 'sasisopa',
             'filtro_usuario' => $this->filtro_usuario,
             'requisitos' => $requisitos,
@@ -93,125 +101,167 @@ class RequisitosLegalesController extends BaseController
 
     public function calendarioRequisitosLegales()
     {
-
         $idEstacion = $this->estacionModulo();
         $estacion = $idEstacion ? Estacion::find($idEstacion) : null;
         $apoderado = htmlspecialchars($estacion?->apoderado_legal ?? '');
 
         if (!ModuloService::validaPermiso($this->modulo, 'descargar')) {
-            header("Location: /404");
+            header('Location: /404');
             exit;
         }
 
         $municipal = RequisitosLegalesCalendario::NivelGobierno('Municipal', $idEstacion, 0);
-        $estatal   = RequisitosLegalesCalendario::NivelGobierno('Estatal', $idEstacion, 0);
-        $federal   = RequisitosLegalesCalendario::NivelGobierno('Federal', $idEstacion, 0);
-        $varios    = RequisitosLegalesCalendario::NivelGobierno('Varios', $idEstacion, 0);
+        $estatal = RequisitosLegalesCalendario::NivelGobierno('Estatal', $idEstacion, 0);
+        $federal = RequisitosLegalesCalendario::NivelGobierno('Federal', $idEstacion, 0);
+        $varios = RequisitosLegalesCalendario::NivelGobierno('Varios', $idEstacion, 0);
 
-        $html = '';
         $logo = $_ENV['APP_URL'] . '/assets/images/logos/Logo.png';
-
-        $html .= '
-        <!DOCTYPE html>
-        <html>
-        <head>
-        <meta charset="UTF-8">
-        <title>Calendario anual de renovacion de Requisitos Legales</title>
-        <link rel="stylesheet" href="' . $_ENV['APP_URL'] . '/assets/css/pdf.css">
-        </head>
-        <body>
-
-        <table class="table table-bordered" style="font-size: .9em;">
-        <tbody>
-        <tr>
-
-        <td class="align-middle text-center">
-        <img src="' . $logo . '" style="width: 150px;">
-        </td>
-        <td colspan="2" class="align-middle text-center">
-        <b>Calendario anual de renovacion de Requisitos Legales</b>
-        </td>
-        <td class="align-middle text-center">
-        <b>Fo.ADMONGAS.004</b>
-        </td>
-
-        </tr>
-        //------------------------------------------------------------------
-        <tr>
-        <td class="align-middle text-center">
-        Realizado por:<br> Nelly Estrada Garcia
-        </td>
-        <td class="align-middle text-center">
-        Revisado por:<br> Eduardo Galicia Flores
-        </td>
-        <td class="align-middle text-center">
-        Autorizado por:<br> ' . $apoderado . '
-        </td>
-        <td class="align-middle text-center">
-        Fecha de aprobacion:<br>  01-oct-18
-        </td>
-        </tr>
-        </tbody>
-        </table>
-
-        <table class="table table-bordered table-sm mt-4" style="font-size: .75em;" width="100%">
-
-        <tr class="table-active">
-        <td class="text-center align-middle"><b>Dependencia</b></td>
-        <td class="text-center align-middle"><b>Permiso</b></td>
-        <td class="text-center align-middle"><b>Vigencia</b></td>
-        <td class="text-center align-middle"><b>Fecha emisión</b></td>
-        <td class="text-center align-middle"><b>Fecha vencimiento</b></td>
-        <td class="text-center align-middle"><b>Renovación</b></td>
-        </tr>';
-
-        $html .= $this->renderNivel('Municipal', $municipal);
-        $html .= $this->renderNivel('Estatal', $estatal);
-        $html .= $this->renderNivel('Federal', $federal);
-        $html .= $this->renderNivel('Varios', $varios);
-
-        $html .= '</table>
-
-        </body>
-        </html>';
+        $html = '<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Calendario anual de renovacion de Requisitos Legales</title>'
+            . '<link rel="stylesheet" href="' . $_ENV['APP_URL'] . '/assets/css/pdf.css"></head><body>'
+            . '<table class="table table-bordered" style="font-size:.9em"><tbody><tr>'
+            . '<td class="align-middle text-center"><img src="' . $logo . '" style="width:150px"></td>'
+            . '<td colspan="2" class="align-middle text-center"><b>Calendario anual de renovacion de Requisitos Legales</b></td>'
+            . '<td class="align-middle text-center"><b>Fo.ADMONGAS.004</b></td></tr>'
+            . '<tr><td class="align-middle text-center">Realizado por:<br>Nelly Estrada Garcia</td>'
+            . '<td class="align-middle text-center">Revisado por:<br>Eduardo Galicia Flores</td>'
+            . '<td class="align-middle text-center">Autorizado por:<br>' . $apoderado . '</td>'
+            . '<td class="align-middle text-center">Fecha de aprobacion:<br>01-oct-18</td></tr></tbody></table>'
+            . '<table class="table table-bordered table-sm mt-4" style="font-size:.75em" width="100%">'
+            . '<tr class="table-active"><td class="text-center align-middle"><b>Dependencia</b></td>'
+            . '<td class="text-center align-middle"><b>Permiso</b></td><td class="text-center align-middle"><b>Vigencia</b></td>'
+            . '<td class="text-center align-middle"><b>Fecha emisión</b></td><td class="text-center align-middle"><b>Fecha vencimiento</b></td>'
+            . '<td class="text-center align-middle"><b>Renovación</b></td></tr>'
+            . $this->renderNivelOriginal('Municipal', $municipal)
+            . $this->renderNivelOriginal('Estatal', $estatal)
+            . $this->renderNivelOriginal('Federal', $federal)
+            . $this->renderNivelOriginal('Varios', $varios)
+            . '</table></body></html>';
 
         $options = new Options();
         $options->set('isRemoteEnabled', true);
         $options->set('defaultFont', 'Arial');
-
         $dompdf = new Dompdf($options);
-
         $dompdf->loadHtml($html);
         $dompdf->setPaper('A4', 'landscape');
         $dompdf->render();
-
-        $dompdf->stream("Calendario-anual-renovacion-Requisitos-Legales.pdf", ["Attachment" => true]);
+        $dompdf->stream('Calendario-anual-renovacion-Requisitos-Legales.pdf', ['Attachment' => true]);
     }
 
-    private function renderNivel($titulo, $data)
+    public function descargarCalendarioRequisitosLegales()
     {
-        $html = '';
-
-        $html .= '
-        <tr>
-            <td class="text-center table-info" colspan="6">
-                <b>Nivel de Gobierno ' . $titulo . '</b>
-            </td>
-        </tr>';
-
-        foreach ($data as $row) {
-
-            $html .= '
-            <tr>
-                <td>' . $row['dependencia'] . '</td>
-                <td><b>' . $row['permiso'] . '</b></td>
-                <td>' . $row['vigencia'] . '</td>
-                <td>' . formatearFechaCorta($row['fecha_emision']) . '</td>
-                <td>' . formatearFechaCorta($row['fecha_vencimiento']) . '</td>
-                <td>' . $row['renovacion'] . '</td>
-            </tr>';
+        if (!$this->usuarioEsGestoria() || !ModuloService::validaPermiso($this->modulo, 'descargar')) {
+            http_response_code(404);
+            return;
         }
 
+        $idEstacion = $this->estacionModulo();
+        if (!$idEstacion) {
+            http_response_code(404);
+            return;
+        }
+
+        $coloresPermitidos = ['0087ca', '008b52', 'da291c'];
+        $color = strtolower(ltrim((string) ($_GET['color'] ?? '0087ca'), '#'));
+        if (!in_array($color, $coloresPermitidos, true)) {
+            $color = '0087ca';
+        }
+        $formato = (string) ($_GET['formato'] ?? 'predeterminada');
+        if (!in_array($formato, ['predeterminada', 'a4'], true)) {
+            $formato = 'predeterminada';
+        }
+
+        $niveles = [];
+        $collator = class_exists(\Collator::class) ? \Collator::create('es_MX') : null;
+        foreach (RequisitosLegalesCalendario::NIVELES_GOBIERNO as $nivel) {
+            $niveles[$nivel] = RequisitosLegalesCalendario::NivelGobierno($nivel, $idEstacion, 0)->all();
+            usort($niveles[$nivel], static function (array $a, array $b) use ($collator): int {
+                $dependenciaA = (string) ($a['dependencia'] ?? '');
+                $dependenciaB = (string) ($b['dependencia'] ?? '');
+                $comparacion = $collator instanceof \Collator
+                    ? $collator->compare($dependenciaA, $dependenciaB)
+                    : false;
+                if ($comparacion === false) {
+                    $asciiA = iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $dependenciaA);
+                    $asciiB = iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $dependenciaB);
+                    $comparacion = strnatcasecmp($asciiA === false ? $dependenciaA : $asciiA, $asciiB === false ? $dependenciaB : $asciiB);
+                }
+                return $comparacion ?: strnatcasecmp((string) ($a['permiso'] ?? ''), (string) ($b['permiso'] ?? ''));
+            });
+        }
+        $totalFilas = array_sum(array_map('count', $niveles));
+        $totalNiveles = count(array_filter($niveles, static fn(array $filas): bool => $filas !== []));
+        $altoExtendido = max(595, 240 + ($totalFilas * 46) + ($totalNiveles * 24));
+
+        $html = '<!doctype html><html lang="es"><head><meta charset="UTF-8"><title>Calendario de Requisitos Legales</title>
+            <style>
+                @page { margin: 8pt; }
+                html, body { margin: 0; padding: 0; font-family: DejaVu Sans, Arial, sans-serif; color: #263746; font-size: 8pt; }
+                table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+                thead { display: table-header-group; }
+                tr { page-break-inside: avoid; }
+                th, td { border: 1px solid #ccd6df; padding: 5px 6px; vertical-align: middle; text-align: center; white-space: normal; word-wrap: break-word; }
+                thead th { color: #fff; padding: 8px 5px; font-size: 8pt; }
+                .nivel th { background: #' . $color . '; color: #fff; font-size: 9pt; padding: 6px 8px; }
+                .requisito td { font-size: 7.5pt; line-height: 1.28; }
+                .alterna td { background: #f3f7fa; }
+                .permiso { text-align: center; font-weight: 600; }
+            </style></head><body><table>
+            <colgroup><col style="width:18%"><col style="width:31%"><col style="width:10%"><col style="width:11%"><col style="width:12%"><col style="width:18%"></colgroup>
+            <thead><tr>';
+
+        foreach (['Dependencia', 'Permiso', 'Vigencia', 'Fecha de emisión', 'Fecha de vencimiento', 'Renovación'] as $encabezado) {
+            $html .= '<th style="background:#' . $color . ';">' . htmlspecialchars($encabezado, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</th>';
+        }
+        $html .= '</tr></thead><tbody>';
+
+        $indiceFila = 0;
+        foreach ($niveles as $nivel => $filas) {
+            $html .= $this->renderNivelConFormato($nivel, $filas, $indiceFila);
+        }
+        $html .= '</tbody></table></body></html>';
+
+        $options = new Options();
+        $options->set('isRemoteEnabled', false);
+        $options->set('defaultFont', 'DejaVu Sans');
+        $dompdf = new Dompdf($options);
+        $dompdf->loadHtml($html, 'UTF-8');
+        if ($formato === 'a4') {
+            $dompdf->setPaper('A4', 'landscape');
+        } else {
+            $dompdf->setPaper([0, 0, 842, $altoExtendido], 'portrait');
+        }
+        $dompdf->render();
+        $dompdf->stream('Calendario-Requisitos-Legales.pdf', ['Attachment' => true]);
+    }
+
+    private function renderNivelConFormato(string $titulo, array $data, int &$indiceFila): string
+    {
+        if ($data === []) {
+            return '';
+        }
+        $seguro = static fn($valor): string => htmlspecialchars((string) ($valor ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        $html = '<tr class="nivel"><th colspan="6">Nivel de Gobierno: ' . $seguro($titulo) . '</th></tr>';
+        foreach ($data as $row) {
+            $clase = ($indiceFila++ % 2 === 1) ? ' alterna' : '';
+            $html .= '<tr class="requisito' . $clase . '">'
+                . '<td>' . $seguro($row['dependencia'] ?? '') . '</td>'
+                . '<td class="permiso">' . $seguro($row['permiso'] ?? '') . '</td>'
+                . '<td>' . $seguro($row['vigencia'] ?? '') . '</td>'
+                . '<td>' . $seguro(formatearFechaCorta($row['fecha_emision'] ?? '')) . '</td>'
+                . '<td>' . $seguro(formatearFechaCorta($row['fecha_vencimiento'] ?? '')) . '</td>'
+                . '<td>' . $seguro($row['renovacion'] ?? '') . '</td></tr>';
+        }
+        return $html;
+    }
+
+    private function renderNivelOriginal($titulo, $data): string
+    {
+        $html = '<tr><td class="text-center table-info" colspan="6"><b>Nivel de Gobierno ' . $titulo . '</b></td></tr>';
+        foreach ($data as $row) {
+            $html .= '<tr><td>' . $row['dependencia'] . '</td><td><b>' . $row['permiso'] . '</b></td>'
+                . '<td>' . $row['vigencia'] . '</td><td>' . formatearFechaCorta($row['fecha_emision']) . '</td>'
+                . '<td>' . formatearFechaCorta($row['fecha_vencimiento']) . '</td><td>' . $row['renovacion'] . '</td></tr>';
+        }
         return $html;
     }
 

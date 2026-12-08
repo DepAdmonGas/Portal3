@@ -1462,6 +1462,7 @@ $r->addRoute('GET', '/identificacion-peligros-aspectos-ambientales-analisis-ries
 $r->addRoute('GET', '/requisitos-legales', Route::auth(['RequisitosLegalesController', 'requisitosLegales']));
 $r->addRoute('GET', '/requisitos-legales/configuracion', Route::auth(['RequisitosLegalesController', 'requisitosLegalesConfiguracion']));
 $r->addRoute('GET', '/requisitos-legales/calendario-pdf', Route::auth(['RequisitosLegalesController', 'calendarioRequisitosLegales']));
+$r->addRoute('GET', '/requisitos-legales/calendario-requisitos-legales-pdf', Route::auth(['RequisitosLegalesController', 'descargarCalendarioRequisitosLegales']));
 $r->addRoute('GET', '/requisitos-legales/download', Route::auth(['RequisitosLegalesController', 'downloadRequisitoLegal']));
 
 $r->addRoute('GET', '/requisitos-legales/datatable-configuracion', Route::auth(['RequisitosLegalesController', 'datatableConfiguracion']));
