@@ -141,39 +141,73 @@ final class ChecadorAdministrativeIncidenceSqlService
             $items = $rows->map(static fn(object $row): array => self::mapListRow($row))->all();
             $masterIds = array_values(array_filter(array_map(static fn(array $item): int => (int) $item['_master_id'], $items)));
             $revisionMap = [];
+            $currentRevisionIdByMaster = [];
             if ($masterIds !== []) {
                 $readStage = 'fetch_revisions';
-                $actorNameColumn = self::actorDisplayNameColumn();
+                $actorMeta = self::actorJoinSchemaMetadata();
                 $hasPolicyProvenance = Capsule::schema('default')->hasColumn('op_rh_v2_incidencias_revisiones', 'id_politica_m11');
                 $revisionSelect = [
-                    'id_incidencia_maestro', 'revision_numero', 'estado_revision', 'motivo', 'folio_evidencia',
-                    'creado_por_usuario_id', 'aprobado_por_usuario_id', 'creado_at_utc',
-                    "created_actor.{$actorNameColumn} as created_by_user_name", "decision_actor.{$actorNameColumn} as approved_by_user_name",
+                    'op_rh_v2_incidencias_revisiones.id as revision_id',
+                    'op_rh_v2_incidencias_revisiones.id_incidencia_maestro',
+                    'op_rh_v2_incidencias_revisiones.revision_numero',
+                    'op_rh_v2_incidencias_revisiones.estado_revision',
+                    'op_rh_v2_incidencias_revisiones.motivo',
+                    'op_rh_v2_incidencias_revisiones.folio_evidencia',
+                    'op_rh_v2_incidencias_revisiones.creado_por_usuario_id',
+                    'op_rh_v2_incidencias_revisiones.aprobado_por_usuario_id',
+                    'op_rh_v2_incidencias_revisiones.creado_at_utc',
                 ];
-                if ($hasPolicyProvenance) $revisionSelect[] = 'id_politica_m11';
-                $revisionRows = Capsule::connection('default')->table('op_rh_v2_incidencias_revisiones')
+                if ($actorMeta['has_nombre']) {
+                    $revisionSelect[] = 'created_actor.nombre as created_by_full_name';
+                    $revisionSelect[] = 'decision_actor.nombre as approved_by_full_name';
+                }
+                if ($actorMeta['has_usuario']) {
+                    $revisionSelect[] = 'created_actor.usuario as created_by_login';
+                    $revisionSelect[] = 'decision_actor.usuario as approved_by_login';
+                }
+                if ($actorMeta['has_position_join']) {
+                    $revisionSelect[] = 'created_pos.puesto as created_by_position';
+                    $revisionSelect[] = 'decision_pos.puesto as approved_by_position';
+                }
+                if ($hasPolicyProvenance) {
+                    $revisionSelect[] = 'op_rh_v2_incidencias_revisiones.id_politica_m11';
+                }
+                $revQuery = Capsule::connection('default')->table('op_rh_v2_incidencias_revisiones')
                     ->leftJoin('tb_usuarios as created_actor', 'created_actor.id', '=', 'op_rh_v2_incidencias_revisiones.creado_por_usuario_id')
-                    ->leftJoin('tb_usuarios as decision_actor', 'decision_actor.id', '=', 'op_rh_v2_incidencias_revisiones.aprobado_por_usuario_id')
-                    ->whereIn('id_incidencia_maestro', $masterIds)->orderBy('id_incidencia_maestro')->orderBy('revision_numero')
+                    ->leftJoin('tb_usuarios as decision_actor', 'decision_actor.id', '=', 'op_rh_v2_incidencias_revisiones.aprobado_por_usuario_id');
+                if ($actorMeta['has_position_join']) {
+                    $revQuery->leftJoin('op_rh_puestos as created_pos', 'created_pos.id', '=', 'created_actor.id_puesto')
+                        ->leftJoin('op_rh_puestos as decision_pos', 'decision_pos.id', '=', 'decision_actor.id_puesto');
+                }
+                $revisionRows = $revQuery
+                    ->whereIn('op_rh_v2_incidencias_revisiones.id_incidencia_maestro', $masterIds)
+                    ->orderBy('op_rh_v2_incidencias_revisiones.id_incidencia_maestro')
+                    ->orderBy('op_rh_v2_incidencias_revisiones.revision_numero')
                     ->get($revisionSelect);
                 foreach ($revisionRows as $revision) {
-                    $revisionMap[(int) $revision->id_incidencia_maestro][] = [
-                        'revision_number' => (int) $revision->revision_numero,
-                        'status' => (string) $revision->estado_revision,
-                        'reason' => $revision->motivo === null ? null : (string) $revision->motivo,
-                        'evidence_reference' => $revision->folio_evidencia === null ? null : (string) $revision->folio_evidencia,
-                        'policy_id' => !$hasPolicyProvenance || $revision->id_politica_m11 === null ? null : (int) $revision->id_politica_m11,
-                        'created_by_user_id' => (int) $revision->creado_por_usuario_id,
-                        'created_by_user_name' => trim((string) ($revision->created_by_user_name ?? '')) ?: null,
-                        'approved_by_user_id' => $revision->aprobado_por_usuario_id === null ? null : (int) $revision->aprobado_por_usuario_id,
-                        'approved_by_user_name' => trim((string) ($revision->approved_by_user_name ?? '')) ?: null,
-                        'created_at_utc' => (string) $revision->creado_at_utc,
-                    ];
+                    $mId = (int) $revision->id_incidencia_maestro;
+                    $revNum = (int) $revision->revision_numero;
+                    $revisionMap[$mId][] = self::mapRevisionRow($revision, $hasPolicyProvenance);
+                    $currentRevisionIdByMaster[$mId][$revNum] = (int) ($revision->revision_id ?? 0);
                 }
             }
             $readStage = 'attach_revisions';
+            $workplaceTimezone = $this->resolveDisplayTimezone($workplaceId);
+            $appliedRevisionIds = $this->readAppliedRevisionIdSet($items, $currentRevisionIdByMaster);
+            $policyRulesCache = [];
             foreach ($items as &$item) {
-                $item['revisions'] = $revisionMap[$item['_master_id']] ?? [];
+                $mId = (int) $item['_master_id'];
+                $revs = $revisionMap[$mId] ?? [];
+                $currRevNum = (int) ($item['current_revision'] ?? 0);
+                $currRevId = $currentRevisionIdByMaster[$mId][$currRevNum] ?? 0;
+                $item['revisions'] = $revs;
+                $item = $this->enrichIncidencePresentation(
+                    $item,
+                    $workplaceId,
+                    $workplaceTimezone,
+                    $currRevId > 0 && isset($appliedRevisionIds[$currRevId]),
+                    $policyRulesCache
+                );
                 unset($item['_master_id']);
             }
             unset($item);
@@ -227,32 +261,60 @@ final class ChecadorAdministrativeIncidenceSqlService
                     'p.nombre_completo', 'p.no_colaborador',
                 ])->first();
             if ($master === null) return ['ok' => false, 'error' => 'not_found'];
-            $actorNameColumn = self::actorDisplayNameColumn();
+            $actorMeta = self::actorJoinSchemaMetadata();
             $hasPolicyProvenance = Capsule::schema('default')->hasColumn('op_rh_v2_incidencias_revisiones', 'id_politica_m11');
             $revisionSelect = [
-                'revision_numero', 'estado_revision', 'motivo', 'folio_evidencia',
-                'creado_por_usuario_id', 'aprobado_por_usuario_id', 'creado_at_utc',
-                "created_actor.{$actorNameColumn} as created_by_user_name", "decision_actor.{$actorNameColumn} as approved_by_user_name",
+                'op_rh_v2_incidencias_revisiones.id as revision_id',
+                'op_rh_v2_incidencias_revisiones.revision_numero',
+                'op_rh_v2_incidencias_revisiones.estado_revision',
+                'op_rh_v2_incidencias_revisiones.motivo',
+                'op_rh_v2_incidencias_revisiones.folio_evidencia',
+                'op_rh_v2_incidencias_revisiones.creado_por_usuario_id',
+                'op_rh_v2_incidencias_revisiones.aprobado_por_usuario_id',
+                'op_rh_v2_incidencias_revisiones.creado_at_utc',
             ];
-            if ($hasPolicyProvenance) $revisionSelect[] = 'id_politica_m11';
-            $revisions = Capsule::connection('default')->table('op_rh_v2_incidencias_revisiones')
+            if ($actorMeta['has_nombre']) {
+                $revisionSelect[] = 'created_actor.nombre as created_by_full_name';
+                $revisionSelect[] = 'decision_actor.nombre as approved_by_full_name';
+            }
+            if ($actorMeta['has_usuario']) {
+                $revisionSelect[] = 'created_actor.usuario as created_by_login';
+                $revisionSelect[] = 'decision_actor.usuario as approved_by_login';
+            }
+            if ($actorMeta['has_position_join']) {
+                $revisionSelect[] = 'created_pos.puesto as created_by_position';
+                $revisionSelect[] = 'decision_pos.puesto as approved_by_position';
+            }
+            if ($hasPolicyProvenance) {
+                $revisionSelect[] = 'op_rh_v2_incidencias_revisiones.id_politica_m11';
+            }
+            $revQuery = Capsule::connection('default')->table('op_rh_v2_incidencias_revisiones')
                 ->leftJoin('tb_usuarios as created_actor', 'created_actor.id', '=', 'op_rh_v2_incidencias_revisiones.creado_por_usuario_id')
-                ->leftJoin('tb_usuarios as decision_actor', 'decision_actor.id', '=', 'op_rh_v2_incidencias_revisiones.aprobado_por_usuario_id')
-                ->where('id_incidencia_maestro', (int) $master->id)
-                ->orderBy('revision_numero')
-                ->get($revisionSelect)->map(static fn(object $row): array => [
-                    'revision_number' => (int) $row->revision_numero,
-                    'status' => (string) $row->estado_revision,
-                    'reason' => $row->motivo === null ? null : (string) $row->motivo,
-                    'evidence_reference' => $row->folio_evidencia === null ? null : (string) $row->folio_evidencia,
-                    'policy_id' => !$hasPolicyProvenance || $row->id_politica_m11 === null ? null : (int) $row->id_politica_m11,
-                    'created_by_user_id' => (int) $row->creado_por_usuario_id,
-                    'created_by_user_name' => trim((string) ($row->created_by_user_name ?? '')) ?: null,
-                    'approved_by_user_id' => $row->aprobado_por_usuario_id === null ? null : (int) $row->aprobado_por_usuario_id,
-                    'approved_by_user_name' => trim((string) ($row->approved_by_user_name ?? '')) ?: null,
-                    'created_at_utc' => (string) $row->creado_at_utc,
-                ])->all();
-            return ['ok' => true, 'data' => self::mapDetail($master, $revisions)];
+                ->leftJoin('tb_usuarios as decision_actor', 'decision_actor.id', '=', 'op_rh_v2_incidencias_revisiones.aprobado_por_usuario_id');
+            if ($actorMeta['has_position_join']) {
+                $revQuery->leftJoin('op_rh_puestos as created_pos', 'created_pos.id', '=', 'created_actor.id_puesto')
+                    ->leftJoin('op_rh_puestos as decision_pos', 'decision_pos.id', '=', 'decision_actor.id_puesto');
+            }
+            $rawRevisions = $revQuery
+                ->where('op_rh_v2_incidencias_revisiones.id_incidencia_maestro', (int) $master->id)
+                ->orderBy('op_rh_v2_incidencias_revisiones.revision_numero')
+                ->get($revisionSelect);
+            $revisions = [];
+            $currentRevId = 0;
+            foreach ($rawRevisions as $row) {
+                $revisions[] = self::mapRevisionRow($row, $hasPolicyProvenance);
+                if ((int) $row->revision_numero === (int) $master->revision_actual) {
+                    $currentRevId = (int) ($row->revision_id ?? 0);
+                }
+            }
+            $detail = self::mapDetail($master, $revisions);
+            $workplaceTimezone = $this->resolveDisplayTimezone($workplaceId);
+            $appliedIds = $currentRevId > 0
+                ? $this->readAppliedRevisionIdSet([['_master_id' => (int) $master->id, 'current_status' => (string) $master->estado_actual, 'current_revision' => (int) $master->revision_actual]], [(int) $master->id => [(int) $master->revision_actual => $currentRevId]])
+                : [];
+            $policyRulesCache = [];
+            $detail = $this->enrichIncidencePresentation($detail, $workplaceId, $workplaceTimezone, $currentRevId > 0 && isset($appliedIds[$currentRevId]), $policyRulesCache);
+            return ['ok' => true, 'data' => $detail];
         } catch (Throwable) {
             return ['ok' => false, 'error' => 'sql_read_failed'];
         }
@@ -1051,10 +1113,414 @@ final class ChecadorAdministrativeIncidenceSqlService
         return $query;
     }
 
-    /** Prefer the established login column; keep the earlier unit-test schema compatible. */
-    private static function actorDisplayNameColumn(): string
+    /** Inspect actor display/position schema safely for both MariaDB and isolated SQLite tests. */
+    private static function actorJoinSchemaMetadata(): array
     {
-        return Capsule::schema('default')->hasColumn('tb_usuarios', 'usuario') ? 'usuario' : 'nombre';
+        $schema = Capsule::schema('default');
+        $hasNombre = $schema->hasColumn('tb_usuarios', 'nombre');
+        $hasUsuario = $schema->hasColumn('tb_usuarios', 'usuario');
+        $hasPositionJoin = $schema->hasColumn('tb_usuarios', 'id_puesto')
+            && $schema->hasTable('op_rh_puestos')
+            && $schema->hasColumn('op_rh_puestos', 'id')
+            && $schema->hasColumn('op_rh_puestos', 'puesto');
+        return [
+            'has_nombre' => $hasNombre,
+            'has_usuario' => $hasUsuario,
+            'has_position_join' => $hasPositionJoin,
+        ];
+    }
+
+    private static function mapRevisionRow(object $row, bool $hasPolicyProvenance): array
+    {
+        $createdFull = trim((string) ($row->created_by_full_name ?? ''));
+        $createdLogin = trim((string) ($row->created_by_login ?? ''));
+        $approvedFull = trim((string) ($row->approved_by_full_name ?? ''));
+        $approvedLogin = trim((string) ($row->approved_by_login ?? ''));
+        $createdPos = trim((string) ($row->created_by_position ?? ''));
+        $approvedPos = trim((string) ($row->approved_by_position ?? ''));
+
+        return [
+            'revision_number' => (int) $row->revision_numero,
+            'status' => (string) $row->estado_revision,
+            'reason' => $row->motivo === null ? null : (string) $row->motivo,
+            'evidence_reference' => $row->folio_evidencia === null ? null : (string) $row->folio_evidencia,
+            'policy_id' => !$hasPolicyProvenance || ($row->id_politica_m11 ?? null) === null ? null : (int) $row->id_politica_m11,
+            'created_by_user_id' => (int) $row->creado_por_usuario_id,
+            'created_by_user_name' => $createdFull !== '' ? $createdFull : ($createdLogin !== '' ? $createdLogin : null),
+            'created_by_position' => $createdPos !== '' ? $createdPos : null,
+            'approved_by_user_id' => $row->aprobado_por_usuario_id === null ? null : (int) $row->aprobado_por_usuario_id,
+            'approved_by_user_name' => $approvedFull !== '' ? $approvedFull : ($approvedLogin !== '' ? $approvedLogin : null),
+            'approved_by_position' => $approvedPos !== '' ? $approvedPos : null,
+            'created_at_utc' => (string) $row->creado_at_utc,
+        ];
+    }
+
+    private function resolveDisplayTimezone(int $workplaceId): string
+    {
+        try {
+            $today = gmdate('Y-m-d');
+            $policy = ($this->readPolicy)($workplaceId, $today);
+            $zone = trim((string) ($policy['data']['timezone_id'] ?? ''));
+            if (($policy['ok'] ?? false) && $zone !== '' && ChecadorOperationalPeriod::isIanaTimezone($zone)) {
+                return $zone;
+            }
+        } catch (Throwable) {
+        }
+        $systemTz = trim((string) date_default_timezone_get());
+        if ($systemTz !== '' && ChecadorOperationalPeriod::isIanaTimezone($systemTz)) {
+            return $systemTz;
+        }
+        return 'America/Mexico_City';
+    }
+
+    /**
+     * Read persisted APPLIED linkage for current ACTIVE revisions without recalculating journeys.
+     *
+     * @param list<array<string,mixed>> $items
+     * @param array<int,array<int,int>> $revisionIdsByMaster
+     * @return array<int,true>
+     */
+    private function readAppliedRevisionIdSet(array $items, array $revisionIdsByMaster): array
+    {
+        $activeRevIds = [];
+        foreach ($items as $item) {
+            if ((string) ($item['current_status'] ?? '') !== self::STATUS_ACTIVE) {
+                continue;
+            }
+            $mId = (int) ($item['_master_id'] ?? 0);
+            $revNum = (int) ($item['current_revision'] ?? 0);
+            $revId = $revisionIdsByMaster[$mId][$revNum] ?? 0;
+            if ($revId > 0) {
+                $activeRevIds[] = $revId;
+            }
+        }
+        if ($activeRevIds === []) {
+            return [];
+        }
+        try {
+            $schema = Capsule::schema('default');
+            if (!$schema->hasTable('op_rh_v2_incidencias_aplicaciones')
+                || !$schema->hasColumn('op_rh_v2_incidencias_aplicaciones', 'id_incidencia_revision')
+                || !$schema->hasColumn('op_rh_v2_incidencias_aplicaciones', 'estado_aplicacion')) {
+                return [];
+            }
+            $rows = Capsule::connection('default')->table('op_rh_v2_incidencias_aplicaciones')
+                ->whereIn('id_incidencia_revision', array_values(array_unique($activeRevIds)))
+                ->where('estado_aplicacion', 'APPLIED')
+                ->pluck('id_incidencia_revision');
+            $out = [];
+            foreach ($rows as $id) {
+                $out[(int) $id] = true;
+            }
+            return $out;
+        } catch (Throwable) {
+            return [];
+        }
+    }
+
+    /**
+     * Enrich incidence read payload with local timestamps, M11 effective rule,
+     * preserved original reason, administrative situation, and persisted engine linkage.
+     *
+     * @param array<string,mixed> $item
+     * @param array<int,?array<string,bool>> $policyRulesCache
+     * @return array<string,mixed>
+     */
+    private function enrichIncidencePresentation(
+        array $item,
+        int $workplaceId,
+        string $timezone,
+        bool $effectiveEngineApplied,
+        array &$policyRulesCache
+    ): array {
+        $revisions = is_array($item['revisions'] ?? null) ? $item['revisions'] : [];
+        foreach ($revisions as &$rev) {
+            $rev['created_at_local'] = self::formatUtcToLocalDisplay((string) ($rev['created_at_utc'] ?? ''), $timezone);
+        }
+        unset($rev);
+        $item['revisions'] = $revisions;
+
+        $category = (string) ($item['category'] ?? '');
+        $status = (string) ($item['current_status'] ?? '');
+        $firstRev = $revisions[0] ?? null;
+        $latestRev = $revisions !== [] ? $revisions[count($revisions) - 1] : null;
+
+        // Resolve effective M11 requires_direction strictly from pinned policy (or verified historical period policy)
+        $requiresDirection = null;
+        $pinnedPolicyId = is_array($latestRev) && isset($latestRev['policy_id']) ? (int) $latestRev['policy_id'] : 0;
+        if ($pinnedPolicyId > 0) {
+            if (!array_key_exists($pinnedPolicyId, $policyRulesCache)) {
+                $policyRulesCache[$pinnedPolicyId] = $this->readPinnedPolicyRules(Capsule::connection('default'), $pinnedPolicyId, $workplaceId);
+            }
+            $rules = $policyRulesCache[$pinnedPolicyId];
+            if (is_array($rules) && is_bool($rules[$category] ?? null)) {
+                $requiresDirection = $rules[$category];
+            }
+        } elseif ($latestRev !== null) {
+            // Pre-migration NULL policy: legacy conservative treatment requires Direction unless a single direct revision was approved by its creator
+            $isSingleDirectActive = count($revisions) === 1
+                && $status === self::STATUS_ACTIVE
+                && in_array($category, self::DIRECT_CATEGORIES, true)
+                && (int) ($latestRev['approved_by_user_id'] ?? 0) === (int) ($latestRev['created_by_user_id'] ?? -1);
+            if ($isSingleDirectActive) {
+                $requiresDirection = false;
+            } else {
+                $originalTs = (string) ($item['created_at_utc'] ?? '');
+                $fmt = str_contains($originalTs, '.') ? 'Y-m-d H:i:s.u' : 'Y-m-d H:i:s';
+                $createdAt = DateTimeImmutable::createFromFormat('!' . $fmt, $originalTs, new DateTimeZone('UTC'));
+                if ($createdAt !== false) {
+                    $hist = $this->policyForPeriod($workplaceId, (string) ($item['start_date'] ?? ''), (string) ($item['end_date'] ?? ''), $createdAt, false);
+                    if (($hist['ok'] ?? false) && is_bool($hist['rules'][$category] ?? null)) {
+                        $requiresDirection = true; // Legacy NULL policy stays conservative for Direction review
+                    }
+                }
+            }
+        }
+
+        // Preserve original reason separately from decision/resolution notes
+        $originalReason = is_array($firstRev) ? self::normalizeOptionalText($firstRev['reason'] ?? null) : null;
+        $latestContentReason = $originalReason;
+        $decisionReason = null;
+        $hadPriorActive = false;
+        $authorizationActor = null;
+        $authorizationPosition = null;
+        $authorizationAtLocal = null;
+        $decisionActor = null;
+        $decisionPosition = null;
+        $decisionAtLocal = null;
+        $decisionKind = null;
+
+        foreach ($revisions as $idx => $rev) {
+            $revStatus = (string) ($rev['status'] ?? '');
+            $revApprovedBy = $rev['approved_by_user_id'] ?? null;
+            $revCreatedBy = (int) ($rev['created_by_user_id'] ?? 0);
+            $revReason = self::normalizeOptionalText($rev['reason'] ?? null);
+            $isDirectCreation = $idx === 0
+                && $revStatus === self::STATUS_ACTIVE
+                && $revApprovedBy !== null
+                && (int) $revApprovedBy === $revCreatedBy
+                && $requiresDirection === false;
+
+            if ($idx > 0 && $revApprovedBy === null && $revStatus !== self::STATUS_RESOLVED) {
+                // Content revision by Encargado
+                if ($revReason !== null) {
+                    $latestContentReason = $revReason;
+                }
+            }
+            if ($revStatus === self::STATUS_ACTIVE && !$isDirectCreation && $revApprovedBy !== null) {
+                $authorizationActor = $rev['approved_by_user_name'] ?? null;
+                $authorizationPosition = $rev['approved_by_position'] ?? null;
+                $authorizationAtLocal = $rev['created_at_local'] ?? null;
+                if ($revReason !== null) {
+                    $decisionReason = $revReason;
+                }
+            }
+            if (in_array($revStatus, [self::STATUS_REJECTED, self::STATUS_CANCELLED, 'REVOKED'], true)) {
+                $decisionActor = $rev['approved_by_user_name'] ?? $rev['created_by_user_name'] ?? null;
+                $decisionPosition = $rev['approved_by_position'] ?? $rev['created_by_position'] ?? null;
+                $decisionAtLocal = $rev['created_at_local'] ?? null;
+                $decisionKind = $revStatus === self::STATUS_REJECTED ? 'rejected' : ($hadPriorActive ? 'revoked' : 'cancelled');
+                $decisionReason = $revReason;
+            }
+            if ($revStatus === self::STATUS_RESOLVED && $revReason !== null) {
+                $decisionReason = $revReason;
+            }
+            if ($revStatus === self::STATUS_ACTIVE) {
+                $hadPriorActive = true;
+            }
+        }
+
+        // Administrative situation (never claim applied solely from ACTIVE status)
+        [$situationCode, $situationLabel] = match (true) {
+            $status === self::STATUS_ACTIVE && $effectiveEngineApplied => [
+                'applied_effective',
+                'Aplicación efectiva del motor',
+            ],
+            $status === self::STATUS_ACTIVE && $requiresDirection === false => [
+                'active_direct_pending_engine',
+                'Incidencia activa · aplicación directa (evaluación administrativa pendiente)',
+            ],
+            $status === self::STATUS_ACTIVE && $requiresDirection === true => [
+                'active_authorized_pending_engine',
+                'Autorización efectiva · evaluación administrativa pendiente',
+            ],
+            $status === self::STATUS_ACTIVE => [
+                'active_pending_engine',
+                'Incidencia activa · evaluación administrativa pendiente',
+            ],
+            $status === self::STATUS_PENDING => [
+                'pending_authorization',
+                'Pendiente de autorización de Dirección',
+            ],
+            $status === self::STATUS_RESOLVED => [
+                'resolved_pending_authorization',
+                'Enviada a revisión · pendiente de autorización de Dirección',
+            ],
+            $status === 'REVIEW_REQUIRED' => [
+                'review_required',
+                'Requiere revisión administrativa',
+            ],
+            $status === self::STATUS_REJECTED => [
+                'rejected',
+                'Rechazada por Dirección',
+            ],
+            in_array($status, [self::STATUS_CANCELLED, 'REVOKED'], true) && $hadPriorActive => [
+                'revoked',
+                'Autorización revocada por Dirección',
+            ],
+            in_array($status, [self::STATUS_CANCELLED, 'REVOKED'], true) => [
+                'cancelled',
+                'Incidencia cancelada',
+            ],
+            default => [
+                'unknown',
+                'Situación administrativa no disponible',
+            ],
+        };
+
+        $item['timezone'] = $timezone;
+        $item['created_at_local'] = self::formatUtcToLocalDisplay((string) ($item['created_at_utc'] ?? ''), $timezone);
+        $item['registered_at_local'] = is_array($firstRev)
+            ? ($firstRev['created_at_local'] ?? $item['created_at_local'])
+            : $item['created_at_local'];
+        $item['registered_by_user_name'] = is_array($firstRev) ? ($firstRev['created_by_user_name'] ?? null) : null;
+        $item['registered_by_position'] = is_array($firstRev) ? ($firstRev['created_by_position'] ?? null) : null;
+        $item['period_display'] = self::formatPeriodEsMx((string) ($item['start_date'] ?? ''), (string) ($item['end_date'] ?? ''));
+        $item['original_reason'] = $originalReason;
+        $item['latest_content_reason'] = $latestContentReason;
+        $item['decision_reason'] = $decisionReason;
+        $item['requires_direction'] = $requiresDirection;
+        $item['application_mode'] = $requiresDirection === null
+            ? 'unknown'
+            : ($requiresDirection ? 'requires_authorization' : 'direct');
+        $item['effective_engine_applied'] = $effectiveEngineApplied;
+        $item['had_prior_active'] = $hadPriorActive;
+        $item['administrative_situation_code'] = $situationCode;
+        $item['administrative_situation_label'] = $situationLabel;
+        $item['authorized_by_user_name'] = $authorizationActor;
+        $item['authorized_by_position'] = $authorizationPosition;
+        $item['authorized_at_local'] = $authorizationAtLocal;
+        $item['decision_by_user_name'] = $decisionActor;
+        $item['decision_by_position'] = $decisionPosition;
+        $item['decision_at_local'] = $decisionAtLocal;
+        $item['decision_kind'] = $decisionKind;
+
+        return $item;
+    }
+
+    /**
+     * Compute exact row-level permitted administrative actions strictly from M06 V1.1
+     * actor capabilities, M11 effective rule, persisted status, revision and anti-self-approval.
+     *
+     * @param array<string,mixed> $row
+     * @param array{revise?:bool,resolve?:bool,authorize?:bool,reject?:bool,revoke?:bool} $actorCapabilities
+     * @return array{revise:bool,resolve:bool,authorize:bool,reject:bool,revoke:bool}
+     */
+    public static function evaluateRowAllowedActions(array $row, array $actorCapabilities, int $actorUserId): array
+    {
+        $status = (string) ($row['current_status'] ?? '');
+        $requiresDirection = $row['requires_direction'] ?? null;
+        $terminal = in_array($status, [self::STATUS_CANCELLED, 'REVOKED', self::STATUS_REJECTED], true);
+        $revisions = is_array($row['revisions'] ?? null) ? $row['revisions'] : [];
+        $latestRev = $revisions !== [] ? $revisions[count($revisions) - 1] : null;
+        $latestCreatorId = is_array($latestRev)
+            ? (int) ($latestRev['created_by_user_id'] ?? 0)
+            : (int) ($row['created_by_user_id'] ?? 0);
+
+        $canRevise = !empty($actorCapabilities['revise']) && !$terminal;
+        // Resolve transitions PENDING_APPROVAL / REVIEW_REQUIRED -> RESOLVED_PENDING_AUTHORIZATION for Direction review.
+        // Never offer resolve on direct-application incidences, already-ACTIVE incidences, or already-resolved incidences.
+        $canResolve = !empty($actorCapabilities['resolve'])
+            && $requiresDirection === true
+            && in_array($status, [self::STATUS_PENDING, 'REVIEW_REQUIRED'], true);
+        $canAuthorize = !empty($actorCapabilities['authorize'])
+            && $requiresDirection === true
+            && in_array($status, [self::STATUS_PENDING, self::STATUS_RESOLVED], true)
+            && $actorUserId > 0
+            && $latestCreatorId !== $actorUserId;
+        $canReject = !empty($actorCapabilities['reject'])
+            && $requiresDirection === true
+            && in_array($status, [self::STATUS_PENDING, self::STATUS_RESOLVED], true);
+        // Server enforces revoke strictly on ACTIVE incidences (line 565).
+        $canRevoke = !empty($actorCapabilities['revoke'])
+            && $status === self::STATUS_ACTIVE;
+
+        return [
+            'revise' => $canRevise,
+            'resolve' => $canResolve,
+            'authorize' => $canAuthorize,
+            'reject' => $canReject,
+            'revoke' => $canRevoke,
+        ];
+    }
+
+    /** Convert a persisted UTC timestamp into localized DD/MM/YYYY · HH:MM using an authorized IANA timezone. */
+    public static function formatUtcToLocalDisplay(string $utcTimestamp, string $timezone): ?string
+    {
+        $raw = trim($utcTimestamp);
+        if ($raw === '' || !ChecadorOperationalPeriod::isIanaTimezone($timezone)) {
+            return null;
+        }
+        $format = str_contains($raw, '.') ? 'Y-m-d H:i:s.u' : 'Y-m-d H:i:s';
+        $dt = DateTimeImmutable::createFromFormat('!' . $format, $raw, new DateTimeZone('UTC'));
+        if ($dt === false) {
+            return null;
+        }
+        $local = $dt->setTimezone(new DateTimeZone($timezone));
+        return $local->format('d/m/Y') . ' · ' . $local->format('H:i');
+    }
+
+    /** Format YYYY-MM-DD in natural Mexican Spanish (e.g., "8 de diciembre de 2026"). */
+    public static function formatCivilDateEsMx(string $isoDate): ?string
+    {
+        if (preg_match('/\A(\d{4})-(\d{2})-(\d{2})\z/', trim($isoDate), $m) !== 1) {
+            return null;
+        }
+        $months = [
+            1 => 'enero', 2 => 'febrero', 3 => 'marzo', 4 => 'abril',
+            5 => 'mayo', 6 => 'junio', 7 => 'julio', 8 => 'agosto',
+            9 => 'septiembre', 10 => 'octubre', 11 => 'noviembre', 12 => 'diciembre',
+        ];
+        $monthName = $months[(int) $m[2]] ?? null;
+        if ($monthName === null) {
+            return null;
+        }
+        return ((int) $m[3]) . ' de ' . $monthName . ' de ' . ((int) $m[1]);
+    }
+
+    public static function formatPeriodEsMx(string $startDate, string $endDate): string
+    {
+        $startFmt = self::formatCivilDateEsMx($startDate);
+        $endFmt = self::formatCivilDateEsMx($endDate);
+        if ($startFmt === null && $endFmt === null) {
+            return 'No disponible';
+        }
+        if ($startDate === $endDate || $endFmt === null) {
+            return $startFmt ?? $endFmt ?? 'No disponible';
+        }
+        if ($startFmt === null) {
+            return $endFmt;
+        }
+        if (substr($startDate, 0, 7) === substr($endDate, 0, 7)) {
+            return ((int) substr($startDate, 8, 2)) . ' al ' . $endFmt;
+        }
+        if (substr($startDate, 0, 4) === substr($endDate, 0, 4)) {
+            $startNoYear = preg_replace('/ de \d{4}\z/', '', $startFmt);
+            return $startNoYear . ' al ' . $endFmt;
+        }
+        return $startFmt . ' al ' . $endFmt;
+    }
+
+    public static function sanitizeEmployeeNumber(mixed $raw): ?string
+    {
+        if ($raw === null) {
+            return null;
+        }
+        $trimmed = trim((string) $raw);
+        if ($trimmed === '' || preg_match('/\A0+\z/', $trimmed) === 1) {
+            return null;
+        }
+        return $trimmed;
     }
 
     private static function normalizeFilters(array $filters): ?array
@@ -1109,7 +1575,7 @@ final class ChecadorAdministrativeIncidenceSqlService
             'uuid_incidencia' => (string) $row->uuid_incidencia,
             'worker_id' => (int) $row->id_personal,
             'worker_name' => trim((string) ($row->nombre_completo ?? '')) ?: 'Nombre no disponible',
-            'employee_number' => $row->no_colaborador === null ? null : (string) $row->no_colaborador,
+            'employee_number' => self::sanitizeEmployeeNumber($row->no_colaborador ?? null),
             'workplace_id' => (int) $row->id_localidad,
             'category' => (string) $row->tipo_incidencia,
             'scope' => (string) $row->alcance_incidencia,
@@ -1131,7 +1597,7 @@ final class ChecadorAdministrativeIncidenceSqlService
             'uuid_incidencia' => (string) $master->uuid_incidencia,
             'worker_id' => (int) $master->id_personal,
             'worker_name' => trim((string) ($master->nombre_completo ?? '')) ?: 'Nombre no disponible',
-            'employee_number' => $master->no_colaborador === null ? null : (string) $master->no_colaborador,
+            'employee_number' => self::sanitizeEmployeeNumber($master->no_colaborador ?? null),
             'workplace_id' => (int) $master->id_localidad,
             'station_id' => $master->id_estacion === null ? null : (int) $master->id_estacion,
             'category' => (string) $master->tipo_incidencia,

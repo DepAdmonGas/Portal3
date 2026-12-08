@@ -706,13 +706,13 @@ $assert(str_contains($view, 'm06-incidence-search-modal')
     && !str_contains($view, 'INCAPACITY') && !str_contains($view, 'JUSTIFICATION'),
     'Portal3-native search, new-incidence modal, table, detail/history and canonical categories are rendered');
 $assert(str_contains($view, '<th scope="col">Trabajador / número de empleado</th>')
-    && str_contains($view, '<th scope="col">Localidad</th>')
+    && str_contains($view, '<th scope="col">Estación</th>')
     && str_contains($view, '<th scope="col">Motivo</th>')
     && str_contains($moduleJs, 'row.employee_number')
     && str_contains($moduleJs, "data: 'reason'")
     && str_contains($moduleJs, 'table.dataset.m06WorkplaceName')
     && str_contains($serviceSource, "->orWhere('r.motivo', 'like', \$like)"),
-    'M06 table presents employee number, authorized locality and current revision reason, with server-side reason search');
+    'M06 table presents employee number, authorized station and current revision reason, with server-side reason search');
 $assert(str_contains($moduleJs, "lifecycle('revision'")
     && str_contains($moduleJs, "lifecycle('resolve'")
     && str_contains($moduleJs, "lifecycle('authorize'")

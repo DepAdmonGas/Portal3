@@ -8,7 +8,8 @@
     let hasSuccessfulResponse = false;
     let lastSuccessfulResponse = null;
 
-    document.addEventListener('alpine:init', function () {
+    if (typeof document !== 'undefined') {
+        document.addEventListener('alpine:init', function () {
         Alpine.data('m06IncidenceFilters', function () {
             return {
                 filters: { worker_id: '', category: '', status: '', start_date: '', end_date: '' },
@@ -55,12 +56,55 @@
                 }
             };
         });
-    });
+        });
+    }
 
     function escapeHtml(value) {
         return String(value == null ? '' : value).replace(/[&<>"']/g, function (character) {
             return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character];
         });
+    }
+
+    function sanitizeEmployeeNumber(value) {
+        if (value == null) return null;
+        const trimmed = String(value).trim();
+        if (trimmed === '' || /^0+$/.test(trimmed)) return null;
+        return trimmed;
+    }
+
+    function formatActor(name, position) {
+        const cleanName = String(name || '').trim();
+        const cleanPos = String(position || '').trim();
+        if (!cleanName && !cleanPos) return 'No disponible';
+        if (cleanName && cleanPos) return cleanName + ' · ' + cleanPos;
+        return cleanName || cleanPos;
+    }
+
+    function formatIsoDateEsMx(isoDate) {
+        const m = String(isoDate || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (!m) return null;
+        const months = [
+            'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
+            'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'
+        ];
+        const mon = months[parseInt(m[2], 10) - 1];
+        if (!mon) return null;
+        return parseInt(m[3], 10) + ' de ' + mon + ' de ' + parseInt(m[1], 10);
+    }
+
+    function formatPeriodDisplay(row) {
+        if (row && typeof row.period_display === 'string' && row.period_display.trim() !== '') {
+            return row.period_display.trim();
+        }
+        const s = String(row?.start_date || '');
+        const e = String(row?.end_date || '');
+        const sf = formatIsoDateEsMx(s);
+        const ef = formatIsoDateEsMx(e);
+        if (!sf && !ef) return 'No disponible';
+        if (s === e || !ef) return sf || ef;
+        if (!sf) return ef;
+        if (s.slice(0, 7) === e.slice(0, 7)) return parseInt(s.slice(8, 10), 10) + ' al ' + ef;
+        return sf + ' al ' + ef;
     }
 
     function setListState(message, kind, preserveRows) {
@@ -86,13 +130,65 @@
         })[code] || 'Tipo no disponible';
     }
 
-    function statusLabel(code) {
+    function statusLabel(code, hadPriorActive) {
+        if (code === 'CANCELLED' && hadPriorActive) return 'Revocada';
         return ({
             PENDING_APPROVAL: 'Pendiente de autorización',
-            RESOLVED_PENDING_AUTHORIZATION: 'Resuelta · pendiente de autorización',
+            RESOLVED_PENDING_AUTHORIZATION: 'En revisión · pendiente de autorización',
             ACTIVE: 'Activa', CANCELLED: 'Cancelada', SUPERSEDED: 'Sustituida',
             REVIEW_REQUIRED: 'Requiere revisión', REJECTED: 'Rechazada', REVOKED: 'Revocada'
         })[code] || 'Estado no disponible';
+    }
+
+    function statusBadgeClass(code) {
+        if (code === 'ACTIVE') return 'bg-success-subtle border-success-subtle';
+        if (code === 'PENDING_APPROVAL' || code === 'RESOLVED_PENDING_AUTHORIZATION' || code === 'REVIEW_REQUIRED') {
+            return 'bg-warning-subtle border-warning-subtle';
+        }
+        if (code === 'REJECTED' || code === 'CANCELLED' || code === 'REVOKED') {
+            return 'bg-danger-subtle border-danger-subtle';
+        }
+        return 'bg-body-secondary';
+    }
+
+    function renderStatusBadgeHtml(code, hadPriorActive) {
+        const icon = code === 'ACTIVE'
+            ? 'ti-circle-check'
+            : (code === 'REJECTED' || code === 'CANCELLED' || code === 'REVOKED' ? 'ti-ban' : 'ti-clock');
+        return '<span class="badge checador-status-badge rounded-pill fw-semibold d-inline-flex align-items-center gap-1 text-body-emphasis border '
+            + statusBadgeClass(code)
+            + '"><i class="ti ' + icon + '" aria-hidden="true"></i>'
+            + escapeHtml(statusLabel(code, hadPriorActive))
+            + '</span>';
+    }
+
+    function resolveAllowedActions(row, table) {
+        if (row && row.allowed_actions && typeof row.allowed_actions === 'object') {
+            return {
+                revise: row.allowed_actions.revise === true,
+                resolve: row.allowed_actions.resolve === true,
+                authorize: row.allowed_actions.authorize === true,
+                reject: row.allowed_actions.reject === true,
+                revoke: row.allowed_actions.revoke === true
+            };
+        }
+        const status = String(row?.current_status || '');
+        const requiresDirection = row?.requires_direction;
+        const terminal = ['CANCELLED', 'REVOKED', 'REJECTED'].includes(status);
+        const dataset = table?.dataset || {};
+        return {
+            revise: dataset.m06CanRevise === '1' && !terminal,
+            resolve: dataset.m06CanResolve === '1'
+                && requiresDirection === true
+                && ['PENDING_APPROVAL', 'REVIEW_REQUIRED'].includes(status),
+            authorize: dataset.m06CanAuthorize === '1'
+                && requiresDirection === true
+                && ['PENDING_APPROVAL', 'RESOLVED_PENDING_AUTHORIZATION'].includes(status),
+            reject: dataset.m06CanReject === '1'
+                && requiresDirection === true
+                && ['PENDING_APPROVAL', 'RESOLVED_PENDING_AUTHORIZATION'].includes(status),
+            revoke: dataset.m06CanRevoke === '1' && status === 'ACTIVE'
+        };
     }
 
     function renderActions(row, table) {
@@ -101,28 +197,95 @@
         const workplaceId = Number(row.workplace_id) || 0;
         const revision = Number(row.current_revision) || 0;
         const status = String(row.current_status || '');
-        const terminal = ['CANCELLED', 'REVOKED', 'REJECTED'].includes(status);
-        const canRevise = table.dataset.m06CanRevise === '1' && !terminal;
-        const canResolve = table.dataset.m06CanResolve === '1' && !['CANCELLED', 'REVOKED', 'REJECTED'].includes(status);
-        const canAuthorize = table.dataset.m06CanAuthorize === '1' && ['PENDING_APPROVAL', 'RESOLVED_PENDING_AUTHORIZATION'].includes(status);
-        const canReject = table.dataset.m06CanReject === '1' && ['PENDING_APPROVAL', 'RESOLVED_PENDING_AUTHORIZATION'].includes(status);
-        const canRevoke = table.dataset.m06CanRevoke === '1'
-            && ['PENDING_APPROVAL', 'RESOLVED_PENDING_AUTHORIZATION', 'REVIEW_REQUIRED', 'ACTIVE'].includes(status);
+        const perms = resolveAllowedActions(row, table);
         const base = '/departamento-operativo/recursos-humanos/checador/incidencias/' + encodeURIComponent(uuid);
         let html = '<div class="dropdown"><button class="btn p-0 border-0 bg-transparent text-body" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Acciones para ' + escapeHtml(row.worker_name || 'trabajador') + '"><i class="ti ti-dots-vertical fs-5" aria-hidden="true"></i></button><ul class="dropdown-menu dropdown-menu-end shadow-sm">';
         html += '<li><button type="button" class="dropdown-item" data-m06-incidence-view="detail"><i class="ti ti-eye me-1" aria-hidden="true"></i>Ver detalle</button></li>';
         html += '<li><button type="button" class="dropdown-item" data-m06-incidence-view="history"><i class="ti ti-history me-1" aria-hidden="true"></i>Ver historial</button></li>';
-        if (canRevise || canResolve || canAuthorize || canReject || canRevoke) html += '<li><hr class="dropdown-divider"></li>';
+        if (perms.revise || perms.resolve || perms.authorize || perms.reject || perms.revoke) {
+            html += '<li><hr class="dropdown-divider"></li>';
+        }
         function lifecycle(action, endpoint, label, icon, dates) {
             return '<li><button type="button" class="dropdown-item" data-bs-toggle="modal" data-bs-target="#m06-incidence-action-modal" data-m06-open-action data-m06-action="' + action + '" data-m06-action-url="' + base + '/' + endpoint + '" data-m06-current-revision="' + revision + '" data-m06-current-status="' + escapeHtml(status) + '" data-m06-workplace="' + workplaceId + '" data-m06-context-token="' + escapeHtml(row.action_context_token || '') + '"' + (dates ? ' data-m06-start="' + escapeHtml(row.start_date || '') + '" data-m06-end="' + escapeHtml(row.end_date || '') + '"' : '') + '><i class="ti ' + icon + ' me-1" aria-hidden="true"></i>' + label + '</button></li>';
         }
-        if (canRevise) html += lifecycle('revision', 'revisiones', 'Corregir datos', 'ti-edit', true);
-        if (canResolve) html += lifecycle('resolve', 'resolver', 'Resolver', 'ti-check', false);
-        if (canAuthorize) html += lifecycle('authorize', 'autorizar', 'Autorizar', 'ti-shield-check', false);
-        if (canReject) html += lifecycle('reject', 'rechazar', 'Rechazar', 'ti-ban', false);
-        if (canRevoke) html += lifecycle('revoke', 'revocar', status === 'ACTIVE' ? 'Revocar autorización' : 'Cancelar solicitud', 'ti-arrow-back-up', false);
+        if (perms.revise) html += lifecycle('revision', 'revisiones', 'Corregir datos', 'ti-edit', true);
+        if (perms.resolve) html += lifecycle('resolve', 'resolver', 'Enviar a revisión', 'ti-send', false);
+        if (perms.authorize) html += lifecycle('authorize', 'autorizar', 'Autorizar', 'ti-shield-check', false);
+        if (perms.reject) html += lifecycle('reject', 'rechazar', 'Rechazar', 'ti-ban', false);
+        if (perms.revoke) html += lifecycle('revoke', 'revocar', 'Revocar autorización', 'ti-arrow-back-up', false);
         html += '</ul></div>';
         return html;
+    }
+
+    /**
+     * Clasifica cada revisión persistida en un único evento comprensible (sin generar
+     * eventos ficticios cuando una incidencia directa nace activa en una sola revisión).
+     */
+    function buildHistoryEvents(row) {
+        const revisions = Array.isArray(row?.revisions) ? row.revisions : [];
+        const requiresDirection = row?.requires_direction;
+        let seenActive = false;
+
+        return revisions.map(function (revision, index) {
+            const st = String(revision.status || '');
+            const hasApprover = revision.approved_by_user_id !== null && revision.approved_by_user_id !== undefined;
+            const creatorId = Number(revision.created_by_user_id) || 0;
+            const approverId = hasApprover ? (Number(revision.approved_by_user_id) || 0) : 0;
+            const isDirectCreation = index === 0
+                && st === 'ACTIVE'
+                && (requiresDirection === false || (approverId > 0 && approverId === creatorId));
+
+            let actionTitle = 'Evento registrado';
+            let actorName = revision.created_by_user_name;
+            let actorPosition = revision.created_by_position;
+            let reasonLabel = 'Motivo';
+
+            if (index === 0) {
+                if (isDirectCreation) {
+                    actionTitle = 'Incidencia activada directamente';
+                } else if (st === 'PENDING_APPROVAL') {
+                    actionTitle = 'Solicitud pendiente de autorización';
+                } else {
+                    actionTitle = 'Incidencia registrada';
+                }
+                reasonLabel = 'Motivo original';
+            } else if (st === 'RESOLVED_PENDING_AUTHORIZATION') {
+                actionTitle = 'Enviada a revisión de Dirección';
+                reasonLabel = 'Notas para revisión';
+            } else if (st === 'REJECTED') {
+                actionTitle = 'Incidencia rechazada';
+                actorName = revision.approved_by_user_name || revision.created_by_user_name;
+                actorPosition = revision.approved_by_position || revision.created_by_position;
+                reasonLabel = 'Motivo del rechazo';
+            } else if (st === 'CANCELLED' || st === 'REVOKED') {
+                actionTitle = seenActive ? 'Autorización revocada' : 'Solicitud cancelada';
+                actorName = revision.approved_by_user_name || revision.created_by_user_name;
+                actorPosition = revision.approved_by_position || revision.created_by_position;
+                reasonLabel = seenActive ? 'Motivo de la revocación' : 'Motivo de la cancelación';
+            } else if (st === 'ACTIVE' && hasApprover && (requiresDirection === true || approverId !== creatorId)) {
+                actionTitle = 'Incidencia autorizada';
+                actorName = revision.approved_by_user_name || revision.created_by_user_name;
+                actorPosition = revision.approved_by_position || revision.created_by_position;
+                reasonLabel = 'Notas de autorización';
+            } else {
+                actionTitle = 'Datos corregidos';
+                reasonLabel = 'Motivo de la corrección';
+            }
+
+            const eventHadPriorActive = seenActive;
+            if (st === 'ACTIVE') seenActive = true;
+
+            return {
+                actionTitle: actionTitle,
+                timestampLocal: revision.created_at_local || 'Fecha no disponible',
+                actorDisplay: formatActor(actorName, actorPosition),
+                reasonLabel: reasonLabel,
+                reason: String(revision.reason || '').trim(),
+                evidence: String(revision.evidence_reference || '').trim(),
+                statusCode: st,
+                statusLabel: statusLabel(st, eventHadPriorActive)
+            };
+        });
     }
 
     function renderHistory(row) {
@@ -130,47 +293,46 @@
         const empty = document.querySelector('[data-m06-history-empty]');
         if (!list || !empty) return;
         list.replaceChildren();
-        const revisions = Array.isArray(row.revisions) ? row.revisions : [];
-        empty.hidden = revisions.length > 0;
-        revisions.forEach(function (revision) {
+        const events = buildHistoryEvents(row);
+        empty.hidden = events.length > 0;
+
+        events.forEach(function (ev) {
             const item = document.createElement('li');
-            item.className = 'list-group-item px-0';
+            item.className = 'list-group-item px-0 py-3';
+
             const heading = document.createElement('div');
-            heading.className = 'd-flex flex-wrap justify-content-between gap-2';
+            heading.className = 'd-flex flex-wrap align-items-center justify-content-between gap-2 mb-1';
             const title = document.createElement('strong');
-            title.textContent = 'Revisión ' + (Number(revision.revision_number) || 0) + ' · ' + statusLabel(revision.status);
+            title.textContent = ev.actionTitle;
+            const meta = document.createElement('div');
+            meta.className = 'd-flex flex-wrap align-items-center gap-2';
             const created = document.createElement('span');
-            created.className = 'small text-muted';
-            created.textContent = (revision.created_at_utc || 'Fecha no disponible') + ' UTC';
-            heading.append(title, created);
+            created.className = 'small text-body-secondary';
+            created.textContent = ev.timestampLocal;
+            const badge = document.createElement('span');
+            badge.className = 'badge rounded-pill border text-body-emphasis ' + statusBadgeClass(ev.statusCode);
+            badge.textContent = ev.statusLabel;
+            meta.append(created, badge);
+            heading.append(title, meta);
             item.append(heading);
+
             const addLine = function (label, value, muted) {
+                if (!value) return;
                 const line = document.createElement('div');
-                line.className = 'small mt-1' + (muted ? ' text-muted' : '');
+                line.className = 'small mt-1' + (muted ? ' text-body-secondary' : '');
                 const strong = document.createElement('strong');
                 strong.textContent = label + ': ';
-                line.append(strong, document.createTextNode(value || 'No disponible'));
+                line.append(strong, document.createTextNode(value));
                 item.append(line);
             };
-            const creatorId = Number(revision.created_by_user_id) || 0;
-            const creatorName = String(revision.created_by_user_name || '').trim();
-            addLine('Registró', creatorId > 0
-                ? (creatorName ? creatorName + ' · Usuario ' + creatorId : 'Usuario ' + creatorId)
-                : 'Actor no disponible');
-            addLine('Motivo', revision.reason || 'No disponible');
-            addLine('Evidencia', revision.evidence_reference || 'No disponible', true);
-            addLine('Referencia', row.uuid_incidencia || 'No disponible', true);
-            if (revision.approved_by_user_id !== null && revision.approved_by_user_id !== undefined) {
-                const decisionId = Number(revision.approved_by_user_id) || 0;
-                const decisionName = String(revision.approved_by_user_name || '').trim();
-                addLine('Actor de decisión', decisionId > 0
-                    ? (decisionName ? decisionName + ' · Usuario ' + decisionId : 'Usuario ' + decisionId)
-                    : 'Actor no disponible', true);
-            }
+            addLine('Realizado por', ev.actorDisplay);
+            if (ev.reason !== '') addLine(ev.reasonLabel, ev.reason);
+            if (ev.evidence !== '') addLine('Evidencia', ev.evidence, true);
+
             list.append(item);
         });
         const count = document.querySelector('[data-m06-history-count]');
-        if (count) count.textContent = String(revisions.length);
+        if (count) count.textContent = String(events.length);
     }
 
     function showIncidence(row, tabName) {
@@ -180,16 +342,73 @@
             const target = modal.querySelector(selector);
             if (target) target.textContent = value || 'No disponible';
         };
-        setText('[data-m06-detail-heading]', 'Incidencia · ' + categoryLabel(row.category));
-        setText('[data-m06-detail-worker]', (row.worker_name || 'Nombre no disponible') + ' · ID ' + (Number(row.worker_id) || 0));
-        setText('[data-m06-detail-workplace]', (document.querySelector('[data-checador-m06-incidences]')?.dataset.m06WorkplaceName || 'No disponible') + ' · ' + (Number(row.workplace_id) || 0));
+        const toggleRow = function (attrName, visible) {
+            modal.querySelectorAll('[' + attrName + ']').forEach(function (el) {
+                el.hidden = !visible;
+            });
+        };
+
+        const stationName = document.querySelector('[data-checador-m06-incidences]')?.dataset.m06WorkplaceName || 'Estación autorizada';
+        const empNumber = sanitizeEmployeeNumber(row.employee_number);
+        const statusCode = String(row.current_status || '');
+        const hadPriorActive = Boolean(row.had_prior_active);
+
+        // Bloque 1: Identificación
+        setText('[data-m06-detail-heading]', 'Detalle de incidencia · ' + categoryLabel(row.category));
+        setText('[data-m06-detail-worker]', row.worker_name || 'Nombre no disponible');
+        toggleRow('data-m06-detail-employee-row', empNumber !== null);
+        if (empNumber !== null) setText('[data-m06-detail-employee]', empNumber);
+        setText('[data-m06-detail-workplace]', stationName);
         setText('[data-m06-detail-category]', categoryLabel(row.category));
-        setText('[data-m06-detail-period]', (row.start_date || 'No disponible') + ' — ' + (row.end_date || 'No disponible'));
-        setText('[data-m06-detail-status]', statusLabel(row.current_status));
-        setText('[data-m06-detail-reason]', row.reason);
-        setText('[data-m06-detail-evidence]', row.evidence_reference);
-        setText('[data-m06-detail-created]', row.created_at_utc);
-        setText('[data-m06-detail-uuid]', row.uuid_incidencia);
+        setText('[data-m06-detail-period]', formatPeriodDisplay(row));
+        const statusEl = modal.querySelector('[data-m06-detail-status]');
+        if (statusEl) statusEl.innerHTML = renderStatusBadgeHtml(statusCode, hadPriorActive);
+
+        // Bloque 2: Información de la incidencia
+        const originalReason = String(row.original_reason || row.reason || '').trim();
+        setText('[data-m06-detail-reason]', originalReason || 'Sin motivo registrado');
+        const evidence = String(row.evidence_reference || '').trim();
+        toggleRow('data-m06-detail-evidence-row', evidence !== '');
+        if (evidence !== '') setText('[data-m06-detail-evidence]', evidence);
+        const hasAuthRule = typeof row.requires_direction === 'boolean';
+        toggleRow('data-m06-detail-requires-auth-row', hasAuthRule);
+        if (hasAuthRule) {
+            setText('[data-m06-detail-requires-auth]', row.requires_direction ? 'Sí (autorización de Dirección)' : 'No (aplicación directa)');
+        }
+        setText('[data-m06-detail-situation]', row.administrative_situation_label || statusLabel(statusCode, hadPriorActive));
+
+        // Bloque 3: Registro y decisión
+        const firstRev = Array.isArray(row.revisions) && row.revisions.length > 0 ? row.revisions[0] : null;
+        const regName = row.registered_by_user_name || firstRev?.created_by_user_name || '';
+        const regPos = row.registered_by_position || firstRev?.created_by_position || '';
+        setText('[data-m06-detail-registered-by]', formatActor(regName, regPos));
+        setText('[data-m06-detail-created]', row.registered_at_local || row.created_at_local || 'No disponible');
+
+        const hasAuthActor = Boolean(row.authorized_by_user_name);
+        toggleRow('data-m06-detail-authorized-row', hasAuthActor);
+        if (hasAuthActor) setText('[data-m06-detail-authorized-by]', formatActor(row.authorized_by_user_name, row.authorized_by_position));
+        const hasAuthAt = hasAuthActor && Boolean(row.authorized_at_local);
+        toggleRow('data-m06-detail-authorized-at-row', hasAuthAt);
+        if (hasAuthAt) setText('[data-m06-detail-authorized-at]', row.authorized_at_local);
+
+        const hasDecisionActor = Boolean(row.decision_by_user_name);
+        toggleRow('data-m06-detail-decision-row', hasDecisionActor);
+        if (hasDecisionActor) {
+            const dLabel = row.decision_kind === 'rejected'
+                ? 'Rechazada por'
+                : (row.decision_kind === 'revoked' ? 'Revocada por' : 'Cancelada por');
+            setText('[data-m06-detail-decision-label]', dLabel);
+            setText('[data-m06-detail-decision-by]', formatActor(row.decision_by_user_name, row.decision_by_position));
+        }
+        const hasDecisionAt = hasDecisionActor && Boolean(row.decision_at_local);
+        toggleRow('data-m06-detail-decision-at-row', hasDecisionAt);
+        if (hasDecisionAt) setText('[data-m06-detail-decision-at]', row.decision_at_local);
+
+        const decisionReason = String(row.decision_reason || '').trim();
+        const showDecisionReason = decisionReason !== '' && decisionReason !== originalReason;
+        toggleRow('data-m06-detail-decision-reason-row', showDecisionReason);
+        if (showDecisionReason) setText('[data-m06-detail-decision-reason]', decisionReason);
+
         renderHistory(row);
         modal.addEventListener('shown.bs.modal', function () {
             const target = document.getElementById(tabName === 'history' ? 'm06-incidence-history-tab' : 'm06-incidence-detail-tab');
@@ -279,23 +498,31 @@
                 columns: [
                     { data: 'worker_name', render: function (value, type, row) {
                         if (type !== 'display') return value;
-                        const employeeNumber = row.employee_number ? ' · No. ' + row.employee_number : '';
-                        return '<span class="fw-semibold">' + escapeHtml(value || 'Nombre no disponible') + '</span><span class="d-block small text-muted">ID ' + (Number(row.worker_id) || 0) + escapeHtml(employeeNumber) + '</span>';
+                        const empNo = sanitizeEmployeeNumber(row.employee_number);
+                        const empHtml = empNo ? '<span class="d-block small text-body-secondary">No. empleado ' + escapeHtml(empNo) + '</span>' : '';
+                        return '<span class="fw-semibold">' + escapeHtml(value || 'Nombre no disponible') + '</span>' + empHtml;
                     } },
                     { data: null, render: function (_value, type) {
-                        const name = table.dataset.m06WorkplaceName || 'Localidad no disponible';
+                        const name = table.dataset.m06WorkplaceName || 'Estación no disponible';
                         return type === 'display' ? escapeHtml(name) : name;
                     } },
                     { data: 'category', render: function (value, type) { return type === 'display' ? escapeHtml(categoryLabel(value)) : value; } },
-                    { data: 'start_date', render: function (value, type, row) { return type === 'display' ? '<span class="text-nowrap">' + escapeHtml(value) + ' — ' + escapeHtml(row.end_date) + '</span>' : value; } },
-                    { data: 'reason', render: function (value, type) {
-                        const reason = String(value || 'Sin motivo registrado');
+                    { data: 'start_date', render: function (value, type, row) {
+                        return type === 'display' ? '<span class="text-nowrap">' + escapeHtml(formatPeriodDisplay(row)) + '</span>' : value;
+                    } },
+                    { data: 'reason', render: function (value, type, row) {
+                        const reason = String((row && row.original_reason) || value || 'Sin motivo registrado');
                         if (type !== 'display') return reason;
                         const excerpt = reason.length > 160 ? reason.slice(0, 157) + '…' : reason;
                         return '<span class="text-break" title="' + escapeHtml(reason) + '">' + escapeHtml(excerpt) + '</span>';
                     } },
-                    { data: 'current_status', render: function (value, type) { return type === 'display' ? '<span class="badge checador-status-badge rounded-pill fw-semibold d-inline-flex align-items-center gap-1 text-body-emphasis border ' + (value === 'PENDING_APPROVAL' ? 'bg-warning-subtle border-warning-subtle' : 'bg-body-secondary') + '"><i class="ti ti-info-circle" aria-hidden="true"></i>' + escapeHtml(statusLabel(value)) + '</span>' : value; } },
-                    { data: 'created_at_utc', render: function (value, type) { return type === 'display' ? '<span class="text-nowrap">' + escapeHtml(value || 'No disponible') + '</span>' : value; } },
+                    { data: 'current_status', render: function (value, type, row) {
+                        return type === 'display' ? renderStatusBadgeHtml(value, Boolean(row && row.had_prior_active)) : value;
+                    } },
+                    { data: 'created_at_utc', render: function (value, type, row) {
+                        if (type !== 'display') return value;
+                        return '<span class="text-nowrap">' + escapeHtml((row && row.created_at_local) || 'No disponible') + '</span>';
+                    } },
                     { data: null, className: 'text-center', defaultContent: '', render: function (_value, type, row) { return type === 'display' ? renderActions(row, table) : ''; } }
                 ],
                 ajax: function (request, callback) {
@@ -414,17 +641,34 @@
             const form = actionModal.querySelector('[data-m06-action-form]');
             const reason = actionModal.querySelector('[data-m06-reason]');
             const reasonLabel = actionModal.querySelector('[data-m06-reason-label]');
+            const summaryWrap = actionModal.querySelector('[data-m06-action-summary-wrap]');
+            const summaryBox = actionModal.querySelector('[data-m06-action-summary]');
             const dateFields = Array.from(actionModal.querySelectorAll('[data-m06-revision-date]'));
             const dateInputs = dateFields.map(function (field) { return field.querySelector('input'); }).filter(Boolean);
             const actionTitle = actionModal.querySelector('[data-m06-action-title]');
             const confirmLabel = actionModal.querySelector('[data-m06-confirm-label]');
             const submitLabel = actionModal.querySelector('[data-m06-submit-label]');
             const reasonConfig = {
-                revision: ['reason', 'Motivo de la corrección', true, 'Corregir datos de la incidencia'],
-                resolve: ['resolution_notes', 'Notas de resolución', true, 'Resolver incidencia'],
-                authorize: ['action_notes', 'Notas de autorización (opcional)', false, 'Autorizar incidencia'],
-                reject: ['rejection_reason', 'Motivo del rechazo', true, 'Rechazar incidencia'],
-                revoke: ['revocation_reason', 'Motivo de la revocación', true, 'Revocar autorización']
+                revision: [
+                    'reason', 'Motivo de la corrección', true, 'Corregir datos de la incidencia',
+                    'Registra una actualización del motivo, evidencia o periodo conservando el historial anterior.'
+                ],
+                resolve: [
+                    'resolution_notes', 'Notas para revisión de Dirección', true, 'Enviar a revisión',
+                    'Envía la incidencia con tus notas para decisión de Dirección. Esta acción no autoriza ni aplica la incidencia.'
+                ],
+                authorize: [
+                    'action_notes', 'Notas de autorización (opcional)', false, 'Autorizar incidencia',
+                    'Aprueba la incidencia y la deja activa para evaluación administrativa.'
+                ],
+                reject: [
+                    'rejection_reason', 'Motivo del rechazo', true, 'Rechazar incidencia',
+                    'Rechaza definitivamente la solicitud. No se aplicará en la asistencia del trabajador.'
+                ],
+                revoke: [
+                    'revocation_reason', 'Motivo de la revocación', true, 'Revocar autorización',
+                    'Deja sin efecto una incidencia activa y conserva el registro en el historial.'
+                ]
             };
             document.addEventListener('click', function (event) {
                 const trigger = event.target.closest('[data-m06-open-action]');
@@ -443,28 +687,28 @@
                 reason.name = config[0];
                 reason.value = '';
                 reason.required = config[2];
-                const currentStatus = trigger.getAttribute('data-m06-current-status') || '';
-                reasonLabel.textContent = action === 'revoke' && currentStatus !== 'ACTIVE'
-                    ? 'Motivo de la cancelación'
-                    : config[1];
+                reasonLabel.textContent = config[1];
+                if (summaryWrap && summaryBox) {
+                    summaryBox.textContent = config[4] || '';
+                    summaryWrap.hidden = !config[4];
+                }
                 const revisionAction = action === 'revision';
                 dateFields.forEach(function (field) { field.hidden = !revisionAction; });
                 dateInputs.forEach(function (input, index) {
                     input.disabled = !revisionAction;
                     input.value = revisionAction ? (trigger.getAttribute(index === 0 ? 'data-m06-start' : 'data-m06-end') || '') : '';
                 });
-                const actionLabel = action === 'revoke' && currentStatus !== 'ACTIVE'
-                    ? 'Cancelar solicitud'
-                    : config[3];
+                const actionLabel = config[3];
                 if (actionTitle) actionTitle.textContent = actionLabel;
                 if (submitLabel) submitLabel.textContent = actionLabel;
-                if (confirmLabel) confirmLabel.textContent = 'Confirmo ' + actionLabel.toLowerCase() + ' para la revisión ' + (trigger.getAttribute('data-m06-current-revision') || '') + '.';
+                if (confirmLabel) confirmLabel.textContent = 'Confirmo ' + actionLabel.toLowerCase() + '.';
                 const confirm = form.querySelector('[name="confirm_action"]');
                 if (confirm) confirm.checked = false;
             });
             actionModal.addEventListener('hidden.bs.modal', function () {
                 if (form) form.reset();
                 if (form) form.action = '';
+                if (summaryWrap) summaryWrap.hidden = true;
             });
         }
 
@@ -481,7 +725,7 @@
                 const submit = form.querySelector('[type="submit"]');
                 if (submit?.disabled) return;
                 if (submit) submit.disabled = true;
-                mutationFeedback.className = 'alert alert-info';
+                mutationFeedback.className = 'alert alert-info text-body';
                 mutationFeedback.textContent = 'Procesando la operación…';
                 mutationFeedback.hidden = false;
                 try {
@@ -493,8 +737,11 @@
                     if (result.success !== true || typeof result.message !== 'string') {
                         throw new Error(result.message || 'La operación no pudo confirmarse.');
                     }
-                    mutationFeedback.className = 'alert alert-success';
+                    mutationFeedback.className = 'alert alert-success text-body';
                     mutationFeedback.textContent = result.message;
+                    if (window.Notify && typeof window.Notify.success === 'function') {
+                        window.Notify.success(result.message);
+                    }
                     if (form.matches('[data-m06-create-form]')
                         && /^[A-Za-z0-9._:-]{1,64}$/.test(result.data?.idempotency_key || '')) {
                         form.elements.idempotency_key.value = result.data.idempotency_key;
@@ -504,8 +751,12 @@
                     if (dataTable) dataTable.ajax.reload(null, false);
                 } catch (error) {
                     const payload = error?.response?.data || {};
-                    mutationFeedback.className = 'alert alert-warning';
-                    mutationFeedback.textContent = payload.message || error.message || 'La operación no pudo confirmarse.';
+                    const errMsg = payload.message || error.message || 'La operación no pudo confirmarse.';
+                    mutationFeedback.className = 'alert alert-warning text-body';
+                    mutationFeedback.textContent = errMsg;
+                    if (window.Notify && typeof window.Notify.warning === 'function') {
+                        window.Notify.warning(errMsg);
+                    }
                 } finally {
                     if (submit) submit.disabled = false;
                 }
@@ -517,13 +768,30 @@
         });
     }
 
-    document.addEventListener('m06-incidences:search', function (event) {
-        activeFilters = Object.assign({ worker_id: '', category: '', status: '', start_date: '', end_date: '' }, event.detail || {});
-    });
+    if (typeof document !== 'undefined') {
+        document.addEventListener('m06-incidences:search', function (event) {
+            activeFilters = Object.assign({ worker_id: '', category: '', status: '', start_date: '', end_date: '' }, event.detail || {});
+        });
+    }
 
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', initializeM06Incidences, { once: true });
+    const exported = {
+        sanitizeEmployeeNumber: sanitizeEmployeeNumber,
+        formatActor: formatActor,
+        formatPeriodDisplay: formatPeriodDisplay,
+        categoryLabel: categoryLabel,
+        statusLabel: statusLabel,
+        resolveAllowedActions: resolveAllowedActions,
+        renderActions: renderActions,
+        buildHistoryEvents: buildHistoryEvents
+    };
+    if (typeof module === 'object' && module.exports) {
+        module.exports = exported;
     } else {
-        initializeM06Incidences();
+        window.M06IncidencePresentation = exported;
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', initializeM06Incidences, { once: true });
+        } else {
+            initializeM06Incidences();
+        }
     }
 }());

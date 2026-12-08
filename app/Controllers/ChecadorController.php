@@ -1255,6 +1255,9 @@ final class ChecadorController extends BaseController
                 'incidencePathWorkerId' => $workerIdPath === null ? null : (int) $workerIdPath,
                 'incidencePathWorkerName' => $pathWorkerName,
                 'incidencePathDate' => $datePath,
+                'incidencePathDateDisplay' => $datePath !== null
+                    ? \App\Services\ChecadorAdministrativeIncidenceSqlService::formatCivilDateEsMx($datePath)
+                    : null,
                 'incidenceInitialFilters' => $initialFilters,
                 'incidenceContextToken' => $incidenceContextToken,
                 'incidenceAttendanceHref' => $workerIdPath !== null && $datePath !== null
@@ -1281,7 +1284,7 @@ final class ChecadorController extends BaseController
                     '/assets/libs/datatables.net/js/jquery.dataTables.min.js',
                     '/assets/js/core/module-station-selector.js',
                     '/assets/js/departamento-operativo/2-recursos-humanos/checador.module-station.init.js?v=20261027-1',
-                    '/assets/js/departamento-operativo/2-recursos-humanos/checador.incidences.datatable.init.js?v=20261208-m06-ajax-1',
+                    '/assets/js/departamento-operativo/2-recursos-humanos/checador.incidences.datatable.init.js?v=20261208-m06-ux-1',
                 ],
                 'help' => false,
             ],
@@ -1411,9 +1414,21 @@ final class ChecadorController extends BaseController
         $data = $read['data'] ?? [];
         $pagination = $data['pagination'] ?? [];
         $items = is_array($data['items'] ?? null) ? $data['items'] : [];
+        $actorCapabilities = [
+            'revise' => (bool) (ChecadorAccessService::authorizeIncidenceRevision($workplaceId)['allowed'] ?? false),
+            'resolve' => (bool) (ChecadorAccessService::authorizeLifecycle($workplaceId, 'resolve')['allowed'] ?? false),
+            'authorize' => (bool) (ChecadorAccessService::authorizeLifecycle($workplaceId, 'authorize')['allowed'] ?? false),
+            'reject' => (bool) (ChecadorAccessService::authorizeLifecycle($workplaceId, 'reject')['allowed'] ?? false),
+            'revoke' => (bool) (ChecadorAccessService::authorizeLifecycle($workplaceId, 'revoke')['allowed'] ?? false),
+        ];
         foreach ($items as &$item) {
             if (!is_array($item)) continue;
             $isIndividual = $individualContext !== null;
+            $item['allowed_actions'] = \App\Services\ChecadorAdministrativeIncidenceSqlService::evaluateRowAllowedActions(
+                $item,
+                $actorCapabilities,
+                (int) $actor->id
+            );
             $item['action_context_token'] = self::storeM06IncidenceContext(
                 $actor,
                 $workplaceId,

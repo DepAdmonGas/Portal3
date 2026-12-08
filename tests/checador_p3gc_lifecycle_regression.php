@@ -104,7 +104,7 @@ $assert(substr_count($controllerSource, 'incidenceStatusLabel($currentStatus)') 
     && !str_contains($controllerSource, 'confirmada mediante lectura SQL'),
     'P3GPC37 lifecycle success feedback is natural-language and uses the localized status from persisted readback');
 $assert(str_contains($m06ScriptSource, "'Corregir datos'")
-    && str_contains($m06ScriptSource, "'Cancelar solicitud'")
+    && str_contains($m06ScriptSource, "'Enviar a revisión'")
     && str_contains($m06ScriptSource, "'Revocar autorización'")
     && str_contains($m06ScriptSource, "['PENDING_APPROVAL', 'RESOLVED_PENDING_AUTHORIZATION'].includes(status)"),
     'P3GPC38 action labels and lifecycle visibility follow the persisted state without changing ACL flags');
