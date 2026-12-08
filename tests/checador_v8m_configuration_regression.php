@@ -259,7 +259,9 @@ $pagedHistory['audit_history']['pagination'] = ['current_page' => 1, 'page_size'
 $pagedHistoryHtml = $render($pagedHistory);
 $assert(str_contains($pagedHistoryHtml, 'Paginación del historial de cambios')
     && str_contains($pagedHistoryHtml, 'Página 1 de 2 · 16 registros')
-    && str_contains($pagedHistoryHtml, 'audit_page=2'), 'history uses server pagination and preserves selected locality');
+    && str_contains($pagedHistoryHtml, 'method="post"')
+    && str_contains($pagedHistoryHtml, 'name="audit_page" value="2"')
+    && str_contains($pagedHistoryHtml, 'name="_csrf_token"'), 'history uses CSRF-protected POST pagination and preserves selected locality');
 $emptyHistory = $fixture;
 $emptyHistory['audit_history'] = ['status' => 'ready', 'items' => [], 'pagination' => []];
 $assert(str_contains($render($emptyHistory), 'No hay cambios auditados disponibles para esta localidad.'), 'authorized empty history has an explicit empty state');
@@ -362,19 +364,30 @@ $assert(str_contains($readService, 'getShiftTemplates') && str_contains($readSer
     && !preg_match('/\b(?:INSERT\s+INTO|UPDATE\s+[A-Za-z_]\w*\s+SET|DELETE\s+FROM)\b/i', $readService)
     && !str_contains($readService, '->insert(') && !str_contains($readService, '->update(') && !str_contains($readService, '->delete('),
     'V2 configuration reads reuse existing readers and never write schedule data locally');
-$assert(str_contains($readService, '$detailsComplete = false') && str_contains($readService, "'partial' : 'ready'")
-    && str_contains($readService, "'demo_fixture_partial' : 'demo_fixture'")
-    && str_contains($readService, "'partial' : 'ready'"), 'template-detail failures are reported as partial instead of appearing complete');
+$templateReader = $methodSlice($readService, 'private static function readTemplates(', 'private static function readHistory(');
+$assert(str_contains($templateReader, '$detailsComplete = true') && str_contains($templateReader, '$detailsComplete = false')
+    && str_contains($templateReader, "'status' => 'partial'")
+    && str_contains($templateReader, "'segments' => null, 'segmentos' => null"),
+    'template detail failures remain visible as partial SQL results instead of appearing complete');
 
 $policyReaderPath = $methodSlice($readService, "} elseif (\$policyRead['allowed'] ?? false) {", "if (\$workerId !== null && self::isCivilDate(\$date)) {");
 $assert(str_contains($readService, 'authorizeAttendancePolicy') && str_contains($policyReaderPath, 'readCurrentAttendancePolicy($user, $workplaceId)')
     && !str_contains($policyReaderPath, 'ChecadorAttendancePolicyStoreService')
     && str_contains(file_get_contents(dirname(__DIR__) . '/app/Services/ChecadorDailyReadService.php') ?: '', "'api/v2/attendance-policies'"),
     'policy reading uses the existing authorized M11 endpoint and never substitutes a Portal3 SQL read');
-$assert(str_contains($readService, 'getShiftTemplates($user, $page, $pageSize, $workplaceId)')
-    && str_contains($readService, 'getShiftTemplateVersion($user, (string) $template[\'clave\'], (int) $template[\'version\'], $workplaceId)')
-    && str_contains($readService, "['GLOBAL', 'STATION']")
-    && str_contains($readService, '$workplaceId'), 'template listing and detail reads pass the authorized locality scope to API V2 and validate returned scope');
+$assert(str_contains($readService, 'new ChecadorShiftTemplateSqlReadService()')
+    && str_contains($readService, 'getShiftTemplates($user, $workplaceId, $page, $pageSize, $scope)')
+    && str_contains($readService, 'getShiftTemplateVersion(')
+    && str_contains($readService, 'include_global_templates')
+    && str_contains($readService, 'PORTAL3_SQL'), 'template listing and detail reads use the existing scoped SQL reader and keep global/local scope distinct');
+$historyReader = $methodSlice($readService, 'private static function readHistory(', 'private static function readPositions(');
+$productionHistoryOffset = strpos($historyReader, '$history = (new ChecadorWeeklyScheduleSqlReadService())');
+$productionHistoryReader = $productionHistoryOffset === false ? '' : substr($historyReader, $productionHistoryOffset);
+$assert(str_contains($historyReader, 'new ChecadorWeeklyScheduleSqlReadService()')
+    && str_contains($historyReader, 'readAssignmentHistory($user, $workplaceId, $workerId, 1, 50, $date)')
+    && str_contains($productionHistoryReader, "'status' => 'effective_schedule_unavailable'")
+    && !str_contains($productionHistoryReader, 'getEffectiveSchedule('),
+    'production history uses persisted SQL facts and does not invent an effective schedule without an authorized projection');
 $assert(str_contains($checadorController, 'saveAttendancePolicy') && str_contains($routes, "'/recursos-humanos/checador/configuracion/politica-asistencia'")
     && str_contains($routes, "Route::auth(['ChecadorController', 'saveAttendancePolicy'])"), 'policy write endpoint is authenticated and CSRF protected');
 

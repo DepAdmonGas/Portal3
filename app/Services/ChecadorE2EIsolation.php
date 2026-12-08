@@ -4,9 +4,29 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use Illuminate\Database\Capsule\Manager as Capsule;
+use Throwable;
+
 /** Attest a disposable local MariaDB before allowing the explicit E2E profile. */
 final class ChecadorE2EIsolation
 {
+    /** Permit disposable integration writes only after the active DB proves its isolation. */
+    public static function currentConnectionVerified(): bool
+    {
+        try {
+            $row = Capsule::connection('default')->selectOne(
+                'SELECT DATABASE() AS db, @@socket AS socket, @@port AS port, '
+                . '@@skip_networking AS skip_networking, @@datadir AS datadir, @@pid_file AS pid_file, '
+                . 'CURRENT_USER() AS principal'
+            );
+            if ($row === null) return false;
+            $values = (array) $row;
+            return self::verify($values, (string) ($values['socket'] ?? ''));
+        } catch (Throwable) {
+            return false;
+        }
+    }
+
     public static function verify(array $row, string $socket): bool
     {
         if (getenv('CHECADOR_E2E_ISOLATED') !== '1' || getenv('APP_ENV') !== 'test'

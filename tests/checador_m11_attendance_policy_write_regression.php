@@ -20,7 +20,7 @@ $assert = static function (bool $condition, string $message) use (&$passes, &$fa
     $condition ? $passes++ : $fails++;
 };
 
-$environmentKeys = ['APP_ENV', 'CHECADOR_API_REAL_POSTS_ENABLED', 'CHECADOR_ATTENDANCE_POLICY_POSTS_ENABLED', 'CHECADOR_ADVANCED_DEMO_ENABLED'];
+$environmentKeys = ['APP_ENV', 'CHECADOR_API_REAL_POSTS_ENABLED', 'CHECADOR_ATTENDANCE_POLICY_POSTS_ENABLED', 'CHECADOR_ADVANCED_DEMO_ENABLED', 'CHECADOR_M11_API_WRITER_CUT_CONFIRMED', 'CHECADOR_M11_SQL_WRITER_ENABLED'];
 $environmentBefore = [];
 foreach ($environmentKeys as $key) $environmentBefore[$key] = [array_key_exists($key, $_ENV), $_ENV[$key] ?? null, getenv($key)];
 $setEnvironment = static function (array $values): void {
@@ -157,7 +157,14 @@ try {
         'a readback for another locality cannot confirm the saved policy');
 
     $assert(!method_exists(ChecadorAttendancePolicyStoreService::class, 'create'),
-        'the SQL policy reader exposes no second policy writer');
+        'the SQL policy service exposes no unguarded legacy create method');
+
+    $setEnvironment(['APP_ENV' => 'dev', 'CHECADOR_ADVANCED_DEMO_ENABLED' => '0', 'CHECADOR_M11_API_WRITER_CUT_CONFIRMED' => '0', 'CHECADOR_M11_SQL_WRITER_ENABLED' => '1']);
+    $assert(!ChecadorAttendancePolicyStoreService::writesEnabled(), 'the SQL M11 writer remains closed until the API writer cut is confirmed');
+    $setEnvironment(['APP_ENV' => 'dev', 'CHECADOR_ADVANCED_DEMO_ENABLED' => '0', 'CHECADOR_M11_API_WRITER_CUT_CONFIRMED' => '1', 'CHECADOR_M11_SQL_WRITER_ENABLED' => '1']);
+    $assert(ChecadorAttendancePolicyStoreService::writesEnabled(), 'the SQL M11 writer opens only after both coordinated cut flags are set');
+    $setEnvironment(['APP_ENV' => 'dev', 'CHECADOR_ADVANCED_DEMO_ENABLED' => '1', 'CHECADOR_M11_API_WRITER_CUT_CONFIRMED' => '1', 'CHECADOR_M11_SQL_WRITER_ENABLED' => '1']);
+    $assert(!ChecadorAttendancePolicyStoreService::writesEnabled(), 'demo mode keeps the SQL M11 writer closed');
 } finally {
     $restoreEnvironment();
 }
@@ -166,16 +173,31 @@ $controller = file_get_contents(__DIR__ . '/../app/Controllers/ChecadorControlle
 $configuration = file_get_contents(__DIR__ . '/../app/Services/ChecadorConfigurationReadService.php') ?: '';
 $dailyRead = file_get_contents(__DIR__ . '/../app/Services/ChecadorDailyReadService.php') ?: '';
 $view = file_get_contents(__DIR__ . '/../app/Views/departamento-operativo/2-recursos-humanos/checador/configuration.php') ?: '';
-$assert(str_contains($controller, 'createAttendancePolicy(')
+$assert(str_contains($controller, 'ChecadorAttendancePolicyStoreService())->createVersion(')
     && str_contains($controller, "authorizeAttendancePolicy(\$workplaceId, 'editar')")
     && str_contains($controller, 'CsrfToken::validate')
-    && !str_contains($controller, '(new ChecadorAttendancePolicyStoreService())->create('),
-    'the authenticated Portal3 POST preserves permission and CSRF checks and delegates to the existing API endpoint');
+    && str_contains($controller, 'authorizeIncidenceAuthorizationRules(')
+    && str_contains($controller, 'm11_writer_cut_not_enabled'),
+    'the authenticated Portal3 POST preserves permission and CSRF checks and uses only the gated SQL version writer');
 $assert(str_contains($configuration, 'readCurrentAttendancePolicy($user, $workplaceId)')
     && str_contains($dailyRead, "'api/v2/attendance-policies'")
     && str_contains($view, 'name="possible_absence_threshold_minutes"')
     && str_contains($view, 'No genera una falta administrativa.'),
     'the configuration screen reads the API policy and presents the temporary-threshold distinction');
+$assert(str_contains($controller, 'ChecadorAttendancePolicyStoreService())->readCurrent($workplaceId)')
+    && str_contains($view, 'Autorización de incidencias')
+    && str_contains($view, 'AUTHORIZED_LATENESS')
+    && str_contains($view, 'AUTHORIZED_EARLY_DEPARTURE')
+    && str_contains($view, 'OFFICIAL_MISSION')
+    && str_contains($view, 'name="incidence_authorization_rules[')
+    && str_contains($view, 'Sin configurar')
+    && str_contains($controller, 'ChecadorAttendancePolicyStoreService())->createVersion('),
+    'M11 exposes six persisted rule controls, requires Direction for edits, and writes immutable SQL versions through the gated service');
+$assert(str_contains($controller, "'next_policy' => is_array(\$nextPersistedPolicy) ? \$nextPersistedPolicy : null")
+    && str_contains($view, 'Próxima<?=')
+    && str_contains($view, 'Sin configurar')
+    && str_contains($view, 'Sin política vigente'),
+    'the configuration display differentiates a successful historical NULL from read failure and includes the next scheduled rules/version');
 
 printf("CHECADOR_M11_ATTENDANCE_POLICY_API_RESULT: %d PASS / %d FAIL (Guzzle mock responses; no database writes)\n", $passes, $fails);
 exit($fails === 0 ? 0 : 1);

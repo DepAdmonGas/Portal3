@@ -1,11 +1,9 @@
 <div id="container" class="mt-4 mb-5">
     <?php
     $weekEnd = $weekDates !== [] ? (string) end($weekDates)['date'] : '';
-    $dailyHref = '/departamento-operativo/recursos-humanos/checador' . (($selectedWorkplaceId ?? null) !== null ? '?' . http_build_query(['workplace_id' => (int) $selectedWorkplaceId, 'date' => $weekStart]) : '');
-    $configurationHref = '/departamento-operativo/recursos-humanos/checador/configuracion'
-        . (($selectedWorkplaceId ?? null) !== null ? '?' . http_build_query(['workplace_id' => (int) $selectedWorkplaceId]) : '');
-    $templatesHref = '/departamento-operativo/recursos-humanos/checador/horarios-turnos'
-        . (($selectedWorkplaceId ?? null) !== null ? '?' . http_build_query(['workplace_id' => (int) $selectedWorkplaceId]) : '');
+    $dailyHref = '/departamento-operativo/recursos-humanos/checador/asistencia';
+    $configurationHref = '/departamento-operativo/recursos-humanos/checador/configuracion';
+    $templatesHref = '/departamento-operativo/recursos-humanos/checador/horarios-turnos';
     $rosterCoverageState = (string) ($rosterCoverage ?? 'unknown');
     $matrixCoverageState = (string) ($matrixCoverage ?? 'unknown');
     $matrixIncomplete = $rosterCoverageState !== 'ready' || $matrixCoverageState !== 'ready';
@@ -78,7 +76,8 @@
                 <span class="badge text-bg-light border"><strong class="text-body">Semana:</strong> <?= htmlspecialchars((string) $weekStart, ENT_QUOTES, 'UTF-8') ?><?= $weekEnd !== '' ? ' — ' . htmlspecialchars($weekEnd, ENT_QUOTES, 'UTF-8') : '' ?></span>
                 <span class="badge text-bg-light border"><strong class="text-body">Zona:</strong> <?= htmlspecialchars((string) ($timezone ?? 'No confirmada'), ENT_QUOTES, 'UTF-8') ?></span>
             </div>
-            <form method="get" action="/departamento-operativo/recursos-humanos/checador/programacion-semanal" class="d-flex flex-wrap align-items-end gap-2">
+            <form method="post" action="/departamento-operativo/recursos-humanos/checador/programacion-semanal" class="d-flex flex-wrap align-items-end gap-2">
+                <input type="hidden" name="_csrf_token" value="<?= htmlspecialchars(\App\Core\CsrfToken::token(), ENT_QUOTES, 'UTF-8') ?>">
                 <label for="checador-week-start" class="form-label mb-0">Semana desde el lunes</label>
                 <div class="input-group w-auto">
                     <button class="btn btn-outline-primary btn-sm" type="submit" form="checador-week-previous" aria-label="Semana anterior" <?= $previousWeek === '' || $currentWeek === null || $previousWeek < $currentWeek ? 'disabled' : '' ?>><i class="ti ti-chevron-left" aria-hidden="true"></i></button>
@@ -90,9 +89,9 @@
             </form>
         </div>
     </section>
-    <?php if ($previousWeek !== '' && $currentWeek !== null && $previousWeek >= $currentWeek): ?><form id="checador-week-previous" method="get" action="/departamento-operativo/recursos-humanos/checador/programacion-semanal" class="d-none"><input type="hidden" name="week_start" value="<?= htmlspecialchars($previousWeek, ENT_QUOTES, 'UTF-8') ?>"></form><?php endif; ?>
-    <?php if ($nextWeek !== ''): ?><form id="checador-week-next" method="get" action="/departamento-operativo/recursos-humanos/checador/programacion-semanal" class="d-none"><input type="hidden" name="week_start" value="<?= htmlspecialchars($nextWeek, ENT_QUOTES, 'UTF-8') ?>"></form><?php endif; ?>
-    <?php if ($currentWeek !== null): ?><form id="checador-week-current" method="get" action="/departamento-operativo/recursos-humanos/checador/programacion-semanal" class="d-none"><input type="hidden" name="week_start" value="<?= htmlspecialchars($currentWeek, ENT_QUOTES, 'UTF-8') ?>"></form><?php endif; ?>
+    <?php if ($previousWeek !== '' && $currentWeek !== null && $previousWeek >= $currentWeek): ?><form id="checador-week-previous" method="post" action="/departamento-operativo/recursos-humanos/checador/programacion-semanal" class="d-none"><input type="hidden" name="_csrf_token" value="<?= htmlspecialchars(\App\Core\CsrfToken::token(), ENT_QUOTES, 'UTF-8') ?>"><input type="hidden" name="week_start" value="<?= htmlspecialchars($previousWeek, ENT_QUOTES, 'UTF-8') ?>"></form><?php endif; ?>
+    <?php if ($nextWeek !== ''): ?><form id="checador-week-next" method="post" action="/departamento-operativo/recursos-humanos/checador/programacion-semanal" class="d-none"><input type="hidden" name="_csrf_token" value="<?= htmlspecialchars(\App\Core\CsrfToken::token(), ENT_QUOTES, 'UTF-8') ?>"><input type="hidden" name="week_start" value="<?= htmlspecialchars($nextWeek, ENT_QUOTES, 'UTF-8') ?>"></form><?php endif; ?>
+    <?php if ($currentWeek !== null): ?><form id="checador-week-current" method="post" action="/departamento-operativo/recursos-humanos/checador/programacion-semanal" class="d-none"><input type="hidden" name="_csrf_token" value="<?= htmlspecialchars(\App\Core\CsrfToken::token(), ENT_QUOTES, 'UTF-8') ?>"><input type="hidden" name="week_start" value="<?= htmlspecialchars($currentWeek, ENT_QUOTES, 'UTF-8') ?>"></form><?php endif; ?>
 
     <?php if (!empty($isDepartmentLocality)): ?>
         <div class="alert alert-warning py-3" role="status">
@@ -227,7 +226,7 @@
                                                 <?php elseif ($canReplace): ?>
                                                     <li><button class="dropdown-item pointer" type="button" data-bs-toggle="modal" data-bs-target="#habitual-schedule-replacement-modal" data-habitual-replacement-worker-id="<?= $workerId ?>" data-habitual-replacement-worker-name="<?= htmlspecialchars($workerName, ENT_QUOTES, 'UTF-8') ?>" data-habitual-replacement-sources="<?= $replacementSourcesData ?>"><i class="ti ti-calendar-repeat me-1" aria-hidden="true"></i>Cambiar horario habitual</button></li>
                                                 <?php endif; ?>
-                                                <li><a class="dropdown-item pointer" href="/departamento-operativo/recursos-humanos/checador/horarios-turnos?<?= htmlspecialchars(http_build_query(['worker_id' => $workerId, 'date' => (string) $weekStart]), ENT_QUOTES, 'UTF-8') ?>"><i class="ti ti-history me-1" aria-hidden="true"></i>Ver historial</a></li>
+                                                <li><form method="post" action="/departamento-operativo/recursos-humanos/checador/horarios-turnos"><input type="hidden" name="_csrf_token" value="<?= htmlspecialchars(\App\Core\CsrfToken::token(), ENT_QUOTES, 'UTF-8') ?>"><input type="hidden" name="worker_id" value="<?= $workerId ?>"><input type="hidden" name="date" value="<?= htmlspecialchars((string) $weekStart, ENT_QUOTES, 'UTF-8') ?>"><button class="dropdown-item pointer" type="submit"><i class="ti ti-history me-1" aria-hidden="true"></i>Ver historial</button></form></li>
                                             </ul>
                                         </div>
                                     </td>
@@ -391,7 +390,7 @@
                                         <?php else: ?><span class="small text-muted"><?= htmlspecialchars((string) ($cell['label'] ?? 'No disponible'), ENT_QUOTES, 'UTF-8') ?></span><?php endif; ?>
                                     </td>
                                 <?php endforeach; ?>
-                                <td><a class="btn btn-sm btn-outline-secondary" href="/departamento-operativo/recursos-humanos/checador/horarios-turnos?<?= htmlspecialchars(http_build_query(['worker_id' => (int) $row['worker_id'], 'date' => (string) $weekStart]), ENT_QUOTES, 'UTF-8') ?>">Ver</a></td>
+                                <td><form method="post" action="/departamento-operativo/recursos-humanos/checador/horarios-turnos"><input type="hidden" name="_csrf_token" value="<?= htmlspecialchars(\App\Core\CsrfToken::token(), ENT_QUOTES, 'UTF-8') ?>"><input type="hidden" name="worker_id" value="<?= (int) $row['worker_id'] ?>"><input type="hidden" name="date" value="<?= htmlspecialchars((string) $weekStart, ENT_QUOTES, 'UTF-8') ?>"><button class="btn btn-sm btn-outline-secondary" type="submit">Ver</button></form></td>
                             </tr>
                         <?php endforeach; ?>
                         </tbody>

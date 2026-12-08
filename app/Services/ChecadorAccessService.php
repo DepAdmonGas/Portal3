@@ -21,6 +21,7 @@ final class ChecadorAccessService
     public const INCIDENCE_MODULE_KEY = 'checador-v2-incidencias';
     public const RESOLUTION_MODULE_KEY = 'checador-v2-incidencias-resolucion';
     public const AUTHORIZATION_MODULE_KEY = 'checador-v2-incidencias-autorizacion';
+    public const ADJUSTMENT_MODULE_KEY = 'checador-v2-ajustes';
     public const TEMPORARY_ACCESS_MODULE_KEY = 'acceso-temporal';
     private const PARENT_KEY = 'recursos-humanos';
     private const ENCARGADO_PUESTO_ID = 6;
@@ -563,6 +564,26 @@ final class ChecadorAccessService
         );
     }
 
+    /** Rule changes require Direction identity, the specific M11 grant, base policy edit, and locality scope. */
+    public static function authorizeIncidenceAuthorizationRules(?int $requestedLocalityId): array
+    {
+        $rules = self::authorizeM11StationCapability(
+            $requestedLocalityId,
+            'editar',
+            ChecadorV2PermissionService::ATTENDANCE_POLICY_READ,
+            ChecadorV2PermissionService::INCIDENCE_AUTHORIZATION_EDIT,
+            'incidence_authorization_rules'
+        );
+        if (!($rules['allowed'] ?? false) || (int) ($rules['position_id'] ?? 0) !== self::DIRECCION_OPERACIONES_PUESTO_ID) {
+            return ['allowed' => false, 'reason' => 'direction_rules_permission_required', 'workplaces' => []];
+        }
+        $policyEdit = self::authorizeAttendancePolicy($requestedLocalityId, 'editar');
+        if (!($policyEdit['allowed'] ?? false) || (int) ($policyEdit['position_id'] ?? 0) !== self::DIRECCION_OPERACIONES_PUESTO_ID) {
+            return ['allowed' => false, 'reason' => 'direction_policy_edit_permission_required', 'workplaces' => []];
+        }
+        return $rules;
+    }
+
     /** Reader application profiles are independently permissioned and station-scoped. */
     public static function authorizeReaderProfiles(?int $requestedLocalityId, string $action = 'leer'): array
     {
@@ -916,12 +937,7 @@ final class ChecadorAccessService
         return array_values(array_unique($ids));
     }
 
-    /**
-     * Resolve a lifecycle capability and the same canonical workplace scope
-     * used by the Checador shell. Missing or malformed dedicated ACLs deny.
-     *
-     * @return array{allowed:bool,reason:string,workplaces:array<int,array{id:int,nombre:string}>,namespace?:string}
-     */
+    /** Resolve an M06 lifecycle capability by the approved position matrix and canonical Checador scope. */
     public static function authorizeLifecycle(?int $requestedLocalityId, string $action): array
     {
         $deny = static fn(string $reason): array => [
@@ -939,27 +955,34 @@ final class ChecadorAccessService
         }
 
         try {
-            $user = Auth::user();
-            if (!$user) return $deny('unauthenticated');
-            $namespace = $action === 'resolve'
-                ? self::RESOLUTION_MODULE_KEY
-                : self::AUTHORIZATION_MODULE_KEY;
-            $permissions = ModuloDptoOperativoService::getPermiso((int) $user->id, $namespace);
-            $allowed = $action === 'revoke'
-                ? !empty($permissions['eliminar']) || !empty($permissions['editar'])
-                : !empty($permissions['editar']);
-            if (!$allowed) {
-                return $deny('lifecycle_permission_denied');
+            $authenticated = Auth::user();
+            if (!$authenticated || !Auth::check()) return $deny('unauthenticated');
+            $user = Usuario::query()->where('id', (int) $authenticated->id)->where('estatus', 0)->first();
+            if (!$user) return $deny('inactive_user');
+            $positionId = (int) ($user->id_puesto ?? 0);
+            if (!self::lifecyclePositionAllows($positionId, $action)) {
+                return $deny($action === 'resolve' ? 'manager_position_required' : 'direction_position_required');
             }
             return [
                 'allowed' => true,
                 'reason' => 'authorized',
                 'workplaces' => $scope['workplaces'],
-                'namespace' => $namespace,
+                'capability' => $action,
             ];
         } catch (Throwable) {
             return $deny('authorization_lookup_failed');
         }
+    }
+
+    /** M06 lifecycle grants are functional capabilities, not physical ACL modules. */
+    private static function lifecyclePositionAllows(int $positionId, string $action): bool
+    {
+        $requiredPosition = match ($action) {
+            'resolve' => self::ENCARGADO_PUESTO_ID,
+            'authorize', 'reject', 'revoke' => self::DIRECCION_OPERACIONES_PUESTO_ID,
+            default => null,
+        };
+        return $requiredPosition !== null && $positionId === $requiredPosition;
     }
 
     /** M06 read uses the existing institutional Checador ACL and canonical locality scope. */
@@ -1048,10 +1071,7 @@ final class ChecadorAccessService
         }
     }
 
-    /**
-     * Explicit final FALTA authorization requires the dedicated
-     * authorization namespace; evaluation permission alone is insufficient.
-     */
+    /** Explicit human FALTA confirmation is Direction-only under B01. */
     public static function authorizeFalta(?int $requestedLocalityId = null): array
     {
         $scope = self::authorize($requestedLocalityId);
@@ -1059,7 +1079,7 @@ final class ChecadorAccessService
             return $scope;
         }
         if ((int) ($scope['position_id'] ?? 0) !== self::DIRECCION_OPERACIONES_PUESTO_ID) {
-            return ['allowed' => false, 'reason' => 'falta_direction_role_required', 'workplaces' => []];
+            return ['allowed' => false, 'reason' => 'falta_role_required', 'workplaces' => []];
         }
         try {
             $user = Auth::user();
@@ -1075,6 +1095,24 @@ final class ChecadorAccessService
                 'reason' => 'authorized',
                 'workplaces' => $scope['workplaces'],
             ];
+        } catch (Throwable) {
+            return ['allowed' => false, 'reason' => 'authorization_lookup_failed', 'workplaces' => []];
+        }
+    }
+
+    /** B03 adjustment writes require the effective module edit permission and station scope. */
+    public static function authorizeAdjustmentWrite(?int $requestedLocalityId = null): array
+    {
+        $scope = self::authorize($requestedLocalityId);
+        if (!($scope['allowed'] ?? false)) return $scope;
+        try {
+            $user = Auth::user();
+            if (!$user) return ['allowed' => false, 'reason' => 'unauthenticated', 'workplaces' => []];
+            $permission = ModuloDptoOperativoService::getPermiso((int) $user->id, self::ADJUSTMENT_MODULE_KEY);
+            if (empty($permission['editar'])) {
+                return ['allowed' => false, 'reason' => 'adjustment_permission_denied', 'workplaces' => []];
+            }
+            return ['allowed' => true, 'reason' => 'authorized', 'workplaces' => $scope['workplaces']];
         } catch (Throwable) {
             return ['allowed' => false, 'reason' => 'authorization_lookup_failed', 'workplaces' => []];
         }

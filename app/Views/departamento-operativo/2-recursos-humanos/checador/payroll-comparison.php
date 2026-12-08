@@ -337,7 +337,8 @@ $filters = is_array($filters ?? null) ? $filters : [];
                     <h2 class="modal-title fs-5 text-white" id="payroll-comparison-search-title"><i class="ti ti-search me-1" aria-hidden="true"></i>Buscar comparación</h2>
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Cerrar"></button>
                 </div>
-                <form method="get" action="/departamento-operativo/recursos-humanos/checador/comparacion-nomina" data-payroll-comparison-form>
+                <form method="post" action="/departamento-operativo/recursos-humanos/checador/comparacion-nomina" data-payroll-comparison-form>
+                    <input type="hidden" name="_csrf_token" value="<?= $e(\App\Core\CsrfToken::token()) ?>">
                     <input type="hidden" name="workplace_id" value="<?= (int) $selectedWorkplaceId ?>">
                     <input type="hidden" name="period_type" value="<?= $e($periodType ?? 'fortnight') ?>">
                     <div class="modal-body">

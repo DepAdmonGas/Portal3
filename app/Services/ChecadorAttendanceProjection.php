@@ -11,6 +11,87 @@ use Throwable;
 /** Projects only the API's explicit P3-H role and segment metadata. */
 final class ChecadorAttendanceProjection
 {
+    /** Require the current persisted M06 application, not merely an ACTIVE M06 revision. */
+    public static function hasEffectiveAuthorizedLateness(array $incidences, array $automaticLateness, int $workerId, int $workplaceId, string $date): bool
+    {
+        $latenessStatus = strtoupper(trim((string) ($automaticLateness['status'] ?? '')));
+        $policyId = filter_var($automaticLateness['policy_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if ($workerId < 1 || $workplaceId < 1 || !self::isCivilDate($date)
+            || !in_array($latenessStatus, ['RETARDO', 'PROVISIONAL'], true)
+            || $policyId === false || ($automaticLateness['m06_justified'] ?? null) !== true) return false;
+
+        foreach ($incidences as $item) {
+            if (!is_array($item)) continue;
+            $range = is_array($item['date_range'] ?? null) ? $item['date_range'] : [];
+            $start = $item['start_date'] ?? $range['start_date'] ?? null;
+            $end = $item['end_date'] ?? $range['end_date'] ?? null;
+            $currentRevision = filter_var($item['current_revision'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            $revisions = is_array($item['revisions'] ?? null) ? $item['revisions'] : [];
+            $scope = $item['scope'] ?? null;
+            $activeRevision = null;
+            foreach ($revisions as $revision) {
+                if (is_array($revision) && (int) ($revision['revision_number'] ?? 0) === $currentRevision) {
+                    $activeRevision = $revision;
+                    break;
+                }
+            }
+            if ((int) ($item['worker_id'] ?? 0) === $workerId
+                && (int) ($item['workplace_id'] ?? 0) === $workplaceId
+                && ($item['category'] ?? null) === 'AUTHORIZED_LATENESS'
+                && ($item['current_status'] ?? $item['status'] ?? null) === 'ACTIVE'
+                && $currentRevision !== false && is_array($activeRevision)
+                && ($activeRevision['status'] ?? null) === 'ACTIVE'
+                && (int) ($activeRevision['policy_id'] ?? 0) === $policyId
+                && in_array($scope, ['WORKER', 'WORKPLACE'], true)
+                && is_string($start) && self::isCivilDate($start) && $start <= $date
+                && is_string($end) && self::isCivilDate($end) && $end >= $date) return true;
+        }
+        return false;
+    }
+
+    /** Map only persisted administrative/M11 effects into concise user-facing labels. */
+    public static function administrativeEffectLabels(array $row): array
+    {
+        $evaluation = is_array($row['administrative_evaluation'] ?? null) ? $row['administrative_evaluation'] : [];
+        $lateness = is_array($row['automatic_lateness'] ?? null) ? $row['automatic_lateness'] : [];
+        $labels = [];
+        $evaluationStatus = strtoupper(trim((string) ($evaluation['status'] ?? '')));
+        foreach ([
+            'PERMISSION_APPLIED' => 'Permiso aplicado',
+            'VACATION_APPLIED' => 'Vacaciones aplicadas',
+            'DISABILITY_APPLIED' => 'Incapacidad aplicada',
+        ] as $status => $label) {
+            if ($evaluationStatus === $status) $labels[] = $label;
+        }
+        $latenessStatus = strtoupper(trim((string) ($lateness['status'] ?? '')));
+        $indicator = strtoupper(trim((string) ($lateness['provisional_indicator'] ?? '')));
+        if ($latenessStatus === 'RETARDO') {
+            $labels[] = !empty($lateness['justified']) ? 'Retardo justificado' : 'Retardo';
+        } elseif ($latenessStatus === 'PROVISIONAL' && $indicator === 'POSIBLE_RETARDO') {
+            $labels[] = 'Posible retardo';
+        } elseif ($latenessStatus === 'PROVISIONAL' && $indicator === 'SIN_POSIBLE_RETARDO') {
+            $labels[] = 'Dentro de tolerancia';
+        }
+        if (($row['authorized_early_departure'] ?? null) === true) $labels[] = 'Salida justificada';
+        return array_values(array_unique($labels));
+    }
+
+    /** Keep protected or unresolved daily states ahead of administrative overlays in P03. */
+    public static function weeklyAdministrativeStatusLabel(array $row): ?string
+    {
+        if (in_array((string) ($row['status'] ?? ''), [
+            'ambiguous', 'review', 'pending_review', 'journey_unavailable', 'punches_unavailable',
+            'calculation_unavailable', 'day_off_recorded', 'day_off_marked', 'unscheduled_marked',
+        ], true)) return null;
+        $evaluation = is_array($row['administrative_evaluation'] ?? null) ? $row['administrative_evaluation'] : [];
+        $evaluationStatus = strtoupper(trim((string) ($evaluation['status'] ?? '')));
+        $humanStatus = strtoupper(trim((string) ($evaluation['human_review_status'] ?? '')));
+        if ($evaluationStatus === 'FALTA' && $humanStatus !== 'REVIEWED_REJECTED') return 'Falta registrada';
+        if ($evaluationStatus === 'REVIEW_REQUIRED' || $humanStatus === 'PENDING_REVIEW') return null;
+        $labels = self::administrativeEffectLabels($row);
+        return $labels === [] ? null : implode(' · ', $labels);
+    }
+
     /** Describe only associations validated against the current persisted P1. */
     public static function recognizedAttendance(?array $journey, array $slots, string $status, ?int $now = null): ?string
     {
@@ -173,6 +254,35 @@ final class ChecadorAttendanceProjection
             }
         }
 
+        // Keep the earliest persisted event available separately from J1 slot
+        // associations. Callers may show it as observed evidence when no
+        // schedule/association exists, without presenting it as a classified
+        // ENTRY or changing the canonical pairing.
+        $firstObserved = null;
+        $firstObservedTimestamp = null;
+        $ambiguousFirstObserved = false;
+        foreach ($sourceEvents as $event) {
+            $occurredAt = trim((string) ($event['ocurrido_at_utc'] ?? $event['captured_at_utc'] ?? ''));
+            if ($occurredAt === '') continue;
+            try {
+                $occurred = new DateTimeImmutable($occurredAt, new DateTimeZone('UTC'));
+                $local = self::localTime($event, $timezone);
+                if ($local === null) continue;
+                $event['local_time'] = is_array($event['local_time'] ?? null) ? $event['local_time'] : $local;
+                $timestamp = $occurred->getTimestamp();
+                if ($firstObservedTimestamp === null || $timestamp < $firstObservedTimestamp) {
+                    $firstObservedTimestamp = $timestamp;
+                    $firstObserved = ['event' => $event, 'local' => $local];
+                    $ambiguousFirstObserved = false;
+                } elseif ($timestamp === $firstObservedTimestamp) {
+                    $ambiguousFirstObserved = true;
+                }
+            } catch (Throwable) {
+                continue;
+            }
+        }
+        if ($ambiguousFirstObserved) $firstObserved = null;
+
         foreach ($ambiguousPersistedJourney ? [] : $slotEvents as $event) {
             if (!is_array($event)) {
                 continue;
@@ -196,7 +306,10 @@ final class ChecadorAttendanceProjection
             if (!isset($classifiedIds[$eventKey])) {
                 if (!is_array($event['local_time'] ?? null)) $event['local_time'] = self::localTime($event, $timezone);
                 if ($ambiguousPersistedJourney) {
-                    unset($event['pairing_role'], $event['segment_ordinal']);
+                    $nonDirectionalRole = strtoupper(trim((string) ($event['pairing_role'] ?? '')));
+                    if (!in_array($nonDirectionalRole, ['SURPLUS', 'UNMATCHED'], true)) {
+                        unset($event['pairing_role'], $event['segment_ordinal']);
+                    }
                 }
                 $extra[] = $event;
             }
@@ -244,6 +357,10 @@ final class ChecadorAttendanceProjection
             'full_name' => (string) ($profile['full_name'] ?? 'Nombre no disponible'),
             'employee_number' => $profile['employee_number'] ?? null,
             'observed_count' => $observedCount,
+            'first_observed_event' => $firstObserved === null ? null : [
+                'event' => $firstObserved['event'],
+                'time_local' => $firstObserved['local'],
+            ],
             'evaluated' => is_array($journey) && is_bool($journey['evaluated'] ?? null) ? $journey['evaluated'] : null,
             'evaluated_raw_event_count' => is_array($journey) && is_int($journey['evaluated_raw_event_count'] ?? null)
                 ? $journey['evaluated_raw_event_count'] : null,
@@ -269,6 +386,13 @@ final class ChecadorAttendanceProjection
         }
         $encoded = json_encode($event, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         return $encoded === false ? 'fallback:' . $fallback : 'payload:' . hash('sha256', $encoded);
+    }
+
+    private static function isCivilDate(string $date): bool
+    {
+        $parsed = DateTimeImmutable::createFromFormat('!Y-m-d', $date, new DateTimeZone('UTC'));
+        return $parsed !== false && $parsed->format('Y-m-d') === $date
+            && !array_filter(DateTimeImmutable::getLastErrors() ?: []);
     }
 
     /** Format an already-resolved event timezone; callers must resolve it from an authorized source. */

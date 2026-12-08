@@ -156,7 +156,7 @@ $navigationMethod = $navigationMethodStart === false ? '' : substr($controller, 
 $historyMethodStart = strpos($controller, 'private function renderScheduleHistory(');
 $historyMethod = $historyMethodStart === false ? '' : substr($controller, $historyMethodStart, (strpos($controller, 'private static function scheduleHistoryErrorMessage', $historyMethodStart) ?: strlen($controller)) - $historyMethodStart);
 $assert(str_contains($routes, "'/recursos-humanos/checador/horarios-turnos', Route::auth(['ChecadorController', 'scheduleHistory'])")
-    && str_contains($historyRouteMethod, '$this->renderDashboardWorkspace(null, true)')
+    && str_contains($historyRouteMethod, '$this->renderDashboardWorkspace(null, true, Request::method() === \'POST\' ? $query : null)')
     && str_contains($historyMethod, "ChecadorAccessService::authorizeScheduling(\$workplaceId, 'leer')"), 'V8C15 clean history route is authenticated and server-authorizes schedule reads');
 $assert(!str_contains($routes, 'horarios-turnos/trabajadores')
     && !str_contains($controller, 'scheduleHistoryWorkers')
@@ -189,20 +189,23 @@ $assert(str_contains($navigationMethod, "'href' => \$base . '/horarios-turnos'")
     && !str_contains($indexMethod, '$this->renderDashboardWorkspace(null)'), 'V8C20 directory uses a clean route and the legacy query only redirects');
 $assert(str_contains($controller, 'scheduleHistoryQueryParameters')
     && str_contains($view, "'/departamento-operativo/recursos-humanos/checador/horarios-turnos'")
-    && str_contains($view, "\$historyQuery['worker_id']")
+    && str_contains($view, 'name="worker_id" value="<?= (int) $selectedWorkerId ?>"')
+    && str_contains($view, 'name="date" value="<?= htmlspecialchars((string) $selectedDate')
     && str_contains($controller, "\$query['page'] ?? 1")
     && !str_contains($view, 'schedule_history_page')
     && !str_contains($view, "'schedule_history' => '1'")
-    && str_contains($weeklyView, '/checador/horarios-turnos?')
+    && str_contains($weeklyView, 'method="post" action="/departamento-operativo/recursos-humanos/checador/horarios-turnos"')
+    && str_contains($weeklyView, 'name="_csrf_token"')
     && !str_contains($weeklyView, 'schedule_history='), 'V8C20A canonical history filters, pagination and weekly links do not use screen-selection flags');
 $assert(str_contains($templateAdminView, 'Turnos disponibles') && str_contains($templateAdminView, 'id="m04-template-table"')
     && str_contains($controller, 'new ChecadorShiftTemplateSqlReadService(null, ChecadorShiftTemplateSqlWriteService::CONNECTION_NAME)')
-    && str_contains($controller, 'getShiftTemplates($currentUser, $workplaceId, 1, 200)')
+    && str_contains($controller, 'getShiftTemplates($currentUser, $workplaceId, $catalogPage, 200, $scope)')
     && str_contains($controller, 'getShiftTemplateVersion(')
     && str_contains($templateScript, 'pageLength: 25'), 'V8C20B schedule catalog is rendered from authorized, locality-scoped SQL reads with its current DataTable');
 $assert(str_contains($weeklyView, 'Ver historial')
-    && str_contains($weeklyView, "'worker_id' => \$workerId, 'date' => (string) \$weekStart")
-    && str_contains($weeklyView, '/checador/horarios-turnos?'), 'V8C20C each weekly worker row links directly to the clean, selected-worker history route');
+    && str_contains($weeklyView, 'name="worker_id" value="<?= $workerId ?>"')
+    && str_contains($weeklyView, 'name="date" value="<?= htmlspecialchars((string) $weekStart')
+    && !str_contains($weeklyView, '/checador/horarios-turnos?'), 'V8C20C each weekly worker row submits selected-worker history filters to the clean route');
 $assert(str_contains($historyMethod, 'checador.schedule-history.templates.init.js')
     && !str_contains($historyMethod, 'select2.full.min.js')
     && str_contains($templateAdminView, 'x-data="m04TurnCreation()"')

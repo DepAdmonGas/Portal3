@@ -6,6 +6,7 @@
     var reportPath = checadorPath + '/reporte';
     var journeysPath = checadorPath + '/jornadas';
     var payrollComparisonPath = checadorPath + '/comparacion-nomina';
+    var scheduleWeekPath = checadorPath + '/programacion-semanal';
 
     function isCivilDate(value) {
         if (!/^\d{4}-\d{2}-\d{2}$/.test(value || '')) return false;
@@ -48,21 +49,11 @@
         // from session context; the server validates and normalizes legacy
         // workplace_id links before rendering M01.
         if (isJourneys) {
-            url.searchParams.set('workplace_id', nextStationId);
-            if (stationChanged) {
-                ['start_date', 'end_date', 'worker_id', 'page']
-                    .forEach(function (key) { url.searchParams.delete(key); });
-            }
-            return url.toString();
+            return new URL(journeysPath, window.location.origin).toString();
         }
 
         if (isPayrollComparison) {
-            url.searchParams.set('workplace_id', nextStationId);
-            if (stationChanged) {
-                ['worker_id', 'year', 'period_type', 'period_number', 'compare', 'load_roster']
-                    .forEach(function (key) { url.searchParams.delete(key); });
-            }
-            return url.toString();
+            return new URL(payrollComparisonPath, window.location.origin).toString();
         }
 
         url.searchParams.delete('workplace_id');
@@ -107,12 +98,36 @@
         ? ModuleStationSelector
         : window.ModuleStationSelector;
     var currentPath = window.location.pathname.replace(/\/$/, '');
-    if (!selectorApi || (currentPath !== dailyPath && currentPath !== reportPath && currentPath !== journeysPath && currentPath !== payrollComparisonPath)) return;
+    if (!selectorApi || (currentPath !== dailyPath && currentPath !== reportPath && currentPath !== journeysPath && currentPath !== payrollComparisonPath && currentPath !== scheduleWeekPath)) return;
 
     // Persist the server-authorized context first, then replace the URL so its
     // explicit workplace_id cannot override that context on the next request.
     selectorApi.init('checador', {
         customReload: function (selector) {
+            if (window.location.pathname.replace(/\/$/, '') === scheduleWeekPath) {
+                var form = document.createElement('form');
+                form.method = 'post';
+                form.action = scheduleWeekPath;
+                var token = document.querySelector('meta[name="csrf-token"]');
+                var week = document.getElementById('checador-week-start');
+                if (token && token.content) {
+                    var csrfInput = document.createElement('input');
+                    csrfInput.type = 'hidden';
+                    csrfInput.name = '_csrf_token';
+                    csrfInput.value = token.content;
+                    form.appendChild(csrfInput);
+                }
+                if (week && week.value) {
+                    var weekInput = document.createElement('input');
+                    weekInput.type = 'hidden';
+                    weekInput.name = 'week_start';
+                    weekInput.value = week.value;
+                    form.appendChild(weekInput);
+                }
+                document.body.appendChild(form);
+                form.submit();
+                return;
+            }
             var url = buildUrl(window.location.href, selector.selector ? selector.selector.value : '');
             window.location.assign(url);
         }

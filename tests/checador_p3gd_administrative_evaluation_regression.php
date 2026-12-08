@@ -102,7 +102,16 @@ $service = $make([
 ], $history);
 $normal = $service->executeAdministrativeEvaluation($user, 41, 7, '2026-10-13', 'eval-normal-1', 55);
 $readback = $service->readAdministrativeEvaluation($user, 41, 7, '2026-10-13');
-$falta = $service->executeAdministrativeEvaluation($user, 41, 7, '2026-10-13', 'eval-falta-1', 55, true);
+$falta = $service->executeAdministrativeEvaluation(
+    $user,
+    41,
+    7,
+    '2026-10-13',
+    'eval-falta-1',
+    55,
+    true,
+    'Revisión humana: evidencia documental confirmada para el cierre de asistencia.'
+);
 $normalRequest = $history[0]['request'];
 $normalBody = json_decode((string) $normalRequest->getBody(), true);
 $faltaRequest = $history[2]['request'];
@@ -121,9 +130,10 @@ $faltaAuthorizationEnd = $faltaAuthorizationStart === false ? false : strpos($ac
 $faltaAuthorizationSource = $faltaAuthorizationStart !== false && $faltaAuthorizationEnd !== false
     ? substr($accessSource, $faltaAuthorizationStart, $faltaAuthorizationEnd - $faltaAuthorizationStart)
     : '';
-$assert(str_contains($faltaAuthorizationSource, 'DIRECCION_OPERACIONES_PUESTO_ID')
-    && str_contains($faltaAuthorizationSource, 'falta_direction_role_required'),
-    'final FALTA authorization requires Dirección role in addition to its dedicated effective edit grant');
+$assert(!str_contains($faltaAuthorizationSource, 'ENCARGADO_PUESTO_ID')
+    && str_contains($faltaAuthorizationSource, 'DIRECCION_OPERACIONES_PUESTO_ID')
+    && str_contains($faltaAuthorizationSource, 'falta_role_required'),
+    'human FALTA confirmation is Direction-only under B01 with its dedicated effective edit grant');
 $assert(str_contains($controllerSource, 'authorizeFalta ?') && str_contains($controllerSource, "'authorize_falta'"), 'P3GPD08 resolution-only users cannot submit FALTA through the normal action');
 $assert(!str_contains($viewSource, 'authorize_falta')
     && !str_contains($viewSource, 'Autorizar FALTA')
@@ -131,6 +141,7 @@ $assert(!str_contains($viewSource, 'authorize_falta')
     && str_contains($evaluationControllerMethodSource, 'authorizeFalta($workplaceId)'), 'P3GPD09 M07 exposes no FALTA control; the separate P3-G handler requires explicit confirmation and authorization');
 $assert(!array_key_exists('authorize_falta', $normalBody), 'P3GPD10 normal evaluation omits authorize_falta by default');
 $assert(($faltaBody['authorize_falta'] ?? false) === true, 'P3GPD11 explicit FALTA action sends authorize_falta=true');
+$assert(($faltaBody['human_decision_reason'] ?? '') === 'Revisión humana: evidencia documental confirmada para el cierre de asistencia.', 'P3GPD11A explicit FALTA action carries its required human decision reason');
 $assert(($normalBody['worker_id'] ?? 0) === 41 && ($normalBody['workplace_id'] ?? 0) === 7 && ($normalBody['work_date'] ?? '') === '2026-10-13', 'P3GPD12 exact canonical worker/workplace/date fields are sent');
 $assert(($normalBody['expected_calculation_revision_id'] ?? 0) === 55, 'P3GPD13 exact persisted calculation reference is sent');
 $assert($normalRequest->getUri()->getPath() === '/api/v2/administrative-evaluations/evaluate', 'P3GPD14 exact API command path is used');
@@ -150,7 +161,11 @@ $assert(str_contains($viewSource, '$typeLabel(')
     && str_contains($viewSource, 'Evaluaciones vinculadas')
     && str_contains($adjustmentSqlSource, 'Reload each selected logical adjustment without date predicates')
     && str_contains($adjustmentSqlSource, 'historyRows'), 'P3GPD46 M07 presents the complete persisted revision chain and its verified evaluation links');
-$assert(!str_contains($routesSource, '/ajustes/') && !str_contains($viewSource, 'name="adjustment_type"'), 'P3GPD47 no unsupported adjustment command route or form is exposed');
+$assert(str_contains($routesSource, "'/recursos-humanos/checador/ajustes/crear'")
+    && str_contains($controllerSource, 'authorizeAdjustmentWrite($workplaceId)')
+    && str_contains($controllerSource, 'administrativeAdjustmentApiPostOperationsEnabled()')
+    && !str_contains($viewSource, 'name="adjustment_type"'),
+    'P3GPD47 the separate B03 adjustment command remains authenticated, scope/permission checked and gated; no unsupported P3G form is exposed');
 $assert(array_key_exists('policy_rule_version', $readback['data']['evaluation']) && $readback['data']['evaluation']['policy_rule_version'] === null, 'P3GPD19 null policy_rule_version is not fabricated');
 $assert(str_contains($controllerSource, 'readAdministrativeEvaluation($user, $workerId, $workplaceId, $date)'), 'P3GPD20 successful POST triggers canonical GET readback');
 $assert(str_contains($controllerSource, 'retry_idempotency_key') && str_contains($evaluationFeedbackSource = $controllerSource, 'evaluationFeedback'), 'P3GPD21 transport retry retains the same idempotency identity');

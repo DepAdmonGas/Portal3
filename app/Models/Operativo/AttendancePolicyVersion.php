@@ -18,7 +18,7 @@ final class AttendancePolicyVersion extends Model
         'workplace_id', 'policy_version', 'effective_from_local_date', 'timezone_id',
         'retardo_tolerance_minutes', 'incidence_deadline_days', 'early_entry_allowed_minutes',
         'duplicate_punch_window_minutes', 'exit_priority_window_minutes', 'actor_portal_user_id',
-        'source', 'idempotency_key',
+        'source', 'idempotency_key', 'incidence_authorization_rules_json',
     ];
 
     protected $casts = [
@@ -56,9 +56,26 @@ final class AttendancePolicyVersion extends Model
             'early_entry_allowed_minutes' => $this->early_entry_allowed_minutes,
             'duplicate_punch_window_minutes' => $this->duplicate_punch_window_minutes,
             'exit_priority_window_minutes' => $this->exit_priority_window_minutes,
+            'incidence_authorization_rules' => self::decodeIncidenceAuthorizationRules(
+                $this->incidence_authorization_rules_json ?? null
+            ),
             'actor_portal_user_id' => (int) $this->actor_portal_user_id,
             'source' => (string) $this->source,
             'created_at_utc' => (string) $this->created_at_utc,
         ];
+    }
+
+    /** Return only the complete canonical six-rule map; malformed history fails closed. */
+    private static function decodeIncidenceAuthorizationRules(mixed $json): ?array
+    {
+        if (!is_string($json) || $json === '') return null;
+        $rules = json_decode($json, true);
+        $types = [
+            'AUTHORIZED_LATENESS', 'AUTHORIZED_EARLY_DEPARTURE', 'VACATION',
+            'PERMISSION', 'DISABILITY', 'OFFICIAL_MISSION',
+        ];
+        if (!is_array($rules) || array_is_list($rules) || count($rules) !== count($types)) return null;
+        foreach ($types as $type) if (!array_key_exists($type, $rules) || !is_bool($rules[$type])) return null;
+        return $rules;
     }
 }

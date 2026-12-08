@@ -15,6 +15,19 @@ $attendancePolicyState = [
 ];
 $attendancePolicy = $policyData;
 $activeAttendancePolicy = $policyRecord;
+$persistedIncidencePolicyData = is_array($persistedIncidencePolicy ?? null) ? $persistedIncidencePolicy : ['status' => 'unavailable', 'policy' => null];
+$persistedIncidenceRules = is_array($persistedIncidencePolicyData['policy']['incidence_authorization_rules'] ?? null)
+    ? $persistedIncidencePolicyData['policy']['incidence_authorization_rules'] : null;
+$nextPersistedIncidencePolicy = is_array($persistedIncidencePolicyData['next_policy'] ?? null)
+    ? $persistedIncidencePolicyData['next_policy'] : null;
+$nextPersistedIncidenceRules = is_array($nextPersistedIncidencePolicy['incidence_authorization_rules'] ?? null)
+    ? $nextPersistedIncidencePolicy['incidence_authorization_rules'] : null;
+$initialApprovedIncidenceRules = [
+    'AUTHORIZED_LATENESS' => false, 'AUTHORIZED_EARLY_DEPARTURE' => false,
+    'VACATION' => true, 'PERMISSION' => true, 'DISABILITY' => true, 'OFFICIAL_MISSION' => true,
+];
+$incidenceRulesEditorValues = $persistedIncidenceRules
+    ?? (($persistedIncidencePolicyData['status'] ?? '') === 'not_configured' ? $initialApprovedIncidenceRules : []);
 $latestAttendancePolicy = [];
 $attendancePolicyFormDefaults = [
     'retardo_tolerance_minutes' => isset($policyRecord['retardo_tolerance_minutes']) ? (string) $policyRecord['retardo_tolerance_minutes'] : '',
@@ -27,6 +40,7 @@ $policyHistoryComplete = false;
 $canReadAttendancePolicy = !empty($permissions['policy_read']);
 $canEditAttendancePolicy = !empty($permissions['policy_edit']);
 $attendancePolicyPostEnabled = !empty($attendancePolicyWritesEnabled);
+$canEditIncidenceAuthorizationRules = !empty($canEditIncidenceAuthorizationRules);
 $canReadReaderProfiles = !empty($permissions['reader_profile_read']);
 $canEditReaderProfiles = !empty($permissions['reader_profile_edit']);
 $canReadPositionCatalog = !empty($permissions['positions_read']);
@@ -318,6 +332,44 @@ $readerProfileItemsJson = htmlspecialchars(
                 <div class="table-responsive mt-3" x-show="history.length" x-cloak><h3 class="h6">Historial de versiones (hasta 200)</h3><table class="table table-striped table-bordered align-middle"><thead><tr><th>Versión</th><th>Vigencia</th><th>Tolerancia</th><th>Umbral posible falta</th><th>Incidencias</th><th>Entrada anticipada</th><th>Repetición</th><th>Salida prioritaria</th></tr></thead><tbody>
                     <template x-for="item in history" :key="item.id"><tr><td x-text="item.policy_version"></td><td x-text="item.effective_from_local_date"></td><td x-text="item.retardo_tolerance_minutes"></td><td x-text="item.possible_absence_threshold_minutes ?? 'Sin configurar'"></td><td x-text="item.incidence_deadline_days"></td><td x-text="item.early_entry_allowed_minutes ?? 'No configurado'"></td><td x-text="item.duplicate_punch_window_minutes ?? 'No configurado'"></td><td x-text="item.exit_priority_window_minutes ?? 'No configurado'"></td></tr></template>
                 </tbody></table></div>
+
+                <div class="mt-4" id="incidence-authorization-rules">
+                    <h3 class="h6 mb-2">Autorización de incidencias</h3>
+                    <p class="small text-muted">Reglas de la versión M11 vigente y de la próxima versión programada para la localidad.</p>
+                    <?php if (($persistedIncidencePolicyData['status'] ?? '') === 'ready'): ?>
+                        <?php $incidenceRuleLabels = [
+                            'AUTHORIZED_LATENESS' => 'Retardo autorizado',
+                            'AUTHORIZED_EARLY_DEPARTURE' => 'Salida anticipada autorizada',
+                            'VACATION' => 'Vacaciones',
+                            'PERMISSION' => 'Permiso',
+                            'DISABILITY' => 'Incapacidad',
+                            'OFFICIAL_MISSION' => 'Comisión oficial',
+                        ]; ?>
+                        <div class="table-responsive"><table class="table table-sm table-striped table-bordered align-middle mb-0">
+                            <thead><tr>
+                                <th>Tipo</th>
+                                <th>Vigente<?= is_array($persistedIncidencePolicyData['policy'] ?? null) ? ' · V' . (int) ($persistedIncidencePolicyData['policy']['policy_version'] ?? 0) . ' · desde ' . $esc($persistedIncidencePolicyData['policy']['effective_from_local_date'] ?? '') : '' ?></th>
+                                <th>Próxima<?= $nextPersistedIncidencePolicy !== null ? ' · V' . (int) ($nextPersistedIncidencePolicy['policy_version'] ?? 0) . ' · desde ' . $esc($nextPersistedIncidencePolicy['effective_from_local_date'] ?? '') : '' ?></th>
+                            </tr></thead><tbody>
+                                <?php foreach ($incidenceRuleLabels as $ruleCode => $ruleLabel): ?>
+                                    <tr><th scope="row"><?= $esc($ruleLabel) ?></th>
+                                        <td><?= is_array($persistedIncidencePolicyData['policy'] ?? null)
+                                            ? (is_array($persistedIncidenceRules) && array_key_exists($ruleCode, $persistedIncidenceRules) ? (!empty($persistedIncidenceRules[$ruleCode]) ? 'Sí' : 'No') : 'Sin configurar')
+                                            : 'Sin política vigente' ?></td>
+                                        <td><?= $nextPersistedIncidencePolicy === null ? 'No programada'
+                                            : (is_array($nextPersistedIncidenceRules) && array_key_exists($ruleCode, $nextPersistedIncidenceRules) ? (!empty($nextPersistedIncidenceRules[$ruleCode]) ? 'Sí' : 'No') : 'Sin configurar') ?></td>
+                                    </tr>
+                                <?php endforeach; ?>
+                            </tbody>
+                        </table></div>
+                    <?php elseif (($persistedIncidencePolicyData['status'] ?? '') === 'not_configured'): ?>
+                        <p class="alert alert-info py-2 mb-0" role="status">No hay una versión M11 persistida para esta localidad.</p>
+                    <?php elseif (($persistedIncidencePolicyData['status'] ?? '') === 'permission_denied'): ?>
+                        <p class="small text-muted mb-0">No tienes permiso para consultar estas reglas.</p>
+                    <?php else: ?>
+                        <p class="alert alert-warning py-2 mb-0" role="status">No fue posible leer las reglas M11 persistidas.</p>
+                    <?php endif; ?>
+                </div>
             <?php endif; ?>
 
             <?php if (!empty($canEditAttendancePolicy) && !empty($attendancePolicyPostEnabled) && ($demoMode ?? false) !== true): ?>
@@ -363,6 +415,27 @@ $readerProfileItemsJson = htmlspecialchars(
                                             <label class="form-label" for="policy-early">Entrada anticipada permitida (minutos)</label><input id="policy-early" class="form-control" type="number" min="0" max="10" step="1" name="early_entry_allowed_minutes" :value="(next || current)?.early_entry_allowed_minutes ?? ''" required><p class="small text-muted mb-2">Minutos antes del horario en que el trabajador puede registrar su entrada.</p>
                                             <label class="form-label" for="policy-duplicate">Intervalo de repetición (minutos)</label><input id="policy-duplicate" class="form-control" type="number" min="1" max="10" step="1" name="duplicate_punch_window_minutes" :value="(next || current)?.duplicate_punch_window_minutes ?? ''" required><p class="small text-muted mb-2">Minutos utilizados para identificar posibles marcaciones repetidas.</p>
                                             <label class="form-label" for="policy-exit">Ventana prioritaria de salida (minutos)</label><input id="policy-exit" class="form-control" type="number" min="30" max="120" step="1" name="exit_priority_window_minutes" :value="(next || current)?.exit_priority_window_minutes ?? ''" required><p class="small text-muted mb-0">Minutos anteriores al término del turno utilizados para priorizar la clasificación de salida.</p>
+                                        </div>
+                                        <div class="col-12">
+                                            <h5 class="h6">Autorización de incidencias</h5>
+                                            <p class="small text-muted">Sólo Dirección autorizada puede cambiar estas reglas. La versión se aplica prospectivamente.</p>
+                                            <?php $ruleLabelsForEditor = [
+                                                'AUTHORIZED_LATENESS' => 'Retardo autorizado',
+                                                'AUTHORIZED_EARLY_DEPARTURE' => 'Salida anticipada autorizada',
+                                                'VACATION' => 'Vacaciones', 'PERMISSION' => 'Permiso',
+                                                'DISABILITY' => 'Incapacidad', 'OFFICIAL_MISSION' => 'Comisión oficial',
+                                            ]; ?>
+                                            <div class="table-responsive"><table class="table table-sm table-bordered align-middle mb-0">
+                                                <thead><tr><th>Tipo de incidencia</th><th>Requiere autorización de Dirección</th></tr></thead><tbody>
+                                                    <?php foreach ($ruleLabelsForEditor as $type => $label): ?>
+                                                        <tr><th scope="row"><?= $esc($label) ?></th><td><select class="form-select form-select-sm" name="incidence_authorization_rules[<?= $esc($type) ?>]" <?= $canEditIncidenceAuthorizationRules ? 'required' : 'disabled aria-disabled="true"' ?>>
+                                                            <option value="" <?= !array_key_exists($type, $incidenceRulesEditorValues) ? 'selected' : '' ?>>Sin configurar</option>
+                                                            <option value="0" <?= array_key_exists($type, $incidenceRulesEditorValues) && $incidenceRulesEditorValues[$type] === false ? 'selected' : '' ?>>No</option>
+                                                            <option value="1" <?= array_key_exists($type, $incidenceRulesEditorValues) && $incidenceRulesEditorValues[$type] === true ? 'selected' : '' ?>>Sí</option>
+                                                        </select></td></tr>
+                                                    <?php endforeach; ?>
+                                                </tbody>
+                                            </table></div>
                                         </div>
                                         <div class="col-12">
                                             <div class="form-check">
@@ -832,14 +905,14 @@ $readerProfileItemsJson = htmlspecialchars(
                                 <ul class="pagination pagination-sm mb-0">
                                     <li class="page-item <?= empty($m11HistoryPagination['has_previous']) ? 'disabled' : '' ?>">
                                         <?php if (!empty($m11HistoryPagination['has_previous'])): ?>
-                                            <a class="page-link" href="<?= $esc($auditPageHref($auditPageNumber - 1)) ?>">Anterior</a>
+                                            <form method="post" action="/departamento-operativo/recursos-humanos/checador/configuracion" class="m-0"><input type="hidden" name="_csrf_token" value="<?= $esc(\App\Core\CsrfToken::token()) ?>"><input type="hidden" name="audit_page" value="<?= $auditPageNumber - 1 ?>"><button class="page-link" type="submit">Anterior</button></form>
                                         <?php else: ?>
                                             <span class="page-link">Anterior</span>
                                         <?php endif; ?>
                                     </li>
                                     <li class="page-item <?= empty($m11HistoryPagination['has_next']) ? 'disabled' : '' ?>">
                                         <?php if (!empty($m11HistoryPagination['has_next'])): ?>
-                                            <a class="page-link" href="<?= $esc($auditPageHref($auditPageNumber + 1)) ?>">Siguiente</a>
+                                            <form method="post" action="/departamento-operativo/recursos-humanos/checador/configuracion" class="m-0"><input type="hidden" name="_csrf_token" value="<?= $esc(\App\Core\CsrfToken::token()) ?>"><input type="hidden" name="audit_page" value="<?= $auditPageNumber + 1 ?>"><button class="page-link" type="submit">Siguiente</button></form>
                                         <?php else: ?>
                                             <span class="page-link">Siguiente</span>
                                         <?php endif; ?>

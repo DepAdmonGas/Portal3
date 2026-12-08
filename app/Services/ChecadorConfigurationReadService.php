@@ -7,6 +7,8 @@ namespace App\Services;
 use App\Models\Operativo\RhPuestos;
 use App\Models\Operativo\RhLocalidadesPerfil;
 use App\Models\Usuario;
+use App\Services\ChecadorShiftTemplateSqlReadService;
+use App\Services\ChecadorWeeklyScheduleSqlReadService;
 use Illuminate\Database\Capsule\Manager as Capsule;
 use Throwable;
 
@@ -279,59 +281,81 @@ final class ChecadorConfigurationReadService
     {
         if (!$allowed) return ['status' => 'permission_denied', 'items' => [], 'message' => 'Se requiere el permiso de lectura de programación de Checador.'];
         try {
-            $reader = new ChecadorDailyReadService();
-            // The caller supplies only the selected, server-authorized canonical
-            // locality. API V2 validates it again and scopes both list and detail reads.
-            $pageSize = 100;
-            $maximumPages = 10;
+            if ($demoMode) {
+                $fixture = (new ChecadorDailyReadService())->getShiftTemplates($user, 1, 200, $workplaceId);
+                return ($fixture['ok'] ?? false)
+                    ? ['status' => 'demo_fixture', 'items' => $fixture['data']['items'] ?? [], 'message' => 'Catálogo sintético local; no representa plantillas persistidas.']
+                    : ['status' => 'unavailable', 'items' => [], 'message' => 'No fue posible cargar el catálogo sintético local.'];
+            }
+            $catalogAccess = ChecadorAccessService::authorizeShiftTemplateCatalogRead($workplaceId);
+            if (!($catalogAccess['allowed'] ?? false)) {
+                return ['status' => 'permission_denied', 'items' => [], 'message' => 'No tienes autorización para consultar las plantillas de este centro.'];
+            }
+            $reader = new ChecadorShiftTemplateSqlReadService();
+            $pageSize = 200;
+            $maximumPages = 5;
             $items = [];
-            $allPagesRead = false;
-            for ($page = 1; $page <= $maximumPages; $page++) {
-                $templates = $reader->getShiftTemplates($user, $page, $pageSize, $workplaceId);
-                if (!($templates['ok'] ?? false)) {
-                    return ['status' => 'unavailable', 'items' => [], 'message' => 'El catálogo contractual de plantillas no está disponible.'];
-                }
-                $pageItems = $templates['data']['items'] ?? [];
-                foreach ($pageItems as $template) {
-                    $scope = strtoupper((string) ($template['scope'] ?? ''));
-                    $stationId = $template['id_estacion'] ?? null;
-                    if (!in_array($scope, ['GLOBAL', 'STATION'], true)
-                        || ($scope === 'GLOBAL' && $stationId !== null)
-                        || ($scope === 'STATION' && (int) $stationId !== $workplaceId)) {
-                        return ['status' => 'unavailable', 'items' => [], 'message' => 'La API devolvió una plantilla fuera del alcance canónico seleccionado.'];
+            $scopes = ['STATION'];
+            if (($catalogAccess['include_global_templates'] ?? false) === true) $scopes[] = 'GLOBAL';
+            foreach ($scopes as $scope) {
+                $scopeItems = [];
+                $allPagesRead = false;
+                $detailsComplete = true;
+                for ($page = 1; $page <= $maximumPages; $page++) {
+                    $templates = $reader->getShiftTemplates($user, $workplaceId, $page, $pageSize, $scope);
+                    if (!($templates['ok'] ?? false)) {
+                        $kind = (string) ($templates['error']['kind'] ?? 'schedule_templates_unavailable');
+                        return ['status' => $kind === 'permission_denied' ? 'permission_denied' : 'unavailable',
+                            'items' => [], 'message' => 'El catálogo SQL de plantillas no está disponible.'];
+                    }
+                    $pageItems = $templates['data']['items'] ?? null;
+                    if (!is_array($pageItems)) return ['status' => 'unavailable', 'items' => [], 'message' => 'La lectura SQL del catálogo no devolvió una lista válida.'];
+                    foreach ($pageItems as $template) {
+                        if (!is_array($template)
+                            || strtoupper((string) ($template['scope'] ?? '')) !== $scope
+                            || ($scope === 'GLOBAL' && ($template['id_estacion'] ?? null) !== null)
+                            || ($scope === 'STATION' && (int) ($template['id_estacion'] ?? 0) !== $workplaceId)) {
+                            return ['status' => 'unavailable', 'items' => [], 'message' => 'El catálogo SQL devolvió una plantilla fuera del alcance seleccionado.'];
+                        }
+                    }
+                    foreach ($pageItems as $template) {
+                        $detail = $reader->getShiftTemplateVersion(
+                            $user,
+                            (string) $template['clave'],
+                            (int) $template['version'],
+                            $workplaceId,
+                            (int) $template['id'],
+                            $scope,
+                            $template['id_estacion'] === null ? null : (int) $template['id_estacion']
+                        );
+                        if (!($detail['ok'] ?? false)
+                            || (int) ($detail['data']['id'] ?? 0) !== (int) $template['id']
+                            || (string) ($detail['data']['scope'] ?? '') !== $scope) {
+                            $detailsComplete = false;
+                            $scopeItems[] = array_merge($template, ['segments' => null, 'segmentos' => null]);
+                            continue;
+                        }
+                        $scopeItems[] = array_merge($template, $detail['data'], [
+                            'segments' => $detail['data']['segmentos'] ?? [],
+                        ]);
+                    }
+                    if (count($pageItems) < $pageSize) {
+                        $allPagesRead = true;
+                        break;
                     }
                 }
-                array_push($items, ...$pageItems);
-                if (count($pageItems) < $pageSize) {
-                    $allPagesRead = true;
-                    break;
+                if (!$allPagesRead) return ['status' => 'partial', 'items' => [], 'message' => 'El catálogo SQL excedió el límite de lectura permitido.'];
+                array_push($items, ...$scopeItems);
+                if (!$detailsComplete) {
+                    return ['status' => 'partial', 'items' => $items, 'source' => 'PORTAL3_SQL',
+                        'message' => 'El catálogo SQL está disponible, pero algunos detalles no pudieron confirmarse.'];
                 }
             }
-
-            $detailsComplete = true;
-            foreach ($items as $index => $template) {
-                $detail = $reader->getShiftTemplateVersion($user, (string) $template['clave'], (int) $template['version'], $workplaceId);
-                if (!($detail['ok'] ?? false)) {
-                    $items[$index]['segments'] = null;
-                    $detailsComplete = false;
-                    continue;
-                }
-                $detailData = $detail['data'];
-                if ((int) ($detailData['id'] ?? 0) !== (int) ($template['id'] ?? 0)
-                    || (string) ($detailData['scope'] ?? '') !== (string) ($template['scope'] ?? '')
-                    || ($detailData['scope'] === 'STATION' && (int) ($detailData['id_estacion'] ?? 0) !== $workplaceId)
-                    || ($detailData['scope'] === 'GLOBAL' && ($detailData['id_estacion'] ?? null) !== null)) {
-                    return ['status' => 'unavailable', 'items' => [], 'message' => 'El detalle de una plantilla no coincide con el catálogo del centro seleccionado.'];
-                }
-                $items[$index]['segments'] = $detailData['segmentos'];
-            }
-            $partial = !$allPagesRead || !$detailsComplete;
-            return ['status' => $demoMode ? ($partial ? 'demo_fixture_partial' : 'demo_fixture') : ($partial ? 'partial' : 'ready'),
-                'items' => $items, 'message' => $demoMode
-                    ? 'Catálogo sintético local; no representa plantillas ni asignaciones persistidas.'
-                    : 'Catálogo leído con el contexto canónico autorizado del centro seleccionado. La API mantiene la distinción entre plantillas globales y personalizadas por estación.'];
+            return ['status' => $demoMode ? 'demo_fixture' : 'ready', 'items' => $items, 'source' => 'PORTAL3_SQL',
+                'message' => $demoMode ? 'Catálogo de consulta separado del modo demostración.'
+                    : 'Catálogo global y local leído desde SQL con el contexto canónico autorizado.'];
         } catch (Throwable) {
-            return ['status' => 'unavailable', 'items' => [], 'message' => 'No fue posible consultar el catálogo de plantillas.'];
+            return ['status' => 'unavailable', 'items' => [], 'message' => 'No fue posible consultar el catálogo SQL de plantillas.'];
         }
     }
 
@@ -339,17 +363,30 @@ final class ChecadorConfigurationReadService
     private static function readHistory(Usuario $user, int $workerId, int $workplaceId, string $date, bool $demoMode): array
     {
         try {
-            $reader = new ChecadorDailyReadService();
-            $effective = $reader->getEffectiveSchedule($user, $workerId, $workplaceId, $date);
-            $history = $reader->getShiftAssignments($user, $workerId, $workplaceId, 1, 50);
-            if (($effective['ok'] ?? false) && ($history['ok'] ?? false)) {
-                return ['status' => $demoMode ? 'demo_fixture' : (count($history['data']['items'] ?? []) === 50 ? 'possibly_partial' : 'ready'),
-                    'effective_schedule' => $effective['data'], 'assignments' => $history['data']['items'] ?? [],
-                    'message' => $demoMode ? 'Respuesta sintética local; no es historial persistido.' : 'Lectura API V2 por trabajador, localidad y fecha.'];
+            if ($demoMode) {
+                $reader = new ChecadorDailyReadService();
+                $effective = $reader->getEffectiveSchedule($user, $workerId, $workplaceId, $date);
+                $history = $reader->getShiftAssignments($user, $workerId, $workplaceId, 1, 50);
+                return ($effective['ok'] ?? false) && ($history['ok'] ?? false)
+                    ? ['status' => 'demo_fixture', 'effective_schedule' => $effective['data'],
+                        'assignments' => $history['data']['items'] ?? [], 'message' => 'Respuesta sintética local; no es historial persistido.']
+                    : ['status' => 'unavailable', 'effective_schedule' => null, 'assignments' => [],
+                        'message' => 'No fue posible consultar las fixtures locales del historial.'];
             }
-            return ['status' => 'unavailable', 'effective_schedule' => null, 'assignments' => [], 'message' => 'No fue posible confirmar el horario efectivo y su historial.'];
+            $history = (new ChecadorWeeklyScheduleSqlReadService())->readAssignmentHistory($user, $workplaceId, $workerId, 1, 50, $date);
+            if (!($history['ok'] ?? false)) {
+                $kind = (string) ($history['error']['kind'] ?? 'database_unavailable');
+                return ['status' => $kind === 'permission_denied' ? 'permission_denied' : 'unavailable',
+                    'effective_schedule' => null, 'assignments' => [], 'message' => 'No fue posible consultar el historial SQL autorizado.'];
+            }
+            return ['status' => 'effective_schedule_unavailable',
+                'effective_schedule' => null,
+                'assignments' => $history['data']['items'] ?? [],
+                'pagination' => ['page' => 1, 'per_page' => 50, 'has_next' => (bool) ($history['data']['has_next'] ?? false)],
+                'source' => 'PORTAL3_SQL_M03_ASSIGNMENT_FACTS',
+                'message' => 'El historial de asignaciones se leyó desde SQL. No hay una proyección SQL autorizada para confirmar el horario efectivo.'];
         } catch (Throwable) {
-            return ['status' => 'unavailable', 'effective_schedule' => null, 'assignments' => [], 'message' => 'No fue posible consultar el historial autorizado.'];
+            return ['status' => 'unavailable', 'effective_schedule' => null, 'assignments' => [], 'message' => 'No fue posible consultar el historial SQL autorizado.'];
         }
     }
 
