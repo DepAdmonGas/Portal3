@@ -1,26 +1,5 @@
 <div id="container" class="mt-4">
 
-    <?php if (($passwordCumpleRequisitos ?? null) === false): ?>
-        <div class="home-aviso-contrasena rounded-3 p-3 p-md-4 mb-4" role="alert" aria-labelledby="aviso-contrasena-titulo">
-            <div class="d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-3 gap-md-4">
-                <div class="d-flex align-items-start align-items-md-center gap-3">
-                    <span class="home-aviso-contrasena-icono d-inline-flex align-items-center justify-content-center flex-shrink-0 rounded-3" aria-hidden="true">
-                        <i class="ti ti-shield-lock fs-8 lh-1"></i>
-                    </span>
-                    <div>
-                        <h2 id="aviso-contrasena-titulo" class="h5 fw-semibold text-body-emphasis mb-1">Actualiza tu contraseña</h2>
-                        <p class="mb-0">Elige una nueva contraseña de al menos <strong>8 caracteres</strong> con mayúsculas, minúsculas, números y símbolos.</p>
-                    </div>
-                </div>
-                <div class="d-grid d-md-block flex-shrink-0">
-                    <a class="btn d-inline-flex align-items-center justify-content-center gap-2 fw-semibold px-3 py-2" href="/perfil#seguridad-cuenta">
-                        Actualizar en Perfil <i class="ti ti-arrow-right" aria-hidden="true"></i>
-                    </a>
-                </div>
-            </div>
-        </div>
-    <?php endif; ?>
-
     <div class="row">
         <?php foreach ($modulousuario as $clave => $mimodulo): ?>
 

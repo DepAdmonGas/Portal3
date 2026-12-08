@@ -27,6 +27,7 @@ class Usuario extends Model
         'id_gas',
         'id_puesto',
         'usuario',
+        'password',
         'fecha_nacimiento',
         'estado_civil',
         'seguro_social',
@@ -41,12 +42,8 @@ class Usuario extends Model
     // Campos que nunca se exponen en serialización JSON
     protected $hidden = [
         'password',
-        'password_hash',
-        'auth_version',
-        'recovery_email_binding',
         'two_factor_secret',
         'two_factor_backup_codes',
-        'two_factor_last_step',
         'bitacora_app',
     ];
 
@@ -74,6 +71,10 @@ class Usuario extends Model
             if (empty($model->id_gas)) {
                 $model->id_gas = 1; // Estación por defecto
             }
+            // Por defecto, 2FA deshabilitado
+            if (!isset($model->two_factor_enabled)) {
+                $model->two_factor_enabled = false;
+            }
         });
 
         // Al actualizar: prevenir cambios a campos sensibles
@@ -83,18 +84,6 @@ class Usuario extends Model
                 throw new \Exception('No puede modificar campos sensibles (estatus, id_gas, two_factor_enabled) directamente. Use métodos específicos.');
             }
         });
-    }
-
-    protected function getDirtyForUpdate(): array
-    {
-        $changes = parent::getDirtyForUpdate();
-        if (array_key_exists('email', $changes) && array_key_exists('recovery_email_binding', $this->getAttributes())) {
-            // Limpiar el vínculo en la misma escritura, incluso si se verificó después de cargar el modelo.
-            $this->recovery_email_binding = null;
-            $changes['recovery_email_binding'] = null;
-        }
-
-        return $changes;
     }
 
     protected $casts = [
@@ -209,11 +198,6 @@ class Usuario extends Model
         return (bool) ($this->two_factor_enabled ?? false);
     }
 
-    public function hasAuthenticator(): bool
-    {
-        return $this->hasTwoFactorEnabled() && !empty($this->two_factor_secret);
-    }
-
     /**
      * Verifica el código TOTP
      * 
@@ -264,7 +248,12 @@ class Usuario extends Model
      */
     public function enableTwoFactor(string $secret): self
     {
-        return $this->setTwoFactorConfiguration(TwoFactorAuth::seal($secret), TwoFactorAuth::generateBackupCodes());
+        $this->two_factor_secret = $secret;
+        $this->two_factor_enabled = true;
+        $this->two_factor_backup_codes = TwoFactorAuth::generateBackupCodes();
+        $this->save();
+
+        return $this;
     }
 
     /**
@@ -274,35 +263,12 @@ class Usuario extends Model
      */
     public function disableTwoFactor(): self
     {
-        return $this->setTwoFactorConfiguration(null);
-    }
+        $this->two_factor_secret = null;
+        $this->two_factor_enabled = false;
+        $this->two_factor_backup_codes = null;
+        $this->save();
 
-    public function setTwoFactorConfiguration(
-        #[\SensitiveParameter] ?string $sealedSecret,
-        #[\SensitiveParameter] array $backupCodes = [],
-        ?int $usedStep = null,
-        bool $keepVerification = false
-    ): self {
-        $storedCodes = array_map(static fn (array $entry) => [
-            'hash' => $entry['hash'],
-            'used' => (bool) ($entry['used'] ?? false),
-        ], $backupCodes);
-
-        // Las rutas de configuración autorizadas escriben los campos protegidos juntas.
-        self::query()->whereKey($this->getKey())->update([
-            'two_factor_secret' => $sealedSecret,
-            'two_factor_enabled' => $sealedSecret !== null || $keepVerification,
-            'two_factor_backup_codes' => $sealedSecret !== null || $keepVerification ? json_encode($storedCodes, JSON_THROW_ON_ERROR) : null,
-            'two_factor_last_step' => $usedStep,
-            'auth_version' => $this->getConnection()->raw('auth_version + 1'),
-        ]);
-
-        return $this->refresh();
-    }
-
-    public function revokeAuthenticator(#[\SensitiveParameter] array $backupCodes): self
-    {
-        return $this->setTwoFactorConfiguration(null, $backupCodes, keepVerification: true);
+        return $this;
     }
 
     /**

@@ -73,7 +73,7 @@ class PasswordValidator
         }
         
         // Validación 2: Longitud mínima
-        if (mb_strlen($password, 'UTF-8') < self::MIN_LENGTH) {
+        if (strlen($password) < self::MIN_LENGTH) {
             $errors[] = str_replace(':min', (string) self::MIN_LENGTH, self::MESSAGES['too_short']);
         }
         
@@ -135,7 +135,7 @@ class PasswordValidator
     private static function calculateScore(string $password): int
     {
         $score = 0;
-        $length = mb_strlen($password, 'UTF-8');
+        $length = strlen($password);
         
         // Puntuación por longitud (hasta 30 puntos)
         $score += min(30, $length * 2);

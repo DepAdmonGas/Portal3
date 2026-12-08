@@ -66,20 +66,6 @@ class TokenTelegram extends Model
         return $this->estatus == 1 && !empty($this->chat_id);
     }
 
-    public static function verifiedBindingForUser(int $userId, bool $lock = false): ?self
-    {
-        $query = self::forUser($userId)->orderByDesc('id');
-        $binding = ($lock ? $query->lockForUpdate() : $query)->first();
-        if (!$binding || !$binding->isVerified() || $binding->chat_id <= 0) {
-            return null;
-        }
-
-        // Un chat compartido no identifica inequívocamente a una cuenta.
-        return self::verified()->where('chat_id', $binding->chat_id)->where('id', '<>', $binding->id)->exists()
-            ? null
-            : $binding;
-    }
-
     public static function generateToken(int $idUsuario): self
     {
         $token = bin2hex(random_bytes(3));

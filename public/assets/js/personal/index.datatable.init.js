@@ -33,8 +33,8 @@ document.addEventListener('DOMContentLoaded', () => {
         
         { data: 'puesto', className: 'text-center' },
         { data: 'telefono', className: 'text-center' },
-        { data: 'email', className: 'text-center', render: $.fn.dataTable.render.text() },
-        { data: 'usuario', className: 'text-center', render: $.fn.dataTable.render.text() },
+        { data: 'email', className: 'text-center' },
+        { data: 'usuario', className: 'text-center' },
 
         ...(layout === 'sgm'
         ? [{
@@ -91,11 +91,11 @@ document.addEventListener('DOMContentLoaded', () => {
                         </li>
 
                         <li>
-                            <button type="button" class="dropdown-item d-flex align-items-center gap-3"
-                            ${canEdit ? 'data-editar-personal' : 'disabled'}>
+                            <a class="dropdown-item pointer d-flex align-items-center gap-3 ${!canEdit ? 'disabled text-muted pe-none' : ''}"
+                            ${canEdit ? `onclick="personal.openEditar(${JSON.stringify(row).replace(/"/g, '&quot;')})"` : 'aria-disabled="true" tabindex="-1"'}>
                                 <i class="ti ti-edit fs-4"></i>
                                 Editar
-                            </button>
+                            </a>
                         </li>
 
                         <li>
@@ -113,10 +113,6 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
         ]
-    });
-
-    $('#table-personal tbody').on('click', '[data-editar-personal]', function () {
-        window.personal.openEditar(table1.row($(this).closest('tr')).data());
     });
 
      $("#table-personal tbody").on("click", "tr", function () {

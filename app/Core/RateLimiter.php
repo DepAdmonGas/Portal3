@@ -15,18 +15,6 @@ final class RateLimiter
 {
     private const LIMITS = [
         'login' => ['max' => 10, 'window' => 300],
-        'assisted-recovery' => ['max' => 10, 'window' => 300],
-        'assisted-recovery-email' => ['max' => 10, 'window' => 300],
-        'login-recovery-request' => ['max' => 8, 'window' => 900],
-        'login-recovery-account' => ['max' => 3, 'window' => 900],
-        'login-recovery-redeem' => ['max' => 10, 'window' => 300],
-        'recovery-email-send' => ['max' => 4, 'window' => 600],
-        'recovery-email-verify' => ['max' => 10, 'window' => 600],
-        'recovery-email-revoke' => ['max' => 10, 'window' => 600],
-        'telegram-revoke' => ['max' => 10, 'window' => 600],
-        'two-factor-settings' => ['max' => 10, 'window' => 300],
-        'two-factor-recovery-send' => ['max' => 3, 'window' => 900],
-        'two-factor-recovery-check' => ['max' => 10, 'window' => 900],
     ];
 
     private static ?string $testStorageDirectory = null;

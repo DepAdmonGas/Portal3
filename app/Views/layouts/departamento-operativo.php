@@ -250,7 +250,7 @@ $idExcluido = in_array((int) ($user->id ?? 0), [635, 650], true);
                                                         <h5 class="mb-1 fs-3"><?= $user->nombre ?></h5>
                                                         <span class="mb-1 d-block"><?= $user->puesto->tipo_puesto ?></span>
                                                         <span class="mb-1 d-block mt-3"><i class="ti ti-mail fs-4"></i> Correo electronico:</span>
-                                                        <p class="mb-0 d-flex align-items-center gap-2"><span><?= htmlspecialchars(trim((string) ($user->email ?? '')) ?: 'No registrado', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></span></p>
+                                                        <p class="mb-0 d-flex align-items-center gap-2"><span><?= $user->email ?></span></p>
                                                     </div>
                                                 </div>
 

@@ -35,12 +35,4 @@ class UsuarioRepository
             ->where('id', $id)
             ->first();
     }
-
-    public function promotePasswordHash(int $id, string $hash): bool
-    {
-        return Usuario::activo()
-            ->whereKey($id)
-            ->whereNull('password_hash')
-            ->update(['password_hash' => $hash]) === 1;
-    }
 }

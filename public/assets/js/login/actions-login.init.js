@@ -1,43 +1,106 @@
 function loginForm() {
+
     return {
+
         usuario: '',
         password: '',
-        errors: { usuario: '', password: '' },
+
+        errors: {
+            usuario: '',
+            password: ''
+        },
+
         message: '',
+        type: '',
         loading: false,
-        avanzando: false,
-        mensajeAvance: '',
+
+
+        validar() {
+
+            this.errors.usuario = '';
+            this.errors.password = '';
+
+            let valido = true;
+
+            if (!this.usuario.trim()) {
+
+                this.errors.usuario =
+                    'El usuario es obligatorio.';
+
+                valido = false;
+            }
+
+            if (!this.password.trim()) {
+
+                this.errors.password =
+                    'La contraseña es obligatoria.';
+
+                valido = false;
+            }
+
+            return valido;
+        },
+
 
         async login() {
-            if (this.loading || this.avanzando) return;
+
+            if (this.loading) {
+                return;
+            }
 
             this.message = '';
-            this.errors.usuario = this.usuario.trim() ? '' : 'El usuario es obligatorio.';
-            this.errors.password = this.password.trim() ? '' : 'La contraseña es obligatoria.';
-            if (this.errors.usuario || this.errors.password) return;
+            this.type = '';
+
+            if (!this.validar()) {
+                return;
+            }
 
             this.loading = true;
-            try {
-                const { data } = await axios.post('/login/acceso', {
-                    usuario: this.usuario.trim(),
-                    password: this.password
-                });
 
-                if (data.type === 'success' || data.type === 'two_factor_required') {
-                    const verificar = data.type === 'two_factor_required';
-                    this.avanzando = true;
-                    this.mensajeAvance = verificar ? 'Abriendo la verificación…' : 'Abriendo Portal3…';
-                    this.password = '';
-                    window.location.assign(verificar ? '/login/verificar' : '/home');
+            try {
+
+                const res = await axios.post(
+                    '/login/acceso',
+                    {
+                        usuario: this.usuario.trim(),
+                        password: this.password
+                    }
+                );
+
+                this.message =
+                    res.data.message ?? '';
+
+                this.type =
+                    res.data.type ?? 'error';
+
+
+                if (this.type === 'success') {
+
+                    setTimeout(() => {
+
+                        window.location.href =
+                            '/home';
+
+                    }, 800);
+
                     return;
                 }
 
-                this.message = data.message || 'No fue posible iniciar sesión.';
+                this.loading = false;
+
             } catch (error) {
-                this.message = error.response?.data?.message || 'No fue posible iniciar sesión.';
-            } finally {
+
+                this.message =
+                    error.response?.data?.message
+                    ?? 'Ocurrió un error al iniciar sesión.';
+
+                this.type = 'error';
+
                 this.loading = false;
             }
+
         }
+
     };
+
 }

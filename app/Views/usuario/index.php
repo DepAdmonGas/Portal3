@@ -1,10 +1,12 @@
 <div
     id="container"
     class="pb-4"
-    x-data="Object.defineProperties(
-        { ...actions() },
-        Object.getOwnPropertyDescriptors(usuarios(<?= json_encode($idestacion ? (int) $idestacion : null) ?>))
-    )">
+    x-data="{
+        ...actions(),
+        ...usuarios(
+            <?= json_encode($idestacion ? (int) $idestacion : null) ?>
+        )
+    }">
 
     <div class="d-flex justify-content-end mt-3 mb-4">
         <button
@@ -49,21 +51,6 @@
                             Estación
                         </th>
 
-                        <th class="text-center px-0" style="width: 48px; min-width: 48px;" title="Autenticación en dos pasos">
-                            <i class="ti ti-auth-2fa fs-8 text-info" aria-hidden="true"></i>
-                            <span class="visually-hidden">Autenticación en dos pasos</span>
-                        </th>
-
-                        <th class="text-center px-0" style="width: 48px; min-width: 48px;" title="Correo verificado">
-                            <i class="ti ti-mail-check fs-8 text-success" aria-hidden="true"></i>
-                            <span class="visually-hidden">Correo verificado</span>
-                        </th>
-
-                        <th class="text-center px-0" style="width: 48px; min-width: 48px;" title="Telegram">
-                            <i class="ti ti-brand-telegram fs-8 text-primary" aria-hidden="true"></i>
-                            <span class="visually-hidden">Telegram</span>
-                        </th>
-
                         <th>
                             Estatus
                         </th>
@@ -87,8 +74,6 @@
 
         </div>
     </div>
-
-    <?php require __DIR__ . '/_recuperacion-asistida.php'; ?>
 
     <div
         class="modal fade"
@@ -172,8 +157,8 @@
                         <div class="col-lg-6 mb-3">
 
                             <label class="form-label">
-                               * Nombre:
-                                
+                                Nombre
+                                <span class="text-danger">*</span>
                             </label>
 
                             <input
@@ -197,7 +182,7 @@
                         <div class="col-lg-3 col-md-6 mb-3">
 
                             <label class="form-label">
-                                Teléfono:
+                                Teléfono
                             </label>
 
                             <input
@@ -208,77 +193,95 @@
                         </div>
 
 
-                        <!-- Correo -->
+                        <!-- EMAIL -->
                         <div class="col-lg-3 col-md-6 mb-3">
-                            <label for="usuarios-email" class="form-label">Correo electrónico:</label>
-                            <input id="usuarios-email" type="email" class="form-control" x-model="form.email"
-                                autocomplete="email" maxlength="190" :disabled="correoVerificado" :class="{ 'is-invalid': errors.email }"
-                                :aria-invalid="errors.email ? 'true' : null" @input="errors.email = false">
-                            <small class="form-text" x-show="correoVerificado">Correo verificado</small>
-                        </div>
 
-                        <!-- Usuario -->
-                        <div class="col-12 mb-3">
-                            <label for="usuarios-usuario" class="form-label">
-                                <span x-show="modo === 'create'">*</span> Usuario:
+                            <label class="form-label">
+                                Correo electrónico
                             </label>
-                            <input id="usuarios-usuario" type="text" class="form-control" x-model="form.usuario"
-                                minlength="3" maxlength="50" autocomplete="username"
-                                :class="{ 'is-invalid': errors.usuario }" :aria-invalid="errors.usuario ? 'true' : null"
-                                @input="errors.usuario = false">
+
+                            <input
+                                type="email"
+                                class="form-control"
+                                :class="{
+                                'is-invalid':
+                                    errors.email
+                            }"
+                                x-model="form.email">
+
+                            <div class="invalid-feedback">
+                                Ingresa un correo válido.
+                            </div>
+
                         </div>
 
-                        <!-- Contraseña -->
+
+                        <!-- USUARIO -->
                         <div class="col-md-6 mb-3">
-                            <label for="usuarios-password" class="form-label">
-                                <span x-show="modo === 'create'">*</span> Contraseña:
+
+                            <label class="form-label">
+                                Usuario
+                                <span class="text-danger">*</span>
                             </label>
-                            <div class="input-group">
-                                <input id="usuarios-password" type="password" :type="mostrarPassword ? 'text' : 'password'"
-                                    class="form-control" x-model="form.password" maxlength="128" autocomplete="new-password"
-                                    :class="{ 'is-invalid': errors.password }"
-                                    :aria-invalid="errors.password ? 'true' : null" @input="errors.password = false">
-                                <button type="button" class="btn btn-outline-primary" @click="mostrarPassword = !mostrarPassword"
-                                    :aria-label="mostrarPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'">
-                                    <i class="ti" :class="mostrarPassword ? 'ti-eye-off' : 'ti-eye'" aria-hidden="true"></i>
-                                </button>
+
+                            <input
+                                type="text"
+                                class="form-control"
+                                :class="{
+                                'is-invalid':
+                                    errors.usuario
+                            }"
+                                @input="errors.usuario = false"
+                                x-model="form.usuario"
+                                autocomplete="off">
+
+                            <div class="invalid-feedback">
+                                Ingresa el usuario.
                             </div>
-                            <small class="form-text" x-show="modo === 'edit'">Déjala vacía para conservar la contraseña actual.</small>
+
                         </div>
 
+
+                        <!-- PASSWORD -->
                         <div class="col-md-6 mb-3">
-                            <label for="usuarios-confirmacion" class="form-label">
-                                <span x-show="modo === 'create' || form.password">*</span> Confirmar contraseña:
-                            </label>
-                            <div class="input-group">
-                                <input id="usuarios-confirmacion" type="password" :type="mostrarConfirmacion ? 'text' : 'password'"
-                                    class="form-control" x-model="form.password_confirmacion" maxlength="128" autocomplete="new-password"
-                                    :class="{ 'is-invalid': errors.password_confirmacion }"
-                                    :aria-invalid="errors.password_confirmacion ? 'true' : null" @input="errors.password_confirmacion = false">
-                                <button type="button" class="btn btn-outline-primary" @click="mostrarConfirmacion = !mostrarConfirmacion"
-                                    :aria-label="mostrarConfirmacion ? 'Ocultar confirmación' : 'Mostrar confirmación'">
-                                    <i class="ti" :class="mostrarConfirmacion ? 'ti-eye-off' : 'ti-eye'" aria-hidden="true"></i>
-                                </button>
-                            </div>
-                        </div>
 
-                        <div class="col-12">
-                            <small class="form-text">Usa al menos 8 caracteres, con mayúsculas, minúsculas, números y símbolos.</small>
-                            <div class="mt-2" x-show="form.password.length" x-cloak>
-                                <div class="progress" style="height: 6px;" role="progressbar"
-                                    aria-label="Fortaleza de la contraseña" aria-valuemin="0" aria-valuemax="100"
-                                    :aria-valuenow="fortalezaPassword.score" :aria-valuetext="fortalezaPassword.label">
-                                    <div class="progress-bar"
-                                        :style="{ width: fortalezaPassword.score + '%', backgroundColor: fortalezaPassword.color }"></div>
-                                </div>
-                                <small class="d-block mt-1" aria-live="polite">
-                                    <span :class="fortalezaPassword.textClass">
-                                        Seguridad: <span class="fw-semibold" x-text="fortalezaPassword.label"></span>
-                                    </span>
-                                    <span class="text-muted ms-2"
-                                        x-text="fortalezaPassword.error ? 'Requisitos pendientes' : 'Cumple los requisitos'"></span>
-                                </small>
+                            <label class="form-label">
+
+                                Contraseña
+
+                                <span
+                                    class="text-danger"
+                                    x-show="
+                                    modo === 'create'
+                                ">
+                                    *
+                                </span>
+
+                            </label>
+
+                            <input
+                                type="password"
+                                class="form-control"
+                                :class="{
+                                'is-invalid':
+                                    errors.password
+                            }"
+                                @input="errors.password = false"
+                                x-model="form.password"
+                                autocomplete="new-password">
+
+                            <div class="invalid-feedback">
+                                Ingresa una contraseña.
                             </div>
+
+                            <small
+                                class="text-muted"
+                                x-show="
+                                modo === 'edit'
+                            ">
+                                Déjala vacía para conservar la contraseña actual.
+                            </small>
+
                         </div>
 
                     </div>
@@ -323,7 +326,8 @@
                         <div class="col-md-6 mb-3">
 
                             <label class="form-label">
-                                * Estación:
+                                Estación
+                                <span class="text-danger">*</span>
                             </label>
 
                             <select
@@ -375,8 +379,8 @@
                         <div class="col-md-6 mb-3">
 
                             <label class="form-label">
-                                * Puesto:
-                                
+                                Puesto
+                                <span class="text-danger">*</span>
                             </label>
 
                             <select
@@ -451,8 +455,8 @@
                         <div class="col-md-4 mb-3">
 
                             <label class="form-label">
-                                * Fecha de nacimiento:
-                                
+                                Fecha de nacimiento
+                                <span class="text-danger">*</span>
                             </label>
 
                             <input
@@ -476,7 +480,7 @@
                         <div class="col-md-4 mb-3">
 
                             <label class="form-label">
-                                Estado civil:
+                                Estado civil
                             </label>
 
                             <input
@@ -499,7 +503,7 @@
                         <div class="col-md-4 mb-3">
 
                             <label class="form-label">
-                                Seguro social:
+                                Seguro social
                             </label>
 
                             <input
@@ -574,11 +578,11 @@
                     <div class="row">
 
                         <!-- FECHA INGRESO -->
-                        <div class="col-12 mb-3">
+                        <div class="col-md-4 mb-3">
 
                             <label class="form-label">
-                               * Fecha de ingreso:
-                               
+                                Fecha de ingreso
+                                <span class="text-danger">*</span>
                             </label>
 
                             <input
@@ -599,10 +603,10 @@
 
 
                         <!-- RESPONSABILIDAD SGM -->
-                        <div class="col-12 mb-3">
+                        <div class="col-md-8 mb-3">
 
                             <label class="form-label">
-                                Responsabilidad SGM:
+                                Responsabilidad SGM
                             </label>
 
                             <textarea

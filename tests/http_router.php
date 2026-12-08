@@ -7,7 +7,6 @@ use App\Controllers\DownloadController;
 use App\Controllers\TokenTelegramController;
 use App\Core\Auth;
 use App\Core\CsrfToken;
-use App\Core\RateLimiter;
 use App\Core\Session;
 use App\Middleware\CsrfMiddleware;
 use App\Services\ControlDocumentosPersonalService;
@@ -27,7 +26,6 @@ if (!str_starts_with($database, '/tmp/portal3-p0-regression-')
 ini_set('session.save_path', $sessionPath);
 require dirname(__DIR__) . '/vendor/autoload.php';
 require_once __DIR__ . '/support/portal3_autoload.php';
-RateLimiter::useStorageDirectoryForTesting($sessionPath);
 
 if (!function_exists('base_path')) {
     function base_path(string $path = ''): string
@@ -55,7 +53,7 @@ if (!$schema->hasTable('tb_usuarios')) {
     // current authorization scope. Keep the SQLite fixture aligned with that
     // production relationship without introducing operational data.
     $schema->create('tb_puestos', static function ($table): void { $table->integer('id')->primary(); $table->string('tipo_puesto')->nullable(); $table->integer('estatus')->default(0); });
-    $schema->create('tb_usuarios', static function ($table): void { $table->integer('id')->primary(); $table->string('nombre'); $table->integer('id_gas'); $table->integer('id_puesto'); $table->integer('estatus')->default(0); $table->string('password_hash')->nullable(); });
+    $schema->create('tb_usuarios', static function ($table): void { $table->integer('id')->primary(); $table->string('nombre'); $table->integer('id_gas'); $table->integer('id_puesto'); $table->integer('estatus')->default(0); });
     $schema->create('tb_estaciones', static function ($table): void { $table->integer('id')->primary(); $table->string('nombre'); $table->string('razonsocial')->nullable(); $table->integer('estatus')->default(0); });
     $schema->create('tb_multiestacion_usuario', static function ($table): void { $table->integer('id')->primary(); $table->integer('id_usuario'); $table->text('estaciones')->nullable(); $table->text('departamentos_puestos')->nullable(); $table->text('departamentos_localidades')->nullable(); $table->boolean('activo')->default(true); });
     $schema->create('tb_multiestacion_puesto', static function ($table): void { $table->integer('id')->primary(); $table->integer('id_puesto'); $table->text('estaciones')->nullable(); $table->text('departamentos_puestos')->nullable(); $table->text('departamentos_localidades')->nullable(); $table->boolean('activo')->default(true); });
@@ -73,7 +71,6 @@ if (!$schema->hasTable('tb_usuarios')) {
     ]);
     Capsule::table('tb_estaciones')->insert([['id' => 101, 'nombre' => 'Tenant A', 'razonsocial' => 'A SA', 'estatus' => 0], ['id' => 202, 'nombre' => 'Tenant B', 'razonsocial' => 'B SA', 'estatus' => 0]]);
     Capsule::table('tb_usuarios')->insert([['id' => 1, 'nombre' => 'Usuario A', 'id_gas' => 101, 'id_puesto' => 10, 'estatus' => 0], ['id' => 2, 'nombre' => 'Usuario B', 'id_gas' => 202, 'id_puesto' => 20, 'estatus' => 0]]);
-    Capsule::table('tb_usuarios')->where('id', 1)->update(['password_hash' => password_hash('P0-Telegram-fixture', PASSWORD_BCRYPT)]);
     Capsule::table('tb_multiestacion_usuario')->insert(['id' => 1, 'id_usuario' => 1, 'estaciones' => '[101]', 'activo' => 1]);
     Capsule::table('tb_modulos_config')->insert(['id' => 1, 'modulo_key' => 'control-documentos-personal', 'tipo' => 'stations', 'estaciones_soportadas' => '[101,202]', 'tipo_departamento' => 'puestos', 'activo' => 1]);
     Capsule::table('modulos_dpto_operativo')->insert(['id' => 1, 'clave' => 'recursos-humanos', 'activo' => 1]);

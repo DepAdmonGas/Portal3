@@ -3,16 +3,8 @@
 namespace App\Controllers;
 
 use App\Core\Auth;
-use App\Core\JsonResponse;
-use App\Core\Logger;
-use App\Core\RateLimiter;
-use App\Core\Request;
 use App\Models\Operativo\TokenTelegram;
 use App\Services\TelegramService;
-use App\Services\SessionService;
-use App\Services\TwoFactorRecoveryService;
-use DomainException;
-use Throwable;
 
 class TokenTelegramController
 {
@@ -53,7 +45,7 @@ echo json_encode([
 'verified' => $record->isVerified(),
 'has_chat_id' => !empty($record->chat_id),
 'estatus' => $record->estatus,
-'token' => $record->estatus == 0 && !$this->requiresStrongerVerification() ? $record->token : null,
+'token' => $record->estatus == 0 ? $record->token : null,
 'expired' => $expired,
 'remaining_seconds' => $remainingSeconds,
 'fecha_creacion' => $record->fecha_creacion,
@@ -67,7 +59,6 @@ public function generate()
 header('Content-Type: application/json; charset=utf-8');
 
 $idUsuario = $this->authenticatedUserId();
-$this->authorizeBindingChange();
 
 $record = TokenTelegram::generateToken($idUsuario);
 
@@ -89,31 +80,14 @@ exit;
 
 public function revoke()
 {
-    header('Cache-Control: private, no-store');
-    $user = Auth::user();
-    if (!$user) {
-        JsonResponse::unauthorized('Sesión no válida.');
-    }
-    $limit = RateLimiter::consume('telegram-revoke', (string) $user->id, 'perfil');
-    if ($limit['storage_failed']) {
-        JsonResponse::error('No se puede revocar Telegram en este momento.', 503);
-    }
-    if (!$limit['allowed']) {
-        JsonResponse::tooManyRequests('Espera unos minutos antes de volver a intentarlo.');
-    }
-    $password = Request::jsonInput('password_actual');
-    if (!is_string($password) || $password === '') {
-        JsonResponse::error('Ingresa tu contraseña actual.', 422);
-    }
-    try {
-        (new TwoFactorRecoveryService())->revokeTelegram($user, $password);
-        JsonResponse::success('Telegram se desvinculó de tu cuenta.');
-    } catch (DomainException $exception) {
-        JsonResponse::error($exception->getMessage(), $exception->getCode() ?: 422);
-    } catch (Throwable) {
-        Logger::error('No fue posible desvincular Telegram.');
-        JsonResponse::serverError('No fue posible desvincular Telegram. Inténtalo de nuevo.');
-    }
+header('Content-Type: application/json; charset=utf-8');
+
+$idUsuario = $this->authenticatedUserId();
+
+TokenTelegram::revokeAccess($idUsuario);
+
+echo json_encode(['success' => true, 'message' => 'Acceso revocado correctamente']);
+exit;
 }
 
 public function testNotification()
@@ -173,17 +147,5 @@ if ($idUsuario !== null) return (int) $idUsuario;
 http_response_code(401);
 echo json_encode(['success' => false, 'message' => 'Sesión no válida']);
 exit;
-}
-
-private function requiresStrongerVerification(): bool
-{
-    return SessionService::usedAlternativeTwoFactor() && (Auth::user()?->hasAuthenticator() ?? false);
-}
-
-private function authorizeBindingChange(): void
-{
-    if ($this->requiresStrongerVerification()) {
-        JsonResponse::forbidden('Para cambiar tu vínculo de Telegram, vuelve a iniciar sesión con tu autenticador o un código de respaldo.');
-    }
 }
 }
