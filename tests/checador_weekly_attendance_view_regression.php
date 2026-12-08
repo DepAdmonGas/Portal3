@@ -57,6 +57,7 @@ $checks = [
         && str_contains((string) file_get_contents(__DIR__ . '/../public/assets/js/departamento-operativo/2-recursos-humanos/checador.weekly-attendance.init.js'), 'source.attendance_presentation')
         && !str_contains($html, 'Técnico:') && !str_contains($html, 'Resultado técnico persistido')
         && !str_contains($html, 'Indicador técnico provisional')
+        && str_contains($html, "x-if=\"detail.statusLabel !== 'Retardo autorizado' || detail.authorizedLateness\"")
         && !str_contains($html, 'template x-if="detail.authorizedLateness"'),
     'institutional breadcrumbs and title are provided by Portal3 shell' => str_contains((string) file_get_contents(__DIR__ . '/../app/Controllers/ChecadorController.php'), "Breadcrumb::add('Asistencia semanal', '')")
         && !str_contains((string) file_get_contents(__DIR__ . '/../app/Views/layouts/departamento-operativo.php'), 'moduleStationSelectorInline'),

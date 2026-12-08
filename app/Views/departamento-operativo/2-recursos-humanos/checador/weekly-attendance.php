@@ -223,7 +223,7 @@ $todayUtc = gmdate('Y-m-d');
                         </section>
                         <section class="mb-3" aria-labelledby="as01-detail-result-heading">
                             <h3 class="h6" id="as01-detail-result-heading">Resultado de asistencia</h3>
-                            <p class="mb-2"><span class="badge checador-attendance-status-badge rounded-pill fw-semibold d-inline-flex align-items-center gap-1" x-bind:class="detail.statusClass"><i class="ti" x-bind:class="detail.statusIcon" aria-hidden="true"></i><span x-text="detail.statusLabel"></span></span></p>
+                            <template x-if="detail.statusLabel !== 'Retardo autorizado' || detail.authorizedLateness"><p class="mb-2"><span class="badge checador-attendance-status-badge rounded-pill fw-semibold d-inline-flex align-items-center gap-1" x-bind:class="detail.statusClass"><i class="ti" x-bind:class="detail.statusIcon" aria-hidden="true"></i><span x-text="detail.statusLabel"></span></span></p></template>
                             <p class="small text-body-secondary mb-2" x-show="detail.confirmedRest">Descanso programado para este día.</p>
                             <div class="row g-3">
                                 <div class="col-12 col-md-6">
