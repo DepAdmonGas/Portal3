@@ -69,6 +69,7 @@ $fotoPerfilPersonalizada = \App\Services\PerfilFotoService::tieneFotoPersonaliza
 <div
 x-data="perfilPage()"
 x-on:abrir-modal-perfil.window="abrirModalPerfil()"
+@correo-perfil-verificado="correoPerfil = $event.detail.correo"
 data-profile-photo="<?= $fotoPerfilPersonalizada ? '1' : '0' ?>"
 data-profile-name="<?= htmlspecialchars((string) ($user->nombre ?? ''), ENT_QUOTES, 'UTF-8') ?>"
 data-profile-birthdate="<?= htmlspecialchars($fechaNacimientoPerfil, ENT_QUOTES, 'UTF-8') ?>"
@@ -90,7 +91,7 @@ data-profile-signature="<?= htmlspecialchars(!empty($user->firma) ? rtrim((strin
 <div class="col-12 mb-4">
 <div class="card h-100">
 
-<div class="card-body text-center">
+<div class="card-body text-center pb-0">
 
 <!-- Avatar -->
 <div class="position-relative d-inline-block mb-4 vanguard-profile-wrapper">
@@ -208,24 +209,23 @@ Inactivo
 <!-- Contacto -->
 <div class="text-start">
 
-<div
-class="d-flex align-items-center gap-3 py-3 border-top">
+<div class="d-flex align-items-center gap-3 py-3 border-top">
 
 <div
 class="bg-primary-subtle text-primary rounded-circle d-flex align-items-center justify-content-center flex-shrink-0"
 style="width:42px;height:42px;">
-<i class="ti ti-mail fs-5"></i>
+<i class="ti ti-at fs-5"></i>
 </div>
 
-<div class="overflow-hidden">
+<div>
 
 <small class="text-muted d-block">
-Correo electrónico
+Usuario:
 </small>
 
-<span class="fw-medium text-break">
+<span class="fw-medium">
 <?= htmlspecialchars(
-trim((string) ($user->email ?? '')) ?: 'No registrado'
+trim((string) ($user->usuario ?? '')) ?: 'No registrado'
 ) ?>
 </span>
 
@@ -246,7 +246,7 @@ style="width:42px;height:42px;">
 <div>
 
 <small class="text-muted d-block">
-Teléfono
+Teléfono:
 </small>
 
 <span class="fw-medium">
@@ -260,30 +260,29 @@ trim((string) ($user->telefono ?? '')) ?: 'No registrado'
 </div>
 
 
-<div
-class="d-flex align-items-center gap-3 py-3 border-top">
-
+<div class="d-flex align-items-center gap-3 py-3 border-top">
 <div
 class="bg-primary-subtle text-primary rounded-circle d-flex align-items-center justify-content-center flex-shrink-0"
 style="width:42px;height:42px;">
-<i class="ti ti-at fs-5"></i>
+<i class="ti ti-mail fs-5"></i>
 </div>
 
-<div>
+<div class="overflow-hidden">
 
 <small class="text-muted d-block">
-Usuario
+Correo electrónico:
 </small>
 
-<span class="fw-medium">
+<span class="fw-medium text-break" x-text="correoPerfil || 'No registrado'">
 <?= htmlspecialchars(
-trim((string) ($user->usuario ?? '')) ?: 'No registrado'
+trim((string) ($user->email ?? '')) ?: 'No registrado'
 ) ?>
 </span>
 
 </div>
-
 </div>
+
+
 
 </div>
 
@@ -598,6 +597,9 @@ Enviando...
 type="button"
 class="btn bg-danger-subtle text-danger"
 @click="revocar()"
+x-ref="telegramRevokeTrigger"
+aria-haspopup="dialog"
+aria-controls="telegramRevokeModal"
 :disabled="revocando">
 
 <template x-if="!revocando">
@@ -623,6 +625,8 @@ Revocando...
 </div>
 
 </template>
+
+<?php require __DIR__ . '/_telegram-revoke.php'; ?>
 
 </div>
 
@@ -681,59 +685,59 @@ Datos generales del usuario
 
 <div class="card-body">
 
-<div class="row g-4">
+<div class="row g-3">
 
 <div class="col-md-6">
 
-<label class="form-label text-muted">
-Nombre completo
+<label class="form-label mb-1">
+Nombre completo:
 </label>
 
-<div class="fw-semibold" x-text="infoPersonal.nombre || 'No registrado'"><?= htmlspecialchars(trim((string) ($user->nombre ?? '')) ?: 'No registrado', ENT_QUOTES, 'UTF-8') ?></div>
+<div class="" x-text="infoPersonal.nombre || 'No registrado'"><?= htmlspecialchars(trim((string) ($user->nombre ?? '')) ?: 'No registrado', ENT_QUOTES, 'UTF-8') ?></div>
 
 </div>
 
 
 <div class="col-md-6">
 
-<label class="form-label text-muted">
-Fecha de nacimiento
+<label class="form-label mb-1">
+Fecha de nacimiento:
 </label>
 
-<div class="fw-semibold" x-text="fechaNacimientoTexto()"><?= htmlspecialchars(formatearFecha($user->fecha_nacimiento ?? null) ?: 'No registrado', ENT_QUOTES, 'UTF-8') ?></div>
+<div class="" x-text="fechaNacimientoTexto()"><?= htmlspecialchars(formatearFecha($user->fecha_nacimiento ?? null) ?: 'No registrado', ENT_QUOTES, 'UTF-8') ?></div>
 
 </div>
 
 
 <div class="col-md-6">
 
-<label class="form-label text-muted">
-Estado civil
+<label class="form-label mb-1">
+Estado civil:
 </label>
 
-<div class="fw-semibold" x-text="infoPersonal.estado_civil || 'No registrado'"><?= htmlspecialchars(trim((string) ($user->estado_civil ?? '')) ?: 'No registrado', ENT_QUOTES, 'UTF-8') ?></div>
+<div class="" x-text="infoPersonal.estado_civil || 'No registrado'"><?= htmlspecialchars(trim((string) ($user->estado_civil ?? '')) ?: 'No registrado', ENT_QUOTES, 'UTF-8') ?></div>
 
 </div>
 
 
 <div class="col-md-6">
 
-<label class="form-label text-muted">
-Seguro social
+<label class="form-label mb-1">
+Seguro social:
 </label>
 
-<div class="fw-semibold" x-text="infoPersonal.seguro_social || 'No registrado'"><?= htmlspecialchars(trim((string) ($user->seguro_social ?? '')) ?: 'No registrado', ENT_QUOTES, 'UTF-8') ?></div>
+<div class="" x-text="infoPersonal.seguro_social || 'No registrado'"><?= htmlspecialchars(trim((string) ($user->seguro_social ?? '')) ?: 'No registrado', ENT_QUOTES, 'UTF-8') ?></div>
 
 </div>
 
 
 <div class="col-12">
 
-<label class="form-label text-muted">
-Domicilio
+<label class="form-label mb-1">
+Domicilio:
 </label>
 
-<div class="fw-semibold" x-text="infoPersonal.domicilio || 'No registrado'"><?= htmlspecialchars(trim((string) ($user->domicilio ?? '')) ?: 'No registrado', ENT_QUOTES, 'UTF-8') ?></div>
+<div class="" x-text="infoPersonal.domicilio || 'No registrado'"><?= htmlspecialchars(trim((string) ($user->domicilio ?? '')) ?: 'No registrado', ENT_QUOTES, 'UTF-8') ?></div>
 
 </div>
 
@@ -782,11 +786,11 @@ Datos relacionados con su puesto y estación
 
 <div class="col-md-6">
 
-<label class="form-label text-muted">
-Estación
+<label class="form-label mb-1">
+Estación:
 </label>
 
-<div class="fw-semibold">
+<div class="">
 
 <?= htmlspecialchars(
 trim((string) ($user->estacion?->nombre ?? $user->estacion?->localidad ?? '')) ?: 'No registrado'
@@ -799,11 +803,11 @@ trim((string) ($user->estacion?->nombre ?? $user->estacion?->localidad ?? '')) ?
 
 <div class="col-md-6">
 
-<label class="form-label text-muted">
-Puesto
+<label class="form-label mb-1">
+Puesto:
 </label>
 
-<div class="fw-semibold">
+<div class="">
 
 <?= htmlspecialchars(
 trim((string) ($user->puesto?->tipo_puesto ?? '')) ?: 'No registrado'
@@ -816,11 +820,11 @@ trim((string) ($user->puesto?->tipo_puesto ?? '')) ?: 'No registrado'
 
 <div class="col-md-6">
 
-<label class="form-label text-muted">
-Fecha de ingreso
+<label class="form-label mb-1">
+Fecha de ingreso:
 </label>
 
-<div class="fw-semibold">
+<div class="">
 <?php
 $fechaIngreso = $user->fecha_ingreso ?? null;
 
@@ -842,11 +846,11 @@ echo 'No registrado';
 
 <div class="col-md-6">
 
-<label class="form-label text-muted">
-Responsabilidad SGM
+<label class="form-label mb-1">
+Responsabilidad SGM:
 </label>
 
-<div class="fw-semibold">
+<div class="">
 
 <?= htmlspecialchars(
 trim((string) ($user->responsabilidad_sgm ?? '')) ?: 'No registrado'
@@ -866,7 +870,7 @@ trim((string) ($user->responsabilidad_sgm ?? '')) ?: 'No registrado'
 <!-- ====================================================
 | Seguridad
 ==================================================== -->
-<div class="card">
+<div id="seguridad-cuenta" class="card">
 
 <div class="card-header">
 
@@ -918,12 +922,14 @@ Contraseña
 Actualizar tu contraseña de acceso.
 </small>
 
-<?php if (!empty($passwordProtegida)): ?>
-<small class="d-block text-success fw-semibold mt-1">Protegido</small>
-<?php else: ?>
-<small class="d-block text-danger mt-1">
-<i class="ti ti-alert-circle me-1"></i>Tu contraseña requiere al menos 8 caracteres, mayúsculas, minúsculas, números y símbolos para ser más segura.
+<?php if (($passwordCumpleRequisitos ?? null) === true): ?>
+<small class="d-block text-success fw-semibold mt-1">Contraseña Segura</small>
+<?php elseif (($passwordCumpleRequisitos ?? null) === false): ?>
+<small class="d-block text-warning-emphasis mt-1">
+<i class="ti ti-alert-circle me-1" aria-hidden="true"></i>Usa al menos 8 caracteres e incluye mayúsculas, minúsculas, números y símbolos.
 </small>
+<?php else: ?>
+<small class="d-block text-muted mt-1">Inicia sesión de nuevo para comprobar si tu contraseña cumple los requisitos.</small>
 <?php endif; ?>
 
 </div>
@@ -935,7 +941,7 @@ Actualizar tu contraseña de acceso.
 type="button"
 class="btn btn-outline-primary"
 @click="$dispatch('abrir-modal-password')">
-<i class="ti ti-key me-2"></i>
+<i class="ti ti-key"></i>
 Actualizar
 </button>
 
@@ -944,9 +950,13 @@ Actualizar
 
 <hr>
 
+<?php require __DIR__ . '/_recovery-email.php'; ?>
+
+<hr>
 
 <div
-class="d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-3 py-2">
+class="d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-3 py-2"
+x-data="twoFactorSettings(<?= json_encode($authenticatorActive ?? false) ?>)">
 
 <div class="d-flex align-items-center gap-3">
 
@@ -984,7 +994,9 @@ Inactiva
 </div>
 
 <small class="text-muted">
-Agrega una capa adicional de seguridad.
+<?= !empty($user->two_factor_enabled) && empty($authenticatorActive)
+    ? 'Autenticador revocado. Puedes verificar tu acceso con otro método.'
+    : 'Agrega una capa adicional de seguridad.' ?>
 </small>
 
 </div>
@@ -992,9 +1004,14 @@ Agrega una capa adicional de seguridad.
 </div>
 
 
-<button type="button" class="btn btn-outline-secondary" disabled aria-disabled="true">
-<i class="ti ti-clock me-1"></i>En desarrollo
-</button>
+<?php if (!empty($twoFactorAvailable)): ?>
+    <button type="button" class="btn btn-outline-primary" @click="abrir()">
+       <i class="ti ti-password-mobile-phone"></i> <?= !empty($authenticatorActive) ? 'Revocar autenticador' : 'Configurar autenticador' ?>
+    </button>
+    <?php require __DIR__ . '/_two-factor.php'; ?>
+<?php else: ?>
+    <button type="button" class="btn btn-outline-secondary" disabled>Configuración no disponible</button>
+<?php endif; ?>
 
 </div>
 
@@ -1130,7 +1147,7 @@ Firma asociada al usuario
 <div class="modal-body">
 <div class="row g-3">
 <div class="col-12">
-<label for="perfil-info-nombre" class="form-label mb-1"><span class="text-danger">*</span> Nombre completo:</label>
+<label for="perfil-info-nombre" class="form-label mb-1">* Nombre completo:</label>
 <input id="perfil-info-nombre" type="text" class="form-control" :class="{'is-invalid': erroresInfoPersonal.nombre}" x-model.trim="formInfoPersonal.nombre" maxlength="190" autocomplete="name" :disabled="guardandoInfoPersonal">
 <div class="invalid-feedback" x-text="erroresInfoPersonal.nombre"></div>
 </div>
@@ -1175,20 +1192,15 @@ Firma asociada al usuario
 <form @submit.prevent="guardarPerfil()" novalidate>
 <div class="modal-body">
 <div class="mb-3">
-<label for="perfil-email" class="form-label mb-1">Correo electrónico:</label>
-<input id="perfil-email" type="email" class="form-control" :class="{'is-invalid': erroresPerfil.email}" x-model.trim="formPerfil.email" maxlength="190" autocomplete="email" :disabled="guardandoPerfil">
-<div class="invalid-feedback" x-text="erroresPerfil.email"></div>
-</div>
-<div class="mb-3">
-<label for="perfil-telefono" class="form-label mb-1">Teléfono:</label>
-<input id="perfil-telefono" type="tel" class="form-control" :class="{'is-invalid': erroresPerfil.telefono}" x-model.trim="formPerfil.telefono" maxlength="25" autocomplete="tel" :disabled="guardandoPerfil">
-<div class="invalid-feedback" x-text="erroresPerfil.telefono"></div>
-</div>
-<div>
 <label for="perfil-usuario" class="form-label mb-1"><span>*</span> Usuario:</label>
 <input id="perfil-usuario" type="text" class="form-control" :class="{'is-invalid': erroresPerfil.usuario}" x-model.trim="formPerfil.usuario" minlength="3" maxlength="50" autocomplete="username" :disabled="guardandoPerfil" required>
 <div class="invalid-feedback" x-text="erroresPerfil.usuario"></div>
 <div class="form-text">Si cambias tu usuario, tendrás que iniciar sesión de nuevo.</div>
+</div>
+<div>
+<label for="perfil-telefono" class="form-label mb-1">Teléfono:</label>
+<input id="perfil-telefono" type="tel" class="form-control" :class="{'is-invalid': erroresPerfil.telefono}" x-model.trim="formPerfil.telefono" maxlength="25" autocomplete="tel" :disabled="guardandoPerfil">
+<div class="invalid-feedback" x-text="erroresPerfil.telefono"></div>
 </div>
 </div>
 <div class="modal-footer">

@@ -2,6 +2,23 @@ document.addEventListener(
     'DOMContentLoaded',
     () => {
 
+        const text = $.fn.dataTable.render.text();
+        const columnaEstado = (data, iconoActivo, etiquetaActiva, etiquetaInactiva) => ({
+            data,
+            defaultContent: '',
+            width: '48px',
+            className: 'text-center align-middle px-0',
+            orderable: false,
+            searchable: false,
+            render: function (activo, type) {
+                const etiqueta = activo === true ? etiquetaActiva : etiquetaInactiva;
+                if (type !== 'display') return etiqueta;
+
+                const icono = activo === true ? iconoActivo : 'ti-x text-danger';
+                return `<span title="${etiqueta}"><i class="ti ${icono} fs-8" aria-hidden="true"></i><span class="visually-hidden">${etiqueta}</span></span>`;
+            }
+        });
+
         $('#table-usuarios')
             .DataTable({
 
@@ -61,13 +78,15 @@ document.addEventListener(
 
                     {
                         data:
-                            'nombre'
+                            'nombre',
+                        render: text
                     },
 
 
                     {
                         data:
-                            'email'
+                            'email',
+                        render: text
                     },
 
 
@@ -76,7 +95,8 @@ document.addEventListener(
                             'telefono',
 
                         defaultContent:
-                            ''
+                            '',
+                        render: text
                     },
 
 
@@ -85,7 +105,8 @@ document.addEventListener(
                             'puesto',
 
                         defaultContent:
-                            ''
+                            '',
+                        render: text
                     },
 
 
@@ -94,18 +115,27 @@ document.addEventListener(
                             'razonsocial',
 
                         render:
-                            function (data) {
-
-                                return data
-                                    && String(data)
-                                        .trim() !== ''
-
-                                    ? data
-
-                                    : 'Todas';
-
+                            function (data, type) {
+                                const station = data && String(data).trim() !== '' ? data : 'Todas';
+                                return type === 'display' || type === 'filter' ? text.display(station) : station;
                             }
                     },
+
+
+                    columnaEstado(
+                        'autenticacion_dos_pasos', 'ti-auth-2fa text-info',
+                        'Autenticación en dos pasos activa', 'Autenticación en dos pasos inactiva'
+                    ),
+
+                    columnaEstado(
+                        'correo_verificado', 'ti-mail-check text-success',
+                        'Correo verificado', 'Correo sin verificar'
+                    ),
+
+                    columnaEstado(
+                        'telegram_vinculado', 'ti-brand-telegram text-primary',
+                        'Telegram vinculado', 'Sin Telegram vinculado'
+                    ),
 
 
                     {
@@ -168,29 +198,29 @@ document.addEventListener(
                                 row
                             ) {
 
-                                const nombre =
-                                    $('<div>')
-                                        .text(
-                                            row.nombre || ''
-                                        )
-                                        .html();
+                                const id = Number(row.id);
+                                const nombre = text.display(row.nombre || '').replace(/"/g, '&quot;');
+                                const canRecover = row.recuperacion_asistida === true;
+                                const recoveryDisabledReason = Number(row.estatus) === 0
+                                    ? 'Solicita la recuperación de tu cuenta a otra persona del puesto 25.'
+                                    : 'La recuperación asistida requiere una cuenta activa.';
 
 
                                 return `
-                                    <div
-                                        class="dropdown dropstart"
-                                    >
+                                    <div class="dropdown dropstart">
 
-                                        <a
-                                        
+                                        <button
+                                            type="button"
                                             data-bs-toggle="dropdown"
-                                            class="text-muted pointer"
+                                            class="btn btn-sm btn-icon text-muted"
                                             aria-expanded="false"
+                                            aria-label="Más acciones"
                                         >
                                             <i
                                                 class="ti ti-dots-vertical fs-6"
+                                                aria-hidden="true"
                                             ></i>
-                                        </a>
+                                        </button>
 
 
                                         <ul
@@ -202,7 +232,7 @@ document.addEventListener(
                                                 <a
                                                   
                                                     class="dropdown-item pointer d-flex align-items-center gap-3 btn-edit"
-                                                    data-id="${row.id}"
+                                                    data-id="${id}"
                                                 >
                                                     <i
                                                         class="fs-4 ti ti-edit"
@@ -214,6 +244,15 @@ document.addEventListener(
                                             </li>
 
 
+                                            <li ${canRecover ? '' : `title="${recoveryDisabledReason}"`}>
+                                                <button type="button"
+                                                    class="dropdown-item d-flex align-items-center gap-3 ${canRecover ? 'btn-recovery' : 'disabled'}"
+                                                    data-id="${id}" ${canRecover ? '' : 'disabled'}>
+                                                    <i class="fs-4 ti ti-key" aria-hidden="true"></i>
+                                                    Recuperación asistida
+                                                </button>
+                                            </li>
+
                                             ${
                                                 Number(row.estatus) === 0
 
@@ -223,7 +262,7 @@ document.addEventListener(
                                                             <a
                                                                 
                                                                 class="dropdown-item pointer d-flex align-items-center gap-3 btn-delete"
-                                                                data-id="${row.id}"
+                                                                data-id="${id}"
                                                                 data-nombre="${nombre}"
                                                             >
                                                                 <i

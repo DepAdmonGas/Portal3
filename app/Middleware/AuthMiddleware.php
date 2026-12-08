@@ -6,21 +6,17 @@ namespace App\Middleware;
 use App\Core\Session;
 use App\Core\Cookie;
 use App\Services\TokenService;
-use App\Repositories\UsuarioRepository;
 
 class AuthMiddleware
 {
     private TokenService $tokenService;
-    private UsuarioRepository $usuarioRepository;
 
 
     public function __construct(
-        TokenService $tokenService,
-        UsuarioRepository $usuarioRepository
+        TokenService $tokenService
     ) {
 
         $this->tokenService = $tokenService;
-        $this->usuarioRepository = $usuarioRepository;
     }
 
 
@@ -43,7 +39,7 @@ class AuthMiddleware
             }
         }
 
-        if (!Session::has('usuario')) {
+        if ((int) (Session::get('usuario')['id'] ?? 0) !== (int) $payload->sub) {
             $this->redirectLogin();
         }
 
@@ -54,13 +50,13 @@ class AuthMiddleware
 
         if ($payload && ($payload->exp - time()) < 600) {
 
-            $user = $this->usuarioRepository->findById(
-                (int) $payload->sub
-            );
+            $user = $this->tokenService->activeUserForPayload($payload);
 
-            if ($user) {
-                $this->tokenService->refreshAccessToken($user);
+            if (!$user) {
+                $this->redirectLogin();
             }
+
+            $this->tokenService->refreshAccessToken($user);
         }
     }
 

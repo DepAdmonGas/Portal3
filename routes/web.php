@@ -10,6 +10,15 @@ return function (RouteCollector $r) {
 $r->addRoute('GET', '/', Route::guest(['LoginController', 'index']));
 $r->addRoute('GET', '/login', Route::guest(['LoginController', 'index']));
 $r->addRoute('POST', '/login/acceso', Route::guest(['LoginController', 'login']));
+$r->addRoute('GET', '/login/verificar', Route::guest(['LoginController', 'twoFactorForm']));
+$r->addRoute('POST', '/login/verificar', Route::middleware(['guest', 'csrf'], ['LoginController', 'verifyTwoFactor']));
+$r->addRoute('POST', '/login/verificar/recuperar', Route::middleware(['guest', 'csrf'], ['LoginController', 'recoverTwoFactor']));
+$r->addRoute('GET', '/recuperacion-asistida', Route::middleware([], ['PasswordRecoveryController', 'assistedForm']));
+$r->addRoute('POST', '/recuperacion-asistida', Route::middleware(['csrf'], ['PasswordRecoveryController', 'redeemAssistedCode']));
+$r->addRoute('GET', '/recuperar-password', Route::middleware([], ['PasswordRecoveryController', 'loginForm']));
+$r->addRoute('POST', '/recuperar-password', Route::middleware(['csrf'], ['PasswordRecoveryController', 'requestLoginCode']));
+$r->addRoute('GET', '/recuperar-contrasena/restablecer', Route::middleware([], ['PasswordRecoveryController', 'loginRedemptionForm']));
+$r->addRoute('POST', '/recuperar-contrasena/restablecer', Route::middleware(['csrf'], ['PasswordRecoveryController', 'redeemLoginCode']));
 $r->addRoute('POST', '/refresh-token', Route::auth(['LoginController', 'refreshToken']));
 // Logout via POST
 $r->addRoute('POST', '/logout', Route::auth(['AuthController', 'logout']));
@@ -114,6 +123,9 @@ $r->addRoute('GET', '/detail', Route::auth(['UsuarioController', 'obtenerUsuario
 $r->addRoute('POST', '/create', Route::auth(['UsuarioController', 'crearUsuario']));
 $r->addRoute('POST', '/update', Route::auth(['UsuarioController', 'actualizarUsuario']));
 $r->addRoute('POST', '/delete', Route::auth(['UsuarioController', 'eliminarUsuario']));
+$r->addRoute('GET', '/recuperacion/{id:\d+}', Route::auth(['RecuperacionAsistidaController', 'estado']));
+$r->addRoute('POST', '/recuperacion/{id:\d+}', Route::auth(['RecuperacionAsistidaController', 'autorizar']));
+$r->addRoute('POST', '/recuperacion/{id:\d+}/correo', Route::auth(['RecuperacionAsistidaController', 'enviarCorreo']));
 });
 
 // ---------------- BITACORA ADITIVO ----------------
@@ -2505,6 +2517,12 @@ $r->addGroup('/perfil', function (RouteCollector $r) {
 $r->addRoute('GET', '', Route::auth(['PerfilController', 'index']));
 $r->addRoute('GET', '/avatar/{id}', Route::auth(['PerfilController', 'avatarComentario']));
 $r->addRoute('POST', '/cambiar-password', Route::auth(['PerfilController', 'cambiarPassword']));
+$r->addRoute('POST', '/2fa/preparar', Route::auth(['TwoFactorController', 'preparar']));
+$r->addRoute('POST', '/2fa/activar', Route::auth(['TwoFactorController', 'activar']));
+$r->addRoute('POST', '/2fa/desactivar', Route::auth(['TwoFactorController', 'desactivar']));
+$r->addRoute('POST', '/correo-recuperacion/enviar', Route::auth(['RecoveryEmailController', 'send']));
+$r->addRoute('POST', '/correo-recuperacion/verificar', Route::auth(['RecoveryEmailController', 'verify']));
+$r->addRoute('POST', '/correo-recuperacion/revocar', Route::auth(['RecoveryEmailController', 'revoke']));
 $r->addRoute('POST', '/actualizar-datos', Route::auth(['PerfilController', 'actualizarDatos']));
 $r->addRoute('POST', '/actualizar-informacion-personal', Route::auth(['PerfilController', 'actualizarInformacionPersonal']));
 $r->addRoute('POST', '/actualizar-firma', Route::auth(['PerfilController', 'actualizarFirma']));

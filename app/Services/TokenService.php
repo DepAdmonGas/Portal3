@@ -23,6 +23,7 @@ class TokenService
         $tokens = JWTService::createTokenPair([
             'sub'     => $user->id,
             'nombre'  => $user->nombre,
+            'auth_version' => (int) $user->auth_version,
         ]);
 
         JWTService::setCookies(
@@ -41,6 +42,7 @@ class TokenService
         $accessToken = JWTService::createAccessToken([
             'sub'     => $user->id,
             'nombre'  => $user->nombre,
+            'auth_version' => (int) $user->auth_version,
         ]);
 
         JWTService::setAccessCookie($accessToken);
@@ -83,11 +85,9 @@ class TokenService
 
             $payload = JWTService::validate($refreshToken);
 
-            $user = $this->usuarioRepository->findById(
-                (int) $payload->sub
-            );
+            $user = $this->activeUserForPayload($payload);
 
-            if (!$user || $user->estatus !== 0) {
+            if (!$user) {
 
                 Logger::warning(
                     'Usuario inactivo durante refresh',
@@ -137,10 +137,23 @@ class TokenService
         }
 
         try {
-            return JWTService::validate($token);
+            $payload = JWTService::validate($token);
+            return ($payload->type ?? null) === 'access' && $this->activeUserForPayload($payload)
+                ? $payload
+                : null;
         } catch (\Throwable) {
             return null;
         }
+    }
+
+    public function activeUserForPayload(object $payload): ?Usuario
+    {
+        $user = $this->usuarioRepository->findActiveById((int) ($payload->sub ?? 0));
+
+        // Los JWT emitidos antes de esta entrega representan la versión cero.
+        return $user && (int) ($payload->auth_version ?? 0) === (int) $user->auth_version
+            ? $user
+            : null;
     }
 
     /**

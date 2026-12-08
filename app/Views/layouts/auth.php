@@ -14,6 +14,9 @@
     <meta
         name="viewport"
         content="width=device-width, initial-scale=1.0" />
+    <?php if (!empty($csrfToken)): ?>
+        <meta name="csrf-token" content="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>" />
+    <?php endif; ?>
     <title><?= $title ?? 'Portal3' ?></title>
     <link
         rel="shortcut icon"
@@ -24,6 +27,9 @@
     <link
         rel="stylesheet"
         href="<?= asset('css/styles.css') ?>" />
+    <?php foreach ($links ?? [] as $link): ?>
+        <link rel="stylesheet" href="<?= asset($link) ?>" />
+    <?php endforeach; ?>
 
     <!-- DOMPurify -->
     <script

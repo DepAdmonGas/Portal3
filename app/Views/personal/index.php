@@ -136,19 +136,21 @@
                         <!-- Email -->
                         <div class="col-md-6">
 
-                            <label class="form-label fw-semibold">
+                            <label for="personal-email" class="form-label fw-semibold">
 
-                                * Correo electrónico:
+                                <span x-show="mode === 'create'">*</span> Correo electrónico:
 
                             </label>
 
-                            <input type="email"
+                            <input id="personal-email" type="email"
                                 class="form-control"
-                                placeholder="Correo electrónico"
+                                :placeholder="mode === 'edit' ? 'No registrado' : 'Correo electrónico'"
+                                :disabled="correoVerificado"
                                 x-model="email"
-                                @input="errors.email = false; mensajeErrorEmail = ''"
+                                maxlength="190" autocomplete="email"
+                                @input="errors.email = false"
                                 :class="errors.email ? 'is-invalid' : ''">
-                            <div class="invalid-feedback" x-show="errors.email" x-text="mensajeErrorEmail || 'Escribe un correo electrónico válido.'"></div>
+                            <small class="form-text" x-show="correoVerificado">Correo verificado</small>
 
                         </div>
 
@@ -198,24 +200,23 @@
                         </div>
 
                         <!-- Usuario -->
-                        <div class="col-md-10">
+                        <div class="col-12 col-md-10">
 
-                            <label class="form-label fw-semibold">
+                            <label for="personal-usuario" class="form-label fw-semibold">
 
-                                * Usuario:
+                                <span x-show="mode === 'create'">*</span> Usuario:
 
                             </label>
 
-                            <input type="text"
+                            <input id="personal-usuario" type="text"
                                 class="form-control"
                                 placeholder="Usuario"
                                 minlength="3"
                                 maxlength="50"
                                 autocomplete="username"
                                 x-model="usuario"
-                                @input="errors.usuario = false; mensajeErrorUsuario = ''; error = ''"
+                                @input="errors.usuario = false"
                                 :class="errors.usuario ? 'is-invalid' : ''">
-                            <div class="invalid-feedback" x-show="errors.usuario" x-text="mensajeErrorUsuario || validarNombreUsuario(usuario)"></div>
 
                         </div>
 
@@ -229,6 +230,7 @@
 
                             <button class="btn btn-outline-primary w-100"
                                 type="button"
+                                aria-label="Generar usuario"
                                 @click="usuarioAleatorio()">
 
                                 <i class="ti ti-refresh"></i>
@@ -239,58 +241,51 @@
 
                         <!-- Password -->
                         <div class="col-md-5">
-
-                            <label class="form-label fw-semibold" x-text="mode === 'create' ? '* Contraseña:' : 'Contraseña:'"></label>
-
-                            <input type="text"
-                                class="form-control"
-                                maxlength="128"
-                                autocomplete="new-password"
-                                x-model="password"
-                                @input="errors.password = false; error = ''"
-                                :class="errors.password ? 'is-invalid' : ''">
-
+                            <label for="personal-password" class="form-label fw-semibold">
+                                <span x-show="mode === 'create'">*</span> Contraseña
+                            </label>
+                            <div class="input-group">
+                                <input id="personal-password" type="password" :type="mostrarPassword ? 'text' : 'password'"
+                                    class="form-control" placeholder="Mínimo 8 caracteres"
+                                    maxlength="128" autocomplete="new-password" x-model="password"
+                                    @input="errors.password = false" :class="{ 'is-invalid': errors.password }">
+                                <button type="button" class="btn btn-outline-primary"
+                                    :aria-label="mostrarPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'"
+                                    @click="mostrarPassword = !mostrarPassword">
+                                    <i class="ti" :class="mostrarPassword ? 'ti-eye-off' : 'ti-eye'" aria-hidden="true"></i>
+                                </button>
+                            </div>
+                            <small class="form-text" x-show="mode === 'edit'">Déjala vacía para conservar la contraseña actual.</small>
                         </div>
 
                         <div class="col-md-2">
-
-                            <label class="form-label">
-
-                                &nbsp;
-
-                            </label>
-
-                            <button class="btn btn-outline-primary w-100"
-                                type="button"
-                                @click="passwordAleatorio()">
-
-                                <i class="ti ti-refresh"></i>
-
+                            <label class="form-label" aria-hidden="true">&nbsp;</label>
+                            <button class="btn btn-outline-primary w-100" type="button"
+                                aria-label="Generar contraseña" @click="passwordAleatorio()">
+                                <i class="ti ti-refresh" aria-hidden="true"></i>
                             </button>
-
                         </div>
 
                         <div class="col-md-5">
-
-                            <label class="form-label fw-semibold">
-
-                                Confirmar contraseña:
-
+                            <label for="personal-password-confirmacion" class="form-label fw-semibold">
+                                <span x-show="mode === 'create' || password">*</span> Confirmar contraseña
                             </label>
-
-                            <input type="password"
-                                class="form-control"
-                                maxlength="128"
-                                autocomplete="new-password"
-                                x-model="password_confirmacion"
-                                @input="errors.password_confirmacion = false; error = ''"
-                                :class="errors.password_confirmacion ? 'is-invalid' : ''">
-
+                            <div class="input-group">
+                                <input id="personal-password-confirmacion" type="password" :type="mostrarConfirmacion ? 'text' : 'password'"
+                                    class="form-control" placeholder="Repite la contraseña"
+                                    maxlength="128" autocomplete="new-password" x-model="password_confirmacion"
+                                    @input="errors.password_confirmacion = false" :class="{ 'is-invalid': errors.password_confirmacion }">
+                                <button type="button" class="btn btn-outline-primary"
+                                    :aria-label="mostrarConfirmacion ? 'Ocultar confirmación' : 'Mostrar confirmación'"
+                                    @click="mostrarConfirmacion = !mostrarConfirmacion">
+                                    <i class="ti" :class="mostrarConfirmacion ? 'ti-eye-off' : 'ti-eye'" aria-hidden="true"></i>
+                                </button>
+                            </div>
                         </div>
 
                         <div class="col-12">
                             <small class="form-text text-muted d-block">
-                                Para que sea muy fuerte, usa al menos 8 caracteres, mayúsculas, minúsculas, números y símbolos.
+                                Usa al menos 8 caracteres, con mayúsculas, minúsculas, números y símbolos.
                             </small>
                             <div class="progress mt-2" style="height: 6px;" role="progressbar"
                                 x-show="password"
@@ -308,13 +303,6 @@
                             </small>
                         </div>
 
-                    </div>
-
-                    <!-- Alertas -->
-
-                    <div class="alert alert-danger mt-4 mb-0"
-                        x-show="error!=''"
-                        x-text="error">
                     </div>
 
                 </div>

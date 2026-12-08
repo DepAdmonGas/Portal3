@@ -4,6 +4,7 @@ namespace App\Core;
 
 use App\Services\AuthenticationService;
 use App\Services\TokenService;
+use App\Services\TwoFactorRecoveryService;
 
 use App\Repositories\UsuarioRepository;
 use App\Repositories\EstacionRepository;
@@ -74,6 +75,9 @@ $container->set(
 
             $container->get(
                 TokenService::class
+            ),
+            $container->get(
+                TwoFactorRecoveryService::class
             )
         );
     }

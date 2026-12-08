@@ -227,7 +227,9 @@ $tests = [
     'AUTHZ-TOKEN-003 ignores a malicious user ID when revoking access' => static function (): void {
         global $cookie;
         p0_request('POST', '/__test/login-a', null, $cookie);
-        $response = json_decode(p0_request('POST', '/token-telegram/revoke', '{"id_usuario":2}', $cookie)['body'], true, 512, JSON_THROW_ON_ERROR);
+        $unconfirmed = p0_request('POST', '/token-telegram/revoke', '{"id_usuario":2}', $cookie);
+        p0_assert($unconfirmed['status'] === 422, 'Expected revoke to require the current password.');
+        $response = json_decode(p0_request('POST', '/token-telegram/revoke', '{"id_usuario":2,"password_actual":"P0-Telegram-fixture"}', $cookie)['body'], true, 512, JSON_THROW_ON_ERROR);
         $records = json_decode(p0_request('GET', '/__test/telegram-state', null, $cookie)['body'], true, 512, JSON_THROW_ON_ERROR);
         $userB = array_values(array_filter($records, static fn (array $record): bool => $record['id_usuario'] === 2));
         p0_assert($response['success'] === true, 'Expected own revoke operation to succeed.');
