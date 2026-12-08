@@ -1,0 +1,103 @@
+#app-toast-container {
+    max-width: 100%;
+}
+
+.input-group.user-input-split {
+    display: flex;
+    align-items: stretch;
+    background-color: var(--bs-body-bg, #ffffff);
+    border: 1px solid var(--bs-border-color, #dfe3e8);
+    border-radius: 0.75rem;
+    overflow: hidden;
+    box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+/* Hover */
+.input-group.user-input-split:hover:not(.is-disabled-state):not(.is-invalid-state):not(:focus-within) {
+    border-color: #b8c0cc;
+}
+
+/* Focus */
+.input-group.user-input-split:focus-within {
+    border-color: var(--bs-primary, #0d6efd);
+    box-shadow: 0 0 0 3.5px rgba(var(--bs-primary-rgb, 13, 110, 253), 0.12);
+}
+
+/* Zona del ícono con tono sutil y borde derecho suave */
+.input-group.user-input-split > .user-input-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.85rem;
+    padding: 0;
+    border: none;
+    border-right: 1px solid rgba(0, 0, 0, 0.06);
+    border-radius: 0;
+    background-color: var(--bs-tertiary-bg, #f8fafc);
+    color: var(--bs-secondary-color, #64748b);
+    font-size: 1.15rem;
+    transition:
+        background-color 0.2s ease,
+        color 0.2s ease,
+        border-color 0.2s ease;
+}
+
+/* Al enfocar, la zona del ícono se tiñe suavemente con el color primario */
+.input-group.user-input-split:focus-within > .user-input-icon {
+    background-color: rgba(var(--bs-primary-rgb, 13, 110, 253), 0.08);
+    border-right-color: rgba(var(--bs-primary-rgb, 13, 110, 253), 0.2);
+    color: var(--bs-primary, #0d6efd);
+}
+
+/* Área de escritura */
+.input-group.user-input-split > .user-input-field {
+    border: none;
+    background-color: transparent;
+    box-shadow: none;
+    padding: 0.62rem 0.9rem;
+    font-size: 0.95rem;
+    color: var(--bs-body-color, #1e293b);
+}
+
+.input-group.user-input-split > .user-input-field::placeholder {
+    color: var(--bs-secondary-color, #94a3b8);
+    opacity: 0.8;
+}
+
+.input-group.user-input-split > .user-input-field:focus {
+    background-color: transparent;
+    box-shadow: none;
+}
+
+/* Limpia autofill del navegador */
+.input-group.user-input-split > .user-input-field:-webkit-autofill {
+    -webkit-text-fill-color: var(--bs-body-color, #1e293b);
+    -webkit-box-shadow: 0 0 0 1000px var(--bs-body-bg, #ffffff) inset;
+}
+
+/* Estado inválido */
+.input-group.user-input-split.is-invalid-state {
+    border-color: var(--bs-danger, #dc3545);
+}
+
+.input-group.user-input-split.is-invalid-state:focus-within {
+    box-shadow: 0 0 0 3.5px rgba(var(--bs-danger-rgb, 220, 53, 69), 0.14);
+}
+
+.input-group.user-input-split.is-invalid-state > .user-input-icon,
+.input-group.user-input-split.is-invalid-state:focus-within > .user-input-icon {
+    background-color: rgba(var(--bs-danger-rgb, 220, 53, 69), 0.08);
+    border-right-color: rgba(var(--bs-danger-rgb, 220, 53, 69), 0.22);
+    color: var(--bs-danger, #dc3545);
+}
+
+.input-group.user-input-split > .user-input-field.is-invalid {
+    background-image: none;
+}
+
+/* Deshabilitado */
+.input-group.user-input-split.is-disabled-state {
+    opacity: 0.6;
+    pointer-events: none;
+}

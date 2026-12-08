@@ -1,0 +1,225 @@
+.login-verificar-card,
+.login-verificar-accion,
+.login-verificar-codigo,
+.login-verificar-volver {
+    --verificar-azul: #1f5f9b;
+    --verificar-azul-activo: #184c7e;
+    --verificar-azul-texto: #fff;
+    --verificar-suave: #eef5fc;
+    --verificar-borde: #dce8f3;
+}
+
+.login-verificar-card {
+    max-width: 32rem;
+    border: 1px solid var(--verificar-borde);
+    border-top: 3px solid var(--verificar-azul);
+    border-radius: 1.125rem;
+    box-shadow: 0 18px 44px rgba(26, 60, 95, .12), 0 2px 8px rgba(26, 60, 95, .06);
+}
+
+[data-bs-theme="dark"] .login-verificar-card,
+[data-bs-theme="dark"] .login-verificar-accion,
+[data-bs-theme="dark"] .login-verificar-codigo,
+[data-bs-theme="dark"] .login-verificar-volver {
+    --verificar-azul: #9bc9fa;
+    --verificar-azul-activo: #bfddfc;
+    --verificar-azul-texto: #17283d;
+    --verificar-suave: #203650;
+    --verificar-borde: #344e68;
+}
+
+.login-verificar-contenido {
+    padding: clamp(1.25rem, 5vw, 2.5rem);
+    padding-bottom: 0;
+}
+
+.login-verificar-cabecera {
+    padding-bottom: 1.125rem;
+    margin-bottom: 1.5rem;
+    border-bottom: 1px solid var(--verificar-borde);
+}
+
+.login-verificar-titulo {
+    font-size: clamp(1.45rem, 4.5vw, 1.8rem);
+    letter-spacing: -.025em;
+    line-height: 1.2;
+}
+
+.login-verificar-card .light-logo,
+[data-bs-theme="dark"] .login-verificar-card .dark-logo {
+    display: none;
+}
+
+[data-bs-theme="dark"] .login-verificar-card .light-logo {
+    display: inline-block;
+}
+
+.login-verificar-emblema {
+    display: inline-grid;
+    place-items: center;
+    flex-shrink: 0;
+    width: 3rem;
+    height: 3rem;
+    color: var(--verificar-azul);
+    background-color: var(--verificar-suave);
+    border: 1px solid var(--verificar-borde);
+    border-radius: .875rem;
+    font-size: 1.5rem;
+}
+
+.login-verificar-boton {
+    --bs-btn-color: var(--verificar-azul-texto);
+    --bs-btn-bg: var(--verificar-azul);
+    --bs-btn-border-color: var(--verificar-azul);
+    --bs-btn-hover-color: var(--verificar-azul-texto);
+    --bs-btn-hover-bg: var(--verificar-azul-activo);
+    --bs-btn-hover-border-color: var(--verificar-azul-activo);
+    --bs-btn-active-color: var(--verificar-azul-texto);
+    --bs-btn-active-bg: var(--verificar-azul-activo);
+    --bs-btn-active-border-color: var(--verificar-azul-activo);
+    --bs-btn-disabled-color: var(--verificar-azul-texto);
+    --bs-btn-disabled-bg: var(--verificar-azul);
+    --bs-btn-disabled-border-color: var(--verificar-azul);
+    min-height: 3rem;
+    border-radius: .625rem;
+}
+
+.login-verificar-boton:focus-visible,
+.login-verificar-metodo:focus-visible,
+.login-verificar-accion:focus-visible,
+.login-verificar-volver:focus-visible {
+    outline: 2px solid var(--verificar-azul);
+    outline-offset: 3px;
+}
+
+.login-verificar-codigo {
+    position: relative;
+    max-width: 22rem;
+}
+
+.login-verificar-codigo-input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    font-size: 1rem;
+    cursor: text;
+}
+
+.login-verificar-circulos {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: clamp(.25rem, 1.5vw, .625rem);
+    pointer-events: none;
+}
+
+.login-verificar-circulos span {
+    display: grid;
+    place-items: center;
+    aspect-ratio: 1;
+    border: 1px solid var(--verificar-borde);
+    border-radius: 50%;
+    background: var(--verificar-suave);
+    color: var(--bs-secondary-color);
+    font-size: clamp(.95rem, 4vw, 1.35rem);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.login-verificar-circulos .login-verificar-circulo-lleno {
+    background: var(--bs-body-bg);
+    color: var(--verificar-azul);
+    border-color: var(--verificar-azul);
+}
+
+.login-verificar-codigo:focus-within .login-verificar-circulo-siguiente {
+    outline: 2px solid var(--verificar-azul);
+    outline-offset: 1px;
+}
+
+.login-verificar-codigo-invalido .login-verificar-circulos span {
+    border-color: var(--bs-danger);
+}
+
+.login-verificar-respaldo {
+    min-height: 3.25rem;
+    border: 1px solid var(--verificar-borde);
+    border-radius: .625rem;
+    text-align: center;
+    letter-spacing: .18em;
+    font-size: 1.05rem;
+    font-weight: 600;
+}
+
+.login-verificar-metodo {
+    --bs-btn-color: var(--bs-body-color);
+    --bs-btn-bg: var(--bs-body-bg);
+    --bs-btn-border-color: var(--verificar-borde);
+    --bs-btn-hover-color: var(--verificar-azul);
+    --bs-btn-hover-bg: var(--verificar-suave);
+    --bs-btn-hover-border-color: var(--verificar-azul);
+    --bs-btn-active-color: var(--verificar-azul);
+    --bs-btn-active-bg: var(--verificar-suave);
+    --bs-btn-active-border-color: var(--verificar-azul);
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: .75rem;
+    min-height: 3.5rem;
+    padding: .5rem .75rem;
+    border-radius: .75rem;
+    text-align: start;
+    font-weight: 600;
+}
+
+.login-verificar-metodo-icono {
+    display: grid;
+    place-items: center;
+    width: 2.125rem;
+    height: 2.125rem;
+    border-radius: .5rem;
+    color: var(--verificar-azul);
+    background: var(--verificar-suave);
+    font-size: 1.125rem;
+}
+
+.login-verificar-metodo-flecha {
+    color: var(--verificar-azul);
+}
+
+.login-verificar-accion {
+    --bs-btn-color: var(--verificar-azul);
+    --bs-btn-hover-color: var(--verificar-azul-activo);
+    --bs-btn-hover-bg: var(--verificar-suave);
+    --bs-btn-active-color: var(--verificar-azul-activo);
+    --bs-btn-active-bg: var(--verificar-suave);
+    border-radius: .625rem;
+}
+
+.login-verificar-pie {
+    border-top: 1px solid var(--verificar-borde);
+    margin-top: 1.5rem;
+    padding-block: 1.25rem;
+}
+
+.login-verificar-volver {
+    min-height: 2.5rem;
+    padding: .4rem .7rem;
+    border: 1px solid var(--verificar-borde);
+    border-radius: .625rem;
+    color: var(--verificar-azul);
+    text-decoration: none;
+}
+
+.login-verificar-volver .ti {
+    flex-shrink: 0;
+    font-size: 1rem;
+    line-height: 1;
+}
+
+.login-verificar-volver:is(:hover, :focus-visible) {
+    background: var(--verificar-suave);
+    color: var(--verificar-azul-activo);
+    text-decoration: none;
+}

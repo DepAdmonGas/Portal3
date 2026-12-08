@@ -6,9 +6,13 @@ use App\Core\View;
 use App\Core\Breadcrumb;
 use App\Core\Request;
 use App\Core\JsonResponse;
+use App\Core\PasswordService;
 use App\Core\PasswordValidator;
+use App\Services\AssistedRecoveryService;
 use App\Services\ModuloService;
 use App\Services\ModuleStationService;
+use App\Services\RecoveryEmailService;
+use App\Services\UserCredentialsService;
 
 use App\Models\Usuario;
 use App\Models\Puestos;
@@ -18,6 +22,7 @@ use App\Models\Sasisopa\CursoCalendario;
 use Carbon\Carbon;
 
 use Illuminate\Database\Capsule\Manager as Capsule;
+use Illuminate\Database\Eloquent\Builder;
 use Dompdf\Dompdf;
 use Dompdf\Options;
 
@@ -133,16 +138,16 @@ class PersonalController extends BaseController
                 '/js/vendor.min.js',
                 '/libs/datatables.net/js/jquery.dataTables.min.js',
 
-                '/js/personal/index.datatable.init.js?v=1.3.0',
-                '/js/personal/index.actions.init.js?v=1.7.0',
+                '/js/personal/index.datatable.init.js?v=1.3.1',
+                '/js/personal/index.actions.init.js?v=1.9.1',
                 '/js/core/module-station-selector.js?v=' . time()
 
             ] : [
                 '/js/vendor.min.js',
                 '/libs/datatables.net/js/jquery.dataTables.min.js',
 
-                '/js/personal/index.datatable.init.js?v=1.3.0',
-                '/js/personal/index.actions.init.js?v=1.7.0'
+                '/js/personal/index.datatable.init.js?v=1.3.1',
+                '/js/personal/index.actions.init.js?v=1.9.1'
 
             ],
             'help' => true
@@ -161,18 +166,13 @@ class PersonalController extends BaseController
 
         $usuario = Usuario::findOrFail($this->userId());
 
-        $idEstacion = (int) (ModuleStationService::getContext($this->moduleKey())['id_estacion'] ?? $this->estacionId());
+        $modulo = $this->moduleKey();
+        $idEstacion = (int) (ModuleStationService::getContext($modulo)['id_estacion'] ?? $this->estacionId());
+        if ($idEstacion > 0 && !$this->puedeConsultarEstacion($usuario, $modulo, $idEstacion)) {
+            JsonResponse::forbidden('No tienes acceso a la estación seleccionada.');
+        }
 
-        $rows = Usuario::query()
-            ->where('id_gas', $idEstacion)
-            ->when($idEstacion == 8, function ($query) use ($usuario) {
-
-                if (in_array($usuario->id_puesto, [13, 14])) {
-                    $query->whereIn('id_puesto', [13, 14]);
-                } else {
-                    $query->where('id_puesto', $usuario->id_puesto);
-                }
-            })
+        $rows = $this->personalEnEstacion($idEstacion, $usuario)
             ->with('puesto')
             ->orderBy('id')
             ->get();
@@ -213,8 +213,8 @@ class PersonalController extends BaseController
                 "telefono" => $row->telefono,
                 "fecha_ingreso" => $row->fecha_ingreso,
                 "email" => $row->email,
+                "correo_verificado" => RecoveryEmailService::verifiedAddress($row) !== null,
                 "usuario" => $row->usuario,
-                "password" => $row->password,
                 "estatus" => $estatus,
                 "responsabilidad_sgm" => $row->responsabilidad_sgm,
             ];
@@ -255,6 +255,10 @@ class PersonalController extends BaseController
                 return;
             }
 
+            if (!$this->puedeGestionarPuestos((int) $usuario->id_puesto)) {
+                JsonResponse::forbidden('Solo un usuario activo del puesto 25 puede gestionar ese puesto.');
+            }
+
             Capsule::transaction(function () use ($usuario, $idUsuario) {
 
                 $usuario->estatus = 1;
@@ -292,8 +296,15 @@ class PersonalController extends BaseController
         header('Content-Type: application/json; charset=utf-8');
 
         try {
+            if (!ModuloService::validaPermiso($this->modulo, 'crear')) {
+                JsonResponse::forbidden('No tienes permiso para agregar personal.');
+            }
 
-            $data = json_decode(file_get_contents('php://input'), true);
+            $data = Request::json();
+
+            if (!$this->puedeGestionarPuestos((int) ($data['id_puesto'] ?? 0))) {
+                JsonResponse::forbidden('Solo un usuario activo del puesto 25 puede asignar ese puesto.');
+            }
 
             $password = is_string($data['password'] ?? null)
                 ? $data['password']
@@ -301,8 +312,8 @@ class PersonalController extends BaseController
             $passwordConfirmacion = is_string($data['password_confirmacion'] ?? null)
                 ? $data['password_confirmacion']
                 : '';
-            $nombreUsuario = trim((string) ($data['usuario'] ?? ''));
-            $email = trim((string) ($data['email'] ?? ''));
+            $nombreUsuario = is_string($data['usuario'] ?? null) ? trim($data['usuario']) : '';
+            $email = is_string($data['email'] ?? null) ? trim($data['email']) : '';
             $longitudUsuario = function_exists('mb_strlen')
                 ? mb_strlen($nombreUsuario, 'UTF-8')
                 : strlen($nombreUsuario);
@@ -317,30 +328,21 @@ class PersonalController extends BaseController
                 || !preg_match('/^[\pL\pN._-]+$/u', $nombreUsuario)
             ) {
                 $erroresUsuario['usuario'] = 'Escribe un usuario de 3 a 50 caracteres; utiliza letras, números, punto, guion o guion bajo.';
-            } elseif (Usuario::query()->where('usuario', $nombreUsuario)->exists()) {
-                $erroresUsuario['usuario'] = 'Ese nombre de usuario ya está registrado.';
             }
 
             if ($email === '' || !filter_var($email, FILTER_VALIDATE_EMAIL) || $longitudEmail > 190) {
                 $erroresUsuario['email'] = 'Escribe un correo electrónico válido.';
-            } elseif (Usuario::query()->whereRaw('LOWER(TRIM(email)) = ?', [strtolower($email)])->exists()) {
-                $erroresUsuario['email'] = 'Ese correo electrónico ya está registrado por otro usuario.';
             }
 
             if ($erroresUsuario) {
-                JsonResponse::validation('Revisa los datos señalados.', $erroresUsuario);
+                JsonResponse::validation(reset($erroresUsuario), $erroresUsuario);
             }
 
             $validacionPassword = PasswordValidator::validate($password);
-            $erroresPassword = $validacionPassword['errors'];
-            if (($validacionPassword['score'] ?? 0) <= 80 && !$erroresPassword) {
-                $erroresPassword[] = 'La contraseña debe alcanzar el nivel Muy fuerte.';
-            }
-
-            if (!$validacionPassword['valid'] || ($validacionPassword['score'] ?? 0) <= 80) {
+            if (!$validacionPassword['valid']) {
                 JsonResponse::validation(
-                    'La contraseña debe alcanzar el nivel Muy fuerte.',
-                    ['password' => $erroresPassword]
+                    $validacionPassword['errors'][0],
+                    ['password' => $validacionPassword['errors']]
                 );
             }
 
@@ -351,28 +353,46 @@ class PersonalController extends BaseController
                 );
             }
 
-            $idEstacion = (int) (ModuleStationService::getContext($this->moduleKey($data ?? []))['id_estacion'] ?? $this->estacionId());
+            $idEstacion = $this->estacionParaGuardar($data);
 
-            Capsule::transaction(function () use ($data, $idEstacion, $password, $nombreUsuario, $email) {
+            $duplicados = Capsule::transaction(function () use ($data, $idEstacion, $password, $nombreUsuario, $email): array {
+                $errores = [];
+                if (Usuario::query()->whereRaw('LOWER(TRIM(usuario)) = ?', [mb_strtolower($nombreUsuario, 'UTF-8')])
+                    ->lockForUpdate()->first(['id'])) {
+                    $errores['usuario'] = 'Ese nombre de usuario ya está registrado.';
+                }
+                if (Usuario::query()->whereRaw('LOWER(TRIM(email)) = ?', [strtolower($email)])
+                    ->lockForUpdate()->first(['id'])) {
+                    $errores['email'] = 'Ese correo electrónico ya está registrado por otro usuario.';
+                }
+                if ($errores) {
+                    return $errores;
+                }
 
-                $usuario = Usuario::create([
+                $usuario = new Usuario([
                     'nombre' => trim($data['nombre']),
                     'email' => $email,
-                    'telefono' => trim($data['telefono']),
+                    'telefono' => trim((string) ($data['telefono'] ?? '')),
                     'id_gas' => $idEstacion,
                     'id_puesto' => (int) $data['id_puesto'],
                     'usuario' => $nombreUsuario,
-                    'password' => $password,
                     'fecha_ingreso' => $data['fecha_ingreso'],
                     'bitacora_app' => 0,
                     'estatus' => 0,
                 ]);
 
+                PasswordService::assign($usuario, $password);
+                $usuario->save();
+
                 $this->crearCursosInduccion(
                     $usuario->id,
                     $idEstacion
                 );
-            });
+                return [];
+            }, 3);
+            if ($duplicados) {
+                JsonResponse::validation(reset($duplicados), $duplicados);
+            }
 
             echo json_encode([
                 'success' => true,
@@ -382,7 +402,7 @@ class PersonalController extends BaseController
 
             echo json_encode([
                 'success' => false,
-                'message' => $e->getMessage()
+                'message' => 'No fue posible agregar el usuario.'
             ]);
         }
 
@@ -428,105 +448,99 @@ class PersonalController extends BaseController
         header('Content-Type: application/json; charset=utf-8');
 
         try {
-
-            $data = json_decode(file_get_contents('php://input'), true);
-
+            if (!ModuloService::validaPermiso($this->modulo, 'editar')) {
+                JsonResponse::forbidden('No tienes permiso para editar personal.');
+            }
+            $data = Request::json();
             $idUsuario = (int) ($data['id'] ?? 0);
-            $usuarioExistente = Usuario::query()->findOrFail($idUsuario);
-            $password = is_string($data['password'] ?? null)
-                ? $data['password']
-                : '';
-            $nombreUsuario = trim((string) ($data['usuario'] ?? ''));
-            $email = trim((string) ($data['email'] ?? ''));
-            $longitudUsuario = function_exists('mb_strlen')
-                ? mb_strlen($nombreUsuario, 'UTF-8')
-                : strlen($nombreUsuario);
-            $longitudEmail = function_exists('mb_strlen')
-                ? mb_strlen($email, 'UTF-8')
-                : strlen($email);
-            $erroresUsuario = [];
-
-            if (
-                $longitudUsuario < 3
-                || $longitudUsuario > 50
-                || !preg_match('/^[\pL\pN._-]+$/u', $nombreUsuario)
-            ) {
-                $erroresUsuario['usuario'] = 'Escribe un usuario de 3 a 50 caracteres; utiliza letras, números, punto, guion o guion bajo.';
-            } elseif (Usuario::query()->where('usuario', $nombreUsuario)->where('id', '!=', $idUsuario)->exists()) {
-                $erroresUsuario['usuario'] = 'Ese nombre de usuario ya está registrado.';
+            $idEstacion = $this->estacionParaGuardar($data);
+            $actor = Usuario::findOrFail($this->userId());
+            if (!$this->puedeConsultarEstacion($actor, $this->moduleKey($data), $idEstacion)) {
+                JsonResponse::forbidden('No tienes acceso a la estación seleccionada.');
             }
+            $puesto = (int) ($data['id_puesto'] ?? 0);
 
-            if ($email === '' || !filter_var($email, FILTER_VALIDATE_EMAIL) || $longitudEmail > 190) {
-                $erroresUsuario['email'] = 'Escribe un correo electrónico válido.';
-            } elseif (Usuario::query()
-                ->whereRaw('LOWER(TRIM(email)) = ?', [strtolower($email)])
-                ->where('id', '!=', $idUsuario)
-                ->exists()) {
-                $erroresUsuario['email'] = 'Ese correo electrónico ya está registrado por otro usuario.';
-            }
+            $attributes = [
+                'nombre' => trim($data['nombre']),
+                'telefono' => trim((string) ($data['telefono'] ?? '')),
+                'id_puesto' => $puesto,
+                'fecha_ingreso' => $data['fecha_ingreso'],
+            ];
 
-            if ($erroresUsuario) {
-                JsonResponse::validation('Revisa los datos señalados.', $erroresUsuario);
-            }
-
-            if ($password !== '' && $password !== (string) $usuarioExistente->password) {
-                $validacionPassword = PasswordValidator::validate($password);
-                $erroresPassword = $validacionPassword['errors'];
-                if (($validacionPassword['score'] ?? 0) <= 80 && !$erroresPassword) {
-                    $erroresPassword[] = 'La contraseña debe alcanzar el nivel Muy fuerte.';
+            $resultado = Capsule::transaction(function () use ($idUsuario, $idEstacion, $actor, $puesto, $attributes, $data): array {
+                $usuario = $this->personalEnEstacion($idEstacion, $actor)->activo()->lockForUpdate()->find($idUsuario);
+                if (!$usuario) {
+                    return ['estado' => 404];
                 }
-                if (!$validacionPassword['valid'] || ($validacionPassword['score'] ?? 0) <= 80) {
-                    JsonResponse::validation(
-                        'La contraseña debe alcanzar el nivel Muy fuerte.',
-                        ['password' => $erroresPassword]
-                    );
+                if (!$this->puedeGestionarPuestos((int) $usuario->id_puesto, $puesto)) {
+                    return ['estado' => 403, 'mensaje' => 'Solo un usuario activo del puesto 25 puede gestionar ese puesto.'];
                 }
 
-                $passwordConfirmacion = is_string($data['password_confirmacion'] ?? null)
-                    ? $data['password_confirmacion']
-                    : '';
-                if ($password !== $passwordConfirmacion) {
-                    JsonResponse::validation(
-                        'La confirmación de la contraseña no coincide.',
-                        ['password_confirmacion' => 'Confirma la contraseña exactamente como la escribiste.']
-                    );
+                $errores = UserCredentialsService::validate($data, $usuario);
+                if ($errores) {
+                    return ['errores' => $errores];
                 }
+
+                $usuario->fill($attributes);
+                UserCredentialsService::applyUpdate($usuario, $data);
+                $usuario->save();
+                return ['estado' => 200];
+            }, 3);
+
+            if (isset($resultado['errores'])) {
+                $errores = $resultado['errores'];
+                JsonResponse::validation(reset($errores), $errores);
             }
-
-            Capsule::transaction(function () use ($data, $password, $nombreUsuario, $email) {
-
-                $usuario = Usuario::findOrFail((int)$data['id']);
-
-                $usuario->update([
-                    'nombre' => trim($data['nombre']),
-                    'email' => $email,
-                    'telefono' => trim($data['telefono']),
-                    'id_puesto' => (int) $data['id_puesto'],
-                    'usuario' => $nombreUsuario,
-                    'fecha_ingreso' => $data['fecha_ingreso'],
-                ]);
-
-                // Solo actualizar password si viene llena
-                if ($password !== '') {
-                    $usuario->update([
-                        'password' => $password
-                    ]);
-                }
-            });
+            if ($resultado['estado'] === 404) {
+                JsonResponse::notFound('Usuario activo no encontrado en la estación seleccionada.');
+            }
+            if ($resultado['estado'] === 403) {
+                JsonResponse::forbidden($resultado['mensaje']);
+            }
 
             echo json_encode([
                 'success' => true,
                 'message' => 'Usuario actualizado correctamente'
             ]);
         } catch (\Throwable $e) {
-
             echo json_encode([
                 'success' => false,
-                'message' => $e->getMessage()
+                'message' => 'No fue posible actualizar el usuario.'
             ]);
         }
 
         exit;
+    }
+
+    private function estacionParaGuardar(array $data): int
+    {
+        $idEstacion = (int) (ModuleStationService::getContext($this->moduleKey($data))['id_estacion'] ?? $this->estacionId());
+        if ($idEstacion <= 0) {
+            JsonResponse::validation('Selecciona una estación para guardar el personal.');
+        }
+        return $idEstacion;
+    }
+
+    private function personalEnEstacion(int $idEstacion, Usuario $actor): Builder
+    {
+        $query = Usuario::query()->where('id_gas', $idEstacion);
+        if ($idEstacion === 8) {
+            $puesto = (int) $actor->id_puesto;
+            $query->whereIn('id_puesto', in_array($puesto, [13, 14], true) ? [13, 14] : [$puesto]);
+        }
+        return $query;
+    }
+
+    private function puedeConsultarEstacion(Usuario $actor, string $modulo, int $idEstacion): bool
+    {
+        return $idEstacion === (int) $actor->id_gas
+            || in_array($idEstacion, array_map('intval', array_column(ModuleStationService::getAvailableStations($modulo), 'id')), true);
+    }
+
+    private function puedeGestionarPuestos(int ...$puestos): bool
+    {
+        return !in_array(AssistedRecoveryService::ADMIN_POSITION, $puestos, true)
+            || AssistedRecoveryService::isAdministrator((int) $this->userId());
     }
 
     public function sgmPdf(): void

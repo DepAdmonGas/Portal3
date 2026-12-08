@@ -68,6 +68,7 @@ class HomeController extends BaseController
             'title'   => 'Home',
             'modulo' => '',
             'modulousuario' => $modulos,
+            'passwordCumpleRequisitos' => $this->filtro_usuario['password_cumple_requisitos'] ?? null,
             'conteoSolicitudesHome' => $conteoSolicitudes,
             'tutorialPendiente' => $tutorialPendiente,
             'tutorialDisponible' => $tutorialDisponible,

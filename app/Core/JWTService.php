@@ -218,6 +218,7 @@ class JWTService
             'iat' => time(),
             'sub' => $userId,
             'nombre' => $user['nombre'] ?? '',
+            'auth_version' => (int) ($user['auth_version'] ?? 0),
             self::CLAIM_JTI => bin2hex(random_bytes(16))
         ];
     }
