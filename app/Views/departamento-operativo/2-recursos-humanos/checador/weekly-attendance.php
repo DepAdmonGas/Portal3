@@ -179,6 +179,7 @@ $todayUtc = gmdate('Y-m-d');
                                         <?php if ($scheduleText !== ''): ?><div class="small text-body-secondary mb-1" title="<?= $escape($scheduleText) ?>"><?= $escape($scheduleText) ?></div><?php endif; ?>
                                         <?php if ($markSummary !== ''): ?><div class="small fw-semibold mb-1"><?= $escape($markSummary) ?></div><?php endif; ?>
                                         <?php if (is_array($dayState)): ?><span class="badge checador-attendance-status-badge rounded-pill fw-semibold d-inline-flex align-items-center gap-1 <?= $escape($dayState['class']) ?>"><i class="ti <?= $escape($dayState['icon']) ?>" aria-hidden="true"></i><?= $escape($dayState['label']) ?></span><?php endif; ?>
+                                        <?php if (($daily['active_lateness_awaiting_evaluation'] ?? false) === true): ?><div class="small text-body-secondary mt-1">Incidencia activa · evaluación pendiente de aplicación</div><?php endif; ?>
                                         <?php if ($secondsConfirmed): ?><div class="small fw-semibold text-nowrap" aria-label="Horas trabajadas confirmadas: <?= $escape($formatSeconds($projected['seconds'])) ?>"><?= $escape($formatSeconds($projected['seconds'])) ?></div><?php endif; ?>
                                     </td>
                                 <?php endforeach; ?>
@@ -224,6 +225,7 @@ $todayUtc = gmdate('Y-m-d');
                         <section class="mb-3" aria-labelledby="as01-detail-result-heading">
                             <h3 class="h6" id="as01-detail-result-heading">Resultado de asistencia</h3>
                             <template x-if="detail.statusLabel !== 'Retardo autorizado' || detail.authorizedLateness"><p class="mb-2"><span class="badge checador-attendance-status-badge rounded-pill fw-semibold d-inline-flex align-items-center gap-1" x-bind:class="detail.statusClass"><i class="ti" x-bind:class="detail.statusIcon" aria-hidden="true"></i><span x-text="detail.statusLabel"></span></span></p></template>
+                            <p class="small text-body-secondary mb-2" x-show="detail.activeLatenessAwaitingEvaluation" x-cloak>La incidencia está activa; su evaluación administrativa todavía no confirma la aplicación.</p>
                             <p class="small text-body-secondary mb-2" x-show="detail.confirmedRest">Descanso programado para este día.</p>
                             <div class="row g-3">
                                 <div class="col-12 col-md-6">

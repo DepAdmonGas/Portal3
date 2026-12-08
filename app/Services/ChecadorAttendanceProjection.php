@@ -11,6 +11,29 @@ use Throwable;
 /** Projects only the API's explicit P3-H role and segment metadata. */
 final class ChecadorAttendanceProjection
 {
+    /** Require the current persisted M06 application, not merely an ACTIVE M06 revision. */
+    public static function hasEffectiveAuthorizedLateness(array $incidences, array $automaticLateness, int $workerId, int $workplaceId, string $date): bool
+    {
+        if ($workerId < 1 || $workplaceId < 1 || !self::isCivilDate($date)
+            || strtoupper(trim((string) ($automaticLateness['status'] ?? ''))) !== 'RETARDO'
+            || ($automaticLateness['m06_justified'] ?? null) !== true) return false;
+
+        foreach ($incidences as $item) {
+            if (!is_array($item)) continue;
+            $range = is_array($item['date_range'] ?? null) ? $item['date_range'] : [];
+            $start = $item['start_date'] ?? $range['start_date'] ?? null;
+            $end = $item['end_date'] ?? $range['end_date'] ?? null;
+            if ((int) ($item['worker_id'] ?? 0) === $workerId
+                && (int) ($item['workplace_id'] ?? 0) === $workplaceId
+                && ($item['category'] ?? null) === 'AUTHORIZED_LATENESS'
+                && ($item['current_status'] ?? $item['status'] ?? null) === 'ACTIVE'
+                && (!array_key_exists('scope', $item) || $item['scope'] === 'WORKER')
+                && is_string($start) && self::isCivilDate($start) && $start <= $date
+                && is_string($end) && self::isCivilDate($end) && $end >= $date) return true;
+        }
+        return false;
+    }
+
     /** Map only persisted administrative/M11 effects into concise user-facing labels. */
     public static function administrativeEffectLabels(array $row): array
     {
@@ -348,6 +371,13 @@ final class ChecadorAttendanceProjection
         }
         $encoded = json_encode($event, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         return $encoded === false ? 'fallback:' . $fallback : 'payload:' . hash('sha256', $encoded);
+    }
+
+    private static function isCivilDate(string $date): bool
+    {
+        $parsed = DateTimeImmutable::createFromFormat('!Y-m-d', $date, new DateTimeZone('UTC'));
+        return $parsed !== false && $parsed->format('Y-m-d') === $date
+            && !array_filter(DateTimeImmutable::getLastErrors() ?: []);
     }
 
     /** Format an already-resolved event timezone; callers must resolve it from an authorized source. */

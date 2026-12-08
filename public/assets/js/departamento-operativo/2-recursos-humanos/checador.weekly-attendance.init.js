@@ -435,7 +435,7 @@
                             return item.current_status === 'ACTIVE' && authorizedLatenessEvidence
                                 ? 'Retardo autorizado'
                                 : (item.current_status === 'ACTIVE'
-                                    ? 'Retardo · autorización no confirmada'
+                                    ? 'Incidencia activa · evaluación pendiente de aplicación'
                                     : label + ': ' + status);
                         }
                         return label + ': ' + status;
@@ -467,6 +467,7 @@
                     this.detail = {
                         ...source,
                         authorizedLateness: authorizedLatenessEvidence,
+                        activeLatenessAwaitingEvaluation: source.active_lateness_awaiting_evaluation === true,
                         timesList: timeRows,
                         scheduleLabel: presentation.rest_day ? '' : scheduleLabel,
                         dateLabel: formatNaturalDate(source.date),

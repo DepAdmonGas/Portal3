@@ -100,6 +100,7 @@ $statusPresentation = static fn(string $status): array => match ($status) {
     'automatic_lateness' => ['Retardo', 'bg-warning-subtle border border-warning-subtle text-body-emphasis', 'ti-clock-exclamation'],
     'possible_lateness' => ['Posible retardo', 'bg-warning-subtle border border-warning-subtle text-body-emphasis', 'ti-clock-exclamation'],
     'justified_lateness' => ['Retardo justificado', 'bg-warning-subtle border border-warning-subtle text-body-emphasis', 'ti-circle-check'],
+    'm06_authorized_lateness' => ['Retardo autorizado', 'bg-success-subtle border border-success-subtle text-body-emphasis', 'ti-circle-check'],
     'permission_applied' => ['Permiso aplicado', 'bg-success-subtle border border-success-subtle text-body-emphasis', 'ti-circle-check'],
     'vacation_applied' => ['Vacaciones aplicadas', 'bg-success-subtle border border-success-subtle text-body-emphasis', 'ti-calendar-check'],
     'disability_applied' => ['Incapacidad aplicada', 'bg-success-subtle border border-success-subtle text-body-emphasis', 'ti-first-aid-kit'],
@@ -315,6 +316,13 @@ foreach ($attendanceRows as $rowIndex => $attendanceRow) {
     $humanReviewStatus = strtoupper(trim((string) ($evaluation['human_review_status'] ?? '')));
     $latenessStatus = strtoupper(trim((string) ($lateness['status'] ?? '')));
     $latenessIndicator = strtoupper(trim((string) ($lateness['provisional_indicator'] ?? '')));
+    $workerIncidences = is_array($administrativeIncidences[$workerId] ?? null) ? $administrativeIncidences[$workerId] : [];
+    $hasActiveM06Lateness = count(array_filter($workerIncidences, static fn(mixed $item): bool =>
+        is_array($item) && ($item['category'] ?? null) === 'AUTHORIZED_LATENESS' && ($item['current_status'] ?? null) === 'ACTIVE'
+    )) > 0;
+    $effectiveM06Lateness = \App\Services\ChecadorAttendanceProjection::hasEffectiveAuthorizedLateness(
+        $workerIncidences, $lateness ?? [], (int) $workerId, (int) ($selectedWorkplaceId ?? 0), $selectedDate
+    );
     $temporaryAttendance = is_array($attendanceRow['temporary_attendance'] ?? null)
         ? $attendanceRow['temporary_attendance'] : null;
     $temporaryAttendanceStatus = strtoupper(trim((string) ($temporaryAttendance['status'] ?? '')));
@@ -367,7 +375,8 @@ foreach ($attendanceRows as $rowIndex => $attendanceRow) {
         || $evaluationStatus === 'REVIEW_REQUIRED'
         || $confirmedAbsence;
     if ($latenessStatus === 'RETARDO' && !$criticalAttendanceState && !$temporalWithoutPunches) {
-        $status = $statusPresentation(!empty($lateness['justified']) ? 'justified_lateness' : 'automatic_lateness');
+        $status = $statusPresentation($effectiveM06Lateness ? 'm06_authorized_lateness'
+            : (!empty($lateness['justified']) ? 'justified_lateness' : 'automatic_lateness'));
         $punctualityLabel = null;
         if ($officialCalculationPending) {
             $criticalSyncStatusLabel = 'Sincronización pendiente';
@@ -389,11 +398,14 @@ foreach ($attendanceRows as $rowIndex => $attendanceRow) {
     $administrativeEffectLabels = !$criticalAttendanceState && !$temporalWithoutPunches
         ? \App\Services\ChecadorAttendanceProjection::administrativeEffectLabels($attendanceRow)
         : [];
-    $administrativeEffectLabels = array_values(array_filter($administrativeEffectLabels, static fn(string $label): bool => $label !== $status[0]));
+    $administrativeEffectLabels = array_values(array_filter($administrativeEffectLabels, static fn(string $label): bool =>
+        $label !== $status[0] && !($effectiveM06Lateness && $label === 'Retardo justificado')
+    ));
     $secondaryAttendanceLabels = $criticalSyncStatusLabel !== null
         ? [$criticalSyncStatusLabel]
         : array_values(array_unique(array_filter([$punctualityLabel, ...$administrativeEffectLabels], 'is_string')));
     $latenessDetailState = match (true) {
+        $effectiveM06Lateness => 'Retardo autorizado',
         $latenessStatus === 'RETARDO' && !empty($lateness['justified']) => 'Retardo justificado',
         $latenessStatus === 'RETARDO' => 'Retardo',
         $latenessStatus === 'SIN_RETARDO' => 'Sin retardo',
@@ -484,6 +496,10 @@ foreach ($attendanceRows as $rowIndex => $attendanceRow) {
     $incidenceList = is_array($administrativeIncidences[$workerId] ?? null) ? $administrativeIncidences[$workerId] : null;
     $incidenceError = array_key_exists($workerId, $administrativeErrors);
     $incidenceAccessDenied = (string) ($administrativeErrors[$workerId] ?? '') === 'not_authorized';
+    $activeLatenessIncidence = is_array($incidenceList) && count(array_filter($incidenceList, static fn(mixed $item): bool =>
+        is_array($item) && ($item['category'] ?? null) === 'AUTHORIZED_LATENESS' && ($item['current_status'] ?? null) === 'ACTIVE'
+    )) > 0;
+    $activeLatenessAwaitingEvaluation = $activeLatenessIncidence && !$effectiveM06Lateness;
     $canCreateIncidence = ($incidenceCreateAllowed ?? false) === true
         && is_array($incidenceCreateKeys ?? null)
         && is_string($incidenceCreateKeys[$workerId] ?? null)
@@ -509,7 +525,11 @@ foreach ($attendanceRows as $rowIndex => $attendanceRow) {
         'automatic_lateness' => $lateness,
         'temporary_attendance' => $temporaryAttendance,
         'punctuality_label' => $punctualityLabel,
-        'secondary_attendance_label' => $secondaryAttendanceLabels === [] ? null : implode(' · ', $secondaryAttendanceLabels),
+        'secondary_attendance_label' => implode(' · ', array_values(array_unique(array_filter([
+            ...$secondaryAttendanceLabels,
+            $activeLatenessAwaitingEvaluation ? 'Incidencia activa · evaluación pendiente de aplicación' : null,
+        ], 'is_string')))) ?: null,
+        'active_lateness_awaiting_evaluation' => $activeLatenessAwaitingEvaluation,
         'critical_sync_status_label' => $criticalSyncStatusLabel,
         'lateness_detail_state' => $latenessDetailState,
         'lateness_scheduled_local' => $latenessScheduledLocal,
@@ -743,6 +763,9 @@ if ($rosterFallbackDisplayed) {
 
                         <?php if (is_string($viewRow['lateness_summary'] ?? null)): ?>
                             <p class="mb-3"><?= $esc($viewRow['lateness_summary']) ?></p>
+                        <?php endif; ?>
+                        <?php if (($viewRow['active_lateness_awaiting_evaluation'] ?? false) === true): ?>
+                            <p class="small text-body-secondary mb-3">La incidencia está activa; su evaluación administrativa todavía no confirma la aplicación.</p>
                         <?php endif; ?>
 
                         <section class="border rounded p-3" aria-labelledby="<?= $esc($viewRow['modal_id']) ?>-incidences-title">

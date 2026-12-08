@@ -248,6 +248,8 @@ final class ChecadorController extends BaseController
         $administrativeReasonStatus = 'not_authorized';
         $incidenceReasons = [];
         $authorizedLateness = false;
+        $activeLatenessAwaitingEvaluation = false;
+        $automaticLateness = is_array($daily['automatic_lateness'] ?? null) ? $daily['automatic_lateness'] : null;
         $actor = Auth::user();
         if ($actor !== null && (ChecadorAccessService::authorizeIncidenceRead($workplaceId)['allowed'] ?? false) === true) {
             $m06Read = (new \App\Services\ChecadorAdministrativeIncidenceSqlService())->listForWorkplace(
@@ -303,9 +305,7 @@ final class ChecadorController extends BaseController
                 $hasValidApproval = self::isEffectiveAuthorizedLateness($incidence, $workerId, $workplaceId, $date)
                     && ($incidence['scope'] ?? null) === 'WORKER'
                     && (int) ($activeRevision['approved_by_user_id'] ?? 0) > 0;
-                if ($hasValidApproval) {
-                    $authorizedLatenessCandidate = true;
-                }
+                if ($hasValidApproval) $authorizedLatenessCandidate = true;
                 $incidenceReasons[] = [
                     'worker_id' => (int) ($incidence['worker_id'] ?? 0),
                     'workplace_id' => (int) ($incidence['workplace_id'] ?? 0),
@@ -323,7 +323,11 @@ final class ChecadorController extends BaseController
                 ];
             }
             $administrativeReasonStatus = $m06ReadComplete ? 'ready' : 'unavailable';
-            $authorizedLateness = $m06ReadComplete && $authorizedLatenessCandidate;
+            $effectiveM06Lateness = \App\Services\ChecadorAttendanceProjection::hasEffectiveAuthorizedLateness(
+                $incidenceReasons, $automaticLateness ?? [], $workerId, $workplaceId, $date
+            );
+            $authorizedLateness = $m06ReadComplete && $authorizedLatenessCandidate && $effectiveM06Lateness;
+            $activeLatenessAwaitingEvaluation = $m06ReadComplete && $authorizedLatenessCandidate && !$effectiveM06Lateness;
         }
         $times = [];
         foreach (['ENTRY:1', 'EXIT:1', 'ENTRY:2', 'EXIT:2'] as $slotKey) {
@@ -336,7 +340,6 @@ final class ChecadorController extends BaseController
         }
         $schedule = is_array($daily['schedule'] ?? null) ? $daily['schedule'] : null;
         $attendanceStatus = (string) ($daily['status'] ?? 'unknown');
-        $automaticLateness = is_array($daily['automatic_lateness'] ?? null) ? $daily['automatic_lateness'] : null;
         $confirmedSeconds = is_int($dayProjection['seconds'] ?? null) ? $dayProjection['seconds'] : null;
         $hasObservedMarks = array_filter($times, static fn(array $time): bool => (string) ($time['time'] ?? '') !== '' || ($time['ambiguous'] ?? false) === true) !== [];
         $scheduleState = strtoupper((string) ($schedule['estado_jornada'] ?? ''));
@@ -360,6 +363,7 @@ final class ChecadorController extends BaseController
             'status' => $attendanceStatus,
             'automatic_lateness' => $automaticLateness,
             'authorized_lateness' => $authorizedLateness,
+            'active_lateness_awaiting_evaluation' => $activeLatenessAwaitingEvaluation,
             'confirmed_seconds' => $confirmedSeconds,
             'has_marks' => $hasObservedMarks,
             'is_rest' => $isRest,
@@ -392,6 +396,7 @@ final class ChecadorController extends BaseController
             'attendance_presentation' => $attendancePresentation,
             'incidences' => $administrativeIncidences,
             'authorized_lateness' => $authorizedLateness,
+            'active_lateness_awaiting_evaluation' => $activeLatenessAwaitingEvaluation,
             'incidence_reason_status' => $administrativeReasonStatus,
             'incidence_reasons' => $incidenceReasons,
         ]], 200, ['Cache-Control' => 'private, no-store']);
@@ -459,12 +464,17 @@ final class ChecadorController extends BaseController
                 $id = (int) $workerId;
                 $incidences = $result['administrative_incidences'][$id] ?? null;
                 $row['weekly_administrative_status_label'] = ChecadorAttendanceProjection::weeklyAdministrativeStatusLabel($row);
-                $row['authorized_lateness'] = is_array($incidences) && count(array_filter(
+                $hasActiveM06Lateness = is_array($incidences) && count(array_filter(
                     $incidences,
                     static function (mixed $item) use ($id, $workplaceId, $date): bool {
                         return is_array($item) && self::isEffectiveAuthorizedLateness($item, $id, $workplaceId, $date);
                     }
                 )) > 0;
+                $row['authorized_lateness'] = \App\Services\ChecadorAttendanceProjection::hasEffectiveAuthorizedLateness(
+                    is_array($incidences) ? $incidences : [], is_array($row['automatic_lateness'] ?? null) ? $row['automatic_lateness'] : [],
+                    $id, $workplaceId, $date
+                );
+                $row['active_lateness_awaiting_evaluation'] = $hasActiveM06Lateness && !$row['authorized_lateness'];
                 $rows[$id]['worker_id'] = $id;
                 $rows[$id]['name'] = (string) ($row['full_name'] ?? 'Nombre no disponible');
                 $rows[$id]['employee_number'] = trim((string) ($row['employee_number'] ?? ''));
@@ -1261,7 +1271,7 @@ final class ChecadorController extends BaseController
                     '/assets/libs/datatables.net/js/jquery.dataTables.min.js',
                     '/assets/js/core/module-station-selector.js',
                     '/assets/js/departamento-operativo/2-recursos-humanos/checador.module-station.init.js?v=20261027-1',
-                    '/assets/js/departamento-operativo/2-recursos-humanos/checador.incidences.datatable.init.js?v=20261205-context-2',
+                    '/assets/js/departamento-operativo/2-recursos-humanos/checador.incidences.datatable.init.js?v=20261208-m06-ajax-1',
                 ],
                 'help' => false,
             ],
@@ -1525,10 +1535,26 @@ final class ChecadorController extends BaseController
         echo '<button type="submit" class="btn btn-primary">Continuar a incidencias</button></form></main></body></html>';
     }
 
+    private static function isM06AjaxMutation(): bool
+    {
+        return strtoupper(trim((string) ($_SERVER['HTTP_X_REQUESTED_WITH'] ?? ''))) === 'XMLHTTPREQUEST'
+            && str_contains(strtolower((string) ($_SERVER['HTTP_ACCEPT'] ?? '')), 'application/json');
+    }
+
     private static function renderM06ActionReturn(array $context, string $message, string $type = 'success'): void
     {
         $filters = self::m06ContextReturnFilters($context);
         self::renderM06ContextHandoff($filters, $message, $type);
+    }
+
+    /** Return mutation feedback without making the private POST response a browser history document. */
+    private static function respondM06Mutation(bool $success, string $message, array $data = []): never
+    {
+        JsonResponse::send([
+            'success' => $success,
+            'message' => $message,
+            'data' => $data,
+        ], $success ? 200 : 422, ['Cache-Control' => 'private, no-store']);
     }
 
     private static function readM06ContextIncidence(\App\Models\Usuario $actor, int $workplaceId, string $uuid, mixed $token): ?array
@@ -5926,6 +5952,7 @@ final class ChecadorController extends BaseController
         $contextToken = $input['incidence_context_token'] ?? null;
         $actionContext = null;
         $finish = static function (bool $ok, string $message) use (&$actionContext): void {
+            if (self::isM06AjaxMutation()) self::respondM06Mutation($ok, $message);
             if (is_array($actionContext)) self::renderM06ActionReturn($actionContext, $message, $ok ? 'success' : 'error');
             else self::renderM06ContextHandoff([], $message, 'error');
         };
@@ -5948,7 +5975,9 @@ final class ChecadorController extends BaseController
         }
         $matchedContext = self::readM06ContextIncidence($actor, $workplaceId, $uuidIncidencia, $contextToken);
         if ($matchedContext === null) {
-            self::renderM06ContextHandoff([], 'La incidencia ya no coincide con esta consulta. No se aplicó el cambio; vuelve a consultar el registro correcto.', 'error');
+            $message = 'La incidencia ya no coincide con esta consulta. No se aplicó el cambio; vuelve a consultar el registro correcto.';
+            if (self::isM06AjaxMutation()) self::respondM06Mutation(false, $message);
+            self::renderM06ContextHandoff([], $message, 'error');
             return;
         }
         $actionContext = $matchedContext['context'];
@@ -6358,8 +6387,13 @@ final class ChecadorController extends BaseController
         $idempotencyKey = is_string($input['idempotency_key'] ?? null) ? trim($input['idempotency_key']) : '';
         $contextToken = $input['incidence_context_token'] ?? null;
         $originContext = is_string($contextToken) && $contextToken !== '' ? self::m06IncidenceContext($contextToken, $workplaceId) : null;
+        $nextIdempotencyKey = null;
         $actor = Auth::user();
-        $finish = static function (string $message, string $type = 'error') use (&$originContext, $workplaceId): void {
+        $finish = static function (string $message, string $type = 'error') use (&$originContext, $workplaceId, &$nextIdempotencyKey): void {
+            if (self::isM06AjaxMutation()) {
+                self::respondM06Mutation($type === 'success', $message, $type === 'success' && $nextIdempotencyKey !== null
+                    ? ['idempotency_key' => $nextIdempotencyKey] : []);
+            }
             if (is_array($originContext)) {
                 self::renderM06ActionReturn($originContext, $message, $type);
                 return;
@@ -6372,7 +6406,9 @@ final class ChecadorController extends BaseController
             return;
         }
         if (is_string($contextToken) && $contextToken !== '' && $originContext === null) {
-            self::renderM06ContextHandoff([], 'El contexto de la consulta venció o pertenece a otra estación. No se registró la incidencia; vuelve a abrir la selección individual.', 'error');
+            $message = 'El contexto de la consulta venció o pertenece a otra estación. No se registró la incidencia; vuelve a abrir la selección individual.';
+            if (self::isM06AjaxMutation()) self::respondM06Mutation(false, $message);
+            self::renderM06ContextHandoff([], $message, 'error');
             return;
         }
         if ($workplaceId === null || $workerId === null
@@ -6386,7 +6422,7 @@ final class ChecadorController extends BaseController
             return;
         }
         if (!$actor) {
-            self::renderM06ContextHandoff([], 'La sesión ya no es válida. Inicia sesión nuevamente.', 'error');
+            $finish('La sesión ya no es válida. Inicia sesión nuevamente.');
             return;
         }
         $station = ModuleStationService::getContext(ChecadorAccessService::MODULE_KEY);
@@ -6416,6 +6452,7 @@ final class ChecadorController extends BaseController
             return;
         }
         $persistedStatus = (string) ($result['data']['incidence']['current_status'] ?? '');
+        $nextIdempotencyKey = bin2hex(random_bytes(24));
         $finish($persistedStatus === 'ACTIVE'
             ? 'Incidencia registrada correctamente. Aplicación directa autorizada; evaluación administrativa pendiente.'
             : 'Incidencia registrada correctamente. Pendiente de autorización', 'success');
@@ -6565,6 +6602,7 @@ final class ChecadorController extends BaseController
         $contextToken = $input['incidence_context_token'] ?? null;
         $actionContext = null;
         $finish = static function (bool $ok, string $message) use (&$actionContext): void {
+            if (self::isM06AjaxMutation()) self::respondM06Mutation($ok, $message);
             if (is_array($actionContext)) self::renderM06ActionReturn($actionContext, $message, $ok ? 'success' : 'error');
             else self::renderM06ContextHandoff([], $message, 'error');
         };
@@ -6587,7 +6625,9 @@ final class ChecadorController extends BaseController
         }
         $matchedContext = self::readM06ContextIncidence($actor, $workplaceId, $uuidIncidencia, $contextToken);
         if ($matchedContext === null) {
-            self::renderM06ContextHandoff([], 'La incidencia ya no coincide con esta consulta. No se aplicó la acción; vuelve a consultar el registro correcto.', 'error');
+            $message = 'La incidencia ya no coincide con esta consulta. No se aplicó la acción; vuelve a consultar el registro correcto.';
+            if (self::isM06AjaxMutation()) self::respondM06Mutation(false, $message);
+            self::renderM06ContextHandoff([], $message, 'error');
             return;
         }
         $actionContext = $matchedContext['context'];

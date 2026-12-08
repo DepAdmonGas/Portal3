@@ -107,9 +107,9 @@ async function run() {
     // consumer receives it, including native integer IDs and string date.
     for (const [scenario, positionId, expectedAuthorized] of [
         ['none', 6, false],
-        ['active', 6, true],
+        ['active', 6, false],
         ['pending', 6, false],
-        ['active', 13, true],
+        ['active', 13, false],
         ['pending', 13, false],
     ]) {
         const envelope = controllerJson(scenario, positionId);
@@ -122,6 +122,9 @@ async function run() {
         await load(actual, 101, '2026-11-30', envelope.data);
         assert.equal(actual.detail?.worker_id, 101, `real controller JSON opens modal for position ${positionId}`);
         assert.equal(actual.detail?.authorizedLateness, expectedAuthorized, `${scenario} authorization state is preserved for position ${positionId}`);
+        if (scenario === 'active') {
+            assert.equal(actual.detail?.activeLatenessAwaitingEvaluation, true, `active incidence without current evaluation remains pending for position ${positionId}`);
+        }
         assert.equal(actual.detailError, '', 'Alpine reactive request context matches using stable scalar fields');
         if (scenario === 'active') {
             assert.equal(actual.detail.incidences[0]?.originalReason, 'Original', 'original M06 reason comes from the source revision');

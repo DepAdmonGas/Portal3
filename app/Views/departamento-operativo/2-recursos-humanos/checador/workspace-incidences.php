@@ -67,6 +67,7 @@ $incidenceDataUrl = '/departamento-operativo/recursos-humanos/checador/incidenci
                     <?= $esc($feedbackMessage) ?>
                 </div>
             <?php endif; ?>
+            <div class="alert d-none" role="status" aria-live="polite" data-m06-operation-feedback></div>
 
             <?php if (($incidenceState ?? '') === 'denied'): ?>
                 <div class="alert alert-danger d-flex align-items-start gap-2" role="alert"><i class="ti ti-lock mt-1" aria-hidden="true"></i><span>No tienes permiso efectivo para consultar incidencias en esta localidad.</span></div>
@@ -74,7 +75,7 @@ $incidenceDataUrl = '/departamento-operativo/recursos-humanos/checador/incidenci
                 <div class="alert alert-warning d-flex align-items-start gap-2" role="alert"><i class="ti ti-alert-triangle mt-1" aria-hidden="true"></i><span><?= $esc($readErrorMessage) ?></span></div>
             <?php else: ?>
                 <?php if (($incidenceCanCreate ?? false) === true): ?>
-                    <p class="small text-muted">Las nuevas incidencias se registran pendientes de autorización. El registro no genera faltas ni modifica marcaciones.</p>
+                    <p class="small text-muted">Según el tipo y la política M11 vigente, una incidencia puede quedar pendiente de autorización o registrarse con aplicación directa. El registro no genera faltas ni modifica marcaciones.</p>
                 <?php endif; ?>
                 <div class="text-body-secondary text-center py-3 mb-3" role="status" data-m06-list-state>Cargando incidencias…</div>
                 <div class="datatables"><div class="table-responsive" data-m06-table-wrapper>

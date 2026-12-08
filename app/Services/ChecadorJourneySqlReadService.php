@@ -262,6 +262,24 @@ final class ChecadorJourneySqlReadService
                 . " AND aj.revision_numero=(SELECT MAX(aj2.revision_numero) FROM op_rh_v2_ajustes_administrativos aj2\n"
                 . " WHERE aj2.uuid_ajuste_logico=aj.uuid_ajuste_logico))) THEN 1 ELSE 0 END"
             : 'NULL';
+        $m06JustificationExpression = $justificationAvailable
+            ? "CASE WHEN e.estado_retardo_automatico='RETARDO' AND e.estado_evaluacion='NORMAL_COMPLETED'\n"
+                . " AND p.estado_pareo='EXACT_PAIR' AND c.estado_calculo='CALCULATED'\n"
+                . " AND pol.id=e.id_politica_m11 AND m.id=e.id_marcacion_entrada AND seg.id=e.id_calculo_segmento_entrada\n"
+                . " AND EXISTS (SELECT 1 FROM op_rh_v2_evaluaciones_incidencias ei\n"
+                . " JOIN op_rh_v2_incidencias_aplicaciones ia ON ia.id=ei.id_incidencia_aplicacion\n"
+                . " JOIN op_rh_v2_incidencias_revisiones ir ON ir.id=ia.id_incidencia_revision\n"
+                . " JOIN op_rh_v2_incidencias_maestro im ON im.id=ir.id_incidencia_maestro\n"
+                . " WHERE ei.id_evaluacion_administrativa=e.id AND ia.id_jornada_programada=j.id\n"
+                . " AND ia.fecha_jornada_local=j.fecha_jornada_local AND ia.estado_aplicacion='APPLIED'\n"
+                . " AND im.id_personal=j.id_personal AND im.tipo_incidencia='AUTHORIZED_LATENESS'\n"
+                . " AND im.estado_actual='ACTIVE' AND im.revision_actual=ir.revision_numero\n"
+                . " AND ir.estado_revision='ACTIVE' AND ir.aprobado_por_usuario_id IS NOT NULL\n"
+                . " AND im.fecha_inicio_local<=j.fecha_jornada_local AND im.fecha_fin_local>=j.fecha_jornada_local\n"
+                . " AND ((im.alcance_incidencia='WORKER' AND im.id_estacion IS NULL)\n"
+                . " OR (im.alcance_incidencia='WORKPLACE' AND im.id_estacion=j.id_estacion)))\n"
+                . " THEN 1 ELSE 0 END"
+            : 'NULL';
         $earlyDepartureExpression = $earlyDepartureAvailable
             ? "CASE WHEN p.estado_pareo='EXACT_PAIR' AND c.estado_calculo='CALCULATED'\n"
                 . " AND e.estado_evaluacion='NORMAL_COMPLETED'\n"
@@ -290,6 +308,7 @@ final class ChecadorJourneySqlReadService
             . " e.estado_retardo_automatico,e.id_politica_m11,e.tolerancia_retardo_segundos,e.id_marcacion_entrada,\n"
             . " pol.policy_version,pol.effective_from_local_date,m.event_uuid,m.ocurrido_at_utc AS entry_occurred_at_utc,\n"
             . " seg.id AS calculation_segment_id,seg.delta_llegada_segundos,{$justificationExpression} AS authorized_justification,\n"
+            . " {$m06JustificationExpression} AS authorized_m06_lateness,\n"
             . " {$earlyDepartureExpression} AS authorized_early_departure,\n"
             . " CASE WHEN e.estado_retardo_automatico='PROVISIONAL' AND e.id_politica_m11 IS NOT NULL\n"
             . " AND e.id_marcacion_entrada IS NOT NULL AND e.tolerancia_retardo_segundos IS NOT NULL\n"
@@ -357,6 +376,7 @@ final class ChecadorJourneySqlReadService
                 'policy_effective_from' => $row['effective_from_local_date'] === null ? null : (string) $row['effective_from_local_date'],
                 'justified' => $justificationAvailable && (int) ($row['authorized_justification'] ?? 0) === 1,
                 'justification_available' => $justificationAvailable,
+                'm06_justified' => $justificationAvailable ? (int) ($row['authorized_m06_lateness'] ?? 0) === 1 : null,
             ];
             $journey['authorized_early_departure'] = $earlyDepartureAvailable
                 ? (int) ($row['authorized_early_departure'] ?? 0) === 1

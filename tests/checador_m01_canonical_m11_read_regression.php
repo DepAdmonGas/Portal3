@@ -132,6 +132,8 @@ $assert(($lateness['status'] ?? '') === 'PROVISIONAL'
     && ($lateness['policy_version'] ?? null) === '4'
     && ($lateness['entry_occurred_at_utc'] ?? '') === '2026-12-04 14:29:06',
     'canonical SQL projection reads the M11 case from its latest evaluation and referenced J1/J2/policy/punch');
+$assert(($lateness['m06_justified'] ?? null) === false,
+    'an active direct M06 revision without an APPLIED link in the current administrative evaluation is not effective');
 $assert(($journeys[34]['temporary_attendance']['status'] ?? '') === 'ENTRADA_RECONOCIDA'
     && ($journeys[34]['temporary_attendance']['level2_status'] ?? '') === 'PENDING_SYNC_COMPLETION'
     && ($journeys[34]['p1_status'] ?? '') === 'PENDING_SYNC_COMPLETION'
@@ -206,6 +208,7 @@ $authorized = $journeys;
 $attach->invokeArgs($service, [&$authorized, []]);
 $assert(($authorized[34]['automatic_lateness']['status'] ?? '') === 'RETARDO'
     && ($authorized[34]['automatic_lateness']['justified'] ?? false) === true
+    && ($authorized[34]['automatic_lateness']['m06_justified'] ?? false) === true
     && ($authorized[34]['authorized_early_departure'] ?? false) === true,
     'only current applied approved M06 links justify the persisted M11 delay and factual early departure');
 Capsule::table('op_rh_v2_incidencias_aplicaciones')->where('id', 1)->update(['estado_aplicacion' => 'PENDING']);
@@ -213,6 +216,7 @@ Capsule::table('op_rh_v2_incidencias_maestro')->where('id', 2)->update(['estado_
 $nonApplied = $journeys;
 $attach->invokeArgs($service, [&$nonApplied, []]);
 $assert(($nonApplied[34]['automatic_lateness']['justified'] ?? true) === false
+    && ($nonApplied[34]['automatic_lateness']['m06_justified'] ?? true) === false
     && ($nonApplied[34]['authorized_early_departure'] ?? true) === false,
     'pending or revoked M06 records never produce an administrative effect');
 

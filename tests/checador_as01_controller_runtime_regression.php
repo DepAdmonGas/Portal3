@@ -313,7 +313,10 @@ namespace {
         ]]);
         as01Assert(($readDetail([$item])['authorized_lateness'] ?? null) === false, "M06 {$status} no habilita el retardo autorizado");
     }
-    as01Assert(($readDetail([$activeLateness()])['authorized_lateness'] ?? null) === true, 'M06 ACTIVE con revisión vigente aprobada y contexto exacto habilita el retardo autorizado');
+    $activeWithoutEvaluation = $readDetail([$activeLateness()]);
+    as01Assert(($activeWithoutEvaluation['authorized_lateness'] ?? null) === false
+        && ($activeWithoutEvaluation['active_lateness_awaiting_evaluation'] ?? null) === true,
+        'M06 ACTIVE sin evaluación efectiva vigente permanece como incidencia pendiente de aplicación');
     $approvedDetail = $readDetail([$activeLateness()]);
     as01Assert(($approvedDetail['incidence_reasons'][0]['original_reason'] ?? null) === 'Original'
         && ($approvedDetail['incidence_reasons'][0]['authorization_reason'] ?? null) === 'Autorizada',

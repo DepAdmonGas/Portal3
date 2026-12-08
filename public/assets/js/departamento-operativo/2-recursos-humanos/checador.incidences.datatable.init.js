@@ -468,6 +468,50 @@
             });
         }
 
+        const mutationFeedback = document.querySelector('[data-m06-operation-feedback]');
+        if (mutationFeedback && mutationFeedback.dataset.m06Bound !== '1') {
+            mutationFeedback.dataset.m06Bound = '1';
+            document.addEventListener('submit', async function (event) {
+                const form = event.target.closest('[data-m06-create-form], [data-m06-action-form]');
+                if (!form || !window.axios || !form.action) return;
+                const actionUrl = new URL(form.action, window.location.origin);
+                if (actionUrl.origin !== window.location.origin
+                    || !actionUrl.pathname.startsWith('/departamento-operativo/recursos-humanos/checador/incidencias/')) return;
+                event.preventDefault();
+                const submit = form.querySelector('[type="submit"]');
+                if (submit?.disabled) return;
+                if (submit) submit.disabled = true;
+                mutationFeedback.className = 'alert alert-info';
+                mutationFeedback.textContent = 'Procesando la operación…';
+                mutationFeedback.hidden = false;
+                try {
+                    const response = await window.axios.post(actionUrl.pathname, new FormData(form), {
+                        headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                        withCredentials: true
+                    });
+                    const result = response.data || {};
+                    if (result.success !== true || typeof result.message !== 'string') {
+                        throw new Error(result.message || 'La operación no pudo confirmarse.');
+                    }
+                    mutationFeedback.className = 'alert alert-success';
+                    mutationFeedback.textContent = result.message;
+                    if (form.matches('[data-m06-create-form]')
+                        && /^[A-Za-z0-9._:-]{1,64}$/.test(result.data?.idempotency_key || '')) {
+                        form.elements.idempotency_key.value = result.data.idempotency_key;
+                    }
+                    const modal = form.closest('.modal');
+                    if (modal && window.bootstrap?.Modal) window.bootstrap.Modal.getOrCreateInstance(modal).hide();
+                    if (dataTable) dataTable.ajax.reload(null, false);
+                } catch (error) {
+                    const payload = error?.response?.data || {};
+                    mutationFeedback.className = 'alert alert-warning';
+                    mutationFeedback.textContent = payload.message || error.message || 'La operación no pudo confirmarse.';
+                } finally {
+                    if (submit) submit.disabled = false;
+                }
+            });
+        }
+
         document.querySelectorAll('[data-m06-auto-open="1"]').forEach(function (modal) {
             if (window.bootstrap && window.bootstrap.Modal) window.bootstrap.Modal.getOrCreateInstance(modal).show();
         });
