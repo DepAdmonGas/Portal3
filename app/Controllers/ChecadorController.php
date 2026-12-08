@@ -1034,26 +1034,48 @@ final class ChecadorController extends BaseController
     public function incidences(?string $workerIdPath = null, ?string $datePath = null): void
     {
         $query = Request::method() === 'POST'
-            ? $this->scheduleNavigationPost(['workplace_id', 'worker_id', 'date', 'status', 'type', 'page', 'per_page', 'search', 'detail_view'])
+            ? $this->scheduleNavigationPost(['workplace_id', 'worker_id', 'date', 'status', 'type', 'category', 'start_date', 'end_date', 'page', 'per_page', 'search', 'detail_view'])
             : Request::query();
-        if (Request::method() === 'GET' && $query !== []) {
-            $this->storeLegacyNavigation('checador_incidence_navigation', array_intersect_key($query, array_flip(['workplace_id', 'worker_id', 'date', 'status', 'type', 'page', 'per_page', 'search', 'detail_view'])));
-            self::redirect('/departamento-operativo/recursos-humanos/checador/incidencias');
-        }
-        if (Request::method() === 'GET' && ($workerIdPath !== null || $datePath !== null)) {
-            if (self::positiveInteger($workerIdPath) === null || !is_string($datePath) || !self::isCivilDate($datePath)) {
-                self::renderAccessDenied('invalid_station_selection', null); return;
+        if (Request::method() === 'GET' && ($query !== [] || $workerIdPath !== null || $datePath !== null)) {
+            $allowed = ['workplace_id', 'worker_id', 'date', 'status', 'type', 'category', 'start_date', 'end_date', 'page', 'per_page', 'search', 'detail_view'];
+            $handoff = array_intersect_key($query, array_flip($allowed));
+            if ($workerIdPath !== null || $datePath !== null) {
+                if (self::positiveInteger($workerIdPath) === null || !is_string($datePath) || !self::isCivilDate($datePath)) {
+                    self::renderM06ContextHandoff([], 'El enlace histórico no contiene una selección válida. Vuelve al listado para elegir el registro correcto.', 'error');
+                    return;
+                }
+                $handoff = ['worker_id' => (string) $workerIdPath, 'date' => $datePath, 'detail_view' => '1'];
             }
-            $this->storeLegacyNavigation('checador_incidence_navigation', ['worker_id' => $workerIdPath, 'date' => $datePath, 'detail_view' => '1']);
-            self::redirect('/departamento-operativo/recursos-humanos/checador/incidencias');
-        }
-        if (Request::method() === 'GET') {
-            $legacy = Session::get('checador_incidence_navigation');
-            if (is_array($legacy)) { Session::remove('checador_incidence_navigation'); $query = $legacy; }
+            $worker = self::positiveInteger($handoff['worker_id'] ?? null);
+            $date = $handoff['date'] ?? null;
+            if (($worker !== null || $date !== null || ($handoff['detail_view'] ?? null) === '1')
+                && ($worker === null || !is_string($date) || !self::isCivilDate($date))) {
+                self::renderM06ContextHandoff([], 'No se pudo conservar la selección individual del enlace. Vuelve al listado y selecciona de nuevo al trabajador.', 'error');
+                return;
+            }
+            self::renderM06ContextHandoff($handoff, 'Este enlace histórico requiere confirmar la consulta segura antes de mostrar incidencias.');
+            return;
         }
         if (Request::method() === 'POST' && ($query['detail_view'] ?? null) === '1') {
             $workerIdPath = is_scalar($query['worker_id'] ?? null) ? (string) $query['worker_id'] : null;
             $datePath = is_string($query['date'] ?? null) ? $query['date'] : null;
+        }
+        $validIncidenceStatuses = ['PENDING_APPROVAL', 'RESOLVED_PENDING_AUTHORIZATION', 'ACTIVE', 'REVIEW_REQUIRED', 'REJECTED', 'CANCELLED', 'REVOKED', 'SUPERSEDED'];
+        $initialFilters = [
+            'worker_id' => self::positiveInteger($query['worker_id'] ?? null),
+            'category' => in_array((string) ($query['category'] ?? $query['type'] ?? ''), \App\Services\ChecadorAdministrativeIncidenceSqlService::CATEGORIES, true)
+                ? (string) ($query['category'] ?? $query['type']) : '',
+            'status' => in_array((string) ($query['status'] ?? ''), $validIncidenceStatuses, true) ? (string) $query['status'] : '',
+            'start_date' => is_string($query['start_date'] ?? null) && self::isCivilDate($query['start_date']) ? $query['start_date'] : '',
+            'end_date' => is_string($query['end_date'] ?? null) && self::isCivilDate($query['end_date']) ? $query['end_date'] : '',
+            'search' => is_string($query['search'] ?? null) ? mb_substr(trim($query['search']), 0, 100, 'UTF-8') : '',
+            'page' => self::positiveInteger($query['page'] ?? null) ?? 1,
+            'per_page' => in_array((int) ($query['per_page'] ?? 25), [25, 50, 75, 100], true) ? (int) ($query['per_page'] ?? 25) : 25,
+        ];
+        if ($workerIdPath !== null && $datePath !== null) {
+            $initialFilters['worker_id'] = (int) $workerIdPath;
+            $initialFilters['start_date'] = $datePath;
+            $initialFilters['end_date'] = $datePath;
         }
         if (($workerIdPath !== null || $datePath !== null)
             && (self::positiveInteger($workerIdPath) === null || !is_string($datePath) || !self::isCivilDate($datePath))) {
@@ -1176,29 +1198,11 @@ final class ChecadorController extends BaseController
         }
         $writeReadiness = $service->writeReadiness();
 
-        $feedback = Session::pull('checador_m06_incidence_feedback', null);
-        $currentUserId = (int) $actor->id;
-        if (!is_array($feedback)
-            || (int) ($feedback['user_id'] ?? 0) !== $currentUserId
-            || (int) ($feedback['workplace_id'] ?? 0) !== $workplaceId) {
-            $feedback = null;
-        }
-        $lifecycleFeedback = Session::pull('checador_m06_incidence_lifecycle_feedback', null);
-        if (is_array($lifecycleFeedback)
-            && (int) ($lifecycleFeedback['user_id'] ?? 0) === $currentUserId
-            && (int) ($lifecycleFeedback['workplace_id'] ?? 0) === $workplaceId) {
-            $feedback = $lifecycleFeedback;
-        }
-        $retryKey = is_array($feedback) && ($feedback['type'] ?? '') === 'error'
-            && preg_match('/\A[A-Za-z0-9._:-]{1,64}\z/D', (string) ($feedback['idempotency_key'] ?? ''))
-            ? (string) $feedback['idempotency_key']
-            : bin2hex(random_bytes(24));
-        $formValues = is_array($feedback['form_values'] ?? null) ? $feedback['form_values'] : [];
-        if ($workerIdPath !== null && ((int) ($formValues['worker_id'] ?? 0) !== (int) $workerIdPath
-            || ($formValues['start_date'] ?? null) !== $datePath || ($formValues['end_date'] ?? null) !== $datePath)) {
+        $feedback = null;
+        $retryKey = bin2hex(random_bytes(24));
+        $formValues = [];
+        if ($workerIdPath !== null && $datePath !== null) {
             $formValues = ['worker_id' => (int) $workerIdPath, 'start_date' => $datePath, 'end_date' => $datePath];
-            $feedback = null;
-            $retryKey = bin2hex(random_bytes(24));
         }
 
         $selectedWorkplaceName = trim((string) ($selectedWorkplace['nombre'] ?? ''));
@@ -1231,6 +1235,7 @@ final class ChecadorController extends BaseController
                 'incidencePathWorkerId' => $workerIdPath === null ? null : (int) $workerIdPath,
                 'incidencePathWorkerName' => $pathWorkerName,
                 'incidencePathDate' => $datePath,
+                'incidenceInitialFilters' => $initialFilters,
                 'incidenceContextToken' => $incidenceContextToken,
                 'incidenceAttendanceHref' => $workerIdPath !== null && $datePath !== null
                     ? '/departamento-operativo/recursos-humanos/checador/asistencia'
@@ -1308,6 +1313,14 @@ final class ChecadorController extends BaseController
             JsonResponse::custom($empty + ['success' => false, 'message' => $message], 422);
         }
         $workplaceId = (int) $request['workplace_id'];
+        $contextToken = $payload['incidence_context_token'] ?? null;
+        $individualContext = null;
+        if (is_string($contextToken) && $contextToken !== '') {
+            $individualContext = self::m06IncidenceContext($contextToken, $workplaceId);
+            if ($individualContext === null || ($individualContext['origin'] ?? '') !== 'individual') {
+                JsonResponse::custom($empty + ['success' => false, 'message' => 'El contexto individual venció. Vuelve a consultar al trabajador y la fecha.'], 409);
+            }
+        }
 
         $actor = Auth::user();
         if (!$actor) JsonResponse::custom($empty + ['success' => false, 'message' => 'La sesión ya no está disponible.'], 401);
@@ -1325,8 +1338,30 @@ final class ChecadorController extends BaseController
             self::logM06IncidenceAccessDenial('incidence_data_context', 'selected_station_context_mismatch', $workplaceId);
             JsonResponse::custom($empty + ['success' => false, 'message' => 'La localidad activa cambió. Actualiza la página y vuelve a buscar.'], 403);
         }
+        if ($individualContext === null && $individualPath) {
+            $individualContext = self::m06IncidenceContext(
+                self::storeM06IncidenceContext($actor, $workplaceId, (int) $workerIdPath, (string) $datePath),
+                $workplaceId
+            );
+        }
 
-        if ($individualPath) {
+        if ($individualContext !== null) {
+            $pathWorkerId = (int) $individualContext['worker_id'];
+            $contextDate = (string) $individualContext['date'];
+            if ((self::positiveInteger($request['filters']['worker_id'] ?? null) !== $pathWorkerId)
+                || (string) ($request['filters']['start_date'] ?? '') !== $contextDate
+                || (string) ($request['filters']['end_date'] ?? '') !== $contextDate) {
+                JsonResponse::custom($empty + ['success' => false, 'message' => 'Los filtros no corresponden al trabajador y fecha de esta pestaña. Actualiza la consulta.'], 409);
+            }
+            if (!self::isAuthorizedM06IncidencePathWorker($workplaceId, $pathWorkerId, $contextDate)) {
+                self::logM06IncidenceAccessDenial('incidence_data_worker', 'requested_worker_out_of_scope', $workplaceId);
+                JsonResponse::custom($empty + ['success' => false, 'message' => 'El trabajador ya no pertenece al alcance autorizado de esta consulta.'], 403);
+            }
+            $request['filters']['worker_id'] = $pathWorkerId;
+            $request['filters']['start_date'] = $contextDate;
+            $request['filters']['end_date'] = $contextDate;
+        } elseif ($individualPath) {
+            // Compatibility endpoints are retained, but canonical browser requests carry no IDs in their URL.
             $pathWorkerId = (int) $workerIdPath;
             if (!self::isAuthorizedM06IncidencePathWorker($workplaceId, $pathWorkerId, (string) $datePath)) {
                 self::logM06IncidenceAccessDenial('incidence_data_worker', 'requested_worker_out_of_scope', $workplaceId);
@@ -1355,17 +1390,43 @@ final class ChecadorController extends BaseController
 
         $data = $read['data'] ?? [];
         $pagination = $data['pagination'] ?? [];
+        $items = is_array($data['items'] ?? null) ? $data['items'] : [];
+        foreach ($items as &$item) {
+            if (!is_array($item)) continue;
+            $isIndividual = $individualContext !== null;
+            $item['action_context_token'] = self::storeM06IncidenceContext(
+                $actor,
+                $workplaceId,
+                (int) ($item['worker_id'] ?? 0),
+                $isIndividual ? (string) $individualContext['date'] : (string) ($item['start_date'] ?? ''),
+                (string) ($item['uuid_incidencia'] ?? ''),
+                $isIndividual
+                    ? ['worker_id' => (int) $individualContext['worker_id'], 'date' => (string) $individualContext['date'], 'detail_view' => '1']
+                    : array_merge(['workplace_id' => $workplaceId, 'page' => (int) $request['page'], 'per_page' => (int) $request['length']], array_filter($request['filters'], static fn(mixed $value): bool => $value !== null && $value !== '')),
+                $isIndividual ? 'individual' : 'list',
+                (string) ($item['end_date'] ?? '')
+            );
+        }
+        unset($item);
         JsonResponse::custom([
             'success' => true,
             'draw' => $draw,
             'recordsTotal' => (int) ($pagination['records_total'] ?? 0),
             'recordsFiltered' => (int) ($pagination['total_records'] ?? 0),
-            'data' => is_array($data['items'] ?? null) ? $data['items'] : [],
+            'data' => $items,
         ]);
     }
 
-    private static function storeM06IncidenceContext(\App\Models\Usuario $actor, int $workplaceId, int $workerId, string $date): string
-    {
+    private static function storeM06IncidenceContext(
+        \App\Models\Usuario $actor,
+        int $workplaceId,
+        int $workerId,
+        string $date,
+        ?string $incidenceUuid = null,
+        array $returnFilters = [],
+        string $origin = 'individual',
+        string $endDate = ''
+    ): string {
         $contexts = Session::get('checador_m06_incidence_contexts', []);
         $contexts = is_array($contexts) ? array_filter($contexts, static fn(mixed $context): bool => is_array($context)
             && (int) ($context['expires_at'] ?? 0) > time()) : [];
@@ -1375,28 +1436,17 @@ final class ChecadorController extends BaseController
             'workplace_id' => $workplaceId,
             'worker_id' => $workerId,
             'date' => $date,
+            'end_date' => $endDate,
+            'incidence_uuid' => $incidenceUuid,
+            'origin' => $origin,
+            'return_filters' => array_intersect_key($returnFilters, array_flip([
+                'worker_id', 'category', 'status', 'start_date', 'end_date', 'search', 'page', 'per_page',
+            ])),
             'expires_at' => time() + 7200,
         ];
-        if (count($contexts) > 12) {
-            $contexts = array_slice($contexts, -12, null, true);
-        }
+        if (count($contexts) > 500) $contexts = array_slice($contexts, -500, null, true);
         Session::set('checador_m06_incidence_contexts', $contexts);
         return $token;
-    }
-
-    private static function m06IncidenceReturnLocation(mixed $token, ?int $workplaceId): string
-    {
-        $base = '/departamento-operativo/recursos-humanos/checador/incidencias';
-        if ($workplaceId === null) {
-            return $base;
-        }
-        $context = self::m06IncidenceContext($token, $workplaceId);
-        if ($context === null) return $base;
-        if (!(ChecadorAccessService::authorizeIncidenceRead($workplaceId)['allowed'] ?? false)
-            || !ModuleStationService::setChecadorWorkplaceContext($workplaceId)) {
-            return $base;
-        }
-        return $base . '/' . (int) $context['worker_id'] . '/' . $context['date'];
     }
 
     private static function m06IncidenceContext(mixed $token, ?int $workplaceId): ?array
@@ -1407,16 +1457,92 @@ final class ChecadorController extends BaseController
         }
         $contexts = Session::get('checador_m06_incidence_contexts', []);
         $context = is_array($contexts) ? ($contexts[$token] ?? null) : null;
+        $origin = is_array($context) ? (string) ($context['origin'] ?? '') : '';
         if (!is_array($context)
             || (int) ($context['user_id'] ?? 0) !== (int) $actor->id
             || (int) ($context['workplace_id'] ?? 0) !== $workplaceId
             || (int) ($context['worker_id'] ?? 0) < 1
-            || !is_string($context['date'] ?? null)
-            || !self::isCivilDate($context['date'])
+            || !is_string($context['date'] ?? null) || !self::isCivilDate($context['date'])
+            || !in_array($origin, ['individual', 'list'], true)
+            || ($origin === 'list' && (!is_string($context['incidence_uuid'] ?? null)
+                || !preg_match('/\A[0-9a-fA-F-]{36}\z/D', $context['incidence_uuid'])))
+            || ($origin === 'individual' && isset($context['incidence_uuid']) && $context['incidence_uuid'] !== null
+                && (!is_string($context['incidence_uuid']) || !preg_match('/\A[0-9a-fA-F-]{36}\z/D', $context['incidence_uuid'])))
             || (int) ($context['expires_at'] ?? 0) <= time()) {
             return null;
         }
         return $context;
+    }
+
+    private static function m06ContextMatchesIncidence(array $context, string $uuid, array $incidence): bool
+    {
+        $workerId = (int) ($incidence['worker_id'] ?? 0);
+        $workplaceId = (int) ($incidence['workplace_id'] ?? 0);
+        $start = (string) ($incidence['start_date'] ?? '');
+        $end = (string) ($incidence['end_date'] ?? '');
+        if ($workerId !== (int) ($context['worker_id'] ?? 0)
+            || $workplaceId !== (int) ($context['workplace_id'] ?? 0)
+            || !self::isCivilDate($start) || !self::isCivilDate($end)) return false;
+        if (isset($context['incidence_uuid']) && $context['incidence_uuid'] !== null
+            && !hash_equals((string) $context['incidence_uuid'], $uuid)) return false;
+        if (($context['origin'] ?? '') === 'individual') {
+            $date = (string) ($context['date'] ?? '');
+            return self::isCivilDate($date) && $start <= $date && $date <= $end;
+        }
+        return ($context['origin'] ?? '') === 'list'
+            && hash_equals((string) ($context['incidence_uuid'] ?? ''), $uuid)
+            && $start === (string) ($context['date'] ?? '')
+            && $end === (string) ($context['end_date'] ?? '');
+    }
+
+    private static function m06ContextReturnFilters(array $context): array
+    {
+        if (($context['origin'] ?? '') === 'individual') {
+            return [
+                'workplace_id' => (int) $context['workplace_id'],
+                'worker_id' => (int) $context['worker_id'],
+                'date' => (string) $context['date'],
+                'detail_view' => '1',
+            ];
+        }
+        return array_merge(['workplace_id' => (int) $context['workplace_id']], is_array($context['return_filters'] ?? null)
+            ? $context['return_filters'] : []);
+    }
+
+    private static function renderM06ContextHandoff(array $filters, string $message, string $type = 'info'): void
+    {
+        $allowed = ['workplace_id', 'worker_id', 'date', 'status', 'type', 'category', 'start_date', 'end_date', 'page', 'per_page', 'search', 'detail_view'];
+        $filters = array_intersect_key($filters, array_flip($allowed));
+        header('Content-Type: text/html; charset=UTF-8');
+        header('Cache-Control: no-store');
+        $alert = $type === 'error' ? 'alert-danger' : ($type === 'success' ? 'alert-success' : 'alert-info');
+        $action = '/departamento-operativo/recursos-humanos/checador/incidencias';
+        echo '<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Consulta de incidencias</title></head><body><main class="container py-4"><div class="alert ' . $alert . '" role="status">' . htmlspecialchars($message, ENT_QUOTES, 'UTF-8') . '</div><form method="post" action="' . $action . '"><input type="hidden" name="_csrf_token" value="' . htmlspecialchars(CsrfToken::token(), ENT_QUOTES, 'UTF-8') . '">';
+        foreach ($filters as $key => $value) {
+            if (!is_scalar($value)) continue;
+            echo '<input type="hidden" name="' . htmlspecialchars((string) $key, ENT_QUOTES, 'UTF-8') . '" value="' . htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8') . '">';
+        }
+        echo '<button type="submit" class="btn btn-primary">Continuar a incidencias</button></form></main></body></html>';
+    }
+
+    private static function renderM06ActionReturn(array $context, string $message, string $type = 'success'): void
+    {
+        $filters = self::m06ContextReturnFilters($context);
+        self::renderM06ContextHandoff($filters, $message, $type);
+    }
+
+    private static function readM06ContextIncidence(\App\Models\Usuario $actor, int $workplaceId, string $uuid, mixed $token): ?array
+    {
+        $context = self::m06IncidenceContext($token, $workplaceId);
+        if ($context === null) return null;
+        $station = ModuleStationService::getContext(ChecadorAccessService::MODULE_KEY);
+        $stationId = self::positiveInteger($station['id_depto'] ?? $station['id_estacion'] ?? null);
+        if ($stationId !== $workplaceId) return null;
+        $read = self::m06AdministrativeIncidenceSqlService()->detail($actor, $workplaceId, $uuid);
+        $incidence = is_array($read['data'] ?? null) ? $read['data'] : [];
+        return ($read['ok'] ?? false) === true && self::m06ContextMatchesIncidence($context, $uuid, $incidence)
+            ? ['context' => $context, 'incidence' => $incidence]
+            : null;
     }
 
     private static function isAuthorizedM06IncidencePathWorker(int $workplaceId, int $workerId, string $date): bool
@@ -5798,33 +5924,37 @@ final class ChecadorController extends BaseController
         $endDate = is_string($input['end_date'] ?? null) && trim((string) $input['end_date']) !== ''
             ? trim((string) $input['end_date']) : null;
         $contextToken = $input['incidence_context_token'] ?? null;
-        $redirect = self::m06IncidenceReturnLocation($contextToken, $workplaceId);
-        $store = static function (string $type, string $message) use ($workplaceId): void {
-            Session::set('checador_m06_incidence_lifecycle_feedback', [
-                'type' => $type,
-                'message' => $message,
-                'user_id' => (int) (Auth::user()->id ?? 0),
-                'workplace_id' => (int) ($workplaceId ?? 0),
-            ]);
+        $actionContext = null;
+        $finish = static function (bool $ok, string $message) use (&$actionContext): void {
+            if (is_array($actionContext)) self::renderM06ActionReturn($actionContext, $message, $ok ? 'success' : 'error');
+            else self::renderM06ContextHandoff([], $message, 'error');
         };
         $csrf = trim((string) ($input['_csrf_token'] ?? $_SERVER['HTTP_X_CSRF_TOKEN'] ?? ''));
         if (!\App\Core\CsrfToken::validate($csrf)) {
-            $store('error', 'La sesión del formulario venció. Actualiza la página antes de continuar.');
-            self::redirect($redirect);
+            $finish(false, 'La sesión del formulario venció. Actualiza la página antes de continuar.');
             return;
         }
         if ($workplaceId === null || $expectedRevision === null || !preg_match('/\A[0-9a-fA-F-]{36}\z/D', $uuidIncidencia)
             || $reason === '' || mb_strlen($reason, 'UTF-8') > 5000 || mb_strlen($evidence, 'UTF-8') > 100
             || (string) ($input['confirm_action'] ?? '') !== '1'
             || (($startDate === null) !== ($endDate === null))) {
-            $store('error', 'La revisión requiere motivo, datos válidos y confirmación explícita.');
-            self::redirect($redirect);
+            $finish(false, 'La revisión requiere motivo, datos válidos y confirmación explícita.');
             return;
         }
         $actor = Auth::user();
         if (!$actor) {
-            $store('error', 'La sesión ya no es válida. Inicia sesión nuevamente.');
-            self::redirect($redirect);
+            $finish(false, 'La sesión ya no es válida. Inicia sesión nuevamente.');
+            return;
+        }
+        $matchedContext = self::readM06ContextIncidence($actor, $workplaceId, $uuidIncidencia, $contextToken);
+        if ($matchedContext === null) {
+            self::renderM06ContextHandoff([], 'La incidencia ya no coincide con esta consulta. No se aplicó el cambio; vuelve a consultar el registro correcto.', 'error');
+            return;
+        }
+        $actionContext = $matchedContext['context'];
+        if ($startDate !== null && ($actionContext['origin'] ?? '') === 'individual'
+            && !($startDate <= (string) $actionContext['date'] && (string) $actionContext['date'] <= (string) $endDate)) {
+            $finish(false, 'El periodo de la corrección no incluye la fecha consultada. No se aplicó el cambio.');
             return;
         }
         $result = self::m06AdministrativeIncidenceSqlService()->appendRevision(
@@ -5832,14 +5962,12 @@ final class ChecadorController extends BaseController
             $evidence === '' ? null : $evidence, $startDate, $endDate
         );
         if (!($result['ok'] ?? false)) {
-            $store('error', self::m06WriteErrorMessage((string) ($result['error'] ?? 'sql_write_failed')));
-            self::redirect($redirect);
+            $finish(false, self::m06WriteErrorMessage((string) ($result['error'] ?? 'sql_write_failed')));
             return;
         }
-        $store('success', !empty($result['data']['replayed'])
+        $finish(true, !empty($result['data']['replayed'])
             ? 'Esta corrección ya estaba registrada.'
             : 'Los datos de la incidencia se actualizaron correctamente.');
-        self::redirect($redirect);
     }
 
     private static function temporaryDirectCandidates(\App\Models\Usuario $user, int $locality): array
@@ -6229,33 +6357,22 @@ final class ChecadorController extends BaseController
         $evidence = is_string($input['evidence_reference'] ?? null) ? trim($input['evidence_reference']) : '';
         $idempotencyKey = is_string($input['idempotency_key'] ?? null) ? trim($input['idempotency_key']) : '';
         $contextToken = $input['incidence_context_token'] ?? null;
-        $redirect = self::m06IncidenceReturnLocation($contextToken, $workplaceId);
-        $originContext = is_string($contextToken) ? self::m06IncidenceContext($contextToken, $workplaceId) : null;
-        $formValues = [
-            'worker_id' => $workerId,
-            'category' => $category,
-            'start_date' => $startDate,
-            'end_date' => $endDate,
-            'reason' => $reason,
-            'evidence_reference' => $evidence,
-        ];
-        $storeFeedback = static function (string $type, string $message, bool $keepKey = true) use (
-            $workplaceId, $formValues, $idempotencyKey
-        ): void {
-            Session::set('checador_m06_incidence_feedback', [
-                'type' => $type,
-                'message' => $message,
-                'user_id' => (int) (Auth::user()->id ?? 0),
-                'workplace_id' => (int) ($workplaceId ?? 0),
-                'form_values' => $formValues,
-                'idempotency_key' => $keepKey ? $idempotencyKey : '',
-            ]);
+        $originContext = is_string($contextToken) && $contextToken !== '' ? self::m06IncidenceContext($contextToken, $workplaceId) : null;
+        $actor = Auth::user();
+        $finish = static function (string $message, string $type = 'error') use (&$originContext, $workplaceId): void {
+            if (is_array($originContext)) {
+                self::renderM06ActionReturn($originContext, $message, $type);
+                return;
+            }
+            self::renderM06ContextHandoff($workplaceId !== null ? ['workplace_id' => $workplaceId] : [], $message, $type);
         };
-
         $csrf = trim((string) ($input['_csrf_token'] ?? $_SERVER['HTTP_X_CSRF_TOKEN'] ?? ''));
         if (!\App\Core\CsrfToken::validate($csrf)) {
-            $storeFeedback('error', 'La sesión del formulario venció. Actualiza la página antes de continuar.');
-            self::redirect($redirect);
+            $finish('La sesión del formulario venció. Actualiza la página antes de continuar.');
+            return;
+        }
+        if (is_string($contextToken) && $contextToken !== '' && $originContext === null) {
+            self::renderM06ContextHandoff([], 'El contexto de la consulta venció o pertenece a otra estación. No se registró la incidencia; vuelve a abrir la selección individual.', 'error');
             return;
         }
         if ($workplaceId === null || $workerId === null
@@ -6265,57 +6382,43 @@ final class ChecadorController extends BaseController
             || mb_strlen($evidence, 'UTF-8') > 100
             || !preg_match('/\A[A-Za-z0-9._:-]{1,64}\z/D', $idempotencyKey)
             || (string) ($input['confirm_create'] ?? '') !== '1') {
-            $storeFeedback('error', 'Completa los datos válidos y confirma el registro de la incidencia.');
-            self::redirect($redirect);
+            $finish('Completa los datos válidos y confirma el registro de la incidencia.');
             return;
         }
-        if (is_string($contextToken) && $contextToken !== '' && $originContext === null) {
-            $storeFeedback('error', 'El contexto de la consulta ya no está disponible. Actualiza la página antes de registrar la incidencia.');
-            self::redirect('/departamento-operativo/recursos-humanos/checador/incidencias');
+        if (!$actor) {
+            self::renderM06ContextHandoff([], 'La sesión ya no es válida. Inicia sesión nuevamente.', 'error');
             return;
         }
-        if ($originContext !== null && (int) $originContext['worker_id'] !== $workerId) {
-            $storeFeedback('error', 'El trabajador de la consulta cambió. Actualiza la página antes de registrar la incidencia.');
-            self::redirect($redirect);
+        $station = ModuleStationService::getContext(ChecadorAccessService::MODULE_KEY);
+        $stationId = self::positiveInteger($station['id_depto'] ?? $station['id_estacion'] ?? null);
+        if ($stationId !== $workplaceId) {
+            $finish('La estación activa cambió. No se registró la incidencia; vuelve a consultar el trabajador en la estación correcta.');
+            return;
+        }
+        if ($originContext !== null && ((int) $originContext['worker_id'] !== $workerId
+            || ($originContext['origin'] ?? '') !== 'individual'
+            || !($startDate <= (string) $originContext['date'] && (string) $originContext['date'] <= $endDate))) {
+            $finish('El trabajador o periodo no coincide con la consulta individual. No se registró la incidencia.');
             return;
         }
         $authorization = ChecadorAccessService::authorizeIncidenceCreate($workplaceId);
         if (!($authorization['allowed'] ?? false)) {
-            $storeFeedback('error', 'No tienes permiso efectivo para crear incidencias en la localidad seleccionada.');
-            self::redirect($redirect);
-            return;
-        }
-        $actor = Auth::user();
-        if (!$actor) {
-            $storeFeedback('error', 'La sesión ya no es válida. Inicia sesión nuevamente.');
-            self::redirect($redirect);
+            $finish('No tienes permiso efectivo para crear incidencias en la localidad seleccionada.');
             return;
         }
 
         $result = self::m06AdministrativeIncidenceSqlService()->create(
-            $actor,
-            $workplaceId,
-            $workerId,
-            $category,
-            $startDate,
-            $endDate,
-            $reason,
-            $evidence === '' ? null : $evidence,
-            $idempotencyKey
+            $actor, $workplaceId, $workerId, $category, $startDate, $endDate, $reason,
+            $evidence === '' ? null : $evidence, $idempotencyKey
         );
         if (!($result['ok'] ?? false)) {
-            $message = self::m06WriteErrorMessage((string) ($result['error'] ?? 'sql_write_failed'));
-            $storeFeedback('error', $message);
-            self::redirect($redirect);
+            $finish(self::m06WriteErrorMessage((string) ($result['error'] ?? 'sql_write_failed')));
             return;
         }
-
         $persistedStatus = (string) ($result['data']['incidence']['current_status'] ?? '');
-        $message = $persistedStatus === 'ACTIVE'
+        $finish($persistedStatus === 'ACTIVE'
             ? 'Incidencia registrada correctamente. Aplicación directa autorizada; evaluación administrativa pendiente.'
-            : 'Incidencia registrada correctamente. Pendiente de autorización';
-        $storeFeedback('success', $message, false);
-        self::redirect($redirect);
+            : 'Incidencia registrada correctamente. Pendiente de autorización', 'success');
     }
 
     public function administrativeEvaluation(): void
@@ -6459,51 +6562,49 @@ final class ChecadorController extends BaseController
             ? trim((string) $input[$reasonField]) : '';
         $evidence = is_string($input['evidence_reference'] ?? null)
             ? trim((string) $input['evidence_reference']) : '';
-        $redirect = self::m06IncidenceReturnLocation($input['incidence_context_token'] ?? null, $workplaceId);
-        $store = static function (string $type, string $message) use ($workplaceId): void {
-            Session::set('checador_m06_incidence_lifecycle_feedback', [
-                'type' => $type,
-                'message' => $message,
-                'user_id' => (int) (Auth::user()->id ?? 0),
-                'workplace_id' => (int) ($workplaceId ?? 0),
-            ]);
+        $contextToken = $input['incidence_context_token'] ?? null;
+        $actionContext = null;
+        $finish = static function (bool $ok, string $message) use (&$actionContext): void {
+            if (is_array($actionContext)) self::renderM06ActionReturn($actionContext, $message, $ok ? 'success' : 'error');
+            else self::renderM06ContextHandoff([], $message, 'error');
         };
         $csrf = trim((string) ($input['_csrf_token'] ?? $_SERVER['HTTP_X_CSRF_TOKEN'] ?? ''));
         if (!\App\Core\CsrfToken::validate($csrf)) {
-            $store('error', 'La sesión del formulario venció. Actualiza la página antes de continuar.');
-            self::redirect($redirect);
+            $finish(false, 'La sesión del formulario venció. Actualiza la página antes de continuar.');
             return;
         }
         if (!in_array($action, ['resolve', 'authorize', 'reject', 'revoke'], true)
             || $workplaceId === null || $expectedRevision === null || !preg_match('/\A[0-9a-fA-F-]{36}\z/D', $uuidIncidencia)
             || ($action !== 'authorize' && $reason === '') || mb_strlen($reason, 'UTF-8') > 5000
             || mb_strlen($evidence, 'UTF-8') > 100 || (string) ($input['confirm_action'] ?? '') !== '1') {
-            $store('error', 'La acción administrativa no es válida o requiere confirmación explícita.');
-            self::redirect($redirect);
+            $finish(false, 'La acción administrativa no es válida o requiere confirmación explícita.');
             return;
         }
         $actor = Auth::user();
         if (!$actor) {
-            $store('error', 'La sesión ya no es válida. Inicia sesión nuevamente.');
-            self::redirect($redirect);
+            $finish(false, 'La sesión ya no es válida. Inicia sesión nuevamente.');
             return;
         }
+        $matchedContext = self::readM06ContextIncidence($actor, $workplaceId, $uuidIncidencia, $contextToken);
+        if ($matchedContext === null) {
+            self::renderM06ContextHandoff([], 'La incidencia ya no coincide con esta consulta. No se aplicó la acción; vuelve a consultar el registro correcto.', 'error');
+            return;
+        }
+        $actionContext = $matchedContext['context'];
         $result = self::m06AdministrativeIncidenceSqlService()->transition(
             $actor, $workplaceId, $uuidIncidencia, $action, $expectedRevision,
             $reason, $evidence === '' ? null : $evidence
         );
         if (!($result['ok'] ?? false)) {
-            $store('error', self::m06WriteErrorMessage((string) ($result['error'] ?? 'sql_write_failed')));
-            self::redirect($redirect);
+            $finish(false, self::m06WriteErrorMessage((string) ($result['error'] ?? 'sql_write_failed')));
             return;
         }
         $incidence = is_array($result['data']['incidence'] ?? null) ? $result['data']['incidence'] : [];
         $currentStatus = (string) ($incidence['current_status'] ?? '');
         $label = ChecadorPresentationFormatter::incidenceStatusLabel($currentStatus);
-        $store('success', !empty($result['data']['replayed'])
+        $finish(true, !empty($result['data']['replayed'])
             ? 'Esta acción ya estaba registrada. Estado actual: ' . $label . '.'
             : 'Acción completada correctamente. Estado actual: ' . $label . '.');
-        self::redirect($redirect);
     }
 
     /** @param array<int,array<string,mixed>> $events @return array<int,array<string,mixed>> */

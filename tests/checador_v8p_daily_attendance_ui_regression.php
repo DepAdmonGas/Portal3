@@ -637,10 +637,12 @@ $assert(!str_contains($authorizedHtml, 'Registrar incidencia')
     && !str_contains($authorizedHtml, 'idempotency_key'), 'synthetic M01 menu exposes only detail preview and no administrative actions');
 $vars['demoMode'] = false;
 $authorizedHtml = $render($vars);
-$assert(substr_count($authorizedHtml, 'href="/departamento-operativo/recursos-humanos/checador/incidencias/900001/2026-10-23"') === 1
-    && str_contains($authorizedHtml, 'href="/departamento-operativo/recursos-humanos/checador/incidencias/900001/2026-10-23"')
+$assert(substr_count($authorizedHtml, 'method="post" action="/departamento-operativo/recursos-humanos/checador/incidencias"') === 1
+    && str_contains($authorizedHtml, 'name="_csrf_token"')
+    && str_contains($authorizedHtml, 'name="worker_id" value="900001"')
+    && str_contains($authorizedHtml, 'name="date" value="2026-10-23"')
     && !str_contains($authorizedHtml, 'action="/departamento-operativo/recursos-humanos/checador/incidencias/crear"')
-    && !str_contains($authorizedHtml, 'name="idempotency_key"'), 'incidence entry link appears only with existing server-provided permission and key and does not submit a write');
+    && !str_contains($authorizedHtml, 'name="idempotency_key"'), 'incidence entry preserves CSRF and worker/date through canonical read-only POST navigation');
 $authorizedLatenessLinkCases = [
     'possible retardo' => $possibleVars,
     'confirmed retardo' => $latenessVars,
@@ -651,8 +653,10 @@ foreach ($authorizedLatenessLinkCases as $caseLabel => $latenessLinkVars) {
     $latenessLinkVars['incidenceCreateKeys'] = [900001 => 'create-key'];
     $latenessLinkHtml = $render($latenessLinkVars);
     $assert(str_contains($latenessLinkHtml, 'Registrar incidencia')
-        && str_contains($latenessLinkHtml, 'href="/departamento-operativo/recursos-humanos/checador/incidencias/900001/2026-10-23"'),
-        "existing permission-scoped incidence action remains available for {$caseLabel}");
+        && str_contains($latenessLinkHtml, 'method="post" action="/departamento-operativo/recursos-humanos/checador/incidencias"')
+        && str_contains($latenessLinkHtml, 'name="worker_id" value="900001"')
+        && str_contains($latenessLinkHtml, 'name="date" value="2026-10-23"'),
+        "existing permission-scoped incidence action preserves worker/date via POST for {$caseLabel}");
 }
 
 $previewMethod = new ReflectionMethod(\App\Controllers\ChecadorController::class, 'm01SyntheticDetailPreviewRows');

@@ -20,9 +20,7 @@ $canReviseIncidences = ($incidenceCanRevise ?? false) === true;
 $m06WriterReady = ($incidenceWriterReady ?? false) === true;
 $canManageIncidences = ($incidenceCanCreate ?? false) === true || $canReviseIncidences || in_array(true, $lifecyclePermissions, true);
 $individualIncidenceContext = ($incidencePathWorkerId ?? null) !== null && is_string($incidencePathDate ?? null) && $incidencePathDate !== '';
-$incidenceDataUrl = $individualIncidenceContext
-    ? '/departamento-operativo/recursos-humanos/checador/incidencias/' . (int) $incidencePathWorkerId . '/' . rawurlencode($incidencePathDate) . '/data'
-    : '/departamento-operativo/recursos-humanos/checador/incidencias/data';
+$incidenceDataUrl = '/departamento-operativo/recursos-humanos/checador/incidencias/data';
 ?>
 <div id="container" class="mt-4 mb-5">
     <section class="card mb-4" aria-labelledby="incidence-workspace-heading">
@@ -83,8 +81,15 @@ $incidenceDataUrl = $individualIncidenceContext
                     <table id="m06-incidences-table" class="table table-striped table-bordered align-middle w-100 portal-table" style="font-size: .82rem;"
                            data-checador-m06-incidences
                            data-m06-workplace-id="<?= (int) ($selectedWorkplaceId ?? 0) ?>"
-                           data-m06-initial-worker="<?= (int) ($incidencePathWorkerId ?? 0) ?>"
+                           data-m06-initial-worker="<?= (int) (($incidenceInitialFilters['worker_id'] ?? null) ?? 0) ?>"
                            data-m06-initial-date="<?= $esc($incidencePathDate ?? '') ?>"
+                           data-m06-initial-category="<?= $esc($incidenceInitialFilters['category'] ?? '') ?>"
+                           data-m06-initial-status="<?= $esc($incidenceInitialFilters['status'] ?? '') ?>"
+                           data-m06-initial-start="<?= $esc($incidenceInitialFilters['start_date'] ?? '') ?>"
+                           data-m06-initial-end="<?= $esc($incidenceInitialFilters['end_date'] ?? '') ?>"
+                           data-m06-initial-search="<?= $esc($incidenceInitialFilters['search'] ?? '') ?>"
+                           data-m06-initial-page="<?= (int) ($incidenceInitialFilters['page'] ?? 1) ?>"
+                           data-m06-initial-length="<?= (int) ($incidenceInitialFilters['per_page'] ?? 25) ?>"
                            data-m06-context-token="<?= $esc($incidenceContextToken ?? '') ?>"
                            data-m06-workplace-name="<?= $esc($selectedWorkplaceName ?? 'Localidad') ?>"
                            data-m06-can-revise="<?= $canReviseIncidences ? '1' : '0' ?>"
@@ -168,11 +173,11 @@ $incidenceDataUrl = $individualIncidenceContext
         <form method="post" action="/departamento-operativo/recursos-humanos/checador/incidencias/data" data-m06-filter-form x-data="m06IncidenceFilters" @submit.prevent="buscar">
             <div class="modal-body row g-3">
                 <input type="hidden" name="_csrf_token" value="<?= $esc(\App\Core\CsrfToken::token()) ?>">
-                <div class="col-12"><label class="form-label" for="m06-filter-worker">Trabajador</label><div class="select2-modal-field w-100"><select class="form-select w-100" id="m06-filter-worker" name="worker_id" x-model="filters.worker_id" data-m06-worker-select="filter"><option value="">Todos</option><?php foreach ($workers as $worker): ?><option value="<?= (int) ($worker['worker_id'] ?? 0) ?>" <?= (int) ($incidencePathWorkerId ?? 0) === (int) ($worker['worker_id'] ?? 0) ? 'selected' : '' ?>><?= $esc($worker['full_name'] ?? 'Nombre no disponible') ?> · <?= (int) ($worker['worker_id'] ?? 0) ?></option><?php endforeach; ?></select></div></div>
-                <div class="col-12"><label class="form-label" for="m06-filter-category">Tipo de incidencia</label><select class="form-select" id="m06-filter-category" name="category" x-model="filters.category"><option value="">Todos</option><?php foreach ($categories as $code => $label): ?><option value="<?= $esc($code) ?>"><?= $esc($label) ?></option><?php endforeach; ?></select></div>
-                <div class="col-sm-6"><label class="form-label" for="m06-filter-start">Desde</label><input class="form-control" type="date" id="m06-filter-start" name="start_date" x-model="filters.start_date"></div>
-                <div class="col-sm-6"><label class="form-label" for="m06-filter-end">Hasta</label><input class="form-control" type="date" id="m06-filter-end" name="end_date" x-model="filters.end_date"></div>
-                <div class="col-12"><label class="form-label" for="m06-filter-status">Estado</label><select class="form-select" id="m06-filter-status" name="status" x-model="filters.status"><option value="">Todos</option><?php foreach (['PENDING_APPROVAL' => 'Pendiente de autorización', 'RESOLVED_PENDING_AUTHORIZATION' => 'Resuelta · pendiente de autorización', 'ACTIVE' => 'Activa', 'REVIEW_REQUIRED' => 'Requiere revisión', 'REJECTED' => 'Rechazada', 'CANCELLED' => 'Cancelada', 'REVOKED' => 'Revocada', 'SUPERSEDED' => 'Sustituida'] as $code => $label): ?><option value="<?= $esc($code) ?>"><?= $esc($label) ?></option><?php endforeach; ?></select></div>
+                <div class="col-12"><label class="form-label" for="m06-filter-worker">Trabajador</label><div class="select2-modal-field w-100"><select class="form-select w-100" id="m06-filter-worker" name="worker_id" x-model="filters.worker_id" data-m06-worker-select="filter"><option value="">Todos</option><?php foreach ($workers as $worker): ?><option value="<?= (int) ($worker['worker_id'] ?? 0) ?>" <?= (int) ($incidenceInitialFilters['worker_id'] ?? 0) === (int) ($worker['worker_id'] ?? 0) ? 'selected' : '' ?>><?= $esc($worker['full_name'] ?? 'Nombre no disponible') ?> · <?= (int) ($worker['worker_id'] ?? 0) ?></option><?php endforeach; ?></select></div></div>
+                <div class="col-12"><label class="form-label" for="m06-filter-category">Tipo de incidencia</label><select class="form-select" id="m06-filter-category" name="category" x-model="filters.category"><option value="">Todos</option><?php foreach ($categories as $code => $label): ?><option value="<?= $esc($code) ?>" <?= ($incidenceInitialFilters['category'] ?? '') === $code ? 'selected' : '' ?>><?= $esc($label) ?></option><?php endforeach; ?></select></div>
+                <div class="col-sm-6"><label class="form-label" for="m06-filter-start">Desde</label><input class="form-control" type="date" id="m06-filter-start" name="start_date" value="<?= $esc($incidenceInitialFilters['start_date'] ?? '') ?>" x-model="filters.start_date"></div>
+                <div class="col-sm-6"><label class="form-label" for="m06-filter-end">Hasta</label><input class="form-control" type="date" id="m06-filter-end" name="end_date" value="<?= $esc($incidenceInitialFilters['end_date'] ?? '') ?>" x-model="filters.end_date"></div>
+                <div class="col-12"><label class="form-label" for="m06-filter-status">Estado</label><select class="form-select" id="m06-filter-status" name="status" x-model="filters.status"><option value="">Todos</option><?php foreach (['PENDING_APPROVAL' => 'Pendiente de autorización', 'RESOLVED_PENDING_AUTHORIZATION' => 'Resuelta · pendiente de autorización', 'ACTIVE' => 'Activa', 'REVIEW_REQUIRED' => 'Requiere revisión', 'REJECTED' => 'Rechazada', 'CANCELLED' => 'Cancelada', 'REVOKED' => 'Revocada', 'SUPERSEDED' => 'Sustituida'] as $code => $label): ?><option value="<?= $esc($code) ?>" <?= ($incidenceInitialFilters['status'] ?? '') === $code ? 'selected' : '' ?>><?= $esc($label) ?></option><?php endforeach; ?></select></div>
             </div>
             <div class="modal-footer">
                 <div class="row g-0 ms-auto w-100 justify-content-end">

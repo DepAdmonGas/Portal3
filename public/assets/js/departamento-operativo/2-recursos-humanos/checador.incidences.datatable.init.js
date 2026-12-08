@@ -15,10 +15,16 @@
                 cargando: false,
                 init: function () {
                     const table = document.querySelector('[data-checador-m06-incidences]');
-                    if (table && /^[1-9]\d*$/.test(table.dataset.m06InitialWorker || '')
-                        && /^\d{4}-\d{2}-\d{2}$/.test(table.dataset.m06InitialDate || '')) {
-                        this.filters = Object.assign({}, this.filters, { worker_id: table.dataset.m06InitialWorker,
-                            start_date: table.dataset.m06InitialDate, end_date: table.dataset.m06InitialDate });
+                    if (table) {
+                        const individual = /^[1-9]\d*$/.test(table.dataset.m06InitialWorker || '')
+                            && /^\d{4}-\d{2}-\d{2}$/.test(table.dataset.m06InitialDate || '');
+                        this.filters = {
+                            worker_id: table.dataset.m06InitialWorker || '',
+                            category: table.dataset.m06InitialCategory || '',
+                            status: table.dataset.m06InitialStatus || '',
+                            start_date: individual ? table.dataset.m06InitialDate : (table.dataset.m06InitialStart || ''),
+                            end_date: individual ? table.dataset.m06InitialDate : (table.dataset.m06InitialEnd || '')
+                        };
                     }
                     window.addEventListener('m06-incidences:loading', (event) => {
                         this.cargando = Boolean(event.detail && event.detail.loading);
@@ -108,7 +114,7 @@
         html += '<li><button type="button" class="dropdown-item" data-m06-incidence-view="history"><i class="ti ti-history me-1" aria-hidden="true"></i>Ver historial</button></li>';
         if (canRevise || canResolve || canAuthorize || canReject || canRevoke) html += '<li><hr class="dropdown-divider"></li>';
         function lifecycle(action, endpoint, label, icon, dates) {
-            return '<li><button type="button" class="dropdown-item" data-bs-toggle="modal" data-bs-target="#m06-incidence-action-modal" data-m06-open-action data-m06-action="' + action + '" data-m06-action-url="' + base + '/' + endpoint + '" data-m06-current-revision="' + revision + '" data-m06-current-status="' + escapeHtml(status) + '" data-m06-workplace="' + workplaceId + '"' + (dates ? ' data-m06-start="' + escapeHtml(row.start_date || '') + '" data-m06-end="' + escapeHtml(row.end_date || '') + '"' : '') + '><i class="ti ' + icon + ' me-1" aria-hidden="true"></i>' + label + '</button></li>';
+            return '<li><button type="button" class="dropdown-item" data-bs-toggle="modal" data-bs-target="#m06-incidence-action-modal" data-m06-open-action data-m06-action="' + action + '" data-m06-action-url="' + base + '/' + endpoint + '" data-m06-current-revision="' + revision + '" data-m06-current-status="' + escapeHtml(status) + '" data-m06-workplace="' + workplaceId + '" data-m06-context-token="' + escapeHtml(row.action_context_token || '') + '"' + (dates ? ' data-m06-start="' + escapeHtml(row.start_date || '') + '" data-m06-end="' + escapeHtml(row.end_date || '') + '"' : '') + '><i class="ti ' + icon + ' me-1" aria-hidden="true"></i>' + label + '</button></li>';
         }
         if (canRevise) html += lifecycle('revision', 'revisiones', 'Corregir datos', 'ti-edit', true);
         if (canResolve) html += lifecycle('resolve', 'resolver', 'Resolver', 'ti-check', false);
@@ -231,10 +237,16 @@
 
     function initializeM06Incidences() {
         const table = document.querySelector('[data-checador-m06-incidences]');
-        if (table && /^[1-9]\d*$/.test(table.dataset.m06InitialWorker || '')
-            && /^\d{4}-\d{2}-\d{2}$/.test(table.dataset.m06InitialDate || '')) {
-            activeFilters = { worker_id: table.dataset.m06InitialWorker, category: '', status: '',
-                start_date: table.dataset.m06InitialDate, end_date: table.dataset.m06InitialDate };
+        if (table) {
+            const individual = /^[1-9]\d*$/.test(table.dataset.m06InitialWorker || '')
+                && /^\d{4}-\d{2}-\d{2}$/.test(table.dataset.m06InitialDate || '');
+            activeFilters = {
+                worker_id: individual ? table.dataset.m06InitialWorker : '',
+                category: table.dataset.m06InitialCategory || '',
+                status: table.dataset.m06InitialStatus || '',
+                start_date: individual ? table.dataset.m06InitialDate : (table.dataset.m06InitialStart || ''),
+                end_date: individual ? table.dataset.m06InitialDate : (table.dataset.m06InitialEnd || '')
+            };
         }
         if (table && window.jQuery && window.jQuery.fn && window.jQuery.fn.DataTable
             && !window.jQuery.fn.DataTable.isDataTable(table)) {
@@ -248,7 +260,9 @@
                 autoWidth: false,
                 stateSave: false,
                 order: [[6, 'desc']],
-                pageLength: 25,
+                pageLength: Number(table.dataset.m06InitialLength) || 25,
+                displayStart: Math.max(0, ((Number(table.dataset.m06InitialPage) || 1) - 1) * (Number(table.dataset.m06InitialLength) || 25)),
+                search: { search: table.dataset.m06InitialSearch || '' },
                 lengthMenu: [25, 50, 75, 100],
                 columnDefs: [{ targets: [1, 4, 7], orderable: false, searchable: false }],
                 language: {
@@ -290,7 +304,8 @@
                         workplace_id: Number(table.dataset.m06WorkplaceId),
                         draw: request.draw, start: request.start, length: request.length,
                         search: request.search || { value: '', regex: false },
-                        order: request.order || []
+                        order: request.order || [],
+                        incidence_context_token: table.dataset.m06ContextToken || ''
                     });
                     const headers = { 'Content-Type': 'application/json' };
                     if (tokenMeta && tokenMeta.content) headers['X-CSRF-TOKEN'] = tokenMeta.content;
@@ -424,8 +439,7 @@
                 form.action = endpoint;
                 form.querySelector('[name="workplace_id"]').value = trigger.getAttribute('data-m06-workplace') || '';
                 form.querySelector('[name="expected_current_revision"]').value = trigger.getAttribute('data-m06-current-revision') || '';
-                const table = document.querySelector('[data-checador-m06-incidences]');
-                form.querySelector('[name="incidence_context_token"]').value = table?.dataset.m06ContextToken || '';
+                form.querySelector('[name="incidence_context_token"]').value = trigger.getAttribute('data-m06-context-token') || '';
                 reason.name = config[0];
                 reason.value = '';
                 reason.required = config[2];

@@ -71,9 +71,9 @@ $assert(is_file($freezePath) && hash_file('sha256', $freezePath) === '87bf3e714f
 $assert(str_contains($serviceSource, 'lifecycleAction') && str_contains($controllerSource, 'handleLifecycle'), 'P3GPC02 lifecycle uses the server-side Portal3 client');
 $assert(!str_contains($viewSource, 'fetch(') && !str_contains($viewSource, 'axios') && !str_contains($viewSource, 'api/v2/'), 'P3GPC03 browser does not call Checador API directly');
 $assert(!preg_match('/Device[-_ ]?Auth|X-Device|device[_-]credential|Id-Dispositivo/i', $m06ServiceSource . $viewSource . $m06ScriptSource), 'P3GPC04 the Portal3 SQL M06 reader/writer does not use Device Auth');
-$assert(str_contains($accessSource, 'RESOLUTION_MODULE_KEY') && str_contains($accessSource, "'resolve'") && str_contains($accessSource, "!empty(\$permissions['editar'])"), 'P3GPC05 resolution ACL uses dedicated namespace and editar');
+$assert(str_contains($accessSource, 'lifecyclePositionAllows') && str_contains($accessSource, 'ENCARGADO_PUESTO_ID') && str_contains($accessSource, "'resolve' => self::ENCARGADO_PUESTO_ID"), 'P3GPC05 M06 resolution capability is limited to Encargado position on the institutional Checador scope');
 $assert(str_contains($accessSource, 'AUTHORIZATION_MODULE_KEY') && str_contains($accessSource, "'authorize'") && str_contains($accessSource, "'reject'"), 'P3GPC06 authorization ACL is separate from resolution');
-$assert(str_contains($accessSource, "!empty(\$permissions['eliminar']) || !empty(\$permissions['editar'])"), 'P3GPC07 revoke accepts only exact eliminar-or-editar semantics');
+$assert(str_contains($accessSource, "'authorize', 'reject', 'revoke' => self::DIRECCION_OPERACIONES_PUESTO_ID"), 'P3GPC07 M06 authorization, rejection and revocation capabilities are limited to Dirección position on the institutional Checador scope');
 $assert(substr_count($routesSource, "Route::auth(['ChecadorController', 'createIncidence'])") === 1
     && substr_count($routesSource, "Route::auth(['ChecadorController', 'createIncidenceRevision'])") === 1
     && substr_count($routesSource, "Route::auth(['ChecadorController', 'lifecycle") === 4
@@ -134,10 +134,11 @@ $assert(!str_contains($serviceSource, 'applyIncidence') && !str_contains($contro
 $assert(str_contains($controllerSource, '$administrativeIncidences = []') && str_contains($controllerSource, '$lifecyclePermissions = ['), 'P3GPC31 worker/date lifecycle state starts empty per request');
 $assert(str_contains($controllerSource, "'workplace_id' => \$workplaceId") && str_contains($controllerSource, "'date' => \$date"), 'P3GPC32 workplace/date remain explicit in refresh redirect');
 $assert(str_contains($controllerSource, 'redirect($redirect)') && str_contains($controllerSource, 'readApplicableIncidences'), 'P3GPC33 every successful action returns through canonical read flow');
-$assert(str_contains($controllerSource, "'checador_m06_incidence_lifecycle_feedback'")
-    && str_contains($controllerSource, 'readback_unconfirmed')
-    && str_contains($viewSource, 'incidenceFeedback'),
-    'P3GPC34 SQL lifecycle feedback follows PRG and only reports success after readback');
+$assert(str_contains($controllerSource, 'readM06ContextIncidence')
+    && str_contains($controllerSource, 'm06ContextMatchesIncidence')
+    && str_contains($controllerSource, 'renderM06ActionReturn')
+    && !str_contains($controllerSource, "Session::pull('checador_m06_incidence_lifecycle_feedback'"),
+    'P3GPC34 SQL lifecycle validates UUID/worker/date context and returns a local confirmation without shared PRG feedback');
 $assert(str_contains($serviceSource, 'administrative-evaluations/evaluate') && str_contains($controllerSource, 'administrativeEvaluation'), 'P3GPC35 administrative evaluation remains a dedicated Portal3 command boundary');
 
 printf("CHECADOR_P3GC_LIFECYCLE_RESULT: %d PASS / %d FAIL / 0 SKIPPED\n", $passes, $fails);

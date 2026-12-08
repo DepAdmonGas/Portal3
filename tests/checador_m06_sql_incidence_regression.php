@@ -775,7 +775,7 @@ $incidenceCanCreate = true;
 ob_start();
 require dirname(__DIR__) . '/app/Views/departamento-operativo/2-recursos-humanos/checador/workspace-incidences.php';
 $renderedIndividualIncidenceView = (string) ob_get_clean();
-$assert(str_contains($renderedIndividualIncidenceView, 'data-m06-data-url="/departamento-operativo/recursos-humanos/checador/incidencias/23/2026-12-04/data"')
+$assert(str_contains($renderedIndividualIncidenceView, 'data-m06-data-url="/departamento-operativo/recursos-humanos/checador/incidencias/data"')
     && str_contains($renderedIndividualIncidenceView, 'name="incidence_context_token" value="' . $incidenceContextToken . '"'),
     'individual M06 data remains worker/date scoped');
 $assert(str_contains($renderedIndividualIncidenceView, 'method="post" action="/departamento-operativo/recursos-humanos/checador/asistencia"'),
@@ -832,13 +832,12 @@ $incidenceGetSource = $incidenceGetStart !== false && $incidenceDataStart !== fa
 $incidenceCreateSource = $incidenceCreateStart !== false && $incidenceCreateEnd !== false
     ? substr($controller, $incidenceCreateStart, $incidenceCreateEnd - $incidenceCreateStart)
     : '';
-$assert(str_contains($incidenceGetSource, "Request::method() === 'GET' && \$query !== []")
+$assert(str_contains($incidenceGetSource, "Request::method() === 'GET' && (\$query !== [] || \$workerIdPath !== null || \$datePath !== null)")
     && str_contains($incidenceGetSource, "'incidencePathWorkerName' => \$pathWorkerName")
-    && str_contains($incidenceGetSource, "\$pathWorkerName = trim((string) (\$worker['full_name'] ?? ''))")
-    && str_contains($incidenceGetSource, "self::redirect('/departamento-operativo/recursos-humanos/checador/incidencias')")
-    && str_contains($incidenceCreateSource, 'm06IncidenceReturnLocation($contextToken, $workplaceId)')
-    && !str_contains($incidenceCreateSource, "'workplace_id' => \$workplaceId"),
-    'legacy query strings and create redirect now settle on the clean M06 URL without workplace/filter query parameters');
+    && str_contains($incidenceGetSource, "self::renderM06ContextHandoff(\$handoff")
+    && str_contains($incidenceCreateSource, 'renderM06ActionReturn')
+    && !str_contains($incidenceCreateSource, 'm06IncidenceReturnLocation'),
+    'legacy paths require explicit CSRF POST recovery and M06 create returns through a context-preserving clean handoff');
 $assert(str_contains($controller, 'public function incidencesData(?string $workerIdPath = null, ?string $datePath = null): void')
     && str_contains($controller, 'normalizeM06IncidenceDataPayload($payload)')
     && str_contains($controller, 'authorizeIncidenceRead($workplaceId)')
@@ -858,16 +857,16 @@ $assert(str_contains($routeSource, "'/recursos-humanos/checador/incidencias/{wor
     && str_contains($incidenceDataMethod, "\$request['filters']['start_date'] = \$datePath")
     && str_contains($incidenceDataMethod, "\$request['filters']['end_date'] = \$datePath"),
     'individual server read revalidates the worker and pins worker/date filters regardless of browser payload');
-$assert(str_contains($controller, 'm06IncidenceReturnLocation($contextToken, $workplaceId)')
-    && str_contains($controller, "return \$base . '/' . (int) \$context['worker_id'] . '/' . \$context['date']")
-    && str_contains($controller, "preg_match('/\\A[a-f0-9]{48}\\z/D', \$token)")
+$assert(str_contains($controller, 'readM06ContextIncidence')
+    && str_contains($controller, 'm06ContextMatchesIncidence')
     && str_contains($controller, "'Incidencia registrada correctamente. Pendiente de autorización'")
     && str_contains($controller, '->create(')
     && str_contains($controller, "'expires_at' => time() + 7200"),
-    'POST returns to a session-bound local context and keeps the established SQL create/readback flow with the requested confirmation');
-$assert(substr_count($controller, 'm06IncidenceReturnLocation(') >= 4
-    && str_contains($moduleJs, "form.querySelector('[name=\"incidence_context_token\"]').value = table?.dataset.m06ContextToken || ''"),
-    'revision and lifecycle actions propagate the server-issued source context while general-list actions remain context-free');
+    'M06 writes retain their verified SQL result and validate source context before creating or changing an incidence');
+$assert(str_contains($moduleJs, 'row.action_context_token')
+    && str_contains($controller, "['action_context_token'] = self::storeM06IncidenceContext(")
+    && str_contains($controller, "\$isIndividual ? 'individual' : 'list'"),
+    'revision and lifecycle actions receive per-incidence context tokens for individual and general-list origins');
 $assert(str_contains($view, 'data-m06-context-token=')
     && str_contains($view, 'Volver a Asistencia del día')
     && str_contains($controller, "'workplace_id' => \$workplaceId")

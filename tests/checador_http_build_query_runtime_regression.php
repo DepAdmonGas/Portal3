@@ -134,8 +134,8 @@ $assert(($zeroHref ?? '') === '/departamento-operativo/recursos-humanos/checador
     'integer and string zero survive filtering while null and empty-string values are omitted');
 
 $assert(!str_contains($restrictedHtml, 'href="/departamento-operativo/recursos-humanos/checador/programacion-semanal"')
-    && str_contains($restrictedHtml, 'aria-disabled="true"'),
-    'weekly navigation remains unavailable without independent schedule-read authorization');
+    && str_contains($restrictedHtml, 'No hay módulos disponibles para esta localidad.'),
+    'weekly navigation is omitted when the module is unavailable under institutional access');
 
 $assert(str_contains(file_get_contents(dirname(__DIR__) . '/app/Controllers/ChecadorController.php') ?: '', 'ChecadorAccessService::authorize')
     && str_contains(file_get_contents(dirname(__DIR__) . '/app/Services/ChecadorAccessService.php') ?: '', 'authorize(?int $requestedLocalityId'),
