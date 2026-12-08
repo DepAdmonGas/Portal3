@@ -409,12 +409,72 @@
         toggleRow('data-m06-detail-decision-reason-row', showDecisionReason);
         if (showDecisionReason) setText('[data-m06-detail-decision-reason]', decisionReason);
 
+        const referenceUuid = extractIncidenceReference(row);
+        const hasReference = referenceUuid !== '';
+        ['data-m06-detail-reference-box', 'data-m06-history-reference-box'].forEach(function (attr) {
+            const box = modal.querySelector('[' + attr + ']');
+            if (box) box.hidden = !hasReference;
+        });
+        setText('[data-m06-detail-reference]', referenceUuid);
+        setText('[data-m06-history-reference]', referenceUuid);
+        modal.querySelectorAll('[data-m06-copy-reference]').forEach(function (btn) {
+            btn.setAttribute('data-m06-reference-value', referenceUuid);
+            btn.disabled = !hasReference;
+        });
+
         renderHistory(row);
         modal.addEventListener('shown.bs.modal', function () {
             const target = document.getElementById(tabName === 'history' ? 'm06-incidence-history-tab' : 'm06-incidence-detail-tab');
             if (target) window.bootstrap.Tab.getOrCreateInstance(target).show();
         }, { once: true });
         window.bootstrap.Modal.getOrCreateInstance(modal).show();
+    }
+
+    function extractIncidenceReference(row) {
+        const raw = typeof row?.uuid_incidencia === 'string' ? row.uuid_incidencia.trim() : '';
+        return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(raw) ? raw : '';
+    }
+
+    async function copyIncidenceReference(value, triggerButton) {
+        const reference = typeof value === 'string' ? value.trim() : '';
+        if (!reference) return false;
+        let copied = false;
+        try {
+            if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                await navigator.clipboard.writeText(reference);
+                copied = true;
+            }
+        } catch (error) {
+            copied = false;
+        }
+        if (!copied && typeof document !== 'undefined' && document.body && typeof document.execCommand === 'function') {
+            const helper = document.createElement('textarea');
+            helper.value = reference;
+            helper.setAttribute('readonly', '');
+            helper.className = 'visually-hidden';
+            document.body.appendChild(helper);
+            helper.select();
+            try {
+                copied = Boolean(document.execCommand('copy'));
+            } catch (error) {
+                copied = false;
+            }
+            document.body.removeChild(helper);
+        }
+        if (copied) {
+            if (typeof window !== 'undefined' && window.Notify && typeof window.Notify.success === 'function') {
+                window.Notify.success('Referencia copiada');
+            } else if (triggerButton) {
+                const originalHtml = triggerButton.innerHTML;
+                triggerButton.innerHTML = '<i class="ti ti-check me-1" aria-hidden="true"></i>Referencia copiada';
+                setTimeout(function () { triggerButton.innerHTML = originalHtml; }, 1800);
+            }
+            return true;
+        }
+        if (typeof window !== 'undefined' && window.Notify && typeof window.Notify.warning === 'function') {
+            window.Notify.warning('No fue posible copiar la referencia al portapapeles.');
+        }
+        return false;
     }
 
     function initializeWorkerSelect2(modal) {
@@ -590,6 +650,17 @@
         }
 
         document.querySelectorAll('[data-m06-select2-modal]').forEach(bindModalWorkerSelect2);
+
+        const detailModal = document.querySelector('#m06-incidence-detail-modal');
+        if (detailModal && detailModal.dataset.m06CopyBound !== '1') {
+            detailModal.dataset.m06CopyBound = '1';
+            detailModal.addEventListener('click', function (event) {
+                const button = event.target.closest('[data-m06-copy-reference]');
+                if (!button) return;
+                const value = button.getAttribute('data-m06-reference-value') || '';
+                copyIncidenceReference(value, button);
+            });
+        }
 
         const createForm = document.querySelector('[data-m06-create-form]');
         if (createForm && createForm.dataset.m06DeadlineBound !== '1') {
@@ -782,7 +853,9 @@
         statusLabel: statusLabel,
         resolveAllowedActions: resolveAllowedActions,
         renderActions: renderActions,
-        buildHistoryEvents: buildHistoryEvents
+        buildHistoryEvents: buildHistoryEvents,
+        extractIncidenceReference: extractIncidenceReference,
+        copyIncidenceReference: copyIncidenceReference
     };
     if (typeof module === 'object' && module.exports) {
         module.exports = exported;

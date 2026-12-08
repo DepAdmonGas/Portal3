@@ -161,8 +161,22 @@ $incidenceDataUrl = '/departamento-operativo/recursos-humanos/checador/incidenci
                                             <dt class="col-sm-4 text-body-secondary mb-0" data-m06-detail-decision-reason-row hidden>Motivo de la decisión</dt><dd class="col-sm-8 text-break mb-0" data-m06-detail-decision-reason data-m06-detail-decision-reason-row hidden></dd>
                                         </dl>
                                     </div>
+                                    <div class="border rounded p-3 mt-3 d-flex flex-wrap align-items-center justify-content-between gap-2" data-m06-detail-reference-box hidden>
+                                        <div class="small">
+                                            <div class="text-body-secondary">Referencia de incidencia</div>
+                                            <code class="text-body text-break user-select-all" data-m06-detail-reference></code>
+                                        </div>
+                                        <button type="button" class="btn btn-outline-secondary btn-sm" data-m06-copy-reference aria-label="Copiar referencia de incidencia"><i class="ti ti-copy me-1" aria-hidden="true"></i>Copiar</button>
+                                    </div>
                                 </div>
                                 <div class="tab-pane fade" id="m06-incidence-history-pane" role="tabpanel" aria-labelledby="m06-incidence-history-tab" tabindex="0">
+                                    <div class="border rounded p-3 mb-3 d-flex flex-wrap align-items-center justify-content-between gap-2" data-m06-history-reference-box hidden>
+                                        <div class="small">
+                                            <div class="text-body-secondary">Referencia de incidencia</div>
+                                            <code class="text-body text-break user-select-all" data-m06-history-reference></code>
+                                        </div>
+                                        <button type="button" class="btn btn-outline-secondary btn-sm" data-m06-copy-reference aria-label="Copiar referencia de incidencia"><i class="ti ti-copy me-1" aria-hidden="true"></i>Copiar</button>
+                                    </div>
                                     <p class="text-body-secondary mb-0" data-m06-history-empty>No hay eventos registrados en el historial de esta incidencia.</p>
                                     <ol class="list-group list-group-flush" data-m06-history-list></ol>
                                 </div>

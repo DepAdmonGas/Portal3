@@ -228,8 +228,9 @@ $capsule->table('op_rh_v2_incidencias_aplicaciones')->insert([
 ]);
 $directApplied = ($service->detail($encargado, 1, $directUuid))['data'] ?? [];
 $assert(($directApplied['effective_engine_applied'] ?? false) === true
-    && ($directApplied['administrative_situation_code'] ?? '') === 'applied_effective',
-    'Direct ACTIVE lateness reflects persisted APPLIED state only when op_rh_v2_incidencias_aplicaciones confirms APPLIED');
+    && ($directApplied['administrative_situation_code'] ?? '') === 'applied_effective'
+    && ($directApplied['administrative_situation_label'] ?? '') === 'Aplicada',
+    'Direct ACTIVE lateness reflects persisted APPLIED state with simplified "Aplicada" label only when op_rh_v2_incidencias_aplicaciones confirms APPLIED');
 
 // 4. Pending VACATION -> Corregir datos -> Enviar a revisión -> Autorizar -> Revocar autorización
 $createVac = $service->create(
@@ -361,7 +362,13 @@ $assert(($service->appendRevision($direccion, 1, $directUuid, 1, 'Intento de dir
 $assert(($service->transition($direccion, 1, $vacUuid, 'resolve', 1, 'Intento de dirección'))['error'] === 'permission_denied', 'Direction cannot resolve server-side even if forced');
 $assert(($service->detail($direccion, 99, $vacUuid))['error'] === 'permission_denied', 'Out-of-scope station is denied server-side');
 
-// 8. View template compliance checks (terminology, no UUID, no UTC, no custom CSS, 3 blocks, clean URL)
+$assert($vacPending['uuid_incidencia'] === $vacUuid
+    && $vacAuthorized['uuid_incidencia'] === $vacUuid
+    && $vacRevoked['uuid_incidencia'] === $vacUuid
+    && (string) ($vacRevoked['id'] ?? '') !== $vacUuid,
+    'Incidence UUID reference remains identical to op_rh_v2_incidencias_maestro.uuid_incidencia across all 5 revisions (never numeric ID)');
+
+// 8. View template compliance checks (terminology, reference boxes, copy button, no UTC, no custom CSS, 3 blocks, clean URL)
 $viewPath = __DIR__ . '/../app/Views/departamento-operativo/2-recursos-humanos/checador/workspace-incidences.php';
 $viewSource = (string) file_get_contents($viewPath);
 $assert(str_contains($viewSource, '<th scope="col">Estación</th>')
@@ -370,10 +377,22 @@ $assert(str_contains($viewSource, '<th scope="col">Estación</th>')
     && !preg_match('/>[^<]*Localidad[^<]*</i', $viewSource)
     && !preg_match('/>[^<]*UTC[^<]*</i', $viewSource),
     'View uses institutional terminology (Estación, Fecha de registro, Fecha y hora de registro) with zero visible Localidad or UTC labels');
-$assert(!str_contains($viewSource, 'data-m06-detail-uuid')
-    && !str_contains($viewSource, '<style')
+$detailRefPos = strpos($viewSource, 'data-m06-detail-reference-box');
+$regBlockPos = strpos($viewSource, 'Registro y decisión');
+$historyPanePos = strpos($viewSource, 'id="m06-incidence-history-pane"');
+$historyRefPos = strpos($viewSource, 'data-m06-history-reference-box');
+$historyListPos = strpos($viewSource, 'data-m06-history-list');
+$assert($detailRefPos !== false && $regBlockPos !== false && $detailRefPos > $regBlockPos
+    && $historyPanePos !== false && $historyRefPos !== false && $historyListPos !== false
+    && $historyRefPos > $historyPanePos && $historyRefPos < $historyListPos
+    && substr_count($viewSource, 'Referencia de incidencia') === 2
+    && substr_count($viewSource, 'data-m06-copy-reference') === 2
+    && substr_count($viewSource, 'ti ti-copy') === 2
+    && !str_contains($viewSource, '<th scope="col">Referencia'),
+    'View displays Referencia de incidencia + institutional copy button at end of Detail and once in History header without adding a table column');
+$assert(!str_contains($viewSource, '<style')
     && !str_contains($viewSource, '· ID '),
-    'View hides UUID and internal worker IDs and introduces zero custom CSS');
+    'View keeps internal worker IDs hidden and introduces zero custom CSS');
 $assert(str_contains($viewSource, 'Identificación')
     && str_contains($viewSource, 'Información de la incidencia')
     && str_contains($viewSource, 'Registro y decisión'),

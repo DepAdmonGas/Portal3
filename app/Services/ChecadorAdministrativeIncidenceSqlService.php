@@ -1334,7 +1334,7 @@ final class ChecadorAdministrativeIncidenceSqlService
         [$situationCode, $situationLabel] = match (true) {
             $status === self::STATUS_ACTIVE && $effectiveEngineApplied => [
                 'applied_effective',
-                'Aplicación efectiva del motor',
+                'Aplicada',
             ],
             $status === self::STATUS_ACTIVE && $requiresDirection === false => [
                 'active_direct_pending_engine',

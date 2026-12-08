@@ -300,15 +300,73 @@ check('Dropdown for terminal status or read-only user omits divider and all mana
     assert.ok(!html.includes('data-m06-open-action'));
 });
 
-// 5. Institutional notifications & zero technical jargon in JS presentation
-check('JS uses institutional window.Notify alongside live feedback and avoids visible UUID/UTC/M06/M11 jargon', () => {
+// 5. Institutional notifications, reference extraction & copy behavior
+check('extractIncidenceReference returns full canonical UUID without truncation and rejects numeric/invalid IDs', () => {
+    assert.equal(m06.extractIncidenceReference({ uuid_incidencia: UUID, id: 42 }), UUID);
+    assert.equal(m06.extractIncidenceReference({ uuid_incidencia: '  ' + UUID + '  ' }), UUID);
+    assert.equal(m06.extractIncidenceReference({ uuid_incidencia: '42', id: 42 }), '');
+    assert.equal(m06.extractIncidenceReference({ id: 42 }), '');
+    assert.equal(m06.extractIncidenceReference(null), '');
+});
+
+check('JS uses institutional window.Notify alongside live feedback, populates detail/history reference, and avoids internal ID/UTC jargon', () => {
     assert.ok(source.includes('window.Notify.success'));
     assert.ok(source.includes('window.Notify.warning'));
-    assert.ok(!source.includes('data-m06-detail-uuid'));
+    assert.ok(source.includes('data-m06-detail-reference'));
+    assert.ok(source.includes('data-m06-history-reference'));
+    assert.ok(source.includes('data-m06-copy-reference'));
+    assert.ok(source.includes("'Referencia copiada'"));
     assert.ok(!source.includes('Usuario ID'));
     assert.ok(!source.includes('Trabajador ID'));
     assert.ok(!source.includes('Registro UTC'));
     assert.ok(!source.includes('Registrada UTC'));
 });
 
-console.log(`\nM06_FINAL_UX_JS: ${passes} PASS / 0 FAIL`);
+(async function runAsyncChecks() {
+    let copiedText = '';
+    const notifications = [];
+    const origNavigatorDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    const origWindow = globalThis.window;
+
+    Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: {
+            clipboard: {
+                async writeText(text) {
+                    copiedText = text;
+                },
+            },
+        },
+    });
+    globalThis.window = {
+        Notify: {
+            success(msg) { notifications.push({ level: 'success', msg }); },
+            warning(msg) { notifications.push({ level: 'warning', msg }); },
+        },
+    };
+
+    try {
+        const ok = await m06.copyIncidenceReference(UUID, null);
+        assert.equal(ok, true);
+        assert.equal(copiedText, UUID);
+        assert.deepEqual(notifications, [{ level: 'success', msg: 'Referencia copiada' }]);
+        console.log('PASS copyIncidenceReference copies complete UUID to clipboard and notifies "Referencia copiada"');
+        passes++;
+
+        const emptyOk = await m06.copyIncidenceReference('', null);
+        assert.equal(emptyOk, false);
+        assert.equal(notifications.length, 1);
+        console.log('PASS copyIncidenceReference ignores empty reference safely');
+        passes++;
+    } finally {
+        if (origNavigatorDesc) Object.defineProperty(globalThis, 'navigator', origNavigatorDesc);
+        else delete globalThis.navigator;
+        if (origWindow === undefined) delete globalThis.window;
+        else globalThis.window = origWindow;
+    }
+
+    console.log(`\nM06_FINAL_UX_JS: ${passes} PASS / 0 FAIL`);
+}()).catch((err) => {
+    console.error(err);
+    process.exit(1);
+});
