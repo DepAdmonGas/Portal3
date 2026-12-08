@@ -72,6 +72,7 @@ $weeklyViewData = [
     'legalReference' => ChecadorLaborPolicy::referenceForDate('2026-10-19'),
     'dailyLimits' => ChecadorLaborPolicy::generalDailyReferences(),
 ];
+if (!isset($_SESSION) || !is_array($_SESSION)) $_SESSION = [];
 set_error_handler(static function (int $severity, string $message, string $file, int $line): never {
     throw new ErrorException($message, 0, $severity, $file, $line);
 });

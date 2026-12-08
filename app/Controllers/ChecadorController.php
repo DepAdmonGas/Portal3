@@ -41,24 +41,19 @@ final class ChecadorController extends BaseController
 {
     public function index(): void
     {
-        $this->normalizeLegacyWorkplaceUrl();
+        $query = Request::query();
+        $this->normalizeLegacyWorkplaceUrl(($query['schedule_history'] ?? '') === '1');
         $query = Request::query();
         if (Request::method() === 'GET' && ($query['schedule_week'] ?? '') === '1') {
-            self::redirect(self::scheduleWeekHref($query));
+            $this->storeLegacyNavigation('checador_schedule_week_navigation', self::scheduleWeekQueryParameters($query));
+            self::redirect('/departamento-operativo/recursos-humanos/checador/programacion-semanal');
         }
         if (($query['schedule_history'] ?? '') === '1') {
-            $legacyHistoryQuery = [];
-            foreach (['date', 'worker_id'] as $key) {
-                if (isset($query[$key]) && is_scalar($query[$key]) && trim((string) $query[$key]) !== '') {
-                    $legacyHistoryQuery[$key] = trim((string) $query[$key]);
-                }
-            }
+            $legacyHistoryQuery = self::scheduleHistoryQueryParameters($query);
             $legacyPage = self::positiveInteger($query['schedule_history_page'] ?? null);
-            if ($legacyPage !== null && $legacyPage > 1) {
-                $legacyHistoryQuery['page'] = $legacyPage;
-            }
-            $target = '/departamento-operativo/recursos-humanos/checador/horarios-turnos';
-            self::redirect($target . ($legacyHistoryQuery === [] ? '' : '?' . http_build_query($legacyHistoryQuery)));
+            if ($legacyPage !== null && $legacyPage > 1) $legacyHistoryQuery['page'] = (string) $legacyPage;
+            $this->storeLegacyNavigation('checador_schedule_history_navigation', $legacyHistoryQuery, true);
+            self::redirect('/departamento-operativo/recursos-humanos/checador/horarios-turnos');
         }
 
         // The module entry route is a lightweight directory. Operational
@@ -69,25 +64,52 @@ final class ChecadorController extends BaseController
     /** Dedicated M04 route; only canonical, safe filters are accepted. */
     public function scheduleHistory(): void
     {
-        $query = Request::query();
+        $query = Request::method() === 'POST'
+            ? $this->scheduleNavigationPost(['worker_id', 'date', 'page'])
+            : Request::query();
+        if (Request::method() === 'GET' && array_intersect(['workplace_id', 'worker_id', 'date', 'page'], array_keys($query)) !== []) {
+            $safeQuery = self::scheduleHistoryQueryParameters($query);
+            $this->storeLegacyNavigation('checador_schedule_history_navigation', $safeQuery, true);
+            self::redirect('/departamento-operativo/recursos-humanos/checador/horarios-turnos');
+        }
+        if (Request::method() === 'GET') {
+            $legacy = Session::get('checador_schedule_history_navigation');
+            if (is_array($legacy)) {
+                Session::remove('checador_schedule_history_navigation');
+                $query = $legacy;
+            }
+        }
         $safeQuery = self::scheduleHistoryQueryParameters($query);
         if ($query !== $safeQuery) {
             $path = '/departamento-operativo/recursos-humanos/checador/horarios-turnos';
             self::redirect($path . ($safeQuery === [] ? '' : '?' . http_build_query($safeQuery, '', '&', PHP_QUERY_RFC3986)));
         }
         $this->normalizeLegacyWorkplaceUrl(true);
-        $this->renderDashboardWorkspace(null, true);
+        $this->renderDashboardWorkspace(null, true, Request::method() === 'POST' ? $query : null);
     }
 
     /** Canonical M03 route; only a valid Monday filter is retained in the URL. */
     public function scheduleWeek(): void
     {
-        $query = Request::query();
+        $query = Request::method() === 'POST'
+            ? $this->scheduleNavigationPost(['week_start'])
+            : Request::query();
+        if (Request::method() === 'GET' && array_key_exists('week_start', $query)) {
+            $this->storeLegacyNavigation('checador_schedule_week_navigation', self::scheduleWeekQueryParameters($query));
+            self::redirect('/departamento-operativo/recursos-humanos/checador/programacion-semanal');
+        }
+        if (Request::method() === 'GET') {
+            $legacy = Session::get('checador_schedule_week_navigation');
+            if (is_array($legacy)) {
+                Session::remove('checador_schedule_week_navigation');
+                $query = $legacy;
+            }
+        }
         $safeQuery = self::scheduleWeekQueryParameters($query);
         if ($query !== $safeQuery) {
             self::redirect(self::scheduleWeekHref($query));
         }
-        $this->renderDashboardWorkspace('schedule-week');
+        $this->renderDashboardWorkspace('schedule-week', false, Request::method() === 'POST' ? $query : null);
     }
 
     public function weeklyAttendance(): void
@@ -2050,11 +2072,11 @@ final class ChecadorController extends BaseController
         return array_values(array_filter($entries, static fn(array $entry): bool => ($entry['available'] ?? false) === true));
     }
 
-    private function renderDashboardWorkspace(?string $workspace, bool $dedicatedScheduleHistory = false): void
+    private function renderDashboardWorkspace(?string $workspace, bool $dedicatedScheduleHistory = false, ?array $navigationInput = null): void
     {
-        $query = $workspace === 'daily-attendance' && Request::method() === 'POST'
+        $query = $navigationInput ?? ($workspace === 'daily-attendance' && Request::method() === 'POST'
             ? Request::json()
-            : Request::query();
+            : Request::query());
         $scheduleHistoryMode = $workspace === null && $dedicatedScheduleHistory;
         $scheduleWeekMode = $workspace === 'schedule-week';
         Breadcrumb::add('Home', '/home');
@@ -3117,6 +3139,7 @@ final class ChecadorController extends BaseController
     /** Centralized, read-only configuration view for Checador. */
     public function configuration(): void
     {
+        $this->normalizeLegacyWorkplaceUrl();
         $query = Request::query();
         $access = ChecadorAccessService::authorize();
         if (empty($access['allowed'])) {
@@ -3979,8 +4002,7 @@ final class ChecadorController extends BaseController
 
     private static function configurationHref(?int $workplaceId): string
     {
-        return '/departamento-operativo/recursos-humanos/checador/configuracion'
-            . ($workplaceId !== null ? '?workplace_id=' . $workplaceId : '');
+        return '/departamento-operativo/recursos-humanos/checador/configuracion';
     }
 
     private static function configurationFeedback(string $type, string $message, ?int $workplaceId): void
@@ -6905,7 +6927,7 @@ final class ChecadorController extends BaseController
     private static function scheduleHistoryQueryParameters(array $query): array
     {
         $safe = [];
-        foreach (['workplace_id', 'worker_id', 'page'] as $key) {
+        foreach (['worker_id', 'page'] as $key) {
             $value = self::positiveInteger($query[$key] ?? null);
             if ($value !== null && ($key !== 'page' || $value > 1)) {
                 $safe[$key] = (string) $value;
@@ -6915,6 +6937,42 @@ final class ChecadorController extends BaseController
             $safe['date'] = $query['date'];
         }
         return $safe;
+    }
+
+    /** Accept only CSRF-protected navigation fields; station scope stays in the institutional session. */
+    private function scheduleNavigationPost(array $allowedFields): array
+    {
+        $input = Request::all();
+        $token = is_string($input['_csrf_token'] ?? null) ? trim($input['_csrf_token']) : '';
+        $keys = array_values(array_diff(array_keys($input), ['_csrf_token']));
+        if (!CsrfToken::validate($token) || $keys === [] || array_diff($keys, $allowedFields) !== []) {
+            http_response_code(419);
+            self::renderAccessDenied('csrf_invalid', null);
+            exit;
+        }
+        return array_intersect_key($input, array_flip($allowedFields));
+    }
+
+    /** Store legacy filters only when the locality matches the authorized session context. */
+    private function storeLegacyNavigation(string $key, array $filters, bool $m04TemplateScope = false): void
+    {
+        $access = ChecadorAccessService::authorize(null);
+        if (empty($access['allowed'])) return;
+        $sessionWorkplace = $m04TemplateScope
+            ? (ModuleStationService::getChecadorM04TemplateWorkplaceContext() ?? $this->sessionWorkplaceId($access))
+            : $this->sessionWorkplaceId($access);
+        if ($sessionWorkplace === null) return;
+        $stationAccess = $m04TemplateScope && $sessionWorkplace === ChecadorAccessService::AUTOLAVADO_LOCALITY_ID
+            ? ChecadorAccessService::authorizeShiftTemplateCatalogRead($sessionWorkplace)
+            : ChecadorAccessService::authorize($sessionWorkplace);
+        if (empty($stationAccess['allowed'])) return;
+        $query = Request::query();
+        if (array_key_exists('workplace_id', $query)
+            && self::positiveInteger($query['workplace_id']) !== $sessionWorkplace) return;
+        if (!ModuleStationService::setChecadorWorkplaceContext($sessionWorkplace)
+            && !($m04TemplateScope && $sessionWorkplace === ChecadorAccessService::AUTOLAVADO_LOCALITY_ID
+                && ModuleStationService::setChecadorM04TemplateWorkplaceContext($sessionWorkplace))) return;
+        Session::set($key, $filters);
     }
 
     private static function scheduleWeekHref(array $query): string
@@ -6957,13 +7015,43 @@ final class ChecadorController extends BaseController
         // can only be removed while preserving filters when they match the
         // already authorized canonical locality in this user's session.
         $legacyId = self::positiveInteger($params['workplace_id']);
+        $access = ChecadorAccessService::authorize(null);
+        if (empty($access['allowed'])) {
+            self::renderAccessDenied((string) ($access['reason'] ?? 'authorization_lookup_failed'), null);
+            exit;
+        }
         $context = ModuleStationService::getContext(ChecadorAccessService::MODULE_KEY);
         $sessionId = $m04TemplateScope
             ? (ModuleStationService::getChecadorM04TemplateWorkplaceContext()
                 ?? self::positiveInteger($context['id_depto'] ?? $context['id_estacion'] ?? null))
-            : self::positiveInteger($context['id_depto'] ?? $context['id_estacion'] ?? null);
+            : $this->sessionWorkplaceId($access);
+        if ($sessionId !== null) {
+            $stationAccess = $m04TemplateScope && $sessionId === ChecadorAccessService::AUTOLAVADO_LOCALITY_ID
+                ? ChecadorAccessService::authorizeShiftTemplateCatalogRead($sessionId)
+                : ChecadorAccessService::authorize($sessionId);
+            if (empty($stationAccess['allowed'])) {
+                self::renderAccessDenied((string) ($stationAccess['reason'] ?? 'requested_station_out_of_scope'), $sessionId);
+                exit;
+            }
+        }
         $sameLocality = $legacyId !== null && $legacyId === $sessionId;
         unset($params['workplace_id']);
+
+        $weekPath = $base . '/programacion-semanal';
+        $historyPath = $base . '/horarios-turnos';
+        if ($path === $weekPath || ($path === $base && ($params['schedule_week'] ?? '') === '1')) {
+            $this->storeLegacyNavigation('checador_schedule_week_navigation',
+                $sameLocality ? self::scheduleWeekQueryParameters($params) : []);
+            self::redirect($weekPath);
+        }
+        if ($path === $historyPath || ($path === $base && ($params['schedule_history'] ?? '') === '1')) {
+            $historyFilters = self::scheduleHistoryQueryParameters($params);
+            $legacyPage = self::positiveInteger($params['schedule_history_page'] ?? null);
+            if ($legacyPage !== null && $legacyPage > 1) $historyFilters['page'] = (string) $legacyPage;
+            $this->storeLegacyNavigation('checador_schedule_history_navigation',
+                $sameLocality ? $historyFilters : [], true);
+            self::redirect($historyPath);
+        }
 
         if (!$sameLocality) {
             $safeFilters = [

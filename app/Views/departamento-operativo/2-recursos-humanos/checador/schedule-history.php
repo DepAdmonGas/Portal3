@@ -1,23 +1,7 @@
 <div id="container" class="mt-4 mb-5">
     <?php
-    $returnQuery = [];
-    if (($selectedDate ?? '') !== '') {
-        $returnQuery['date'] = (string) $selectedDate;
-    }
-    if (($selectedWorkerId ?? null) !== null) {
-        $returnQuery['worker_id'] = (int) $selectedWorkerId;
-    }
-    $returnHref = '/departamento-operativo/recursos-humanos/checador/asistencia'
-        . ($returnQuery === [] ? '' : '?' . http_build_query($returnQuery));
-    $historyQuery = [];
-    if (($selectedDate ?? '') !== '') {
-        $historyQuery['date'] = (string) $selectedDate;
-    }
-    if (($selectedWorkerId ?? null) !== null) {
-        $historyQuery['worker_id'] = (int) $selectedWorkerId;
-    }
-    $historyHref = '/departamento-operativo/recursos-humanos/checador/horarios-turnos'
-        . ($historyQuery === [] ? '' : '?' . http_build_query($historyQuery));
+    $returnHref = '/departamento-operativo/recursos-humanos/checador/asistencia';
+    $historyHref = '/departamento-operativo/recursos-humanos/checador/horarios-turnos';
     $configurationHref = '/departamento-operativo/recursos-humanos/checador/configuracion';
     $catalogStatus = (string) ($templateCatalogStatus ?? 'unavailable');
     $csrfToken = '';
@@ -57,10 +41,12 @@
                 </li>
                 <?php if (($selectedWorkerId ?? null) !== null && ($selectedDate ?? '') !== ''): ?>
                     <li>
-                        <a class="dropdown-item pointer" href="<?= htmlspecialchars($historyHref, ENT_QUOTES, 'UTF-8') ?>">
-                            <i class="ti ti-history me-1" aria-hidden="true"></i>
-                            Consultar historial
-                        </a>
+                        <form method="post" action="<?= htmlspecialchars($historyHref, ENT_QUOTES, 'UTF-8') ?>">
+                            <input type="hidden" name="_csrf_token" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
+                            <input type="hidden" name="worker_id" value="<?= (int) $selectedWorkerId ?>">
+                            <input type="hidden" name="date" value="<?= htmlspecialchars((string) $selectedDate, ENT_QUOTES, 'UTF-8') ?>">
+                            <button class="dropdown-item pointer" type="submit"><i class="ti ti-history me-1" aria-hidden="true"></i>Consultar historial</button>
+                        </form>
                     </li>
                 <?php endif; ?>
             </ul>

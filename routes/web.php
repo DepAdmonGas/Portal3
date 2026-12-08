@@ -633,6 +633,8 @@ $r->addRoute('GET', '/recursos-humanos/checador/rol-comodines/trabajadores', Rou
 $r->addRoute('POST', '/recursos-humanos/checador/rol-comodines/coberturas/{coverageUuid:[A-Za-z0-9-]{1,64}}/autorizar', Route::auth(['ChecadorComodinesController', 'authorizeCoverage']));
 $r->addRoute('POST', '/recursos-humanos/checador/rol-comodines/coberturas/{coverageUuid:[A-Za-z0-9-]{1,64}}/cancelar', Route::auth(['ChecadorComodinesController', 'cancelCoverage']));
 $r->addRoute('GET', '/recursos-humanos/checador/programacion-semanal', Route::auth(['ChecadorController', 'scheduleWeek']));
+$r->addRoute('POST', '/recursos-humanos/checador/programacion-semanal', Route::auth(['ChecadorController', 'scheduleWeek']));
+$r->addRoute('POST', '/recursos-humanos/checador/horarios-turnos', Route::auth(['ChecadorController', 'scheduleHistory']));
 $r->addRoute('GET', '/recursos-humanos/checador/asistencia', Route::auth(['ChecadorController', 'dailyAttendance']));
 $r->addRoute('GET', '/recursos-humanos/checador/asistencia-semanal', Route::auth(['ChecadorController', 'weeklyAttendance']));
 $r->addRoute('POST', '/recursos-humanos/checador/asistencia-semanal/data', Route::auth(['ChecadorController', 'weeklyAttendanceData']));
