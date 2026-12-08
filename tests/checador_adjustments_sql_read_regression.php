@@ -115,6 +115,7 @@ $assert(str_contains($controller, 'new ChecadorAdjustmentSqlReadService()')
 $assert(str_contains($view, 'No hay ajustes registrados para los filtros seleccionados.')
     && str_contains($view, 'Ver detalle') && str_contains($view, 'Ver historial')
     && !str_contains($view, 'Autorizar FALTA') && str_contains($view, 'bg-primary text-white'), 'read-only view has institutional empty state and detail/history without write actions');
+$_SESSION = [];
 $rendered = (static function (array $vars): string {
     extract($vars, EXTR_SKIP);
     ob_start();

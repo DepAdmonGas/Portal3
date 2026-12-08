@@ -44,7 +44,7 @@ $reportMethod = $start !== false && $end !== false ? substr($controller, $start,
 $assert($reportMethod !== '' && str_contains($reportMethod, 'new ChecadorRawPunchReadService()'), 'MVP report constructs the dedicated raw SQL reader');
 $assert(!str_contains($reportMethod, 'new ChecadorDailyReadService') && !str_contains($reportMethod, '/api/v2/punch-events') && !str_contains($reportMethod, 'workplaces/'), 'MVP report no longer depends on punch/timezone API HTTP calls; demo-label configuration is not a read request');
 $assert(str_contains($reportMethod, 'ChecadorAccessService::authorize(null)')
-    && str_contains($reportMethod, '$this->sessionWorkplaceId($access)')
+    && str_contains($reportMethod, '$this->requestWorkplaceId($query)')
     && str_contains($reportMethod, 'ChecadorAccessService::authorize($selectedWorkplaceForView)')
     && str_contains($reportMethod, 'setChecadorWorkplaceContext($selectedWorkplaceForView)'), 'server-authorized session locality is rechecked before M02 reads');
 $assert(str_contains($reportMethod, "'title' => 'Reporte de marcaciones'") && str_contains($reportMethod, "Breadcrumb::add('Recursos Humanos'") && str_contains($reportMethod, "Breadcrumb::add('Reporte de marcaciones'"), 'report uses its specific title and institutional breadcrumb');
@@ -161,9 +161,10 @@ $assert(str_contains($view, 'class="card-header bg-primary text-white')
 $assert(str_contains($view, 'id="punch-report-worker" name="worker_id"')
     && str_contains($datatableJs, 'dropdownParent: filterModal ? jQuery(filterModal) : jQuery(document.body)')
     && str_contains($datatableJs, 'periodWorkerValue.value = workerFilter.value'), 'worker Select2 lives in the search modal and its selection persists in both query paths');
-$assert(str_contains($view, 'name="worker_id"') && !str_contains($view, 'name="workplace_id"')
+$assert(str_contains($view, 'method="post"') && str_contains($view, 'name="_csrf_token"')
+    && str_contains($view, 'name="worker_id"') && !str_contains($view, 'name="workplace_id"')
     && str_contains($view, 'from_date') && str_contains($view, 'to_date')
-    && str_contains($reportMethod, '$this->sessionWorkplaceId($access)'), 'view filters by canonical worker and UTC range while locality comes from authorized session');
+    && str_contains($reportMethod, '$this->requestWorkplaceId($query)'), 'view posts worker and UTC range while locality comes from authorized session');
 $assert(str_contains($view, 'if (!empty($canDownload))') && str_contains($datatableJs, 'pageLength: 25') && str_contains($datatableJs, 'lengthMenu: [25, 50, 75, 100]'), 'CSV control follows download permission and DataTables provides the only page-size/pagination controls');
 $assert(str_contains($datatableJs, "url: '/assets/libs/datatables.net/js/es-ES.json'")
     && str_contains($view, 'un periodo sin resultados no confirma ausencia laboral'), 'empty results reuse the institutional Spanish language file while the report explains the evidence limit');

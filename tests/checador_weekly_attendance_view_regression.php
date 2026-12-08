@@ -6,6 +6,7 @@ $weekStart = '2026-11-30';
 $weekDates = \App\Services\ChecadorWeeklyScheduleService::dates($weekStart);
 $selectedWorkplaceId = 1;
 $selectedWorkplaceName = 'Estación de prueba';
+$_SESSION = [];
 $moduleStationSelector = '<div data-station-control>Estación de prueba</div>';
 $stateMessage = '';
 $weeklyRows = [[

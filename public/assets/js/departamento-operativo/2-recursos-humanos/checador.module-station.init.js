@@ -49,21 +49,11 @@
         // from session context; the server validates and normalizes legacy
         // workplace_id links before rendering M01.
         if (isJourneys) {
-            url.searchParams.set('workplace_id', nextStationId);
-            if (stationChanged) {
-                ['start_date', 'end_date', 'worker_id', 'page']
-                    .forEach(function (key) { url.searchParams.delete(key); });
-            }
-            return url.toString();
+            return new URL(journeysPath, window.location.origin).toString();
         }
 
         if (isPayrollComparison) {
-            url.searchParams.set('workplace_id', nextStationId);
-            if (stationChanged) {
-                ['worker_id', 'year', 'period_type', 'period_number', 'compare', 'load_roster']
-                    .forEach(function (key) { url.searchParams.delete(key); });
-            }
-            return url.toString();
+            return new URL(payrollComparisonPath, window.location.origin).toString();
         }
 
         url.searchParams.delete('workplace_id');

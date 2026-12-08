@@ -54,7 +54,8 @@ $writeFeedback = is_array($adjustmentWriteFeedback ?? null) ? $adjustmentWriteFe
 
             <?php if ($state === 'ready' && ($items !== [] || trim((string) ($adjustmentSearch ?? '')) !== '')): ?>
                 <div class="datatables">
-                <form method="get" class="row g-2 align-items-end mb-3" data-m07-table-filter>
+                <form method="post" class="row g-2 align-items-end mb-3" data-m07-table-filter>
+                    <input type="hidden" name="_csrf_token" value="<?= htmlspecialchars(\App\Core\CsrfToken::token(), ENT_QUOTES, 'UTF-8') ?>">
                     <?php foreach ($baseQuery as $key => $value): if (in_array($key, ['search', 'per_page'], true)) continue; ?><input type="hidden" name="<?= $esc($key) ?>" value="<?= $esc($value) ?>"><?php endforeach; ?>
                     <div class="col-md-7"><label class="form-label" for="m07-table-search">Buscar colaborador o fecha</label><input class="form-control form-control-sm" type="search" id="m07-table-search" name="search" maxlength="120" value="<?= $esc($adjustmentSearch ?? '') ?>"></div>
                     <div class="col-md-3"><label class="form-label" for="m07-per-page">Mostrar registros</label><select class="form-select form-select-sm" id="m07-per-page" name="per_page" data-m07-page-size><?php foreach ([25, 50, 75, 100] as $size): ?><option value="<?= $size ?>" <?= (int) ($pagination['per_page'] ?? 25) === $size ? 'selected' : '' ?>><?= $size ?></option><?php endforeach; ?></select></div>
@@ -90,7 +91,7 @@ $writeFeedback = is_array($adjustmentWriteFeedback ?? null) ? $adjustmentWriteFe
                     </table>
                 </div>
                 <p class="small text-body-secondary mt-3 mb-0">Mostrando <?= $items === [] ? 0 : (($page - 1) * (int) ($pagination['per_page'] ?? 25) + 1) ?> a <?= min($page * (int) ($pagination['per_page'] ?? 25), (int) ($pagination['total_records'] ?? 0)) ?> de <?= (int) ($pagination['total_records'] ?? 0) ?> ajustes</p>
-                <?php if ($totalPages > 1): ?><nav aria-label="Paginación de ajustes"><ul class="pagination justify-content-end mt-3 mb-0"><?php for ($pageNumber = 1; $pageNumber <= $totalPages; $pageNumber++): $href = '?' . http_build_query($baseQuery + ['page' => $pageNumber], '', '&', PHP_QUERY_RFC3986); ?><li class="page-item <?= $pageNumber === $page ? 'active' : '' ?>"><a class="page-link" href="<?= $esc($href) ?>" <?= $pageNumber === $page ? 'aria-current="page"' : '' ?>><?= $pageNumber ?></a></li><?php endfor; ?></ul></nav><?php endif; ?>
+                <?php if ($totalPages > 1): ?><nav aria-label="Paginación de ajustes"><ul class="pagination justify-content-end mt-3 mb-0"><?php for ($pageNumber = 1; $pageNumber <= $totalPages; $pageNumber++): ?><li class="page-item <?= $pageNumber === $page ? 'active' : '' ?>"><form method="post" action="/departamento-operativo/recursos-humanos/checador/ajustes" class="m-0"><input type="hidden" name="_csrf_token" value="<?= $esc(\App\Core\CsrfToken::token()) ?>"><?php foreach ($baseQuery + ['page' => $pageNumber] as $key => $value): ?><input type="hidden" name="<?= $esc($key) ?>" value="<?= $esc($value) ?>"><?php endforeach; ?><button class="page-link" type="submit" <?= $pageNumber === $page ? 'aria-current="page"' : '' ?>><?= $pageNumber ?></button></form></li><?php endfor; ?></ul></nav><?php endif; ?>
                 </div>
             <?php endif; ?>
         </div>
@@ -99,7 +100,8 @@ $writeFeedback = is_array($adjustmentWriteFeedback ?? null) ? $adjustmentWriteFe
 
 <div class="modal fade" id="m07-adjustments-search-modal" tabindex="-1" aria-labelledby="m07-adjustments-search-title" aria-hidden="true" data-m07-adjustment-search-modal>
     <div class="modal-dialog modal-dialog-centered"><div class="modal-content">
-        <form method="get" action="/departamento-operativo/recursos-humanos/checador/ajustes" data-m07-adjustment-filter-form>
+        <form method="post" action="/departamento-operativo/recursos-humanos/checador/ajustes" data-m07-adjustment-filter-form>
+                    <input type="hidden" name="_csrf_token" value="<?= htmlspecialchars(\App\Core\CsrfToken::token(), ENT_QUOTES, 'UTF-8') ?>">
             <div class="modal-header bg-primary text-white"><h3 class="modal-title h5 text-white" id="m07-adjustments-search-title"><i class="ti ti-search me-1" aria-hidden="true"></i>Buscar ajustes</h3><button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Cerrar"></button></div>
             <div class="modal-body">
                 <p class="small text-body-secondary">Consulta los ajustes persistidos para la localidad autorizada. El periodo admite hasta 31 fechas laborales.</p>

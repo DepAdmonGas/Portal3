@@ -26,6 +26,7 @@ namespace App\Core {
     final class CsrfToken
     {
         public static function validate(string $token): bool { return $token === 'as01-runtime-token'; }
+        public static function token(): string { return 'as01-runtime-token'; }
     }
 
     final class JsonResponse

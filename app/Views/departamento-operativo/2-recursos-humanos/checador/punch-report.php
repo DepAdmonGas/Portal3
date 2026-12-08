@@ -62,7 +62,8 @@ try {
             </div>
         </div>
         <div class="card-body">
-    <form id="punch-report-period-form" method="get" action="/departamento-operativo/recursos-humanos/checador/reporte" class="row g-2 align-items-end mb-2" data-checador-period-form>
+    <form id="punch-report-period-form" method="post" action="/departamento-operativo/recursos-humanos/checador/reporte" class="row g-2 align-items-end mb-2" data-checador-period-form>
+                    <input type="hidden" name="_csrf_token" value="<?= htmlspecialchars(\App\Core\CsrfToken::token(), ENT_QUOTES, 'UTF-8') ?>">
         <div class="col-12 col-sm-6 col-lg-3">
             <label class="form-label mb-1" for="punch-report-period">Periodo</label>
             <select class="form-select" id="punch-report-period" name="period">
@@ -85,7 +86,7 @@ try {
         </div>
         <div class="col-12 col-lg-auto d-flex flex-wrap gap-2">
             <button type="submit" class="btn btn-primary"><i class="ti ti-search me-1" aria-hidden="true"></i>Consultar</button>
-            <?php if ($previousPeriodHref !== null): ?><a class="btn btn-outline-secondary" href="<?= htmlspecialchars($previousPeriodHref, ENT_QUOTES, 'UTF-8') ?>">Periodo anterior</a><?php endif; ?>
+            <?php if ($previousPeriodHref !== null): ?><button type="submit" class="btn btn-outline-secondary" form="punch-report-previous-period-form">Periodo anterior</button><?php endif; ?>
         </div>
         <input type="hidden" name="capture_method" value="<?= htmlspecialchars((string) ($captureMethod ?? ''), ENT_QUOTES, 'UTF-8') ?>">
         <input type="hidden" name="processing_status" value="<?= htmlspecialchars((string) ($processingStatus ?? ''), ENT_QUOTES, 'UTF-8') ?>">
@@ -96,6 +97,7 @@ try {
             <?php if (($sourceWorkerId ?? null) !== null): ?><input type="hidden" name="source_worker_id" value="<?= (int) $sourceWorkerId ?>"><?php endif; ?>
         <?php endif; ?>
     </form>
+    <?php if ($previousPeriodHref !== null): ?><form id="punch-report-previous-period-form" method="post" action="/departamento-operativo/recursos-humanos/checador/reporte"><input type="hidden" name="_csrf_token" value="<?= htmlspecialchars(\App\Core\CsrfToken::token(), ENT_QUOTES, 'UTF-8') ?>"><input type="hidden" name="from_date" value="<?= htmlspecialchars($previousQuery['from_date'], ENT_QUOTES, 'UTF-8') ?>"><input type="hidden" name="to_date" value="<?= htmlspecialchars($previousQuery['to_date'], ENT_QUOTES, 'UTF-8') ?>"><?php if (!empty($previousQuery['worker_id'])): ?><input type="hidden" name="worker_id" value="<?= (int) $previousQuery['worker_id'] ?>"><?php endif; ?><input type="hidden" name="period" value="custom"></form><?php endif; ?>
     <div class="d-flex flex-wrap align-items-center gap-2 mb-3" aria-live="polite">
         <span class="small text-muted"><?= htmlspecialchars($periodSummaryLabel, ENT_QUOTES, 'UTF-8') ?></span>
         <?php if (($fromDate ?? '') !== '' && ($toDate ?? '') !== ''): ?><span class="badge text-bg-light border">Local <?= htmlspecialchars((string) $fromDate, ENT_QUOTES, 'UTF-8') ?> – <?= htmlspecialchars((string) $toDate, ENT_QUOTES, 'UTF-8') ?></span><?php endif; ?>
@@ -108,7 +110,8 @@ try {
     <div class="modal fade" id="punch-report-filter-modal" tabindex="-1" aria-labelledby="punch-report-filter-modal-title" aria-hidden="true" data-checador-filter-modal>
         <div class="modal-dialog modal-dialog-centered">
             <div class="modal-content">
-                <form id="punch-report-filter-form" method="get" action="/departamento-operativo/recursos-humanos/checador/reporte" data-checador-filter-form>
+                <form id="punch-report-filter-form" method="post" action="/departamento-operativo/recursos-humanos/checador/reporte" data-checador-filter-form>
+                    <input type="hidden" name="_csrf_token" value="<?= htmlspecialchars(\App\Core\CsrfToken::token(), ENT_QUOTES, 'UTF-8') ?>">
                     <div class="modal-header modal-colored-header bg-primary text-white">
                         <h2 class="modal-title h5 text-white mb-0" id="punch-report-filter-modal-title"><i class="ti ti-search me-1" aria-hidden="true"></i>Buscar marcaciones</h2>
                         <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Cerrar filtros"></button>
@@ -190,7 +193,8 @@ try {
                 </div>
                 <span class="badge rounded-pill bg-white text-primary ms-auto">Fecha local · detalle UTC</span>
                 <?php if (!empty($canDownload)): ?>
-                    <form id="punch-report-csv-form" method="get" action="/departamento-operativo/recursos-humanos/checador/reporte" class="ms-md-2" data-checador-csv-form>
+                    <form id="punch-report-csv-form" method="post" action="/departamento-operativo/recursos-humanos/checador/reporte" class="ms-md-2" data-checador-csv-form>
+                    <input type="hidden" name="_csrf_token" value="<?= htmlspecialchars(\App\Core\CsrfToken::token(), ENT_QUOTES, 'UTF-8') ?>">
                         <input type="hidden" name="from_date" value="<?= htmlspecialchars((string) ($fromDate ?? ''), ENT_QUOTES, 'UTF-8') ?>">
                         <input type="hidden" name="to_date" value="<?= htmlspecialchars((string) ($toDate ?? ''), ENT_QUOTES, 'UTF-8') ?>">
                         <input type="hidden" name="worker_id" value="<?= htmlspecialchars((string) ($workerId ?? ''), ENT_QUOTES, 'UTF-8') ?>">

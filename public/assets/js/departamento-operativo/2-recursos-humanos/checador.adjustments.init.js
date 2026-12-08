@@ -81,11 +81,7 @@
         if (!selectorApi) return;
         selectorApi.init('checador', {
             customReload: function (instance) {
-                var value = instance.selector ? instance.selector.value : '';
-                var match = /^(?:estacion|depto)_([1-9][0-9]*)$/.exec(value || '');
-                var url = new URL(path, window.location.origin);
-                if (match) url.searchParams.set('workplace_id', match[1]);
-                window.location.assign(url.toString());
+                window.location.assign(new URL(path, window.location.origin).toString());
             }
         });
     }

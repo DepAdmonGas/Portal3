@@ -192,7 +192,8 @@ $journeyDetails = [];
                 <?php if ($journeyRows !== [] || (($state ?? '') === 'success' && trim((string) ($workerSearch ?? '')) !== '')): ?>
                 <?php $pager = is_array($journeyPagination ?? null) ? $journeyPagination : []; $pageNow = max(1, (int) ($pager['page'] ?? 1)); $pageCount = max(1, (int) ($pager['total_pages'] ?? 1)); $perPageValue = (int) ($pager['per_page'] ?? 25); $perPageNow = in_array($perPageValue, [25, 50, 75, 100], true) ? $perPageValue : 25; ?>
                 <div class="datatables mt-3">
-                    <form method="get" action="/departamento-operativo/recursos-humanos/checador/jornadas" class="row g-2 align-items-end mb-3" data-journey-server-filter>
+                    <form method="post" action="/departamento-operativo/recursos-humanos/checador/jornadas" class="row g-2 align-items-end mb-3" data-journey-server-filter>
+                    <input type="hidden" name="_csrf_token" value="<?= htmlspecialchars(\App\Core\CsrfToken::token(), ENT_QUOTES, 'UTF-8') ?>">
                         <input type="hidden" name="workplace_id" value="<?= (int) ($selectedWorkplaceId ?? 0) ?>">
                         <input type="hidden" name="start_date" value="<?= $esc($startDate ?? '') ?>">
                         <input type="hidden" name="end_date" value="<?= $esc($endDate ?? '') ?>">
@@ -305,7 +306,7 @@ $journeyDetails = [];
                 <?php endforeach; ?>
                     <div class="row align-items-center mt-3"><div class="col-md-6 small text-body-secondary" role="status">Mostrando <?= $journeyRows !== [] ? (($pageNow - 1) * $perPageNow + 1) : 0 ?> a <?= min($pageNow * $perPageNow, (int) ($pager['total_records'] ?? 0)) ?> de <?= (int) ($pager['total_records'] ?? 0) ?> jornadas</div><div class="col-md-6">
                         <?php $pageQuery = ['workplace_id' => (int) ($selectedWorkplaceId ?? 0), 'start_date' => (string) ($startDate ?? ''), 'end_date' => (string) ($endDate ?? ''), 'per_page' => $perPageNow]; if (!empty($selectedWorkerId)) $pageQuery['worker_id'] = (int) $selectedWorkerId; if (trim((string) ($workerSearch ?? '')) !== '') $pageQuery['worker_search'] = (string) $workerSearch; ?>
-                        <?php if ($pageCount > 1): ?><nav aria-label="Paginación de jornadas"><ul class="pagination justify-content-md-end mt-2 mt-md-0 mb-0"><?php for ($pageNumber = 1; $pageNumber <= $pageCount; $pageNumber++): $pageHref = '?' . http_build_query($pageQuery + ['page' => $pageNumber], '', '&', PHP_QUERY_RFC3986); ?><li class="page-item <?= $pageNumber === $pageNow ? 'active' : '' ?>"><a class="page-link" href="<?= $esc($pageHref) ?>" <?= $pageNumber === $pageNow ? 'aria-current="page"' : '' ?>><?= $pageNumber ?></a></li><?php endfor; ?></ul></nav><?php endif; ?>
+                        <?php if ($pageCount > 1): ?><nav aria-label="Paginación de jornadas"><ul class="pagination justify-content-md-end mt-2 mt-md-0 mb-0"><?php for ($pageNumber = 1; $pageNumber <= $pageCount; $pageNumber++): ?><li class="page-item <?= $pageNumber === $pageNow ? 'active' : '' ?>"><form method="post" action="/departamento-operativo/recursos-humanos/checador/jornadas" class="m-0"><input type="hidden" name="_csrf_token" value="<?= $esc(\App\Core\CsrfToken::token()) ?>"><?php foreach ($pageQuery + ['page' => $pageNumber] as $key => $value): ?><input type="hidden" name="<?= $esc($key) ?>" value="<?= $esc($value) ?>"><?php endforeach; ?><button class="page-link" type="submit" <?= $pageNumber === $pageNow ? 'aria-current="page"' : '' ?>><?= $pageNumber ?></button></form></li><?php endfor; ?></ul></nav><?php endif; ?>
                     </div></div>
                 </div>
                 <?php endif; ?>
@@ -316,7 +317,8 @@ $journeyDetails = [];
 
 <div class="modal fade" id="journey-search-modal" tabindex="-1" aria-labelledby="journey-search-title" aria-hidden="true" data-journey-search-modal>
     <div class="modal-dialog modal-dialog-centered"><div class="modal-content">
-        <form method="get" action="/departamento-operativo/recursos-humanos/checador/jornadas" data-journey-filter-form>
+        <form method="post" action="/departamento-operativo/recursos-humanos/checador/jornadas" data-journey-filter-form>
+                    <input type="hidden" name="_csrf_token" value="<?= htmlspecialchars(\App\Core\CsrfToken::token(), ENT_QUOTES, 'UTF-8') ?>">
             <div class="modal-header bg-primary text-white"><h3 class="modal-title h5 text-white" id="journey-search-title"><i class="ti ti-search me-1" aria-hidden="true"></i>Buscar jornadas laborales</h3><button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Cerrar"></button></div>
             <div class="modal-body">
                 <p class="small text-body-secondary">Selecciona un periodo de hasta 31 días para consultar las jornadas laborales.</p>

@@ -83,7 +83,8 @@ final class ChecadorController extends BaseController
         $safeQuery = self::scheduleHistoryQueryParameters($query);
         if ($query !== $safeQuery) {
             $path = '/departamento-operativo/recursos-humanos/checador/horarios-turnos';
-            self::redirect($path . ($safeQuery === [] ? '' : '?' . http_build_query($safeQuery, '', '&', PHP_QUERY_RFC3986)));
+            $this->storeLegacyNavigation('checador_schedule_history_navigation', $safeQuery, true);
+            self::redirect($path);
         }
         $this->normalizeLegacyWorkplaceUrl(true);
         $this->renderDashboardWorkspace(null, true, Request::method() === 'POST' ? $query : null);
@@ -92,9 +93,30 @@ final class ChecadorController extends BaseController
     /** Canonical M03 route; only a valid Monday filter is retained in the URL. */
     public function scheduleWeek(): void
     {
-        $query = Request::method() === 'POST'
-            ? $this->scheduleNavigationPost(['week_start'])
-            : Request::query();
+        if (Request::method() === 'POST') {
+            $input = Request::all();
+            $csrf = is_string($input['_csrf_token'] ?? null) ? trim($input['_csrf_token']) : '';
+            if (!CsrfToken::validate($csrf)) {
+                http_response_code(419);
+                self::renderAccessDenied('csrf_invalid', null);
+                return;
+            }
+            $bodyWorkplaceId = self::positiveInteger($input['workplace_id'] ?? null);
+            if (array_key_exists('workplace_id', $input) && ($input['workplace_id'] !== '' && $bodyWorkplaceId === null)) {
+                self::renderAccessDenied('invalid_station_selection', null);
+                return;
+            }
+            if ($bodyWorkplaceId !== null) {
+                $scope = ChecadorAccessService::authorize($bodyWorkplaceId);
+                if (!($scope['allowed'] ?? false) || !ModuleStationService::setChecadorWorkplaceContext($bodyWorkplaceId)) {
+                    self::renderAccessDenied((string) ($scope['reason'] ?? 'requested_station_out_of_scope'), $bodyWorkplaceId);
+                    return;
+                }
+            }
+            $query = self::scheduleWeekQueryParameters($input);
+        } else {
+            $query = Request::query();
+        }
         if (Request::method() === 'GET' && array_key_exists('week_start', $query)) {
             $this->storeLegacyNavigation('checador_schedule_week_navigation', self::scheduleWeekQueryParameters($query));
             self::redirect('/departamento-operativo/recursos-humanos/checador/programacion-semanal');
@@ -492,6 +514,32 @@ final class ChecadorController extends BaseController
     {
         if (Request::method() === 'POST') {
             $contentType = strtolower(trim(explode(';', (string) ($_SERVER['CONTENT_TYPE'] ?? ''), 2)[0]));
+            if (in_array($contentType, ['application/x-www-form-urlencoded', 'multipart/form-data'], true)) {
+                $input = Request::all();
+                $token = is_string($input['_csrf_token'] ?? null) ? trim($input['_csrf_token']) : '';
+                $workplaceId = self::positiveInteger($input['workplace_id'] ?? null);
+                $date = is_string($input['date'] ?? null) ? trim($input['date']) : '';
+                $workerId = self::positiveInteger($input['worker_id'] ?? null);
+                $keys = array_values(array_diff(array_keys($input), ['_csrf_token']));
+                if (!CsrfToken::validate($token) || $keys === [] || array_diff($keys, ['workplace_id', 'date', 'worker_id']) !== []) {
+                    http_response_code(419);
+                    self::renderAccessDenied('csrf_invalid', null);
+                    return;
+                }
+                $scope = $workplaceId === null ? ['allowed' => false, 'reason' => 'invalid_station_selection']
+                    : ChecadorAccessService::authorize($workplaceId);
+                if (!($scope['allowed'] ?? false) || $date === '' || !self::isCivilDate($date)
+                    || (($input['worker_id'] ?? '') !== '' && $workerId === null)
+                    || !ModuleStationService::setChecadorWorkplaceContext($workplaceId)) {
+                    self::renderAccessDenied((string) ($scope['reason'] ?? 'requested_station_out_of_scope'), $workplaceId);
+                    return;
+                }
+                $this->renderDashboardWorkspace('daily-attendance', false, [
+                    'date' => $date,
+                    'worker_id' => $workerId,
+                ]);
+                return;
+            }
             $requestedWith = strtoupper(trim((string) ($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '')));
             if ($contentType !== 'application/json' || $requestedWith !== 'XMLHTTPREQUEST') {
                 JsonResponse::send([
@@ -705,12 +753,35 @@ final class ChecadorController extends BaseController
 
     public function journeys(?string $workerIdPath = null, ?string $datePath = null): void
     {
-        $query = Request::query();
+        $query = Request::method() === 'POST'
+            ? $this->scheduleNavigationPost(['workplace_id', 'worker_id', 'start_date', 'end_date', 'date', 'page', 'per_page', 'worker_search', 'detail_view'])
+            : Request::query();
+        if (Request::method() === 'GET' && ($query !== [] || $workerIdPath !== null || $datePath !== null)) {
+            if ($workerIdPath !== null || $datePath !== null) {
+                if (self::positiveInteger($workerIdPath) === null || !is_string($datePath) || !self::isCivilDate($datePath)) {
+                    self::renderAccessDenied('invalid_station_selection', null); return;
+                }
+                $query = array_merge($query, ['worker_id' => $workerIdPath, 'start_date' => $datePath, 'end_date' => $datePath, 'detail_view' => '1']);
+            }
+            $legacyFilters = array_intersect_key($query, array_flip(['workplace_id', 'worker_id', 'start_date', 'end_date', 'page', 'detail_view']));
+            $this->storeLegacyNavigation('checador_journeys_navigation', $legacyFilters);
+            self::redirect('/departamento-operativo/recursos-humanos/checador/jornadas');
+        }
+        if (Request::method() === 'GET') {
+            $legacy = Session::get('checador_journeys_navigation');
+            if (is_array($legacy)) { Session::remove('checador_journeys_navigation'); $query = $legacy; }
+        }
+        if (Request::method() === 'POST' && ($query['detail_view'] ?? null) === '1') {
+            $workerIdPath = is_scalar($query['worker_id'] ?? null) ? (string) $query['worker_id'] : null;
+            $datePath = is_string($query['date'] ?? null) ? $query['date'] : (is_string($query['start_date'] ?? null) ? $query['start_date'] : null);
+        }
         if ($workerIdPath !== null || $datePath !== null) {
             if (self::positiveInteger($workerIdPath) === null || !is_string($datePath) || !self::isCivilDate($datePath)) {
                 self::renderAccessDenied('invalid_station_selection', null); return;
             }
-            $query = ['worker_id' => $workerIdPath, 'start_date' => $datePath, 'end_date' => $datePath];
+            $query['worker_id'] = $workerIdPath;
+            $query['start_date'] = $datePath;
+            $query['end_date'] = $datePath;
         }
         $access = ChecadorAccessService::authorize(null);
         if (!($access['allowed'] ?? false)) {
@@ -962,10 +1033,27 @@ final class ChecadorController extends BaseController
 
     public function incidences(?string $workerIdPath = null, ?string $datePath = null): void
     {
-        $query = Request::query();
-        if ($query !== []) {
+        $query = Request::method() === 'POST'
+            ? $this->scheduleNavigationPost(['workplace_id', 'worker_id', 'date', 'status', 'type', 'page', 'per_page', 'search', 'detail_view'])
+            : Request::query();
+        if (Request::method() === 'GET' && $query !== []) {
+            $this->storeLegacyNavigation('checador_incidence_navigation', array_intersect_key($query, array_flip(['workplace_id', 'worker_id', 'date', 'status', 'type', 'page', 'per_page', 'search', 'detail_view'])));
             self::redirect('/departamento-operativo/recursos-humanos/checador/incidencias');
-            return;
+        }
+        if (Request::method() === 'GET' && ($workerIdPath !== null || $datePath !== null)) {
+            if (self::positiveInteger($workerIdPath) === null || !is_string($datePath) || !self::isCivilDate($datePath)) {
+                self::renderAccessDenied('invalid_station_selection', null); return;
+            }
+            $this->storeLegacyNavigation('checador_incidence_navigation', ['worker_id' => $workerIdPath, 'date' => $datePath, 'detail_view' => '1']);
+            self::redirect('/departamento-operativo/recursos-humanos/checador/incidencias');
+        }
+        if (Request::method() === 'GET') {
+            $legacy = Session::get('checador_incidence_navigation');
+            if (is_array($legacy)) { Session::remove('checador_incidence_navigation'); $query = $legacy; }
+        }
+        if (Request::method() === 'POST' && ($query['detail_view'] ?? null) === '1') {
+            $workerIdPath = is_scalar($query['worker_id'] ?? null) ? (string) $query['worker_id'] : null;
+            $datePath = is_string($query['date'] ?? null) ? $query['date'] : null;
         }
         if (($workerIdPath !== null || $datePath !== null)
             && (self::positiveInteger($workerIdPath) === null || !is_string($datePath) || !self::isCivilDate($datePath))) {
@@ -980,12 +1068,22 @@ final class ChecadorController extends BaseController
         }
 
         $workplaces = is_array($access['workplaces'] ?? null) ? $access['workplaces'] : [];
+        $rawRequestedWorkplace = $query['workplace_id'] ?? null;
+        $requestedWorkplaceId = $rawRequestedWorkplace === null || $rawRequestedWorkplace === '' ? null : self::positiveInteger($rawRequestedWorkplace);
+        if ($rawRequestedWorkplace !== null && $rawRequestedWorkplace !== '' && $requestedWorkplaceId === null) {
+            self::renderAccessDenied('invalid_station_selection', null); return;
+        }
         $context = ModuleStationService::getContext(ChecadorAccessService::MODULE_KEY);
         $contextId = self::positiveInteger($context['id_depto'] ?? $context['id_estacion'] ?? null);
         $authorizedIds = array_map('intval', array_column($workplaces, 'id'));
-        $workplaceId = $contextId !== null && in_array($contextId, $authorizedIds, true)
+        $workplaceId = $requestedWorkplaceId !== null && in_array($requestedWorkplaceId, $authorizedIds, true)
+            ? $requestedWorkplaceId
+            : ($contextId !== null && in_array($contextId, $authorizedIds, true)
             ? $contextId
-            : (isset($workplaces[0]['id']) ? (int) $workplaces[0]['id'] : null);
+            : (isset($workplaces[0]['id']) ? (int) $workplaces[0]['id'] : null));
+        if ($requestedWorkplaceId !== null && $workplaceId !== $requestedWorkplaceId) {
+            self::renderAccessDenied('requested_station_out_of_scope', $requestedWorkplaceId); return;
+        }
         if ($workplaceId === null) {
             self::logM06IncidenceAccessDenial('locality_selection', 'empty_station_scope', null);
             self::renderAccessDenied('empty_station_scope', null);
@@ -1135,10 +1233,7 @@ final class ChecadorController extends BaseController
                 'incidencePathDate' => $datePath,
                 'incidenceContextToken' => $incidenceContextToken,
                 'incidenceAttendanceHref' => $workerIdPath !== null && $datePath !== null
-                    ? '/departamento-operativo/recursos-humanos/checador/asistencia?' . http_build_query([
-                        'workplace_id' => $workplaceId,
-                        'date' => $datePath,
-                    ], '', '&', PHP_QUERY_RFC3986)
+                    ? '/departamento-operativo/recursos-humanos/checador/asistencia'
                     : '',
                 'incidenceIdempotencyKey' => $retryKey,
                 'incidenceCategories' => [
@@ -1428,7 +1523,18 @@ final class ChecadorController extends BaseController
 
     public function adjustments(): void
     {
-        $query = Request::query();
+        $query = Request::method() === 'POST'
+            ? $this->scheduleNavigationPost(['workplace_id', 'worker_id', 'type', 'status', 'start_date', 'end_date', 'search', 'per_page', 'page'])
+            : Request::query();
+        if (Request::method() === 'GET' && $query !== []) {
+            $this->storeLegacyNavigation('checador_adjustments_navigation', array_intersect_key($query,
+                array_flip(['workplace_id', 'worker_id', 'type', 'status', 'start_date', 'end_date', 'search', 'per_page', 'page'])));
+            self::redirect('/departamento-operativo/recursos-humanos/checador/ajustes');
+        }
+        if (Request::method() === 'GET') {
+            $legacy = Session::get('checador_adjustments_navigation');
+            if (is_array($legacy)) { Session::remove('checador_adjustments_navigation'); $query = $legacy; }
+        }
         $access = ChecadorAccessService::authorize(null);
         if (!($access['allowed'] ?? false)) {
             self::renderAccessDenied((string) ($access['reason'] ?? 'authorization_lookup_failed'), null);
@@ -3057,8 +3163,7 @@ final class ChecadorController extends BaseController
                 'title' => $scheduleHistoryMode ? 'Vigencias de horarios' : ($workspace === null ? 'Checador' : ($workspaceTitles[$workspace] ?? 'Checador')),
                 'workspace' => $workspace,
                 'workspaceContext' => $workspaceContext,
-                'dashboardHref' => '/departamento-operativo/recursos-humanos/checador'
-                    . ($workspaceContext === [] ? '' : '?' . http_build_query($workspaceContext, '', '&', PHP_QUERY_RFC3986)),
+                'dashboardHref' => '/departamento-operativo/recursos-humanos/checador',
                 'selectedWorkplaceName' => $selectedWorkplaceName,
                 'demoMode' => $demoMode,
                 'realApiPostOperationsEnabled' => $realApiPostOperationsEnabled,
@@ -3178,7 +3283,18 @@ final class ChecadorController extends BaseController
     public function configuration(): void
     {
         $this->normalizeLegacyWorkplaceUrl();
-        $query = Request::query();
+        $query = Request::method() === 'POST'
+            ? $this->scheduleNavigationPost(['audit_page'])
+            : Request::query();
+        if (Request::method() === 'GET' && $query !== []) {
+            $page = self::positiveInteger($query['audit_page'] ?? null);
+            Session::set('checador_configuration_navigation', $page !== null && $page > 1 ? ['audit_page' => $page] : []);
+            self::redirect('/departamento-operativo/recursos-humanos/checador/configuracion');
+        }
+        if (Request::method() === 'GET') {
+            $legacy = Session::get('checador_configuration_navigation');
+            if (is_array($legacy)) { Session::remove('checador_configuration_navigation'); $query = $legacy; }
+        }
         $access = ChecadorAccessService::authorize();
         if (empty($access['allowed'])) {
             self::renderAccessDenied((string) ($access['reason'] ?? 'authorization_lookup_failed'), null);
@@ -4811,7 +4927,9 @@ final class ChecadorController extends BaseController
             'type' => ($result['ok'] ?? false) ? 'success' : 'warning', 'message' => $message,
             'workplace_id' => (int) ($workplaceId ?? 0), 'week_start' => $weekStart,
         ]);
-        self::redirect(self::scheduleWeekHref($weekStart !== '' ? ['week_start' => $weekStart] : []));
+        $this->storeLegacyNavigation('checador_schedule_week_navigation',
+            $weekStart !== '' ? ['week_start' => $weekStart] : []);
+        self::redirect(self::scheduleWeekHref([]));
     }
 
     public function createScheduleAssignment(): void
@@ -4856,13 +4974,26 @@ final class ChecadorController extends BaseController
         Breadcrumb::add('Checador', '/departamento-operativo/recursos-humanos/checador');
         Breadcrumb::add('Reporte de marcaciones', '');
 
-        $query = Request::query();
+        $query = Request::method() === 'POST'
+            ? $this->scheduleNavigationPost(['workplace_id', 'worker_id', 'from_date', 'to_date', 'source_work_date', 'source_worker_id', 'period', 'year', 'month', 'capture_method', 'processing_status', 'device_id', 'export', 'dt_search', 'dt_order_direction', 'dt_order_column', 'sort'])
+            : Request::query();
         if ($workerIdPath !== null || $datePath !== null) {
             if (self::positiveInteger($workerIdPath) === null || !is_string($datePath) || !self::isCivilDate($datePath)) {
                 self::renderAccessDenied('invalid_station_selection', null); return;
             }
             $query = ['worker_id' => $workerIdPath, 'from_date' => $datePath, 'to_date' => $datePath,
                 'source_work_date' => $datePath, 'source_worker_id' => $workerIdPath];
+        }
+        if (Request::method() === 'GET' && $query !== []) {
+            $this->storeLegacyNavigation('checador_punch_report_navigation', array_intersect_key($query, array_flip([
+                'workplace_id', 'worker_id', 'from_date', 'to_date', 'source_work_date', 'source_worker_id',
+                'period', 'year', 'month', 'capture_method', 'processing_status', 'device_id', 'export',
+            ])));
+            self::redirect('/departamento-operativo/recursos-humanos/checador/reporte');
+        }
+        if (Request::method() === 'GET') {
+            $legacy = Session::get('checador_punch_report_navigation');
+            if (is_array($legacy)) { Session::remove('checador_punch_report_navigation'); $query = $legacy; }
         }
         $requestedWorkplace = null;
         $fromDate = is_string($query['from_date'] ?? null) ? trim($query['from_date']) : '';
@@ -4893,7 +5024,11 @@ final class ChecadorController extends BaseController
             return;
         }
         $workplaces = $access['workplaces'];
-        $requestedWorkplace = $this->sessionWorkplaceId($access);
+        $requestedWorkplace = $this->requestWorkplaceId($query);
+        if ($requestedWorkplace === null) {
+            self::renderAccessDenied('requested_station_out_of_scope', $requestedWorkplace);
+            return;
+        }
         $sourceContextValid = $requestedWorkplace !== null && self::isCivilDate($sourceWorkDateCandidate);
         $sourceWorkplaceId = $sourceContextValid ? $requestedWorkplace : null;
         $sourceWorkDate = $sourceContextValid ? $sourceWorkDateCandidate : '';
@@ -5508,7 +5643,18 @@ final class ChecadorController extends BaseController
         Breadcrumb::add('Checador', '/departamento-operativo/recursos-humanos/checador');
         Breadcrumb::add('Comparación informativa con Nómina', '');
 
-        $query = Request::query();
+        $query = Request::method() === 'POST'
+            ? $this->scheduleNavigationPost(['workplace_id', 'worker_id', 'year', 'period_type', 'period_number', 'compare', 'load_roster'])
+            : Request::query();
+        if (Request::method() === 'GET' && $query !== []) {
+            $this->storeLegacyNavigation('checador_payroll_navigation', array_intersect_key($query,
+                array_flip(['workplace_id', 'worker_id', 'year', 'period_type', 'period_number', 'compare', 'load_roster'])));
+            self::redirect('/departamento-operativo/recursos-humanos/checador/comparacion-nomina');
+        }
+        if (Request::method() === 'GET') {
+            $legacy = Session::get('checador_payroll_navigation');
+            if (is_array($legacy)) { Session::remove('checador_payroll_navigation'); $query = $legacy; }
+        }
         $hasExplicitWorkplace = array_key_exists('workplace_id', $query);
         $workplaceInput = $query['workplace_id'] ?? null;
         $workplaceId = self::positiveInteger($workplaceInput);
@@ -7015,11 +7161,7 @@ final class ChecadorController extends BaseController
 
     private static function scheduleWeekHref(array $query): string
     {
-        $parameters = self::scheduleWeekQueryParameters($query);
-        $path = '/departamento-operativo/recursos-humanos/checador/programacion-semanal';
-        return $path . ($parameters === []
-            ? ''
-            : '?' . http_build_query($parameters, '', '&', PHP_QUERY_RFC3986));
+        return '/departamento-operativo/recursos-humanos/checador/programacion-semanal';
     }
 
     private static function redirect(string $location): never

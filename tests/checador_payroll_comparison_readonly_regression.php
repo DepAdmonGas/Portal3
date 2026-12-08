@@ -112,14 +112,14 @@ $handler = $resolved[1] ?? null;
 $config = $handler instanceof Closure ? (new ReflectionFunction($handler))->getStaticVariables() : [];
 $assert(($resolved[0] ?? null) === \FastRoute\Dispatcher::FOUND
     && ($config['middlewares'] ?? null) === ['auth', 'csrf', 'dpto-operativo-activo']
-    && ($config['handler'] ?? null) === ['ChecadorController', 'payrollComparison'], 'comparison route retains existing authenticated middleware and is GET-only');
+    && ($config['handler'] ?? null) === ['ChecadorController', 'payrollComparison'], 'comparison POST navigation retains existing authenticated middleware');
 $assert(str_contains($controller, 'ChecadorPayrollComparisonReadService')
     && str_contains($controller, 'comparisonReader->authorization($workplaceId)')
     && str_contains($controller, 'View::renderPartial(\'errors/403\')'), 'controller independently revalidates combined locality access before rendering');
 $assert(str_contains($controller, '$this->renderModuleDirectory();')
     && str_contains($controller, "'/comparacion-nomina'")
     && str_contains($indexView, 'data-checador-module-card'), 'comparison is reachable from the existing Checador directory without a parallel module menu');
-$assert(str_contains($view, 'method="get"')
+$assert(str_contains($view, 'method="post"') && str_contains($view, 'name="_csrf_token"')
     && str_contains($view, 'no se interpreta como ausencia laboral')
     && str_contains($view, 'No verificada por Portal3')
     && str_contains($service, 'No se ejecutó una evaluación nueva')
@@ -172,6 +172,7 @@ $assert(str_contains($controller, '$comparisonReader->workerOptions(')
     && str_contains($service, 'public function workerOptions(')
     && str_contains($service, 'historical_versioned_membership'), 'worker catalog is sourced from the authorized roster and historical membership resolver');
 $assert(str_contains($moduleStationJsSource, "var payrollComparisonPath = checadorPath + '/comparacion-nomina'")
-    && str_contains($moduleStationJsSource, "['worker_id', 'year', 'period_type', 'period_number', 'compare', 'load_roster']"), 'station switching clears comparison filters and retains canonical locality context');
+    && str_contains($moduleStationJsSource, "new URL(payrollComparisonPath, window.location.origin)")
+    && !str_contains($moduleStationJsSource, "searchParams.set('workplace_id'"), 'station switching navigates to the clean comparison route after institutional context changes');
 
 printf("CHECADOR_PAYROLL_COMPARISON_FOCUSED_RESULT: %d PASS / %d FAIL / 0 SKIPPED\n", $passes, $fails);

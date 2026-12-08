@@ -58,7 +58,7 @@ $incidenceDataUrl = $individualIncidenceContext
                             <div class="fw-semibold"><?= $esc(trim((string) ($selectedWorkplaceName ?? '')) ?: 'Estación autorizada') ?></div>
                         </div>
                     </div>
-                    <div class="mt-3"><a class="btn btn-outline-secondary btn-sm" href="<?= $esc($incidenceAttendanceHref ?? '') ?>"><i class="ti ti-arrow-left me-1" aria-hidden="true"></i>Volver a Asistencia del día</a></div>
+                    <form class="mt-3" method="post" action="<?= $esc($incidenceAttendanceHref ?? '/departamento-operativo/recursos-humanos/checador/asistencia') ?>"><input type="hidden" name="_csrf_token" value="<?= $esc(\App\Core\CsrfToken::token()) ?>"><input type="hidden" name="workplace_id" value="<?= (int) ($selectedWorkplaceId ?? 0) ?>"><input type="hidden" name="worker_id" value="<?= (int) ($incidencePathWorkerId ?? 0) ?>"><input type="hidden" name="date" value="<?= $esc($incidencePathDate ?? '') ?>"><button class="btn btn-outline-secondary btn-sm" type="submit"><i class="ti ti-arrow-left me-1" aria-hidden="true"></i>Volver a Asistencia del día</button></form>
                 </div>
             <?php endif; ?>
             <?php if (!$m06WriterReady && $canManageIncidences): ?><div class="alert alert-warning d-flex align-items-start gap-2" role="status"><i class="ti ti-lock mt-1" aria-hidden="true"></i><span><?= $esc($writerBlockMessage) ?></span></div><?php endif; ?>

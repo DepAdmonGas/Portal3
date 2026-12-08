@@ -259,7 +259,9 @@ $pagedHistory['audit_history']['pagination'] = ['current_page' => 1, 'page_size'
 $pagedHistoryHtml = $render($pagedHistory);
 $assert(str_contains($pagedHistoryHtml, 'Paginación del historial de cambios')
     && str_contains($pagedHistoryHtml, 'Página 1 de 2 · 16 registros')
-    && str_contains($pagedHistoryHtml, 'audit_page=2'), 'history uses server pagination and preserves selected locality');
+    && str_contains($pagedHistoryHtml, 'method="post"')
+    && str_contains($pagedHistoryHtml, 'name="audit_page" value="2"')
+    && str_contains($pagedHistoryHtml, 'name="_csrf_token"'), 'history uses CSRF-protected POST pagination and preserves selected locality');
 $emptyHistory = $fixture;
 $emptyHistory['audit_history'] = ['status' => 'ready', 'items' => [], 'pagination' => []];
 $assert(str_contains($render($emptyHistory), 'No hay cambios auditados disponibles para esta localidad.'), 'authorized empty history has an explicit empty state');

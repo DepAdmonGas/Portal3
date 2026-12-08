@@ -905,14 +905,14 @@ $readerProfileItemsJson = htmlspecialchars(
                                 <ul class="pagination pagination-sm mb-0">
                                     <li class="page-item <?= empty($m11HistoryPagination['has_previous']) ? 'disabled' : '' ?>">
                                         <?php if (!empty($m11HistoryPagination['has_previous'])): ?>
-                                            <a class="page-link" href="<?= $esc($auditPageHref($auditPageNumber - 1)) ?>">Anterior</a>
+                                            <form method="post" action="/departamento-operativo/recursos-humanos/checador/configuracion" class="m-0"><input type="hidden" name="_csrf_token" value="<?= $esc(\App\Core\CsrfToken::token()) ?>"><input type="hidden" name="audit_page" value="<?= $auditPageNumber - 1 ?>"><button class="page-link" type="submit">Anterior</button></form>
                                         <?php else: ?>
                                             <span class="page-link">Anterior</span>
                                         <?php endif; ?>
                                     </li>
                                     <li class="page-item <?= empty($m11HistoryPagination['has_next']) ? 'disabled' : '' ?>">
                                         <?php if (!empty($m11HistoryPagination['has_next'])): ?>
-                                            <a class="page-link" href="<?= $esc($auditPageHref($auditPageNumber + 1)) ?>">Siguiente</a>
+                                            <form method="post" action="/departamento-operativo/recursos-humanos/checador/configuracion" class="m-0"><input type="hidden" name="_csrf_token" value="<?= $esc(\App\Core\CsrfToken::token()) ?>"><input type="hidden" name="audit_page" value="<?= $auditPageNumber + 1 ?>"><button class="page-link" type="submit">Siguiente</button></form>
                                         <?php else: ?>
                                             <span class="page-link">Siguiente</span>
                                         <?php endif; ?>

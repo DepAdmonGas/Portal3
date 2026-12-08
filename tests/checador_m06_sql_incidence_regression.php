@@ -770,16 +770,21 @@ $assert(!str_contains($renderedIncidenceView, 'Persona y fecha consultadas')
     && str_contains($renderedIncidenceView, 'data-m06-workplace-name="Interlomas"'),
     'general incidence listing keeps its current presentation and station context');
 $incidenceContextToken = str_repeat('a', 48);
-$incidenceAttendanceHref = '/departamento-operativo/recursos-humanos/checador/asistencia?workplace_id=1&date=2026-12-04';
+$incidenceAttendanceHref = '/departamento-operativo/recursos-humanos/checador/asistencia';
 $incidenceCanCreate = true;
 ob_start();
 require dirname(__DIR__) . '/app/Views/departamento-operativo/2-recursos-humanos/checador/workspace-incidences.php';
 $renderedIndividualIncidenceView = (string) ob_get_clean();
 $assert(str_contains($renderedIndividualIncidenceView, 'data-m06-data-url="/departamento-operativo/recursos-humanos/checador/incidencias/23/2026-12-04/data"')
-    && str_contains($renderedIndividualIncidenceView, 'name="incidence_context_token" value="' . $incidenceContextToken . '"')
-    && str_contains($renderedIndividualIncidenceView, 'href="' . str_replace('&', '&amp;', $incidenceAttendanceHref) . '"')
+    && str_contains($renderedIndividualIncidenceView, 'name="incidence_context_token" value="' . $incidenceContextToken . '"'),
+    'individual M06 data remains worker/date scoped');
+$assert(str_contains($renderedIndividualIncidenceView, 'method="post" action="/departamento-operativo/recursos-humanos/checador/asistencia"'),
+    'return uses the clean attendance route');
+$assert(str_contains($renderedIndividualIncidenceView, 'name="_csrf_token"')
+    && str_contains($renderedIndividualIncidenceView, 'name="workplace_id"')
+    && str_contains($renderedIndividualIncidenceView, 'name="date"')
     && str_contains($renderedIndividualIncidenceView, 'Volver a Asistencia del día'),
-    'individual view posts to the worker/date-scoped data endpoint and returns to the same attendance station/date');
+    'individual view uses a CSRF-protected POST to return to the same authorized attendance station/date');
 $select2MethodStart = strpos($controller, 'public function incidences(?string $workerIdPath = null, ?string $datePath = null): void');
 $select2MethodEnd = strpos($controller, 'public function adjustments(): void', $select2MethodStart ?: 0);
 $incidencesMethod = $select2MethodStart !== false && $select2MethodEnd !== false
@@ -827,7 +832,7 @@ $incidenceGetSource = $incidenceGetStart !== false && $incidenceDataStart !== fa
 $incidenceCreateSource = $incidenceCreateStart !== false && $incidenceCreateEnd !== false
     ? substr($controller, $incidenceCreateStart, $incidenceCreateEnd - $incidenceCreateStart)
     : '';
-$assert(str_contains($incidenceGetSource, "if (\$query !== [])")
+$assert(str_contains($incidenceGetSource, "Request::method() === 'GET' && \$query !== []")
     && str_contains($incidenceGetSource, "'incidencePathWorkerName' => \$pathWorkerName")
     && str_contains($incidenceGetSource, "\$pathWorkerName = trim((string) (\$worker['full_name'] ?? ''))")
     && str_contains($incidenceGetSource, "self::redirect('/departamento-operativo/recursos-humanos/checador/incidencias')")
