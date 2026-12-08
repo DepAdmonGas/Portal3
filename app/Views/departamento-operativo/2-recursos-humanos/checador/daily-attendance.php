@@ -374,7 +374,12 @@ foreach ($attendanceRows as $rowIndex => $attendanceRow) {
         || $humanReviewStatus === 'PENDING_REVIEW'
         || $evaluationStatus === 'REVIEW_REQUIRED'
         || $confirmedAbsence;
-    if ($latenessStatus === 'RETARDO' && !$criticalAttendanceState && !$temporalWithoutPunches) {
+    if ($effectiveM06Lateness && !$criticalAttendanceState && !$temporalWithoutPunches) {
+        $status = $statusPresentation('m06_authorized_lateness');
+        $punctualityLabel = $latenessStatus === 'PROVISIONAL' && $latenessIndicator === 'POSIBLE_RETARDO'
+            ? 'Posible retardo' : null;
+        if ($officialCalculationPending) $criticalSyncStatusLabel = 'Sincronización pendiente';
+    } elseif ($latenessStatus === 'RETARDO' && !$criticalAttendanceState && !$temporalWithoutPunches) {
         $status = $statusPresentation($effectiveM06Lateness ? 'm06_authorized_lateness'
             : (!empty($lateness['justified']) ? 'justified_lateness' : 'automatic_lateness'));
         $punctualityLabel = null;
@@ -431,9 +436,11 @@ foreach ($attendanceRows as $rowIndex => $attendanceRow) {
         if (is_int($lateness['tolerance_seconds'] ?? null) && $lateness['tolerance_seconds'] >= 0) {
             $summaryParts[] = 'Tolerancia: ' . $formatDuration($lateness['tolerance_seconds']) . '.';
         }
-        $summaryParts[] = $latenessStatus === 'PROVISIONAL'
-            ? 'Retardo pendiente de confirmación.'
-            : (!empty($lateness['justified']) ? 'Retardo justificado.' : 'Retardo confirmado.');
+        $summaryParts[] = $effectiveM06Lateness
+            ? 'Retardo autorizado.'
+            : ($latenessStatus === 'PROVISIONAL'
+                ? 'Retardo pendiente de confirmación.'
+                : (!empty($lateness['justified']) ? 'Retardo justificado.' : 'Retardo confirmado.'));
         $latenessSummary = implode(' ', $summaryParts);
     }
     $evaluatedRawEvents = is_array($attendanceRow['evaluated_raw_events'] ?? null)
@@ -783,12 +790,13 @@ if ($rosterFallbackDisplayed) {
                         <?php else: ?>
                             <div class="table-responsive overflow-x-auto overflow-y-hidden pb-2">
                                 <table class="table table-sm table-striped table-bordered align-middle mb-0">
-                                    <thead><tr><th class="text-nowrap" scope="col">Tipo</th><th class="text-nowrap" scope="col">Periodo</th><th class="text-nowrap" scope="col">Estado</th><th class="text-nowrap" scope="col">Revisión</th></tr></thead>
+                                    <thead><tr><th class="text-nowrap" scope="col">Tipo</th><th class="text-nowrap" scope="col">Periodo</th><th scope="col">Motivo</th><th class="text-nowrap" scope="col">Estado</th><th class="text-nowrap" scope="col">Revisión</th></tr></thead>
                                     <tbody>
                                         <?php foreach ($viewRow['incidences'] as $incidence): ?>
                                             <tr>
                                                 <th class="text-nowrap" scope="row"><?= $esc($incidenceCategoryLabel($incidence['category'] ?? null)) ?></th>
                                                 <td class="text-nowrap"><?= $esc($incidence['date_range']['start_date'] ?? 'No disponible') ?> — <?= $esc($incidence['date_range']['end_date'] ?? 'No disponible') ?></td>
+                                                <td><?= $esc(is_string($incidence['reason'] ?? null) && trim($incidence['reason']) !== '' ? $incidence['reason'] : 'No disponible') ?></td>
                                                 <td class="text-nowrap"><?= $esc(\App\Services\ChecadorPresentationFormatter::incidenceStatusLabel($incidence['current_status'] ?? null)) ?></td>
                                                 <td class="text-nowrap"><?= isset($incidence['current_revision']) ? (int) $incidence['current_revision'] : 'No disponible' ?></td>
                                             </tr>

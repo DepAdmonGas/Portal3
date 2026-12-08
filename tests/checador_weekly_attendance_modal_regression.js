@@ -128,7 +128,7 @@ async function run() {
         assert.equal(actual.detailError, '', 'Alpine reactive request context matches using stable scalar fields');
         if (scenario === 'active') {
             assert.equal(actual.detail.incidences[0]?.originalReason, 'Original', 'original M06 reason comes from the source revision');
-            assert.equal(actual.detail.incidences[0]?.authorizationReason, 'Autorizada', 'effective approval reason is retained separately');
+            assert.equal(actual.detail.incidences[0]?.authorizationReason, '', 'pending active incidence does not invent an authorization reason');
         }
     }
 

@@ -66,7 +66,7 @@ $schema->create('op_rh_v2_incidencias_aplicaciones', static function (Blueprint 
 });
 $schema->create('op_rh_v2_incidencias_revisiones', static function (Blueprint $table): void {
     $table->integer('id')->primary(); $table->integer('id_incidencia_maestro'); $table->integer('revision_numero');
-    $table->string('estado_revision'); $table->integer('aprobado_por_usuario_id')->nullable();
+    $table->string('estado_revision'); $table->integer('aprobado_por_usuario_id')->nullable(); $table->integer('id_politica_m11')->nullable();
 });
 $schema->create('op_rh_v2_incidencias_maestro', static function (Blueprint $table): void {
     $table->integer('id')->primary(); $table->integer('id_personal'); $table->integer('id_estacion')->nullable();
@@ -176,7 +176,9 @@ try {
 $assert($duplicateRejected, 'duplicate current J1 references fail the read instead of selecting one silently');
 
 Capsule::table('op_rh_v2_calculos_jornada')->where('id', 87)->delete();
-Capsule::table('op_rh_v2_pareos_jornada')->where('id', 45)->update(['estado_pareo' => 'EXACT_PAIR']);
+Capsule::table('op_rh_v2_pareos_jornada')->where('id', 45)->update([
+    'estado_pareo' => 'EXACT_PAIR', 'estado_completitud_l2' => 'VERIFIED',
+]);
 Capsule::table('op_rh_v2_calculos_jornada')->where('id', 86)->update(['estado_calculo' => 'CALCULATED']);
 Capsule::table('op_rh_v2_calculos_segmentos')->where('id', 101)->update([
     'delta_llegada_segundos' => 8946, 'delta_salida_segundos' => -3600,
@@ -193,8 +195,8 @@ Capsule::table('op_rh_v2_incidencias_maestro')->insert([
         'estado_actual' => 'ACTIVE', 'revision_actual' => 1],
 ]);
 Capsule::table('op_rh_v2_incidencias_revisiones')->insert([
-    ['id' => 1, 'id_incidencia_maestro' => 1, 'revision_numero' => 1, 'estado_revision' => 'ACTIVE', 'aprobado_por_usuario_id' => 7],
-    ['id' => 2, 'id_incidencia_maestro' => 2, 'revision_numero' => 1, 'estado_revision' => 'ACTIVE', 'aprobado_por_usuario_id' => 7],
+    ['id' => 1, 'id_incidencia_maestro' => 1, 'revision_numero' => 1, 'estado_revision' => 'ACTIVE', 'aprobado_por_usuario_id' => null, 'id_politica_m11' => 4],
+    ['id' => 2, 'id_incidencia_maestro' => 2, 'revision_numero' => 1, 'estado_revision' => 'ACTIVE', 'aprobado_por_usuario_id' => 7, 'id_politica_m11' => 4],
 ]);
 Capsule::table('op_rh_v2_incidencias_aplicaciones')->insert([
     ['id' => 1, 'id_incidencia_revision' => 1, 'id_jornada_programada' => 34, 'fecha_jornada_local' => '2026-12-04', 'estado_aplicacion' => 'APPLIED'],
@@ -207,10 +209,69 @@ Capsule::table('op_rh_v2_evaluaciones_incidencias')->insert([
 $authorized = $journeys;
 $attach->invokeArgs($service, [&$authorized, []]);
 $assert(($authorized[34]['automatic_lateness']['status'] ?? '') === 'RETARDO'
-    && ($authorized[34]['automatic_lateness']['justified'] ?? false) === true
+    && ($authorized[34]['automatic_lateness']['justified'] ?? false) === false
     && ($authorized[34]['automatic_lateness']['m06_justified'] ?? false) === true
     && ($authorized[34]['authorized_early_departure'] ?? false) === true,
-    'only current applied approved M06 links justify the persisted M11 delay and factual early departure');
+    'direct M06 effect and generic approval-based justification or early-departure effects remain distinct');
+$assert(($authorized[34]['automatic_lateness']['m06_justified'] ?? false) === true,
+    'M11 direct application is recognized from AUTHORIZED_LATENESS_APPLIED without an extra human approval');
+$lateEvaluationId = Capsule::table('op_rh_v2_evaluaciones_administrativas')->where('id', 5)->value('id');
+Capsule::table('op_rh_v2_evaluaciones_administrativas')->where('id', $lateEvaluationId)->update([
+    'estado_evaluacion' => 'AUTHORIZED_LATENESS_APPLIED', 'estado_retardo_automatico' => 'PROVISIONAL',
+]);
+Capsule::table('op_rh_v2_pareos_jornada')->where('id', 45)->update([
+    'estado_pareo' => 'PENDING_SYNC_COMPLETION', 'estado_completitud_l2' => 'UNKNOWN',
+]);
+Capsule::table('op_rh_v2_calculos_jornada')->where('id', 86)->update(['estado_calculo' => 'PENDING_SYNC']);
+$provisionalApplied = $journeys;
+$attach->invokeArgs($service, [&$provisionalApplied, []]);
+$assert(($provisionalApplied[34]['automatic_lateness']['status'] ?? '') === 'PROVISIONAL'
+    && ($provisionalApplied[34]['automatic_lateness']['m06_justified'] ?? false) === true
+    && ($provisionalApplied[34]['temporary_attendance']['level2_status'] ?? '') === 'UNKNOWN'
+    && ($provisionalApplied[34]['temporary_attendance']['evaluation_status'] ?? '') === 'AUTHORIZED_LATENESS_APPLIED'
+    && ($provisionalApplied[34]['temporary_attendance']['human_review_status'] ?? '') === 'NOT_REQUIRED',
+    'AUTHORIZED_LATENESS_APPLIED remains effective with provisional J1/J2, Level 2 UNKNOWN and NOT_REQUIRED review');
+$assert(($provisionalApplied[34]['automatic_lateness']['m06_justified'] ?? false) === true
+    && Capsule::table('op_rh_v2_incidencias_revisiones')->where('id', 1)->value('aprobado_por_usuario_id') === null,
+    'direct NOT_REQUIRED application does not require a human approver to remain effective');
+Capsule::table('op_rh_v2_evaluaciones_administrativas')->where('id', 5)->update([
+    'estado_evaluacion' => 'AUTHORIZED_LATENESS_APPLIED', 'estado_retardo_automatico' => 'RETARDO',
+]);
+Capsule::table('op_rh_v2_pareos_jornada')->where('id', 45)->update([
+    'estado_pareo' => 'EXACT_PAIR', 'estado_completitud_l2' => 'VERIFIED',
+]);
+Capsule::table('op_rh_v2_calculos_jornada')->where('id', 86)->update(['estado_calculo' => 'CALCULATED']);
+$definitiveApplied = $journeys;
+$attach->invokeArgs($service, [&$definitiveApplied, []]);
+$assert(($definitiveApplied[34]['automatic_lateness']['status'] ?? '') === 'RETARDO'
+    && ($definitiveApplied[34]['automatic_lateness']['m06_justified'] ?? false) === true
+    && ($definitiveApplied[34]['temporary_attendance']['level2_status'] ?? '') === 'VERIFIED',
+    'AUTHORIZED_LATENESS_APPLIED remains effective after current J2 and Level 2 become definitive');
+$contextCases = [
+    'worker' => ['table' => 'op_rh_v2_incidencias_maestro', 'values' => ['id_personal' => 566], 'restore' => ['id_personal' => 565]],
+    'station' => ['table' => 'op_rh_v2_incidencias_maestro', 'values' => ['id_estacion' => 2], 'restore' => ['id_estacion' => 1]],
+    'date' => ['table' => 'op_rh_v2_incidencias_maestro', 'values' => ['fecha_inicio_local' => '2026-12-05', 'fecha_fin_local' => '2026-12-05'], 'restore' => ['fecha_inicio_local' => '2026-12-04', 'fecha_fin_local' => '2026-12-04']],
+    'policy' => ['table' => 'op_rh_v2_incidencias_revisiones', 'values' => ['id_politica_m11' => 99], 'restore' => ['id_politica_m11' => 4]],
+    'application date' => ['table' => 'op_rh_v2_incidencias_aplicaciones', 'values' => ['fecha_jornada_local' => '2026-12-05'], 'restore' => ['fecha_jornada_local' => '2026-12-04']],
+];
+foreach ($contextCases as $contextLabel => $contextCase) {
+    Capsule::table($contextCase['table'])->where('id', 1)->update($contextCase['values']);
+    $mismatchedContext = $journeys;
+    $attach->invokeArgs($service, [&$mismatchedContext, []]);
+    $assert(($mismatchedContext[34]['automatic_lateness']['m06_justified'] ?? false) !== true,
+        "a mismatched M06 {$contextLabel} is not projected as the current effect");
+    Capsule::table($contextCase['table'])->where('id', 1)->update($contextCase['restore']);
+}
+$staleApplied = $journeys;
+$staleApplied[34]['calculation']['id'] = 85;
+$attach->invokeArgs($service, [&$staleApplied, []]);
+$assert(($staleApplied[34]['automatic_lateness']['m06_justified'] ?? null) !== true,
+    'an application linked to a historical calculation cannot authorize the current J2');
+Capsule::table('op_rh_v2_evaluaciones_administrativas')->where('id', 5)->update([
+    'estado_evaluacion' => 'NORMAL_COMPLETED', 'estado_retardo_automatico' => 'RETARDO',
+]);
+Capsule::table('op_rh_v2_pareos_jornada')->where('id', 45)->update(['estado_pareo' => 'EXACT_PAIR']);
+Capsule::table('op_rh_v2_calculos_jornada')->where('id', 86)->update(['estado_calculo' => 'CALCULATED']);
 Capsule::table('op_rh_v2_incidencias_aplicaciones')->where('id', 1)->update(['estado_aplicacion' => 'PENDING']);
 Capsule::table('op_rh_v2_incidencias_maestro')->where('id', 2)->update(['estado_actual' => 'REVOKED']);
 $nonApplied = $journeys;

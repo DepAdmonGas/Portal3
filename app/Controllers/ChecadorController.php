@@ -268,6 +268,7 @@ final class ChecadorController extends BaseController
                 && $totalPages !== false && $totalPages === ($totalRecords === 0 ? 0 : (int) ceil($totalRecords / 100))
                 && $totalPages <= 1 && count($m06Items) === $totalRecords;
             $authorizedLatenessCandidate = false;
+            $activeLatenessCandidate = false;
             foreach ($m06Items as $incidence) {
                 if (!is_array($incidence)
                     || (int) ($incidence['worker_id'] ?? 0) !== $workerId
@@ -302,10 +303,14 @@ final class ChecadorController extends BaseController
                     $m06ReadComplete = false;
                     continue;
                 }
-                $hasValidApproval = self::isEffectiveAuthorizedLateness($incidence, $workerId, $workplaceId, $date)
-                    && ($incidence['scope'] ?? null) === 'WORKER'
-                    && (int) ($activeRevision['approved_by_user_id'] ?? 0) > 0;
-                if ($hasValidApproval) $authorizedLatenessCandidate = true;
+                $hasValidIncidence = self::isEffectiveAuthorizedLateness($incidence, $workerId, $workplaceId, $date)
+                    && ($activeRevision['status'] ?? null) === 'ACTIVE'
+                    && (int) ($activeRevision['policy_id'] ?? 0) > 0
+                    && (int) ($activeRevision['policy_id'] ?? 0) === (int) ($automaticLateness['policy_id'] ?? 0);
+                if ($hasValidIncidence) $authorizedLatenessCandidate = true;
+                if (self::isEffectiveAuthorizedLateness($incidence, $workerId, $workplaceId, $date)) {
+                    $activeLatenessCandidate = true;
+                }
                 $incidenceReasons[] = [
                     'worker_id' => (int) ($incidence['worker_id'] ?? 0),
                     'workplace_id' => (int) ($incidence['workplace_id'] ?? 0),
@@ -315,9 +320,10 @@ final class ChecadorController extends BaseController
                     'category' => (string) ($incidence['category'] ?? ''),
                     'status' => (string) ($incidence['current_status'] ?? ''),
                     'revision' => $currentRevision,
-                    'authorized' => $hasValidApproval,
+                    'authorized' => $hasValidIncidence,
                     'original_reason' => is_string($originalRevision['reason'] ?? null) ? $originalRevision['reason'] : null,
-                    'authorization_reason' => $hasValidApproval && is_string($activeRevision['reason'] ?? null)
+                    'authorization_reason' => $hasValidIncidence && (int) ($activeRevision['approved_by_user_id'] ?? 0) > 0
+                        && is_string($activeRevision['reason'] ?? null)
                         ? $activeRevision['reason'] : null,
                     'href' => '/departamento-operativo/recursos-humanos/checador/incidencias/' . $workerId . '/' . rawurlencode($date),
                 ];
@@ -327,7 +333,11 @@ final class ChecadorController extends BaseController
                 $incidenceReasons, $automaticLateness ?? [], $workerId, $workplaceId, $date
             );
             $authorizedLateness = $m06ReadComplete && $authorizedLatenessCandidate && $effectiveM06Lateness;
-            $activeLatenessAwaitingEvaluation = $m06ReadComplete && $authorizedLatenessCandidate && !$effectiveM06Lateness;
+            $activeLatenessAwaitingEvaluation = $m06ReadComplete && $activeLatenessCandidate && !$effectiveM06Lateness;
+            if (!$authorizedLateness) {
+                foreach ($incidenceReasons as &$incidenceReason) $incidenceReason['authorized'] = false;
+                unset($incidenceReason);
+            }
         }
         $times = [];
         foreach (['ENTRY:1', 'EXIT:1', 'ENTRY:2', 'EXIT:2'] as $slotKey) {
@@ -6918,13 +6928,14 @@ final class ChecadorController extends BaseController
         $start = $item['start_date'] ?? $range['start_date'] ?? null;
         $end = $item['end_date'] ?? $range['end_date'] ?? null;
         $revision = filter_var($item['current_revision'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        $scope = $item['scope'] ?? null;
         return $workerId > 0 && $workplaceId > 0 && self::isCivilDate($date)
             && (int) ($item['worker_id'] ?? 0) === $workerId
             && (int) ($item['workplace_id'] ?? 0) === $workplaceId
             && ($item['category'] ?? null) === 'AUTHORIZED_LATENESS'
             && ($item['current_status'] ?? null) === 'ACTIVE'
             && $revision !== false
-            && (!array_key_exists('scope', $item) || $item['scope'] === 'WORKER')
+            && in_array($scope, ['WORKER', 'WORKPLACE'], true)
             && is_string($start) && self::isCivilDate($start) && $start <= $date
             && is_string($end) && self::isCivilDate($end) && $end >= $date;
     }

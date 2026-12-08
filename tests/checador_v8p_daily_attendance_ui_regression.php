@@ -339,6 +339,68 @@ $assert($confirmedPendingRetardoBadgeText === 'Retardo'
     && !str_contains($confirmedPendingRetardoRow[1] ?? '', 'Puntualidad:')
     && substr_count($confirmedPendingRetardoRow[1] ?? '', 'checador-attendance-status-badge') === 1,
     'confirmed retardo leads when exit is pending while incomplete calculation remains visible');
+$effectiveM06Vars = $possibleVars;
+$effectiveM06Vars['attendanceRows'][0]['administrative_evaluation'] = [
+    'status' => 'AUTHORIZED_LATENESS_APPLIED', 'human_review_status' => 'NOT_REQUIRED',
+];
+$effectiveM06Vars['attendanceRows'][0]['p1_status'] = 'PENDING_SYNC_COMPLETION';
+$effectiveM06Vars['attendanceRows'][0]['p2_status'] = 'PENDING_SYNC';
+$effectiveM06Vars['attendanceRows'][0]['automatic_lateness'] = [
+    ...$possibleVars['attendanceRows'][0]['automatic_lateness'],
+    'status' => 'PROVISIONAL', 'provisional_indicator' => 'POSIBLE_RETARDO',
+    'm06_justified' => true, 'policy_id' => 25,
+];
+$effectiveM06Vars['administrativeIncidences'][900001] = [[
+    'worker_id' => 900001, 'workplace_id' => 14, 'scope' => 'WORKPLACE',
+    'category' => 'AUTHORIZED_LATENESS', 'current_status' => 'ACTIVE', 'current_revision' => 1,
+    'start_date' => '2026-10-23', 'end_date' => '2026-10-23',
+    'reason' => 'No aplicar retardo',
+    'revisions' => [['revision_number' => 1, 'status' => 'ACTIVE', 'policy_id' => 25]],
+]];
+$effectiveM06Html = $render($effectiveM06Vars);
+preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $effectiveM06Html, $effectiveM06Row);
+$effectiveM06Badge = [];
+preg_match('/<span\\b[^>]*class="[^"]*checador-attendance-status-badge[^"]*"[^>]*>(.*?)<\\/span>/su', $effectiveM06Row[1] ?? '', $effectiveM06Badge);
+$effectiveM06BadgeText = trim(preg_replace('/\\s+/u', ' ', strip_tags($effectiveM06Badge[1] ?? '')) ?? '');
+$assert($effectiveM06BadgeText === 'Retardo autorizado'
+    && str_contains($effectiveM06Html, 'Retardo autorizado.')
+    && str_contains($effectiveM06Row[1] ?? '', 'Sincronización pendiente')
+    && !str_contains($effectiveM06Html, 'evaluación administrativa todavía no confirma la aplicación')
+    && !str_contains($effectiveM06Html, 'Retardo pendiente de confirmación.')
+    && str_contains($effectiveM06Html, 'No aplicar retardo'),
+    'effective M06 application leads the daily table and modal while provisional journey and sync state remain visible');
+$ricardoVars = $effectiveM06Vars;
+$ricardoVars['selectedDate'] = '2026-12-08';
+$ricardoVars['attendanceRows'][0]['worker_id'] = 565;
+$ricardoVars['attendanceRows'][0]['full_name'] = 'Ricardo Villa Mejía';
+$ricardoVars['attendanceRows'][0]['employee_number'] = 'EMP-565';
+$ricardoVars['attendanceRows'][0]['status'] = 'incomplete';
+$ricardoVars['attendanceRows'][0]['schedule']['horario_local']['segmentos'][0]['hora_inicio_local'] = '14:00:00';
+$ricardoVars['attendanceRows'][0]['schedule']['horario_local']['segmentos'][0]['hora_fin_local'] = '20:00:00';
+$ricardoVars['attendanceRows'][0]['slots']['ENTRY:1']['time_local'] = [
+    'date' => '2026-12-08', 'time' => '14:43', 'utc' => '2026-12-08T20:43:00Z',
+];
+$ricardoVars['attendanceRows'][0]['slots']['ENTRY:1']['event']['ocurrido_at_utc'] = '2026-12-08T20:43:00Z';
+$ricardoVars['attendanceRows'][0]['slots']['EXIT:1'] = ['event' => null, 'time_local' => null, 'ambiguous' => false];
+$ricardoVars['attendanceRows'][0]['automatic_lateness'] = [
+    ...$effectiveM06Vars['attendanceRows'][0]['automatic_lateness'],
+    'scheduled_start_utc' => '2026-12-08T20:00:00Z', 'entry_occurred_at_utc' => '2026-12-08T20:43:00Z',
+    'timezone' => 'America/Mexico_City', 'delta_seconds' => 2580, 'tolerance_seconds' => 1800,
+];
+$ricardoVars['administrativeIncidences'][565] = [[
+    'worker_id' => 565, 'workplace_id' => 14, 'scope' => 'WORKPLACE',
+    'category' => 'AUTHORIZED_LATENESS', 'current_status' => 'ACTIVE', 'current_revision' => 1,
+    'start_date' => '2026-12-08', 'end_date' => '2026-12-08', 'reason' => 'No aplicar retardo',
+    'revisions' => [['revision_number' => 1, 'status' => 'ACTIVE', 'policy_id' => 25]],
+]];
+$ricardoHtml = $render($ricardoVars);
+preg_match('/<tr data-worker-id="565">([\\s\\S]*?)<\\/tr>/', $ricardoHtml, $ricardoRow);
+$assert(str_contains($ricardoRow[1] ?? '', 'Ricardo Villa Mejía')
+    && str_contains($ricardoRow[1] ?? '', '14:00') && str_contains($ricardoRow[1] ?? '', '14:43')
+    && str_contains($ricardoRow[1] ?? '', 'Retardo autorizado')
+    && str_contains($ricardoHtml, 'No aplicar retardo')
+    && !str_contains($ricardoHtml, 'Retardo pendiente de confirmación.'),
+    'Ricardo 2026-12-08 fixture keeps 14:43 actual entry and schedule while showing effective provisional authorization');
 $justifiedVars = $latenessVars;
 $justifiedVars['attendanceRows'][0]['automatic_lateness']['justified'] = true;
 $justifiedHtml = $render($justifiedVars);

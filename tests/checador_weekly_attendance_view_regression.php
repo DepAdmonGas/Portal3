@@ -138,6 +138,20 @@ if (!str_contains($authorizedCell, '>Retardo autorizado</span>') || !str_contain
 }
 echo "PASS effective authorized retardo retains its persisted worked hours\n";
 
+$weeklyRows[0]['days'][$testDate]['automatic_lateness'] = ['status' => 'PROVISIONAL', 'provisional_indicator' => 'POSIBLE_RETARDO'];
+$weeklyRows[0]['days'][$testDate]['status'] = 'incomplete';
+$weeklyRows[0]['days'][$testDate]['authorized_lateness'] = true;
+$weeklyRows[0]['days'][$testDate]['active_lateness_awaiting_evaluation'] = false;
+$weeklyRows[0]['days'][$testDate]['incidence_count'] = 1;
+$weeklyRows[0]['projection']['days'][$testDate]['seconds'] = null;
+$authorizedProvisionalHtml = $renderTable();
+$authorizedProvisionalCell = $cellFor($authorizedProvisionalHtml, $testDate);
+if (!str_contains($authorizedProvisionalCell, '>Retardo autorizado</span>')
+    || str_contains($authorizedProvisionalCell, 'Horas trabajadas confirmadas:')) {
+    throw new RuntimeException('authorized provisional M06 effect was not separated from provisional journey totals');
+}
+echo "PASS weekly table recognizes applied M06 while preserving provisional status and excluding unconfirmed totals\n";
+
 $weeklyRows[0]['total_seconds'] = 201600;
 $weeklyRows[0]['projection']['partial_seconds'] = null;
 $definitiveTotalHtml = $renderTable();
