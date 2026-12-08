@@ -26,7 +26,7 @@ for week in $weeks; do
     printf '%s|%s\n' "$week" "$json" >> "$week_file"
 done
 
-for scenario_position in 'none 6' 'active 6' 'pending 6' 'active 13' 'pending 13'; do
+for scenario_position in 'none 6' 'active 6' 'pending 6' 'rejected 6' 'revoked 6' 'active 13' 'pending 13'; do
     set -- $scenario_position
     scenario="$1"
     position_id="$2"

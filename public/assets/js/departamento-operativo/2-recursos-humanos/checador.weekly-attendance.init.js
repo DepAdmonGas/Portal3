@@ -451,7 +451,8 @@
                         statusClass: item.status === 'ACTIVE' ? 'bg-success-subtle border border-success-subtle text-body-emphasis' : (item.status === 'PENDING_APPROVAL' || item.status === 'RESOLVED_PENDING_AUTHORIZATION' ? 'bg-warning-subtle border border-warning-subtle text-body-emphasis' : 'bg-body-secondary border text-body-emphasis'),
                         revisionLabel: Number.isInteger(item.revision) && item.revision > 0 ? 'Revisión ' + item.revision : '',
                         href: typeof item.href === 'string' && item.href.startsWith('/departamento-operativo/recursos-humanos/checador/incidencias/') ? item.href : '',
-                        reason: item.reason || '',
+                        originalReason: typeof item.original_reason === 'string' ? item.original_reason : '',
+                        authorizationReason: typeof item.authorization_reason === 'string' ? item.authorization_reason : '',
                     }));
                     const m01Incidences = (Array.isArray(source.incidences) ? source.incidences : []).map((item) => {
                         const label = categoryLabels[item.category] || 'Incidencia administrativa';

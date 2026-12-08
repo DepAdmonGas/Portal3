@@ -243,14 +243,20 @@ final class ChecadorController extends BaseController
                         break;
                     }
                 }
+                $originalRevision = null;
+                foreach ($revisions as $revision) {
+                    if (is_array($revision) && (int) ($revision['revision_number'] ?? 0) === 1) {
+                        $originalRevision = $revision;
+                        break;
+                    }
+                }
                 if ($currentRevision < 1 || !is_array($activeRevision)
                     || ($activeRevision['status'] ?? null) !== ($incidence['current_status'] ?? null)) {
                     $m06ReadComplete = false;
                     continue;
                 }
-                $hasValidApproval = ($incidence['scope'] ?? null) === 'WORKER'
-                    && ($incidence['category'] ?? null) === 'AUTHORIZED_LATENESS'
-                    && ($incidence['current_status'] ?? null) === 'ACTIVE'
+                $hasValidApproval = self::isEffectiveAuthorizedLateness($incidence, $workerId, $workplaceId, $date)
+                    && ($incidence['scope'] ?? null) === 'WORKER'
                     && (int) ($activeRevision['approved_by_user_id'] ?? 0) > 0;
                 if ($hasValidApproval) {
                     $authorizedLatenessCandidate = true;
@@ -265,7 +271,9 @@ final class ChecadorController extends BaseController
                     'status' => (string) ($incidence['current_status'] ?? ''),
                     'revision' => $currentRevision,
                     'authorized' => $hasValidApproval,
-                    'reason' => is_string($activeRevision['reason'] ?? null) ? $activeRevision['reason'] : null,
+                    'original_reason' => is_string($originalRevision['reason'] ?? null) ? $originalRevision['reason'] : null,
+                    'authorization_reason' => $hasValidApproval && is_string($activeRevision['reason'] ?? null)
+                        ? $activeRevision['reason'] : null,
                     'href' => '/departamento-operativo/recursos-humanos/checador/incidencias/' . $workerId . '/' . rawurlencode($date),
                 ];
             }
@@ -369,8 +377,12 @@ final class ChecadorController extends BaseController
                 $id = (int) $workerId;
                 $incidences = $result['administrative_incidences'][$id] ?? null;
                 $row['weekly_administrative_status_label'] = ChecadorAttendanceProjection::weeklyAdministrativeStatusLabel($row);
-                $row['authorized_lateness'] = is_array($incidences) && count(array_filter($incidences, static fn(mixed $item): bool =>
-                    is_array($item) && ($item['category'] ?? '') === 'AUTHORIZED_LATENESS' && ($item['current_status'] ?? '') === 'ACTIVE')) > 0;
+                $row['authorized_lateness'] = is_array($incidences) && count(array_filter(
+                    $incidences,
+                    static function (mixed $item) use ($id, $workplaceId, $date): bool {
+                        return is_array($item) && self::isEffectiveAuthorizedLateness($item, $id, $workplaceId, $date);
+                    }
+                )) > 0;
                 $rows[$id]['worker_id'] = $id;
                 $rows[$id]['name'] = (string) ($row['full_name'] ?? 'Nombre no disponible');
                 $rows[$id]['employee_number'] = trim((string) ($row['employee_number'] ?? ''));
@@ -6550,6 +6562,24 @@ final class ChecadorController extends BaseController
         return $parsed !== false
             && $parsed->format('Y-m-d') === $date
             && !array_filter(\DateTimeImmutable::getLastErrors() ?: []);
+    }
+
+    /** Shared AS01 interpretation for the scoped effective M06 incidence row. */
+    private static function isEffectiveAuthorizedLateness(array $item, int $workerId, int $workplaceId, string $date): bool
+    {
+        $range = is_array($item['date_range'] ?? null) ? $item['date_range'] : [];
+        $start = $item['start_date'] ?? $range['start_date'] ?? null;
+        $end = $item['end_date'] ?? $range['end_date'] ?? null;
+        $revision = filter_var($item['current_revision'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        return $workerId > 0 && $workplaceId > 0 && self::isCivilDate($date)
+            && (int) ($item['worker_id'] ?? 0) === $workerId
+            && (int) ($item['workplace_id'] ?? 0) === $workplaceId
+            && ($item['category'] ?? null) === 'AUTHORIZED_LATENESS'
+            && ($item['current_status'] ?? null) === 'ACTIVE'
+            && $revision !== false
+            && (!array_key_exists('scope', $item) || $item['scope'] === 'WORKER')
+            && is_string($start) && self::isCivilDate($start) && $start <= $date
+            && is_string($end) && self::isCivilDate($end) && $end >= $date;
     }
 
     private static function utcRangeSeconds(string $fromUtc, string $toUtc): ?int

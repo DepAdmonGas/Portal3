@@ -27,6 +27,7 @@ $asset = static fn(string $path): string => 'http://127.0.0.1:' . $port . '/asse
 <script src="<?= htmlspecialchars($asset($root . '/public/assets/libs/datatables.net/js/jquery.dataTables.min.js'), ENT_QUOTES, 'UTF-8') ?>"></script>
 <script src="<?= htmlspecialchars($asset($root . '/public/assets/libs/bootstrap/dist/js/bootstrap.bundle.min.js'), ENT_QUOTES, 'UTF-8') ?>"></script>
 <script src="<?= htmlspecialchars($asset($root . '/public/assets/js/core/module-station-selector.js'), ENT_QUOTES, 'UTF-8') ?>"></script>
+<link rel="stylesheet" href="<?= htmlspecialchars($asset($root . '/public/assets/libs/bootstrap/dist/css/bootstrap.min.css'), ENT_QUOTES, 'UTF-8') ?>">
 <script>window.AS01_DOM_FIXTURES = <?= $fixtures ?>;
 window.__as01Requests = []; window.__as01Errors = []; window.__as01HistoryChanges = [];
 window.addEventListener('error', event => window.__as01Errors.push(event.message || 'error'));

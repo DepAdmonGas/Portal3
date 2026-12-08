@@ -63,6 +63,14 @@
             const component = window.Alpine?.$data?.(root);
             check(Boolean(component), 'Alpine initializes the live PHP rendered root');
             check(window.jQuery?.fn?.DataTable?.version === '1.13.5', 'installed DataTables 1.13.5 is active');
+            const collision = document.createElement('span');
+            collision.className = 'd-inline-flex';
+            collision.setAttribute('x-show', 'false');
+            document.body.append(collision);
+            window.Alpine.initTree(collision);
+            await window.Alpine.nextTick();
+            check(collision.style.display === 'none' && getComputedStyle(collision).display === 'inline-flex', 'Bootstrap !important makes Alpine x-show false remain visible on d-inline-flex');
+            collision.remove();
             const tableNode = root.querySelector('[data-weekly-attendance-table]');
             const table = window.jQuery(testTableNode).DataTable({ order: [[0, 'asc']], pageLength: 25, lengthChange: true, searching: true });
             check(window.jQuery.fn.DataTable.isDataTable(tableNode), 'DataTables initializes the rendered weekly table once');
@@ -149,14 +157,37 @@
             window.__as01DetailScenario = 'active';
             window.__as01PositionId = 6;
             await component.loadDetail(101, '2026-12-07');
+            await window.Alpine.nextTick();
             check(component.detail.authorizedLateness === true, 'valid active revision shows the authorized lateness badge');
             check(component.detail.incidences.some((item) => item.categoryLabel === 'Retardo autorizado' && item.revisionLabel === 'Revisión 2'), 'badge is backed by the same visible administrative revision');
+            const authorizedBadge = Array.from(document.querySelectorAll('[data-weekly-detail-modal] .badge')).find((item) => item.textContent.trim() === 'Retardo autorizado');
+            check(Boolean(authorizedBadge) && getComputedStyle(authorizedBadge).display !== 'none', `authorized badge is rendered and visible in the actual DOM (found=${Boolean(authorizedBadge)}, display=${authorizedBadge ? getComputedStyle(authorizedBadge).display : 'absent'})`);
+            check(component.detail.incidences[0]?.originalReason === 'Original' && component.detail.incidences[0]?.authorizationReason === 'Autorizada', 'original and effective authorization reasons remain separate in the modal data');
             window.bootstrap.Modal.getOrCreateInstance(document.querySelector('[data-weekly-detail-modal]')).hide();
             window.__as01DetailScenario = 'pending';
             window.__as01PositionId = 13;
             await component.loadDetail(101, '2026-12-07');
+            await window.Alpine.nextTick();
             check(component.detail.authorizedLateness === false, 'pending incidence does not authorize the badge for Dirección');
             check(component.detail.incidences.some((item) => item.statusLabel === 'Pendiente de autorización'), 'pending administrative record remains visible');
+            check(!Array.from(document.querySelectorAll('[data-weekly-detail-modal] .badge')).some((item) => item.textContent.trim() === 'Retardo autorizado'), 'pending state removes the green badge from the actual DOM');
+            window.bootstrap.Modal.getOrCreateInstance(document.querySelector('[data-weekly-detail-modal]')).hide();
+
+            for (const scenario of ['none', 'rejected', 'revoked']) {
+                window.__as01DetailScenario = scenario;
+                window.__as01PositionId = 6;
+                await component.loadDetail(101, '2026-12-07');
+                await window.Alpine.nextTick();
+                check(component.detail.authorizedLateness === false, `${scenario} cannot authorize the badge`);
+                check(!Array.from(document.querySelectorAll('[data-weekly-detail-modal] .badge')).some((item) => item.textContent.trim() === 'Retardo autorizado'), `${scenario} leaves no green badge in the actual DOM`);
+                window.bootstrap.Modal.getOrCreateInstance(document.querySelector('[data-weekly-detail-modal]')).hide();
+            }
+
+            window.__as01DetailScenario = 'active';
+            window.__as01PositionId = 13;
+            await component.loadDetail(101, '2026-12-07');
+            await window.Alpine.nextTick();
+            check(component.detail.authorizedLateness === true && Array.from(document.querySelectorAll('[data-weekly-detail-modal] .badge')).some((item) => item.textContent.trim() === 'Retardo autorizado'), 'Dirección receives the same authorized active evidence as Encargado');
             window.bootstrap.Modal.getOrCreateInstance(document.querySelector('[data-weekly-detail-modal]')).hide();
 
             // The real selector callback posts a scope change; a denied locality keeps the old table.

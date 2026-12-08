@@ -119,6 +119,10 @@ async function run() {
         assert.equal(actual.detail?.worker_id, 101, `real controller JSON opens modal for position ${positionId}`);
         assert.equal(actual.detail?.authorizedLateness, expectedAuthorized, `${scenario} authorization state is preserved for position ${positionId}`);
         assert.equal(actual.detailError, '', 'Alpine reactive request context matches using stable scalar fields');
+        if (scenario === 'active') {
+            assert.equal(actual.detail.incidences[0]?.originalReason, 'Original', 'original M06 reason comes from the source revision');
+            assert.equal(actual.detail.incidences[0]?.authorizationReason, 'Autorizada', 'effective approval reason is retained separately');
+        }
     }
 
     const currentHeaderClasses = new Set();
@@ -168,9 +172,12 @@ async function run() {
         incidence_reasons: [{
             worker_id: 565, workplace_id: 1, start_date: '2026-12-07', end_date: '2026-12-07',
             scope: 'WORKER', category: 'AUTHORIZED_LATENESS', status: 'ACTIVE', revision: 2, authorized: true,
+            original_reason: 'No aplicar retardo se le dio permiso', authorization_reason: 'Autorizada',
         }],
     }));
     assert.equal(detail.authorizedLateness, true, 'only server-confirmed boolean authorization reaches the badge');
+    assert.equal(detail.incidences[0]?.originalReason, 'No aplicar retardo se le dio permiso', 'modal keeps the source reason');
+    assert.equal(detail.incidences[0]?.authorizationReason, 'Autorizada', 'modal keeps the current authorization reason separately');
     const missingAdministrativeEvidence = createComponent();
     detail = await load(missingAdministrativeEvidence, 565, '2026-12-07', response(565, '2026-12-07', { authorized_lateness: true }));
     assert.equal(detail.authorizedLateness, false, 'a summary flag without a matching administrative incidence cannot show the badge');

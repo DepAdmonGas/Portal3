@@ -272,7 +272,19 @@ namespace {
                 'start_date' => $date,
                 'end_date' => $date,
                 'current_status' => 'PENDING_APPROVAL',
-                'revisions' => [['revision_number' => 2, 'status' => 'PENDING_APPROVAL', 'approved_by_user_id' => null, 'reason' => 'Pendiente']],
+            'revisions' => [['revision_number' => 2, 'status' => 'PENDING_APPROVAL', 'approved_by_user_id' => null, 'reason' => 'Pendiente']],
+            ])],
+            'rejected' => [$activeLateness([
+                'start_date' => $date,
+                'end_date' => $date,
+                'current_status' => 'REJECTED',
+                'revisions' => [['revision_number' => 2, 'status' => 'REJECTED', 'approved_by_user_id' => null, 'reason' => 'Rechazada']],
+            ])],
+            'revoked' => [$activeLateness([
+                'start_date' => $date,
+                'end_date' => $date,
+                'current_status' => 'REVOKED',
+                'revisions' => [['revision_number' => 2, 'status' => 'REVOKED', 'approved_by_user_id' => null, 'reason' => 'Revocada']],
             ])],
             default => [],
         };
@@ -298,6 +310,10 @@ namespace {
         as01Assert(($readDetail([$item])['authorized_lateness'] ?? null) === false, "M06 {$status} no habilita el retardo autorizado");
     }
     as01Assert(($readDetail([$activeLateness()])['authorized_lateness'] ?? null) === true, 'M06 ACTIVE con revisión vigente aprobada y contexto exacto habilita el retardo autorizado');
+    $approvedDetail = $readDetail([$activeLateness()]);
+    as01Assert(($approvedDetail['incidence_reasons'][0]['original_reason'] ?? null) === 'Original'
+        && ($approvedDetail['incidence_reasons'][0]['authorization_reason'] ?? null) === 'Autorizada',
+        'la proyección conserva por separado el motivo fuente y el de autorización vigente');
     $GLOBALS['as01_pagination_override'] = ['total_records' => 101, 'total_pages' => 2];
     $incompleteRead = $readDetail([$activeLateness()]);
     as01Assert(($incompleteRead['authorized_lateness'] ?? null) === false
