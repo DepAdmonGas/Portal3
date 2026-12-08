@@ -693,6 +693,8 @@ $r->addRoute('GET', '/recursos-humanos/checador/reporte/colaboradores', Route::a
 $r->addRoute('GET', '/recursos-humanos/checador/reporte/data', Route::auth(['ChecadorController', 'punchReportData']));
 $r->addRoute('GET', '/recursos-humanos/checador/comparacion-nomina', Route::auth(['ChecadorController', 'payrollComparison']));
 $r->addRoute('POST', '/recursos-humanos/checador/comparacion-nomina', Route::auth(['ChecadorController', 'payrollComparison']));
+$r->addRoute('GET', '/recursos-humanos/checador/planeacion-cobertura', Route::auth(['ChecadorCoveragePlanningController', 'index']));
+$r->addRoute('POST', '/recursos-humanos/checador/planeacion-cobertura/datos', Route::auth(['ChecadorCoveragePlanningController', 'baselineData']));
 $r->addRoute('POST', '/recursos-humanos/checador/incidencias/crear', Route::auth(['ChecadorController', 'createIncidence']));
 $r->addRoute('POST', '/recursos-humanos/checador/incidencias/{uuidIncidencia:[0-9a-fA-F-]{36}}/revisiones', Route::auth(['ChecadorController', 'createIncidenceRevision']));
 $r->addRoute('POST', '/recursos-humanos/checador/incidencias/{uuidIncidencia:[0-9a-fA-F-]{36}}/resolver', Route::auth(['ChecadorController', 'lifecycleResolve']));

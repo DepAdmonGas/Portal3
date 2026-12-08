@@ -2258,6 +2258,10 @@ final class ChecadorController extends BaseController
             );
         $payrollRead = $workplaceId !== null
             && (new ChecadorPayrollComparisonReadService())->authorization($workplaceId)['allowed'];
+        $coveragePlanningRead = ChecadorCoveragePlanningController::evaluateAccess(
+            static fn(): ?object => $currentUser instanceof \App\Models\Usuario ? $currentUser : null,
+            static fn(): array => $access
+        )['allowed'];
 
         $entries = [
             [
@@ -2365,6 +2369,16 @@ final class ChecadorController extends BaseController
                 'href' => $base . '/comparacion-nomina',
                 'available' => $payrollRead,
                 'unavailable' => 'No disponible para este centro o perfil.',
+            ],
+            [
+                'label' => 'Planeación de cobertura',
+                'description' => 'Simula las necesidades de personal, horarios y cobertura operativa ante la reducción de la jornada laboral.',
+                'utility' => 'Cobertura · Personal · Simulación',
+                'action' => 'Abrir planeación',
+                'icon' => 'ti-chart-infographic',
+                'href' => $base . '/planeacion-cobertura',
+                'available' => $coveragePlanningRead,
+                'unavailable' => 'Disponible exclusivamente para Dirección de Operaciones.',
             ],
             [
                 'label' => 'Configuración',
