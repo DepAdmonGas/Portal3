@@ -135,10 +135,19 @@ $todayUtc = gmdate('Y-m-d');
                                         $markParts[] = $slotLabel . ' ' . ($slot['ambiguous'] ? 'Revisar' : $slot['time']);
                                     }
                                     $markSummary = implode(' · ', $markParts);
-                                    $hasIncident = !empty($daily['authorized_lateness']) || (int) ($daily['incidence_count'] ?? 0) > 0;
+                                    $authorizedLateness = ($daily['authorized_lateness'] ?? null) === true;
+                                    $automaticLateness = is_array($daily['automatic_lateness'] ?? null) ? $daily['automatic_lateness'] : [];
                                     $isRest = ($schedule['estado_jornada'] ?? '') === 'DAY_OFF' || ($projected['status'] ?? '') === 'rest';
                                     $secondsConfirmed = is_int($projected['seconds'] ?? null);
-                                    $unavailable = in_array($status, ['ambiguous', 'journey_unavailable', 'punches_unavailable', 'calculation_unavailable'], true);
+                                    $unavailable = in_array($status, ['ambiguous', 'review', 'pending_review', 'journey_unavailable', 'punches_unavailable', 'calculation_unavailable'], true);
+                                    $confirmedTechnicalLateness = $secondsConfirmed
+                                        && strtoupper((string) ($automaticLateness['status'] ?? '')) === 'RETARDO';
+                                    $confirmedTechnicalLatenessLabel = ($automaticLateness['justified'] ?? null) === true
+                                        ? 'Retardo justificado' : 'Retardo';
+                                    $provisionalTechnicalLateness = !$unavailable
+                                        && strtoupper((string) ($automaticLateness['status'] ?? '')) === 'PROVISIONAL'
+                                        && strtoupper((string) ($automaticLateness['provisional_indicator'] ?? '')) === 'POSIBLE_RETARDO';
+                                    $hasIncident = $authorizedLateness || (int) ($daily['incidence_count'] ?? 0) > 0;
                                     $isFuture = $date > $todayUtc;
                                     $scheduleStatus = strtoupper((string) ($schedule['estado_jornada'] ?? ''));
                                     $isUnscheduled = in_array($scheduleStatus, ['UNSCHEDULED', 'UNSCHEDULED_DAY'], true)
@@ -146,7 +155,7 @@ $todayUtc = gmdate('Y-m-d');
                                     $hasKnownSchedule = $schedule !== [] && !$isUnscheduled;
                                     $scheduleUnavailable = $schedule === [] && !$isUnscheduled;
                                     $showFutureScheduleOnly = $isFuture && !$hasMarks && $hasKnownSchedule && !$isRest
-                                        && empty($daily['authorized_lateness']) && !$hasIncident;
+                                        && !$authorizedLateness && !$hasIncident;
                                     $dayState = match (true) {
                                         $showFutureScheduleOnly => null,
                                         $isFuture && !$hasMarks && $isUnscheduled => ['Sin programación', 'bg-info-subtle border border-info-subtle text-body-emphasis', 'ti-calendar-off'],
@@ -154,7 +163,9 @@ $todayUtc = gmdate('Y-m-d');
                                         $isFuture && !$hasMarks && !$isRest => ['Pendiente', 'bg-body-secondary border text-body-emphasis', 'ti-clock'],
                                         $scheduleUnavailable && !$hasMarks && !$isRest => ['Horario no confirmado', 'bg-body-secondary border text-body-emphasis', 'ti-clock'],
                                         $daily === null => ['Pendiente', 'bg-body-secondary border text-body-emphasis', 'ti-clock'],
-                                        !empty($daily['authorized_lateness']) => ['Retardo autorizado', 'bg-success-subtle border border-success-subtle text-body-emphasis', 'ti-circle-check'],
+                                        $authorizedLateness => ['Retardo autorizado', 'bg-success-subtle border border-success-subtle text-body-emphasis', 'ti-circle-check'],
+                                        $confirmedTechnicalLateness => [$confirmedTechnicalLatenessLabel, 'bg-danger-subtle border border-danger-subtle text-body-emphasis', 'ti-alert-triangle'],
+                                        $provisionalTechnicalLateness => ['Posible retardo', 'bg-info-subtle border border-info-subtle text-body-emphasis', 'ti-info-circle'],
                                         $hasIncident => ['Incidencia', 'bg-warning-subtle border border-warning-subtle text-body-emphasis', 'ti-alert-triangle'],
                                         $isRest => ['Descanso', 'bg-primary-subtle border border-primary-subtle text-body-emphasis', 'ti-calendar-off'],
                                         $secondsConfirmed => ['Confirmado', 'bg-success-subtle border border-success-subtle text-body-emphasis', 'ti-circle-check'],
@@ -172,6 +183,7 @@ $todayUtc = gmdate('Y-m-d');
                                         <?php if ($scheduleText !== ''): ?><div class="small text-body-secondary mb-1" title="<?= $escape($scheduleText) ?>"><?= $escape($scheduleText) ?></div><?php endif; ?>
                                         <?php if ($markSummary !== ''): ?><div class="small fw-semibold mb-1"><?= $escape($markSummary) ?></div><?php endif; ?>
                                         <?php if (is_array($dayState)): ?><span class="badge checador-attendance-status-badge rounded-pill fw-semibold d-inline-flex align-items-center gap-1 <?= $escape($dayState[1]) ?>"><i class="ti <?= $escape($dayState[2]) ?>" aria-hidden="true"></i><?= $escape($dayState[0]) ?></span><?php endif; ?>
+                                        <?php if ($secondsConfirmed): ?><div class="small fw-semibold text-nowrap" aria-label="Horas trabajadas confirmadas: <?= $escape($formatSeconds($projected['seconds'])) ?>"><?= $escape($formatSeconds($projected['seconds'])) ?></div><?php endif; ?>
                                     </td>
                                 <?php endforeach; ?>
                                 <td>

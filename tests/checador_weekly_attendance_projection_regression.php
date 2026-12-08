@@ -17,6 +17,17 @@ $assert = static function (bool $condition, string $message): void {
     echo "PASS $message\n";
 };
 $assert(ChecadorWeeklyAttendanceProjection::summarize('2026-11-30', $days)['total_seconds'] === 201600, 'seven persisted definitive results sum once');
+$positiveEvidence = [
+    $make('2026-12-03', 33646), $make('2026-12-04', 23191), $make('2026-12-05', 18116),
+];
+foreach ($positiveEvidence as &$positiveJourney) {
+    $positiveJourney['source_evidence'] = ['level2_status' => 'INCOMPLETE'];
+}
+unset($positiveJourney);
+$positiveEvidenceWeek = ChecadorWeeklyAttendanceProjection::summarize('2026-11-30', $positiveEvidence);
+$assert($positiveEvidenceWeek['total_seconds'] === null && $positiveEvidenceWeek['partial_seconds'] === 74953
+    && $positiveEvidenceWeek['days']['2026-12-03']['seconds'] === 33646,
+    'positive definitive persisted journeys remain in the partial total when Level 2 is INCOMPLETE');
 $partial = $days; $partial[3]['p1_status'] = 'PENDING_SYNC_COMPLETION';
 $result = ChecadorWeeklyAttendanceProjection::summarize('2026-11-30', $partial);
 $assert($result['total_seconds'] === null && $result['days']['2026-12-03']['seconds'] === null, 'provisional pairing prevents definitive weekly total');
@@ -76,4 +87,4 @@ $assert(\App\Services\ChecadorAttendanceProjection::currentAdministrativeEvaluat
 $foreign = $days; $foreign[1]['context']['id_estacion'] = 2;
 try { ChecadorWeeklyAttendanceProjection::summarize('2026-11-30', $foreign); throw new RuntimeException('mixed station accepted'); }
 catch (InvalidArgumentException $e) { $assert($e->getMessage() === 'mixed_journey_identity', 'mixed station results are rejected'); }
-echo "RESULT: 13 PASS / 0 FAIL\n";
+echo "RESULT: 14 PASS / 0 FAIL\n";

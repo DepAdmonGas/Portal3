@@ -46,17 +46,123 @@ $checks = [
         && str_contains((string) file_get_contents(__DIR__ . '/../app/Controllers/ChecadorController.php'), "requireWeeklyJsonRequest()")
         && str_contains((string) file_get_contents(__DIR__ . '/../app/Controllers/ChecadorController.php'), 'authorizeIncidenceRead')
         && str_contains((string) file_get_contents(__DIR__ . '/../app/Controllers/ChecadorController.php'), 'ChecadorWeeklyAttendanceProjection::summarize'),
+    'table and modal consume the same persisted seconds projection' => substr_count((string) file_get_contents(__DIR__ . '/../app/Controllers/ChecadorController.php'), 'ChecadorWeeklyAttendanceProjection::summarize(') >= 2
+        && str_contains((string) file_get_contents(__DIR__ . '/../app/Controllers/ChecadorController.php'), "'confirmed_seconds' => is_int(\$dayProjection['seconds'] ?? null) ? \$dayProjection['seconds'] : null")
+        && str_contains((string) file_get_contents(__DIR__ . '/../public/assets/js/departamento-operativo/2-recursos-humanos/checador.weekly-attendance.init.js'), "'Horas confirmadas: ' + this.formatSeconds(source.confirmed_seconds)"),
     'institutional breadcrumbs and title are provided by Portal3 shell' => str_contains((string) file_get_contents(__DIR__ . '/../app/Controllers/ChecadorController.php'), "Breadcrumb::add('Asistencia semanal', '')")
         && !str_contains((string) file_get_contents(__DIR__ . '/../app/Views/layouts/departamento-operativo.php'), 'moduleStationSelectorInline'),
 ];
 foreach ($checks as $label => $ok) { if (!$ok) throw new RuntimeException($label); echo "PASS $label\n"; }
-$weeklyRows[0]['days']['2026-11-30']['weekly_administrative_status_label'] = 'Posible retardo';
+$testDate = '2026-12-05';
 $weeklyRows[0]['days']['2026-11-30']['authorized_lateness'] = false;
-ob_start();
-require __DIR__ . '/../app/Views/departamento-operativo/2-recursos-humanos/checador/weekly-attendance.php';
-$latenessHtml = (string) ob_get_clean();
-if (str_contains($latenessHtml, 'Posible retardo')) throw new RuntimeException('technical state remains in detail instead of every cell');
-echo "PASS weekly summary keeps technical detail out of repeated cells\n";
+$weeklyRows[0]['days']['2026-11-30']['incidence_count'] = 0;
+$weeklyRows[0]['days'][$testDate] = [
+    'status' => 'evaluated',
+    'schedule' => ['estado_jornada' => 'SCHEDULED', 'nombre' => 'Turno matutino', 'horario_local' => ['segmentos' => [
+        ['tipo_segmento' => 'WORK', 'hora_inicio_local' => '06:00', 'hora_fin_local' => '14:00'],
+    ]]],
+    'slots' => ['ENTRY:1' => ['time_local' => ['time' => '09:01']], 'EXIT:1' => ['time_local' => ['time' => '14:03']]],
+    'automatic_lateness' => ['status' => 'RETARDO'],
+    'authorized_lateness' => false,
+    'incidence_count' => 1,
+];
+$weeklyRows[0]['projection']['days'][$testDate] = ['status' => 'evaluated', 'seconds' => 18116];
+$weeklyRows[0]['projection']['partial_seconds'] = 74953;
+$renderTable = static function () use (&$weekStart, &$weekDates, &$weeklyRows, $selectedWorkplaceId, $selectedWorkplaceName, $moduleStationSelector, $stateMessage): string {
+    ob_start();
+    require __DIR__ . '/../app/Views/departamento-operativo/2-recursos-humanos/checador/weekly-attendance.php';
+    return (string) ob_get_clean();
+};
+$cellFor = static function (string $html, string $date): string {
+    return preg_match('/<td\\b(?=[^>]*data-weekly-detail)(?=[^>]*data-date="' . preg_quote($date, '/') . '")[^>]*>.*?<\\/td>/s', $html, $matches) === 1
+        ? $matches[0] : '';
+};
+$retardoHtml = $renderTable();
+ $retardoCell = $cellFor($retardoHtml, $testDate);
+if (!str_contains($retardoCell, '06:00–14:00') || !str_contains($retardoCell, 'E 09:01 · S 14:03')
+    || !str_contains($retardoCell, '>Retardo</span>') || !str_contains($retardoCell, '5 h 01 min')
+    || !str_contains($retardoCell, 'Horas trabajadas confirmadas: 5 h 01 min')
+    || !str_contains($retardoHtml, '20 h 49 min') || !str_contains($retardoHtml, 'Parcial')
+    || str_contains($retardoCell, 'Retardo autorizado')) {
+    throw new RuntimeException('persisted definitive lateness and seconds are not shown consistently in the weekly cell');
+}
+echo "PASS definitive persisted retardo and hours are visible directly in the cell\n";
+
+$weeklyRows[0]['days'][$testDate]['automatic_lateness'] = ['status' => 'PROVISIONAL', 'provisional_indicator' => 'POSIBLE_RETARDO'];
+$weeklyRows[0]['days'][$testDate]['status'] = 'incomplete';
+$weeklyRows[0]['projection']['days'][$testDate]['seconds'] = null;
+$provisionalHtml = $renderTable();
+ $provisionalCell = $cellFor($provisionalHtml, $testDate);
+if (!str_contains($provisionalCell, '>Posible retardo</span>') || str_contains($provisionalCell, '>Retardo</span>')
+    || str_contains($provisionalCell, 'Horas trabajadas confirmadas:')) {
+    throw new RuntimeException('provisional lateness was promoted to a definitive result or confirmed hours');
+}
+echo "PASS provisional retardo stays distinct and contributes no confirmed hours\n";
+
+$weeklyRows[0]['days'][$testDate]['automatic_lateness'] = ['status' => 'RETARDO'];
+$weeklyRows[0]['days'][$testDate]['status'] = 'incomplete';
+$weeklyRows[0]['projection']['days'][$testDate]['seconds'] = null;
+$incompleteLatenessHtml = $renderTable();
+if (str_contains($cellFor($incompleteLatenessHtml, $testDate), '>Retardo</span>')) throw new RuntimeException('incomplete journey was shown as confirmed retardo');
+echo "PASS incomplete journey cannot show definitive retardo\n";
+
+$weeklyRows[0]['days'][$testDate]['automatic_lateness'] = [];
+$weeklyRows[0]['days'][$testDate]['status'] = 'evaluated';
+$weeklyRows[0]['days'][$testDate]['incidence_count'] = 0;
+$weeklyRows[0]['projection']['days'][$testDate]['seconds'] = 28800;
+$normalHtml = $renderTable();
+ $normalCell = $cellFor($normalHtml, $testDate);
+if (!str_contains($normalCell, '>Confirmado</span>') || !str_contains($normalCell, '8 h 00 min')) {
+    throw new RuntimeException('normal confirmed journey does not show its persisted hours');
+}
+echo "PASS normal confirmed journey shows persisted hours in its cell\n";
+
+$weeklyRows[0]['days'][$testDate]['automatic_lateness'] = ['status' => 'RETARDO'];
+$weeklyRows[0]['days'][$testDate]['authorized_lateness'] = true;
+$weeklyRows[0]['projection']['days'][$testDate]['seconds'] = 23191;
+$authorizedHtml = $renderTable();
+ $authorizedCell = $cellFor($authorizedHtml, $testDate);
+if (!str_contains($authorizedCell, '>Retardo autorizado</span>') || !str_contains($authorizedCell, '6 h 26 min')) {
+    throw new RuntimeException('effective authorized lateness does not preserve the technical hours in the cell');
+}
+echo "PASS effective authorized retardo retains its persisted worked hours\n";
+
+$weeklyRows[0]['total_seconds'] = 201600;
+$weeklyRows[0]['projection']['partial_seconds'] = null;
+$definitiveTotalHtml = $renderTable();
+if (!str_contains($definitiveTotalHtml, '>Confirmado</span>') || !str_contains($definitiveTotalHtml, '56 h 00 min')) {
+    throw new RuntimeException('complete weekly persisted total is not presented as definitive');
+}
+echo "PASS definitive weekly total remains distinct from partial total\n";
+
+$effectiveIncidence = [
+    'worker_id' => 7, 'workplace_id' => 1, 'category' => 'AUTHORIZED_LATENESS',
+    'current_status' => 'ACTIVE', 'current_revision' => 2, 'scope' => 'WORKER',
+    'start_date' => $testDate, 'end_date' => $testDate,
+];
+$effectiveMethod = new ReflectionMethod(\App\Controllers\ChecadorController::class, 'isEffectiveAuthorizedLateness');
+foreach (['PENDING_APPROVAL', 'REJECTED', 'REVOKED', 'CANCELLED', 'SUPERSEDED'] as $inactiveStatus) {
+    $candidate = $effectiveIncidence;
+    $candidate['current_status'] = $inactiveStatus;
+    if ($effectiveMethod->invoke(null, $candidate, 7, 1, $testDate) !== false) {
+        throw new RuntimeException($inactiveStatus . ' incidence was treated as an effective authorization');
+    }
+}
+if ($effectiveMethod->invoke(null, $effectiveIncidence, 7, 1, $testDate) !== true) {
+    throw new RuntimeException('matching active worker incidence did not remain effective');
+}
+$wrongScope = $effectiveIncidence;
+$wrongScope['worker_id'] = 8;
+$wrongStation = $effectiveIncidence;
+$wrongStation['workplace_id'] = 2;
+$wrongDate = $effectiveIncidence;
+$wrongDate['end_date'] = '2026-12-04';
+if ($effectiveMethod->invoke(null, $wrongScope, 7, 1, $testDate) !== false
+    || $effectiveMethod->invoke(null, $wrongStation, 7, 1, $testDate) !== false
+    || $effectiveMethod->invoke(null, $wrongDate, 7, 1, $testDate) !== false) {
+    throw new RuntimeException('worker, station or effective-date mismatch authorized lateness');
+}
+echo "PASS only a matching active incidence authorizes lateness\n";
 $weekStart = (new DateTimeImmutable('next monday', new DateTimeZone('UTC')))->format('Y-m-d');
 $weekDates = \App\Services\ChecadorWeeklyScheduleService::dates($weekStart);
 ob_start();
@@ -92,4 +198,4 @@ if (str_contains($restHtml, 'Descanso programado') || !str_contains($restHtml, '
     throw new RuntimeException('rest day repeats both the schedule text and badge');
 }
 echo "PASS rest day does not repeat schedule text and badge\n";
-echo "RESULT: 17 PASS / 0 FAIL\n";
+echo "RESULT: 24 PASS / 0 FAIL\n";
