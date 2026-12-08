@@ -5,11 +5,17 @@ namespace App\Controllers;
 use App\Core\View;
 use App\Core\Breadcrumb;
 use App\Core\JsonResponse;
+use App\Core\PasswordService;
 use App\Core\Session;
 
 use App\Models\Usuario;
 use App\Models\Estacion;
 use App\Models\Puestos;
+use App\Models\Operativo\TokenTelegram;
+use App\Services\AssistedRecoveryService;
+use App\Services\RecoveryEmailService;
+use App\Services\UserCredentialsService;
+use Illuminate\Database\Capsule\Manager as Capsule;
 
 class UsuarioController extends BaseController
 {
@@ -127,8 +133,14 @@ class UsuarioController extends BaseController
 
         try {
 
+            $administratorId = (int) $this->userId();
             $idestacion = Session::get($this->filtroEstacionSessionKey());
             $idestacion = $idestacion !== null ? (int)$idestacion : null;
+
+            $columnasSeguridad = array_intersect(
+                ['two_factor_enabled', 'recovery_email_binding'],
+                Capsule::schema()->getColumnListing('tb_usuarios')
+            );
 
             $usuarios = Usuario::select([
                 'id',
@@ -138,8 +150,14 @@ class UsuarioController extends BaseController
                 'id_gas',
                 'id_puesto',
                 'usuario',
-                'estatus'
+                'estatus',
+                ...$columnasSeguridad,
             ])
+                ->addSelect(['recovery_telegram' => TokenTelegram::query()
+                    ->select('id')
+                    ->whereColumn('id_usuario', 'tb_usuarios.id')
+                    ->where('chat_id', '>', 0)
+                    ->limit(1)])
                 ->with([
                     'estacion:id,razonsocial',
                     'puesto:id,tipo_puesto'
@@ -157,7 +175,9 @@ class UsuarioController extends BaseController
                 ->orderByDesc('id')
                 ->get()
                 ->map(
-                    function ($usuario) {
+                    function ($usuario) use ($administratorId) {
+
+                        $hasTelegram = $usuario->recovery_telegram !== null;
 
                         return [
                             'id' => $usuario->id,
@@ -180,7 +200,13 @@ class UsuarioController extends BaseController
                             'puesto' =>
                             $usuario->puesto?->tipo_puesto,
 
-                            'estatus' => $usuario->estatus
+                            'autenticacion_dos_pasos' => $usuario->hasTwoFactorEnabled(),
+                            'correo_verificado' => RecoveryEmailService::isAvailable($usuario)
+                                && RecoveryEmailService::verifiedAddress($usuario) !== null,
+                            'telegram_vinculado' => $hasTelegram,
+                            'estatus' => $usuario->estatus,
+                            'recuperacion_asistida' => (int) $usuario->estatus === 0
+                                && (int) $usuario->id !== $administratorId,
                         ];
                     }
                 )
@@ -272,23 +298,7 @@ class UsuarioController extends BaseController
             return;
         }
 
-        $usuario = Usuario::select([
-            'id',
-            'nombre',
-            'email',
-            'telefono',
-            'id_gas',
-            'id_puesto',
-            'usuario',
-            'fecha_nacimiento',
-            'estado_civil',
-            'seguro_social',
-            'domicilio',
-            'fecha_ingreso',
-            'responsabilidad_sgm',
-            'estatus'
-        ])
-            ->find($id);
+        $usuario = Usuario::find($id);
 
         if (!$usuario) {
 
@@ -309,6 +319,7 @@ class UsuarioController extends BaseController
                 'nombre' => $usuario->nombre,
 
                 'email' => $usuario->email,
+                'correo_verificado' => RecoveryEmailService::verifiedAddress($usuario) !== null,
 
                 'telefono' => $usuario->telefono,
 
@@ -349,146 +360,42 @@ class UsuarioController extends BaseController
     public function crearUsuario(): void
     {
         if (!$this->tieneAccesoUsuarios()) {
-
-            JsonResponse::custom([
-                'success' => false,
-                'type' => 'error',
-                'message' => 'No autorizado.'
-            ]);
-
-            return;
+            JsonResponse::forbidden('No autorizado.');
         }
 
         try {
-
             $data = $this->requestData();
+            $this->validarDatosUsuario($data);
 
-            $error = $this->validarUsuario(
-                $data,
-                true
-            );
+            $resultado = Capsule::transaction(function () use ($data): array {
+                $errores = UserCredentialsService::validate($data);
+                if ($errores) {
+                    return ['errores' => $errores];
+                }
 
-            if ($error !== null) {
+                $usuario = new Usuario();
+                $this->asignarDatosUsuario($usuario, $data);
+                $usuario->usuario = trim($data['usuario']);
+                $usuario->email = trim((string) ($data['email'] ?? ''));
+                $usuario->firma = '';
+                $usuario->bitacora_app = 0;
+                $usuario->estatus = 0;
+                PasswordService::assign($usuario, $data['password']);
+                $usuario->save();
 
-                JsonResponse::custom([
-                    'success' => false,
-                    'type' => 'error',
-                    'message' => $error
-                ]);
+                return ['id' => $usuario->id];
+            }, 3);
 
-                return;
+            if (isset($resultado['errores'])) {
+                $errores = $resultado['errores'];
+                JsonResponse::validation(reset($errores), $errores);
             }
 
-            /**
-             * Validamos estación.
-             */
-            $estacion = Estacion::find(
-                (int) $data['id_gas']
-            );
-
-            if (!$estacion) {
-
-                JsonResponse::custom([
-                    'success' => false,
-                    'type' => 'error',
-                    'message' => 'La estación seleccionada no existe.'
-                ]);
-
-                return;
-            }
-
-            /**
-             * Validamos puesto.
-             */
-            $puesto = Puestos::find(
-                (int) $data['id_puesto']
-            );
-
-            if (!$puesto) {
-
-                JsonResponse::custom([
-                    'success' => false,
-                    'type' => 'error',
-                    'message' => 'El puesto seleccionado no existe.'
-                ]);
-
-                return;
-            }
-
-            $usuario = new Usuario();
-
-            $usuario->nombre =
-                trim((string) $data['nombre']);
-
-            $usuario->email =
-                trim((string) $data['email']);
-
-            $usuario->telefono =
-                trim((string) ($data['telefono'] ?? ''));
-
-            $usuario->id_gas =
-                (int) $data['id_gas'];
-
-            $usuario->id_puesto =
-                (int) $data['id_puesto'];
-
-            $usuario->usuario =
-                trim((string) $data['usuario']);
-
-            $usuario->password =
-                $data['password'];
-
-            $usuario->fecha_nacimiento =
-                $data['fecha_nacimiento'] ?? '';
-
-            $usuario->estado_civil =
-                trim((string) ($data['estado_civil'] ?? ''));
-
-            $usuario->seguro_social =
-                trim((string) ($data['seguro_social'] ?? ''));
-
-            $usuario->domicilio =
-                trim((string) ($data['domicilio'] ?? ''));
-
-            $usuario->fecha_ingreso =
-                $data['fecha_ingreso'] ?? '';
-
-            $usuario->responsabilidad_sgm =
-                trim((string) ($data['responsabilidad_sgm'] ?? ''));
-
-            /*
- * La firma todavía no se captura desde el formulario.
- * Se inicializa vacía para cumplir con la columna NOT NULL.
- */
-            $usuario->firma = '';
-            $usuario->bitacora_app = 0;
-
-            $usuario->estatus = 0;
-
-            $usuario->save();
-
-            JsonResponse::custom([
-                'success' => true,
-                'type' => 'success',
-                'message' => 'Usuario creado correctamente.',
-                'id' => $usuario->id
-            ]);
-        } catch (\Throwable $e) {
-
-            JsonResponse::custom([
-                'success' => false,
-                'type' => 'error',
-
-                /**
-                 * Durante desarrollo puedes usar:
-                 *
-                 * 'message' => $e->getMessage()
-                 */
-                'message' => $e->getMessage()
-            ]);
+            JsonResponse::success('Usuario creado correctamente.', $resultado);
+        } catch (\Throwable) {
+            JsonResponse::serverError('No fue posible crear el usuario.');
         }
     }
-
 
     /**
      * Actualizar usuario.
@@ -496,189 +403,61 @@ class UsuarioController extends BaseController
     public function actualizarUsuario(): void
     {
         if (!$this->tieneAccesoUsuarios()) {
-
-            JsonResponse::custom([
-                'success' => false,
-                'type' => 'error',
-                'message' => 'No autorizado.'
-            ]);
-
-            return;
+            JsonResponse::forbidden('No autorizado.');
         }
 
         try {
-
             $data = $this->requestData();
-
-            $id = isset($data['id'])
-                ? (int) $data['id']
-                : 0;
-
+            $id = (int) ($data['id'] ?? 0);
             if ($id <= 0) {
-
-                JsonResponse::custom([
-                    'success' => false,
-                    'type' => 'error',
-                    'message' => 'Usuario no válido.'
-                ]);
-
-                return;
+                JsonResponse::error('Usuario no válido.');
             }
+            $this->validarDatosUsuario($data);
 
-            $usuario = Usuario::find($id);
+            $resultado = Capsule::transaction(function () use ($id, $data): array {
+                $usuario = Usuario::query()->lockForUpdate()->find($id);
+                if ($usuario === null) {
+                    return ['estado' => 404];
+                }
 
-            if (!$usuario) {
+                $errores = UserCredentialsService::validate($data, $usuario);
+                if ($errores) {
+                    return ['errores' => $errores];
+                }
 
-                JsonResponse::custom([
-                    'success' => false,
-                    'type' => 'error',
-                    'message' => 'El usuario no existe.'
-                ]);
+                $this->asignarDatosUsuario($usuario, $data);
+                UserCredentialsService::applyUpdate($usuario, $data);
+                $usuario->save();
 
-                return;
+                return ['estado' => 200];
+            }, 3);
+
+            if (isset($resultado['errores'])) {
+                $errores = $resultado['errores'];
+                JsonResponse::validation(reset($errores), $errores);
             }
-
-            $error = $this->validarUsuario(
-                $data,
-                false,
-                $id
-            );
-
-            if ($error !== null) {
-
-                JsonResponse::custom([
-                    'success' => false,
-                    'type' => 'error',
-                    'message' => $error
-                ]);
-
-                return;
+            if ($resultado['estado'] === 404) {
+                JsonResponse::notFound('El usuario no existe.');
             }
-
-            /**
-             * Validamos estación.
-             */
-            if (
-                !Estacion::where(
-                    'id',
-                    (int) $data['id_gas']
-                )->exists()
-            ) {
-
-                JsonResponse::custom([
-                    'success' => false,
-                    'type' => 'error',
-                    'message' => 'La estación seleccionada no existe.'
-                ]);
-
-                return;
-            }
-
-            /**
-             * Validamos puesto.
-             */
-            if (
-                !Puestos::where(
-                    'id',
-                    (int) $data['id_puesto']
-                )->exists()
-            ) {
-
-                JsonResponse::custom([
-                    'success' => false,
-                    'type' => 'error',
-                    'message' => 'El puesto seleccionado no existe.'
-                ]);
-
-                return;
-            }
-
-            $usuario->nombre =
-                trim(
-                    (string) $data['nombre']
-                );
-
-            $usuario->email =
-                trim(
-                    (string) $data['email']
-                );
-
-            $usuario->telefono =
-                trim(
-                    (string) ($data['telefono'] ?? '')
-                );
-
-            $usuario->id_gas =
-                (int) $data['id_gas'];
-
-            $usuario->id_puesto =
-                (int) $data['id_puesto'];
-
-            $usuario->usuario =
-                trim(
-                    (string) $data['usuario']
-                );
-
-            $usuario->fecha_nacimiento =
-                $data['fecha_nacimiento'] ?? '';
-
-            $usuario->estado_civil =
-                trim(
-                    (string) ($data['estado_civil'] ?? '')
-                );
-
-            $usuario->seguro_social =
-                trim(
-                    (string) ($data['seguro_social'] ?? '')
-                );
-
-            $usuario->domicilio =
-                trim(
-                    (string) ($data['domicilio'] ?? '')
-                );
-
-            $usuario->fecha_ingreso =
-                $data['fecha_ingreso'] ?? '';
-
-            $usuario->responsabilidad_sgm =
-                trim(
-                    (string) ($data['responsabilidad_sgm'] ?? '')
-                );
-
-            /**
-             * Solo actualizamos contraseña
-             * si el usuario escribió una nueva.
-             */
-            if (
-                trim(
-                    (string) ($data['password'] ?? '')
-                ) !== ''
-            ) {
-
-                $usuario->password =
-                    password_hash(
-                        (string) $data['password'],
-                        PASSWORD_DEFAULT
-                    );
-            }
-
-            $usuario->save();
-
-            JsonResponse::custom([
-                'success' => true,
-                'type' => 'success',
-                'message' => 'Usuario actualizado correctamente.'
-            ]);
-        } catch (\Throwable $e) {
-
-            JsonResponse::custom([
-                'success' => false,
-                'type' => 'error',
-                'message' => 'No fue posible actualizar el usuario.'
-            ]);
+            JsonResponse::success('Usuario actualizado correctamente.');
+        } catch (\Throwable) {
+            JsonResponse::serverError('No fue posible actualizar el usuario.');
         }
     }
 
+    private function asignarDatosUsuario(Usuario $usuario, array $data): void
+    {
+        $usuario->nombre = trim((string) $data['nombre']);
+        $usuario->telefono = trim((string) ($data['telefono'] ?? ''));
+        $usuario->id_gas = (int) $data['id_gas'];
+        $usuario->id_puesto = (int) $data['id_puesto'];
+        $usuario->fecha_nacimiento = $data['fecha_nacimiento'];
+        $usuario->estado_civil = trim((string) ($data['estado_civil'] ?? ''));
+        $usuario->seguro_social = trim((string) ($data['seguro_social'] ?? ''));
+        $usuario->domicilio = trim((string) ($data['domicilio'] ?? ''));
+        $usuario->fecha_ingreso = $data['fecha_ingreso'];
+        $usuario->responsabilidad_sgm = trim((string) ($data['responsabilidad_sgm'] ?? ''));
+    }
 
     /**
      * Baja lógica.
@@ -766,15 +545,7 @@ class UsuarioController extends BaseController
      */
     private function tieneAccesoUsuarios(): bool
     {
-        return Usuario::where(
-            'id',
-            $this->userId()
-        )
-            ->where(
-                'id_puesto',
-                25
-            )
-            ->exists();
+        return AssistedRecoveryService::isAdministrator((int) $this->userId());
     }
 
     private function filtroEstacionSessionKey(): string
@@ -801,106 +572,29 @@ class UsuarioController extends BaseController
     }
 
 
-    /**
-     * Validación del formulario.
-     */
-    private function validarUsuario(
-        array $data,
-        bool $crear,
-        ?int $id = null
-    ): ?string {
-
-        $campos = [
-            'nombre' => 'Nombre',
-
-            'usuario' => 'Usuario',
-
-            'id_gas' => 'Estación',
-
-            'id_puesto' => 'Puesto',
-
-            'fecha_nacimiento' => 'Fecha de nacimiento',
-
-            'fecha_ingreso' => 'Fecha de ingreso'
-        ];
-
-        foreach ($campos as $campo => $nombre) {
-
-            if (
-                !isset($data[$campo])
-                || trim(
-                    (string) $data[$campo]
-                ) === ''
-            ) {
-
-                return
-                    "El campo {$nombre} es obligatorio.";
+    private function validarDatosUsuario(array $data): void
+    {
+        $errores = [];
+        foreach (['nombre', 'fecha_nacimiento', 'fecha_ingreso'] as $campo) {
+            if (!is_string($data[$campo] ?? null) || trim($data[$campo]) === '') {
+                $errores[$campo] = 'Este campo es obligatorio.';
             }
         }
-
-        /**
-         * Contraseña obligatoria solo al crear.
-         */
-        if (
-            $crear
-            && trim(
-                (string) ($data['password'] ?? '')
-            ) === ''
-        ) {
-
-            return 'La contraseña es obligatoria.';
+        foreach (['id_gas', 'id_puesto'] as $campo) {
+            if (!filter_var($data[$campo] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]])) {
+                $errores[$campo] = 'Selecciona una opción válida.';
+            }
+        }
+        if ($errores) {
+            JsonResponse::validation('Completa correctamente los campos obligatorios.', $errores);
         }
 
-        /**
-         * Estación válida.
-         */
-        if (
-            !is_numeric($data['id_gas'])
-            || (int) $data['id_gas'] <= 0
-        ) {
-
-            return 'Selecciona una estación válida.';
+        if (!Estacion::whereKey((int) $data['id_gas'])->exists()) {
+            JsonResponse::validation('La estación seleccionada no existe.', ['id_gas' => 'Selecciona una estación válida.']);
         }
-
-        /**
-         * Puesto válido.
-         */
-        if (
-            !is_numeric($data['id_puesto'])
-            || (int) $data['id_puesto'] <= 0
-        ) {
-
-            return 'Selecciona un puesto válido.';
+        if (!Puestos::whereKey((int) $data['id_puesto'])->exists()) {
+            JsonResponse::validation('El puesto seleccionado no existe.', ['id_puesto' => 'Selecciona un puesto válido.']);
         }
-
-        /**
-         * Usuario/login duplicado.
-         */
-        $usuarioExiste = Usuario::where(
-            'usuario',
-            trim(
-                (string) $data['usuario']
-            )
-        )
-            ->when(
-                $id,
-                function ($query) use ($id) {
-
-                    $query->where(
-                        'id',
-                        '!=',
-                        $id
-                    );
-                }
-            )
-            ->exists();
-
-        if ($usuarioExiste) {
-
-            return
-                'Ya existe un usuario con ese nombre de usuario.';
-        }
-
-        return null;
     }
+
 }

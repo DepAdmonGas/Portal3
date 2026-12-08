@@ -1,9 +1,132 @@
+<style>
+    .input-group.user-input-split {
+    display: flex;
+    align-items: stretch;
+    background-color: var(--bs-body-bg, #ffffff);
+    border: 1px solid var(--bs-border-color, #dfe3e8);
+    border-radius: 0.75rem;
+    overflow: hidden;
+    box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+/* Hover */
+.input-group.user-input-split:hover:not(.is-disabled-state):not(:focus-within) {
+    border-color: #b8c0cc;
+}
+
+/* Focus */
+.input-group.user-input-split:focus-within {
+    border-color: var(--bs-primary, #0d6efd);
+    box-shadow: 0 0 0 3.5px rgba(var(--bs-primary-rgb, 13, 110, 253), 0.12);
+}
+
+/* Zona del ícono con tono sutil y borde derecho suave */
+.input-group.user-input-split > .user-input-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 3.1rem;
+    padding: 0;
+    border: none;
+    border-right: 1px solid rgba(0, 0, 0, 0.06);
+    border-radius: 0;
+    background-color: var(--bs-tertiary-bg, #f8fafc);
+    color: var(--bs-secondary-color, #64748b);
+    font-size: 1.2rem;
+    transition:
+        background-color 0.2s ease,
+        color 0.2s ease,
+        border-color 0.2s ease;
+}
+
+.input-group.user-input-split:focus-within > .user-input-icon {
+    background-color: rgba(var(--bs-primary-rgb, 13, 110, 253), 0.08);
+    border-right-color: rgba(var(--bs-primary-rgb, 13, 110, 253), 0.2);
+    color: var(--bs-primary, #0d6efd);
+}
+
+/* Área de escritura */
+.input-group.user-input-split > .user-input-field {
+    border: none;
+    background-color: transparent;
+    box-shadow: none;
+    padding: 0.72rem 0.95rem;
+    font-size: 1rem;
+    color: var(--bs-body-color, #1e293b);
+}
+
+.input-group.user-input-split > .user-input-field::placeholder {
+    color: var(--bs-secondary-color, #94a3b8);
+    opacity: 0.8;
+}
+
+.input-group.user-input-split > .user-input-field:focus {
+    background-color: transparent;
+    box-shadow: none;
+}
+
+/* Botón ver/ocultar contraseña */
+.input-group.user-input-split > .user-input-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: none;
+    background: transparent;
+    padding: 0 0.85rem;
+    color: var(--bs-secondary-color, #64748b);
+    font-size: 1.15rem;
+    transition: color 0.2s ease;
+}
+
+.input-group.user-input-split > .user-input-toggle:hover {
+    color: var(--bs-primary, #0d6efd);
+}
+
+.input-group.user-input-split > .user-input-toggle:focus {
+    box-shadow: none;
+}
+
+/* Limpia autofill del navegador */
+.input-group.user-input-split > .user-input-field:-webkit-autofill {
+    -webkit-text-fill-color: var(--bs-body-color, #1e293b);
+    -webkit-box-shadow: 0 0 0 1000px var(--bs-body-bg, #ffffff) inset;
+}
+
+/* Estado inválido */
+.input-group.user-input-split.is-invalid-state {
+    border-color: var(--bs-danger, #dc3545);
+}
+
+.input-group.user-input-split.is-invalid-state:focus-within {
+    box-shadow: 0 0 0 3.5px rgba(var(--bs-danger-rgb, 220, 53, 69), 0.14);
+}
+
+.input-group.user-input-split.is-invalid-state > .user-input-icon,
+.input-group.user-input-split.is-invalid-state:focus-within > .user-input-icon {
+    background-color: rgba(var(--bs-danger-rgb, 220, 53, 69), 0.08);
+    border-right-color: rgba(var(--bs-danger-rgb, 220, 53, 69), 0.22);
+    color: var(--bs-danger, #dc3545);
+}
+
+.input-group.user-input-split > .user-input-field.is-invalid {
+    background-image: none;
+}
+
+/* Deshabilitado */
+.input-group.user-input-split.is-disabled-state {
+    opacity: 0.6;
+    pointer-events: none;
+}
+</style>
+
+
 <!-- Pantalla de carga -->
 <div class="loader-admongas">
     <img src="<?= asset('images/logos/logo-empresaMov.gif') ?>" alt="Cargando..." class="logo-loader-admongas" />
 </div>
 
-<div id="main-wrapper" class="auth-customizer-none">
+<div id="main-wrapper" class="auth-customizer-none" x-data="loginForm()">
     <div class="position-relative overflow-hidden radial-gradient min-vh-100 w-100">
         <div class="position-relative z-index-5">
 
@@ -32,9 +155,15 @@
 
                             </div>
 
+                            <?php if (!empty($recoveryCompleted)): ?>
+                                <div class="alert alert-success mb-4" role="status">
+                                    <strong>Contraseña actualizada.</strong> Inicia sesión con tu nueva contraseña.
+                                </div>
+                            <?php endif; ?>
+
                             <form
-                                x-data="loginForm()"
-                                @submit.prevent="login"
+                                x-show="!avanzando"
+                                @submit.prevent="login()"
                                 novalidate>
 
                                 <div class="mb-4">
@@ -42,19 +171,26 @@
                                     <label
                                         for="usuario"
                                         class="form-label">
-                                        Usuario
+                                        Usuario:
                                     </label>
 
-                                    <input
-                                        type="text"
-                                        class="form-control form-control-lg"
-                                        id="usuario"
-                                        x-model="usuario"
-                                        :class="{ 'is-invalid': errors.usuario }"
-                                        @input="errors.usuario = ''"
-                                        :disabled="loading"
-                                        autocomplete="username"
-                                        placeholder="Ingresa tu usuario">
+                <!-- Input Usuario -->
+<div class="input-group input-group-lg user-input-split"
+     :class="{ 'is-invalid-state': errors.usuario, 'is-disabled-state': loading }">
+    <span class="input-group-text user-input-icon">
+        <i class="ti ti-user" aria-hidden="true"></i>
+    </span>
+    <input type="text"
+           class="form-control user-input-field"
+           id="usuario"
+           x-model="usuario"
+           :class="{ 'is-invalid': errors.usuario }"
+           :aria-invalid="errors.usuario ? 'true' : null"
+           @input="errors.usuario = ''"
+           :disabled="loading"
+           autocomplete="username"
+           placeholder="Ingresa tu usuario">
+</div>
 
                                     <div
                                         class="invalid-feedback"
@@ -69,19 +205,35 @@
                                     <label
                                         for="password"
                                         class="form-label">
-                                        Contraseña
+                                        Contraseña:
                                     </label>
 
-                                    <input
-                                        type="password"
-                                        class="form-control form-control-lg"
-                                        id="password"
-                                        x-model="password"
-                                        :class="{ 'is-invalid': errors.password }"
-                                        @input="errors.password = ''"
-                                        :disabled="loading"
-                                        autocomplete="current-password"
-                                        placeholder="Ingresa tu contraseña">
+       <!-- Input Contraseña (con botón ver/ocultar integrado) -->
+<div class="input-group input-group-lg user-input-split"
+     x-data="{ showPass: false }"
+     :class="{ 'is-invalid-state': errors.password, 'is-disabled-state': loading }">
+    <span class="input-group-text user-input-icon">
+        <i class="ti ti-lock" aria-hidden="true"></i>
+    </span>
+    <input :type="showPass ? 'text' : 'password'"
+           class="form-control user-input-field"
+           id="password"
+           x-model="password"
+           :class="{ 'is-invalid': errors.password }"
+           :aria-invalid="errors.password ? 'true' : null"
+           @input="errors.password = ''"
+           :disabled="loading"
+           autocomplete="current-password"
+           placeholder="Ingresa tu contraseña">
+    <button type="button"
+            class="btn user-input-toggle"
+            @click="showPass = !showPass"
+            :disabled="loading"
+            :aria-label="showPass ? 'Ocultar contraseña' : 'Mostrar contraseña'"
+            tabindex="-1">
+        <i class="ti" :class="showPass ? 'ti-eye-off' : 'ti-eye'" aria-hidden="true"></i>
+    </button>
+</div>
 
                                     <div
                                         class="invalid-feedback"
@@ -89,7 +241,6 @@
                                         x-text="errors.password"></div>
 
                                 </div>
-
 
                                 <div
                                     class="d-flex align-items-center justify-content-between mb-3">
@@ -110,13 +261,14 @@
 
                                     </div>
 
-                                </div>
+                                    <a href="/recuperar-password" class="link-primary fs-3">¿Olvidaste tu contraseña?</a>
 
+                                </div>
 
                                 <button
                                     type="submit"
                                     class="btn btn-primary w-100 py-3 rounded-2 fw-semibold"
-                                    :disabled="loading">
+                                    :disabled="loading || avanzando">
 
                                     <template x-if="!loading">
 
@@ -143,46 +295,20 @@
                                 </button>
 
 
-                                <div
-                                    x-show="message"
-                                    x-transition
-                                    class="alert mt-4"
-                                    :class="{
-                                    'alert-success text-success':
-                                        type === 'success',
-
-                                    'alert-danger text-danger':
-                                        type === 'error',
-
-                                    'alert-warning text-warning':
-                                        type === 'warning'
-                                }"
-                                    role="alert">
-
-                                    <div
-                                        class="d-flex align-items-center gap-2">
-
-                                        <i
-                                            class="ti"
-                                            :class="{
-                                            'ti-circle-check':
-                                                type === 'success',
-
-                                            'ti-alert-circle':
-                                                type === 'error',
-
-                                            'ti-alert-triangle':
-                                                type === 'warning'
-                                        }"></i>
-
-                                        <span
-                                            x-text="message"></span>
-
+                                <div x-cloak x-show="message" x-transition class="alert alert-danger mt-4" role="alert">
+                                    <div class="d-flex align-items-center gap-2">
+                                        <i class="ti ti-alert-circle" aria-hidden="true"></i>
+                                        <span x-text="message"></span>
                                     </div>
-
                                 </div>
 
                             </form>
+
+                            <div x-cloak x-show="avanzando" class="alert alert-success" role="status">
+                                <span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>
+                                <span x-text="mensajeAvance"></span>
+                            </div>
+
                         </div>
                     </div>
                 </div>

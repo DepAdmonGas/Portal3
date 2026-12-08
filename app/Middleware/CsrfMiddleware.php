@@ -2,6 +2,7 @@
 namespace App\Middleware;
 
 use App\Core\CsrfToken;
+use App\Core\Session;
 
 /**
  * CsrfMiddleware - Verifica tokens CSRF en requests POST/PUT/DELETE/PATCH
@@ -41,7 +42,7 @@ class CsrfMiddleware
 
                 $this->redirectIncidenceCreateFormWithFeedback();
 
-                http_response_code(419); // 419 = Authentication Timeout (apropiado para CSRF)
+                header('HTTP/1.1 419 CSRF Token Expired', true, 419);
                 header('Content-Type: application/json');
                 echo json_encode([
                     'success' => false,
@@ -56,20 +57,23 @@ class CsrfMiddleware
         return true;
     }
 
+    private function isHtmlForm(): bool
+    {
+        $contentType = strtolower(trim(explode(';', (string) ($_SERVER['CONTENT_TYPE'] ?? ''), 2)[0]));
+        $accept = strtolower((string) ($_SERVER['HTTP_ACCEPT'] ?? ''));
+        return in_array($contentType, ['application/x-www-form-urlencoded', 'multipart/form-data'], true)
+            && strtoupper((string) ($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '')) !== 'XMLHTTPREQUEST'
+            && !str_contains($accept, 'application/json');
+    }
+
     private function redirectIncidenceCreateFormWithFeedback(): void
     {
         $method = $_SERVER['REQUEST_METHOD'] ?? '';
         $requestPath = parse_url((string) ($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH);
-        $contentType = strtolower(trim(explode(';', (string) ($_SERVER['CONTENT_TYPE'] ?? ''), 2)[0]));
-        $accept = strtolower((string) ($_SERVER['HTTP_ACCEPT'] ?? ''));
-        $isFormRequest = in_array($contentType, ['application/x-www-form-urlencoded', 'multipart/form-data'], true)
-            && array_key_exists('_csrf_token', $_POST)
-            && strtoupper((string) ($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '')) !== 'XMLHTTPREQUEST'
-            && !str_contains($accept, 'application/json');
-
         if ($method !== 'POST'
             || $requestPath !== '/departamento-operativo/recursos-humanos/checador/incidencias/crear'
-            || !$isFormRequest) {
+            || !array_key_exists('_csrf_token', $_POST)
+            || !$this->isHtmlForm()) {
             return;
         }
 
@@ -97,7 +101,7 @@ class CsrfMiddleware
             $idempotencyKey = '';
         }
 
-        \App\Core\Session::set('checador_incidence_create_feedback', [
+        Session::set('checador_incidence_create_feedback', [
             'type' => 'error',
             'message' => 'El token de seguridad venció o ya no coincide. No se registró la incidencia; conservamos los datos. Revísalos y confirma nuevamente.',
             'worker_id' => $workerId === false ? null : (int) $workerId,

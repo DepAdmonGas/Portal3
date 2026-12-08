@@ -9,13 +9,24 @@ use App\Core\JsonResponse;
 use App\Core\Auth;
 use App\Core\PasswordService;
 use App\Core\PasswordValidator;
+use App\Core\PhoneValidator;
+use App\Core\TwoFactorAuth;
+use App\Core\TwoFactorService;
 use App\Services\PerfilFotoService;
+use App\Services\RecoveryEmailService;
+use App\Services\SessionService;
+use App\Services\TokenService;
 use Throwable;
 
 use App\Models\Usuario;
+use Illuminate\Database\Capsule\Manager as Capsule;
 
 class PerfilController extends BaseController
 {
+    public function __construct(private TokenService $tokenService)
+    {
+        parent::__construct();
+    }
 
     /** Entrega la foto de perfil de un autor de comentario a usuarios autenticados. */
     public function avatarComentario(int $id): void
@@ -32,9 +43,6 @@ class PerfilController extends BaseController
     {
         $title = 'Perfil de usuario';
         $usuarioActual = Auth::user();
-        $passwordActual = (string) ($usuarioActual?->password ?? '');
-        $passwordProtegida = $passwordActual !== ''
-            && PasswordValidator::validate($passwordActual)['valid'];
 
         Breadcrumb::add('Home', '/home');
         Breadcrumb::add($title, '');
@@ -42,9 +50,15 @@ class PerfilController extends BaseController
         $data = [
             'title' => $title,
             'filtro_usuario' => $this->filtro_usuario,
-            'passwordProtegida' => $passwordProtegida,
+            'passwordCumpleRequisitos' => $this->filtro_usuario['password_cumple_requisitos'] ?? null,
+            'recoveryEmailAvailable' => RecoveryEmailService::isAvailable($usuarioActual),
+            'recoveryEmailAddress' => $usuarioActual ? RecoveryEmailService::address($usuarioActual) : null,
+            'recoveryEmailVerified' => $usuarioActual && RecoveryEmailService::verifiedAddress($usuarioActual) !== null,
+            'twoFactorAvailable' => TwoFactorService::isAvailable()
+                && (TwoFactorAuth::hasEncryptionKey() || $usuarioActual?->hasTwoFactorEnabled()),
+            'authenticatorActive' => $usuarioActual?->hasAuthenticator() ?? false,
             'fotoPerfilUrl' => PerfilFotoService::url($usuarioActual),
-            'links' => [],
+            'links' => ['css/login-verificar.css?v=9'],
             'scripts' => [
                 '/js/vendor.min.js',
                 '/libs/signature_pad/docs/js/signature_pad.umd.min.js',
@@ -70,21 +84,14 @@ class PerfilController extends BaseController
             }
 
 
-            $passwordActual = trim(
-                (string) Request::jsonInput('password_actual', '')
-            );
-
-            $passwordNueva = (string) Request::jsonInput(
-                'password_nueva',
-                ''
-            );
-
-            $passwordConfirmacion = (string) Request::jsonInput(
-                'password_confirmacion',
-                ''
-            );
+            $passwordActual = Request::jsonInput('password_actual', '');
+            $passwordNueva = Request::jsonInput('password_nueva', '');
+            $passwordConfirmacion = Request::jsonInput('password_confirmacion', '');
 
             if (
+                !is_string($passwordActual) ||
+                !is_string($passwordNueva) ||
+                !is_string($passwordConfirmacion) ||
                 $passwordActual === '' ||
                 $passwordNueva === '' ||
                 $passwordConfirmacion === ''
@@ -110,43 +117,36 @@ class PerfilController extends BaseController
                 );
             }
 
-            $usuario = Usuario::query()
-                ->find($usuarioId);
+            $error = Capsule::transaction(function () use ($usuarioId, $passwordActual, $passwordNueva): ?string {
+                $usuario = Usuario::query()->lockForUpdate()->find($usuarioId);
 
-            if (!$usuario) {
+                if (!$usuario) {
+                    return 'Usuario no encontrado.';
+                }
 
-                JsonResponse::error(
-                    'Usuario no encontrado.'
-                );
+                if (!PasswordService::verify($passwordActual, $usuario->password, $usuario->password_hash)) {
+                    return 'La contraseña actual es incorrecta.';
+                }
+
+                if (PasswordService::verify($passwordNueva, $usuario->password, $usuario->password_hash)) {
+                    return 'La nueva contraseña debe ser diferente a la contraseña actual.';
+                }
+
+                PasswordService::assign($usuario, $passwordNueva);
+                $usuario->save();
+
+                return null;
+            });
+
+            if ($error !== null) {
+                JsonResponse::error($error);
             }
 
-            if (!PasswordService::verify($passwordActual, $usuario->password)) {
-
-                JsonResponse::error(
-                    'La contraseña actual es incorrecta.'
-                );
-            }
-
-
-            if (PasswordService::verify($passwordNueva, $usuario->password)) {
-
-                JsonResponse::error(
-                    'La nueva contraseña debe ser diferente a la contraseña actual.'
-                );
-            }
-
-            /*
-            $appEnv = strtolower(trim((string) ($_ENV['APP_ENV'] ?? (getenv('APP_ENV') ?: 'prod'))));
-            $usuario->password = $appEnv === 'local'
-                ? $passwordNueva
-                : PasswordService::hash($passwordNueva);
-            */
-
-            $usuario->password = $passwordNueva;
-            $usuario->save();
+            $this->tokenService->forgetCookies();
+            SessionService::logout();
 
             JsonResponse::success(
-                'La contraseña se actualizó correctamente. Inicia sesión nuevamente.',
+                'Tu sesión se cerró por seguridad. Vuelve a ingresar con tu nueva contraseña.',
                 ['logout_required' => true]
             );
         } catch (Throwable $e) {
@@ -163,7 +163,6 @@ class PerfilController extends BaseController
         try {
             $usuarioId = $this->userId();
             $nombreUsuario = trim((string) Request::jsonInput('usuario', ''));
-            $email = trim((string) Request::jsonInput('email', ''));
             $telefono = trim((string) Request::jsonInput('telefono', ''));
 
             $errores = [];
@@ -174,16 +173,7 @@ class PerfilController extends BaseController
                 $errores['usuario'] = 'Ese nombre de usuario ya está registrado.';
             }
 
-            $longitudEmail = function_exists('mb_strlen') ? mb_strlen($email, 'UTF-8') : strlen($email);
-            if ($email !== '' && (!filter_var($email, FILTER_VALIDATE_EMAIL) || $longitudEmail > 190)) {
-                $errores['email'] = 'Escribe un correo electrónico válido.';
-            } elseif ($email !== '' && Usuario::query()
-                ->whereRaw('LOWER(TRIM(email)) = ?', [strtolower($email)])
-                ->where('id', '!=', $usuarioId)
-                ->exists()) {
-                $errores['email'] = 'Ese correo electrónico ya está registrado por otro usuario.';
-            }
-            if ($telefono !== '' && (!preg_match('/^[0-9+() .-]{7,25}$/', $telefono) || strlen(preg_replace('/\D/', '', $telefono)) < 7)) {
+            if ($telefono !== '' && !PhoneValidator::isValid($telefono)) {
                 $errores['telefono'] = 'Escribe un teléfono válido de al menos 7 dígitos.';
             }
             if ($errores) {
@@ -197,7 +187,6 @@ class PerfilController extends BaseController
 
             $cambioUsuario = (string) $usuario->usuario !== $nombreUsuario;
             $usuario->usuario = $nombreUsuario;
-            $usuario->email = $email !== '' ? $email : null;
             $usuario->telefono = $telefono !== '' ? $telefono : null;
             $usuario->save();
 
