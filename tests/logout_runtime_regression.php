@@ -9,7 +9,7 @@ function logout_assert(bool $condition, string $message): void
     }
 }
 
-function logout_request(string $method, string $path, string $sessionPath, ?string $cookie = null, ?string $csrf = null, ?string $errorLog = null): array
+function logout_request(string $method, string $path, string $sessionPath, ?string $cookie = null, ?string $csrf = null, ?string $errorLog = null, ?array $payload = null): array
 {
     $environment = [
         'REDIRECT_STATUS' => '1',
@@ -19,6 +19,8 @@ function logout_request(string $method, string $path, string $sessionPath, ?stri
         'REQUEST_URI' => $path,
         'PORTAL3_LOGOUT_SESSION_TEST_PATH' => $sessionPath,
         'PORTAL3_LOGOUT_LOG_TEST' => '/proc/portal3-logout-runtime/app.log',
+        'TEMP' => sys_get_temp_dir(),
+        'TMP' => sys_get_temp_dir(),
     ];
     if ($errorLog !== null) {
         $environment['PORTAL3_LOGOUT_ERROR_LOG_TEST'] = $errorLog;
@@ -29,11 +31,17 @@ function logout_request(string $method, string $path, string $sessionPath, ?stri
     if ($csrf !== null) {
         $environment['HTTP_X_CSRF_TOKEN'] = $csrf;
     }
+    $input = $payload === null ? '' : json_encode($payload, JSON_THROW_ON_ERROR);
+    if ($input !== '') {
+        $environment['CONTENT_TYPE'] = 'application/json';
+        $environment['CONTENT_LENGTH'] = (string) strlen($input);
+    }
 
     $process = proc_open(['php-cgi'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, dirname(__DIR__), $environment);
     if (!is_resource($process)) {
         throw new RuntimeException('Unable to start local PHP-CGI logout fixture.');
     }
+    fwrite($pipes[0], $input);
     fclose($pipes[0]);
     $raw = stream_get_contents($pipes[1]);
     $stderr = stream_get_contents($pipes[2]);
@@ -85,6 +93,18 @@ try {
     $protected = logout_request('GET', '/__test/protected', $sessionPath, $cookieHeader, errorLog: $errorLog);
     $logContents = (string) file_get_contents($errorLog);
 
+    $profileLogin = logout_request('POST', '/__test/login', $sessionPath, errorLog: $errorLog);
+    $profileCookies = logout_cookie_pairs($profileLogin['headers']);
+    $profileCookieHeader = implode('; ', array_map(static fn (string $name, string $value): string => $name . '=' . $value, array_keys($profileCookies), array_values($profileCookies)));
+    $profileCsrf = json_decode($profileLogin['body'], true, 512, JSON_THROW_ON_ERROR)['csrf'];
+    $newPassword = ['password_nueva' => 'Nueva-Sintetica#2026', 'password_confirmacion' => 'Nueva-Sintetica#2026'];
+    $invalid = logout_request('POST', '/perfil/cambiar-password', $sessionPath, $profileCookieHeader, $profileCsrf, $errorLog,
+        ['password_actual' => 'Contraseña-incorrecta#2026'] + $newPassword);
+    $updated = logout_request('POST', '/perfil/cambiar-password', $sessionPath, $profileCookieHeader, $profileCsrf, $errorLog,
+        ['password_actual' => 'Actual-Sintetica#2026'] + $newPassword);
+    $updatedData = json_decode($updated['body'], true, 512, JSON_THROW_ON_ERROR);
+    $afterUpdate = logout_request('GET', '/__test/protected', $sessionPath, $profileCookieHeader, errorLog: $errorLog);
+
     $tests = [
         'valid authenticated POST logout succeeds with an unwritable configured log path' => static function () use ($login, $logout, $logoutData): void {
             logout_assert($login['status'] === 200, 'Expected the test session to authenticate.');
@@ -113,6 +133,16 @@ try {
         'logger falls back to PHP error log when its configured path is unwritable' => static function () use ($logContents): void {
             logout_assert(str_contains($logContents, 'Logout ejecutado'), 'Expected the logout audit event in PHP error log fallback.');
         },
+        'a password change ends the session in its own successful response' => static function () use ($invalid, $updated, $updatedData, $afterUpdate): void {
+            logout_assert($invalid['status'] === 400, 'Expected rejection for the wrong current password.');
+            logout_assert($updated['status'] === 200 && ($updatedData['success'] ?? null) === true, 'Expected success with the same session after correcting the password.');
+            logout_assert(($updatedData['logout_required'] ?? null) === true && str_contains($updatedData['message'], 'sesión se cerró'), 'Expected the response to announce the completed logout.');
+            $cookies = logout_cookie_pairs($updated['headers']);
+            foreach (['PHPSESSID', 'token', 'refresh_token'] as $name) {
+                logout_assert(($cookies[$name] ?? null) === 'deleted', 'Expected password change to expire ' . $name . '.');
+            }
+            logout_assert($afterUpdate['status'] === 302, 'Expected the previous session to lose protected access.');
+        },
         'logout failure handlers do not redirect as if the session ended' => static function (): void {
             $actions = (string) file_get_contents(dirname(__DIR__) . '/public/assets/js/core/actions.alpine.js');
             $global = substr($actions, strpos($actions, 'window.performLogout'), strpos($actions, 'window.formatNum') - strpos($actions, 'window.performLogout'));
@@ -128,9 +158,10 @@ try {
             logout_assert(strpos($helper, "window.location.assign('/login')") > strpos($helper, 'response.data?.type'), 'Profile logout must redirect only after a successful server response.');
             logout_assert(!str_contains($helper, 'finally'), 'Profile logout must not redirect from finally after a failed request.');
 
-            $passwordChange = substr($profile, strpos($profile, "const logoutResponse = await axios.post('/logout'"));
-            logout_assert(strpos($passwordChange, "window.location.assign('/login')") > strpos($passwordChange, 'logoutResponse.data?.type'), 'Password-change flow must redirect only after successful logout.');
-            logout_assert(!str_contains(substr($passwordChange, 0, strpos($passwordChange, 'catch (error)')), 'finally'), 'Password-change flow must not force redirect after logout failure.');
+            $passwordStart = strpos($profile, "Alpine.data('cambiarPassword'");
+            $passwordChange = substr($profile, $passwordStart, strpos($profile, "Alpine.data('telegramToken'", $passwordStart) - $passwordStart);
+            logout_assert(!str_contains($passwordChange, "axios.post('/logout'"), 'Password change already ends the session on the server.');
+            logout_assert(strpos($passwordChange, "window.location.replace('/login')") > strpos($passwordChange, 'await Swal.fire'), 'Expected the centered confirmation before redirecting to login.');
         },
     ];
 

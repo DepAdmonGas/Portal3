@@ -61,21 +61,30 @@ return false;
 }
 
 /** Envía un correo HTML sencillo reutilizando la configuración SMTP del Portal. */
-public function sendHtml(string $to, string $subject, string $bodyHtml, string $altBody = ''): bool
+public function sendHtml(string $to, string $subject, string $bodyHtml, string $altBody = '', bool $verifyTls = false): bool
 {
-try {
-$this->mail->clearAddresses();
-$this->mail->clearAttachments();
-$this->mail->addAddress($to);
-$this->mail->Subject = $subject;
-$this->mail->Body = $bodyHtml !== '' ? $bodyHtml : $subject;
-$this->mail->AltBody = $altBody !== '' ? $altBody : trim(strip_tags($bodyHtml));
-$this->mail->send();
-return true;
-} catch (Exception $e) {
-error_log('[EmailService] Error SMTP: ' . $this->mail->ErrorInfo);
-return false;
-}
+    $originalOptions = $this->mail->SMTPOptions;
+    try {
+        if ($verifyTls) {
+            if (!in_array($this->mail->SMTPSecure, [PHPMailer::ENCRYPTION_STARTTLS, PHPMailer::ENCRYPTION_SMTPS], true)) {
+                return false;
+            }
+            $this->mail->SMTPOptions = ['ssl' => ['verify_peer' => true, 'verify_peer_name' => true, 'allow_self_signed' => false]];
+        }
+
+        $this->mail->clearAddresses();
+        $this->mail->clearAttachments();
+        $this->mail->addAddress($to);
+        $this->mail->Subject = $subject;
+        $this->mail->Body = $bodyHtml !== '' ? $bodyHtml : $subject;
+        $this->mail->AltBody = $altBody !== '' ? $altBody : trim(strip_tags($bodyHtml));
+        return $this->mail->send();
+    } catch (Exception) {
+        error_log($verifyTls ? '[EmailService] Falló un envío SMTP protegido.' : '[EmailService] Error SMTP: ' . $this->mail->ErrorInfo);
+        return false;
+    } finally {
+        $this->mail->SMTPOptions = $originalOptions;
+    }
 }
 
 public function getLastError(): string

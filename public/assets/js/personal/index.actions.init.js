@@ -10,10 +10,6 @@ document.addEventListener('alpine:init', () => {
 
         loading: false,
 
-        error: '',
-        mensajeErrorUsuario: '',
-        mensajeErrorEmail: '',
-
         modal: null,
 
         puestos: (() => {
@@ -26,12 +22,16 @@ document.addEventListener('alpine:init', () => {
         nombre: '',
         telefono: '',
         email: '',
+        correoOriginal: '',
+        correoVerificado: false,
         fecha_ingreso: '',
         id_puesto: '',
         usuario: '',
+        usuarioOriginal: '',
         password: '',
-        passwordOriginal: '',
         password_confirmacion: '',
+        mostrarPassword: false,
+        mostrarConfirmacion: false,
 
         errors: {
             nombre: false,
@@ -93,169 +93,91 @@ document.addEventListener('alpine:init', () => {
             this.id = row.id;
             this.nombre = row.nombre;
             this.telefono = row.telefono;
-            this.email = row.email;
+            this.email = row.email ?? '';
+            this.correoOriginal = this.email.trim();
+            this.correoVerificado = row.correo_verificado === true;
             this.fecha_ingreso = row.fecha_ingreso;
             this.id_puesto = row.id_puesto;
-            this.usuario = row.usuario;
-            this.password = row.password;
-            this.passwordOriginal = this.password;
+            this.usuario = row.usuario ?? '';
+            this.usuarioOriginal = this.usuario.trim();
 
             this.modal.show();
 
         },
 
-validate() {
-
-    Object.keys(this.errors).forEach(k => this.errors[k] = false);
-    this.error = '';
-    this.mensajeErrorUsuario = '';
-    this.mensajeErrorEmail = '';
-
-    let valid = true;
-
-    const required = [
-        'nombre',
-        'email',
-        'fecha_ingreso',
-        'id_puesto',
-        'usuario'
-    ];
-
-    required.forEach(field => {
-
-        if (!this[field]) {
-
-            this.errors[field] = true;
-
-            valid = false;
-
-        }
-
-    });
-
-    const errorUsuario = this.validarNombreUsuario(this.usuario);
-    if (errorUsuario) {
-        this.errors.usuario = true;
-        this.mensajeErrorUsuario = errorUsuario;
-        valid = false;
-    }
-
-    const email = String(this.email || '').trim();
-    if (!email || email.length > 190 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-        this.errors.email = true;
-        this.mensajeErrorEmail = 'Escribe un correo electrónico válido.';
-        valid = false;
-    }
-
-    const cambiarPassword = this.mode === 'create'
-        || this.password !== this.passwordOriginal;
-
-    if (cambiarPassword) {
-
-        if (!this.password) {
-
-            this.errors.password = true;
-
-            valid = false;
-
-        }
-
-        const fortaleza = this.evaluarFortalezaPassword(this.password);
-        if (!fortaleza.segura || fortaleza.label !== 'Muy fuerte') {
-            this.errors.password = true;
-            this.error = fortaleza.requisitos.join(' ')
-                || 'La contraseña debe alcanzar el nivel Muy fuerte.';
-            valid = false;
-        }
-
-        if (!this.password_confirmacion) {
-
-            this.errors.password_confirmacion = true;
-            this.error = 'Confirma la contraseña.';
-
-            valid = false;
-
-        }
-
-        if (
-            this.password &&
-            this.password_confirmacion &&
-            this.password !== this.password_confirmacion
-        ) {
-
-            this.notify(
-                'error',
-                'Las contraseñas no coinciden'
-            );
-            this.errors.password_confirmacion = true;
-            this.error = 'Las contraseñas no coinciden.';
-
-            valid = false;
-
-        }
-
-    }
-
-    return valid;
-
-},
-
-        //=========================================
-        // GUARDAR
-        //=========================================
-
-async submit() {
-
-    if (!this.validate()) {
-        this.notify('error', 'Completa los campos obligatorios');
-        return;
-    }
-
-    const payload = {
-        id: this.id,
-        nombre: this.nombre,
-        telefono: this.telefono,
-        email: this.email,
-        fecha_ingreso: this.fecha_ingreso,
-        id_puesto: this.id_puesto,
-        usuario: this.usuario.trim(),
-        password: this.password,
-        password_confirmacion: this.password_confirmacion,
-        module: document.getElementById('container').dataset.moduleStationKey || 'sasisopa'
-    };
-
-    const url = this.mode === 'create'
-        ? '/personal/create'
-        : '/personal/update';
-
-    const res = await this.createAction({
-        url,
-        data: payload,
-        table: '#table-personal',
-        onError: respuesta => {
-            const errorUsuario = respuesta?.errors?.usuario;
-            if (errorUsuario) {
-                this.errors.usuario = true;
-                this.mensajeErrorUsuario = Array.isArray(errorUsuario)
-                    ? errorUsuario.join(' ')
-                    : String(errorUsuario);
+        validate() {
+            Object.keys(this.errors).forEach(campo => this.errors[campo] = false);
+            const obligatorios = ['nombre', 'fecha_ingreso', 'id_puesto'];
+            for (const campo of obligatorios) {
+                this.errors[campo] = !String(this[campo] ?? '').trim();
             }
-            const errorEmail = respuesta?.errors?.email;
-            if (errorEmail) {
-                this.errors.email = true;
-                this.mensajeErrorEmail = Array.isArray(errorEmail)
-                    ? errorEmail.join(' ')
-                    : String(errorEmail);
+
+            const creando = this.mode === 'create';
+            const usuario = this.usuario.trim();
+            const correo = this.email.trim();
+            let mensaje = '';
+            if (creando || usuario !== this.usuarioOriginal) {
+                mensaje = this.validarNombreUsuario(usuario);
+                this.errors.usuario = Boolean(mensaje);
             }
-        }
-    });
+            if (!this.correoVerificado && (creando || correo !== this.correoOriginal)) {
+                this.errors.email = creando && !correo
+                    || Boolean(correo && (correo.length > 190 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo)));
+                if (this.errors.email) mensaje ||= 'Escribe un correo electrónico válido.';
+            }
+            if (creando || this.password !== '' || this.password_confirmacion !== '') {
+                const fortaleza = this.evaluarFortalezaPassword(this.password);
+                this.errors.password = !fortaleza.segura;
+                this.errors.password_confirmacion = this.password !== this.password_confirmacion;
+                mensaje ||= fortaleza.requisitos[0]
+                    || (this.errors.password_confirmacion ? 'Las contraseñas no coinciden.' : '');
+            }
 
-    if (res?.success) {
-        this.modal.hide();
-        this.resetModal();
-    }
+            if (Object.values(this.errors).some(Boolean)) {
+                this.notify('error', mensaje || 'Completa los campos obligatorios.');
+                return false;
+            }
+            return true;
+        },
 
-},
+        async submit() {
+            if (this.loading || !this.validate()) return;
+
+            const payload = {
+                id: this.id,
+                nombre: this.nombre,
+                telefono: this.telefono,
+                fecha_ingreso: this.fecha_ingreso,
+                id_puesto: this.id_puesto,
+                module: document.getElementById('container').dataset.moduleStationKey || 'sasisopa'
+            };
+
+            const creando = this.mode === 'create';
+            if (creando || this.usuario.trim() !== this.usuarioOriginal) payload.usuario = this.usuario.trim();
+            if (!this.correoVerificado && (creando || this.email.trim() !== this.correoOriginal)) {
+                payload.email = this.email.trim();
+            }
+            if (this.password !== '') {
+                payload.password = this.password;
+                payload.password_confirmacion = this.password_confirmacion;
+            }
+
+            const res = await this.createAction({
+                url: creando ? '/personal/create' : '/personal/update',
+                data: payload,
+                table: '#table-personal',
+                onError: respuesta => {
+                    for (const campo of ['usuario', 'email', 'password', 'password_confirmacion']) {
+                        if (respuesta?.errors?.[campo]) this.errors[campo] = true;
+                    }
+                }
+            });
+
+            if (res?.success) {
+                this.modal.hide();
+                this.resetModal();
+            }
+        },
 
         //=========================================
         // LIMPIAR
@@ -268,15 +190,16 @@ async submit() {
             this.nombre = '';
             this.telefono = '';
             this.email = '';
+            this.correoOriginal = '';
+            this.correoVerificado = false;
             this.fecha_ingreso = '';
             this.id_puesto = '';
             this.usuario = '';
+            this.usuarioOriginal = '';
             this.password = '';
-            this.passwordOriginal = '';
             this.password_confirmacion = '';
-            this.error = '';
-            this.mensajeErrorUsuario = '';
-            this.mensajeErrorEmail = '';
+            this.mostrarPassword = false;
+            this.mostrarConfirmacion = false;
 
             Object.keys(this.errors).forEach(key => {
                 this.errors[key] = false;
@@ -304,7 +227,6 @@ async submit() {
             }
 
             this.errors.usuario = false;
-            this.mensajeErrorUsuario = '';
 
         },
 
@@ -343,7 +265,6 @@ async submit() {
             this.password_confirmacion = pwd;
             this.errors.password = false;
             this.errors.password_confirmacion = false;
-            this.error = '';
 
         },
 

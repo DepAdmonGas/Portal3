@@ -26355,6 +26355,52 @@ background: var(--bs-primary-bg-subtle);
   background: #333f55;
 }
 
+.home-aviso-contrasena {
+  --aviso-azul: #1f5f9b;
+  --aviso-azul-activo: #184c7e;
+  --aviso-texto-boton: #fff;
+  --aviso-fondo: #edf6fd;
+  --aviso-borde: #c9deef;
+  color: var(--bs-body-color);
+  background: linear-gradient(110deg, var(--aviso-fondo), var(--bs-body-bg) 85%);
+  border: 1px solid var(--aviso-borde);
+  border-inline-start: 4px solid var(--aviso-azul);
+}
+
+[data-bs-theme="dark"] .home-aviso-contrasena {
+  --aviso-azul: #9bc9fa;
+  --aviso-azul-activo: #bfddfc;
+  --aviso-texto-boton: #17283d;
+  --aviso-fondo: #23364e;
+  --aviso-borde: #3b5472;
+  color: #c3d3e8;
+}
+
+.home-aviso-contrasena-icono {
+  width: 3rem;
+  height: 3rem;
+  color: var(--aviso-texto-boton);
+  background: var(--aviso-azul);
+}
+
+.home-aviso-contrasena .btn {
+  --bs-btn-color: var(--aviso-texto-boton);
+  --bs-btn-bg: var(--aviso-azul);
+  --bs-btn-border-color: var(--aviso-azul);
+  --bs-btn-hover-color: var(--aviso-texto-boton);
+  --bs-btn-hover-bg: var(--aviso-azul-activo);
+  --bs-btn-hover-border-color: var(--aviso-azul-activo);
+  --bs-btn-active-color: var(--aviso-texto-boton);
+  --bs-btn-active-bg: var(--aviso-azul-activo);
+  --bs-btn-active-border-color: var(--aviso-azul-activo);
+  min-height: 2.75rem;
+}
+
+.home-aviso-contrasena .btn:focus-visible {
+  outline: 2px solid var(--aviso-azul);
+  outline-offset: 3px;
+}
+
 /*!
 * Bootstrap  v5.3.2 (https://getbootstrap.com/)
 * Copyright 2011-2023 The Bootstrap Authors

@@ -9,6 +9,14 @@ document.addEventListener('alpine:init', () => {
             modo: 'create',
 
             modal: null,
+            modalRecuperacion: null,
+            recuperacion: null,
+            recuperacionOcupada: false,
+            correoOriginal: '',
+            correoVerificado: false,
+            usuarioOriginal: '',
+            mostrarPassword: false,
+            mostrarConfirmacion: false,
 
             filtroEstacion:
                 initialStationId
@@ -28,6 +36,7 @@ document.addEventListener('alpine:init', () => {
                 usuario: '',
 
                 password: '',
+                password_confirmacion: '',
 
                 id_gas: '',
 
@@ -49,10 +58,12 @@ document.addEventListener('alpine:init', () => {
 
             errors: {
                 nombre: false,
+                email: false,
 
                 usuario: false,
 
                 password: false,
+                password_confirmacion: false,
 
                 id_gas: false,
 
@@ -77,6 +88,17 @@ document.addEventListener('alpine:init', () => {
                         new bootstrap.Modal(
                             modalElement
                         );
+                }
+
+                const recoveryElement = document.getElementById('modalRecuperacionAsistida');
+                if (recoveryElement) {
+                    this.modalRecuperacion = new bootstrap.Modal(recoveryElement, {
+                        backdrop: 'static',
+                        keyboard: false
+                    });
+                    recoveryElement.addEventListener('hidden.bs.modal', () => {
+                        this.recuperacion = null;
+                    });
                 }
 
                 const stationSelector = document.getElementById('filtroEstacion');
@@ -195,6 +217,11 @@ document.addEventListener('alpine:init', () => {
                     this.modo = 'edit';
 
                     this.limpiarErrores();
+                    this.correoOriginal = (data.data.email ?? '').trim();
+                    this.correoVerificado = data.data.correo_verificado === true;
+                    this.usuarioOriginal = (data.data.usuario ?? '').trim();
+                    this.mostrarPassword = false;
+                    this.mostrarConfirmacion = false;
 
                     this.form = {
 
@@ -219,6 +246,7 @@ document.addEventListener('alpine:init', () => {
                          */
                         password:
                             '',
+                        password_confirmacion: '',
 
                         id_gas:
                             data.data.id_gas
@@ -294,6 +322,7 @@ document.addEventListener('alpine:init', () => {
                     usuario: '',
 
                     password: '',
+                    password_confirmacion: '',
 
                     id_gas: '',
 
@@ -312,6 +341,11 @@ document.addEventListener('alpine:init', () => {
                     responsabilidad_sgm: ''
                 };
 
+                this.correoOriginal = '';
+                this.correoVerificado = false;
+                this.usuarioOriginal = '';
+                this.mostrarPassword = false;
+                this.mostrarConfirmacion = false;
                 this.limpiarErrores();
             },
 
@@ -336,133 +370,116 @@ document.addEventListener('alpine:init', () => {
              * ----------------------------------------------------
              */
             validar() {
-
                 this.limpiarErrores();
 
-                let valido = true;
+                const requeridos = ['nombre', 'id_gas', 'id_puesto', 'fecha_nacimiento', 'fecha_ingreso'];
+                if (this.modo === 'create') requeridos.push('usuario', 'password', 'password_confirmacion');
+                for (const campo of requeridos) {
+                    this.errors[campo] = !String(this.form[campo] ?? '').trim();
+                }
 
-                const requeridos = [
-                    'nombre',
-                    'usuario',
-                    'id_gas',
-                    'id_puesto',
-                    'fecha_nacimiento',
-                    'fecha_ingreso'
+                const usuario = this.form.usuario.trim();
+                const email = this.form.email.trim();
+                let mensaje = '';
+                if ((this.modo === 'create' || usuario !== this.usuarioOriginal)
+                    && ([...usuario].length < 3 || [...usuario].length > 50 || !/^[\p{L}\p{N}._-]+$/u.test(usuario))) {
+                    this.errors.usuario = true;
+                    mensaje = 'Escribe un usuario de 3 a 50 caracteres; utiliza letras, números, punto, guion o guion bajo.';
+                }
+
+                if (!this.correoVerificado && email !== this.correoOriginal && email
+                    && (email.length > 190 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
+                    this.errors.email = true;
+                    mensaje ||= 'Escribe un correo electrónico válido.';
+                }
+
+                const password = this.form.password;
+                if (password !== '' || this.form.password_confirmacion !== '') {
+                    const errorPassword = this.fortalezaPassword.error;
+                    this.errors.password = Boolean(errorPassword);
+                    this.errors.password_confirmacion = password !== this.form.password_confirmacion;
+                    mensaje ||= errorPassword || (this.errors.password_confirmacion ? 'La confirmación de la contraseña no coincide.' : '');
+                }
+
+                if (Object.values(this.errors).some(Boolean)) {
+                    this.notify('error', mensaje || 'Completa los campos obligatorios.');
+                    return false;
+                }
+                return true;
+            },
+
+            get fortalezaPassword() {
+                const password = this.form.password;
+                const mayuscula = /[A-Z]/.test(password);
+                const minuscula = /[a-z]/.test(password);
+                const numero = /[0-9]/.test(password);
+                const simbolo = /[!@#$%^&*()_+\-=\[\]{};:'",.<>/?|\x60~]/.test(password);
+                const requisitos = [
+                    [password.length >= 8, 'La contraseña debe tener al menos 8 caracteres.'],
+                    [new TextEncoder().encode(password).length <= 128, 'La contraseña no puede superar 128 caracteres.'],
+                    [mayuscula, 'Agrega al menos una letra mayúscula.'],
+                    [minuscula, 'Agrega al menos una letra minúscula.'],
+                    [numero, 'Agrega al menos un número.'],
+                    [simbolo, 'Agrega al menos un símbolo.'],
                 ];
+                const error = requisitos.find(([cumple]) => !cumple)?.[1] || '';
 
-                requeridos.forEach(
-                    campo => {
+                let score = Math.min(30, password.length * 2);
+                if (mayuscula) score += 15;
+                if (minuscula) score += 15;
+                if (numero) score += 15;
+                if (simbolo) score += 25;
 
-                        const valor =
-                            this.form[campo];
+                const niveles = [
+                    [20, 'Muy débil', '#dc3545', 'text-danger'],
+                    [40, 'Débil', '#fd7e14', 'text-warning'],
+                    [60, 'Media', '#ffc107', 'text-warning'],
+                    [80, 'Fuerte', '#198754', 'text-success'],
+                    [100, 'Muy fuerte', '#20c997', 'text-success'],
+                ];
+                const [, label, color, textClass] = niveles.find(([maximo]) => score <= maximo);
+                return { score, label, color, textClass, error };
+            },
 
-                        if (
-                            valor === null
-                            || valor === undefined
-                            || String(valor).trim() === ''
-                        ) {
-
-                            this.errors[campo] =
-                                true;
-
-                            valido = false;
-                        }
-                    }
-                );
-
-                /**
-                 * Password obligatorio al crear.
-                 */
-                if (
-                    this.modo === 'create'
-                    && String(
-                        this.form.password || ''
-                    ).trim() === ''
-                ) {
-
-                    this.errors.password =
-                        true;
-
-                    valido = false;
+            mostrarErrorFormulario(data) {
+                for (const campo of Object.keys(this.errors)) {
+                    if (data?.errors?.[campo]) this.errors[campo] = true;
                 }
-
-                 return valido;
+                const aviso = document.createElement('span');
+                aviso.textContent = data?.message || 'No fue posible guardar el usuario.';
+                this.notify('error', aviso.innerHTML);
             },
 
-
-            validarEmail(email) {
-
-                return /^[^\s@]+@[^\s@]+\.[^\s@]+$/
-                    .test(email);
-            },
-
-
-            /**
-             * ----------------------------------------------------
-             * GUARDAR
-             * ----------------------------------------------------
-             */
             async guardar() {
-
-                if (!this.validar()) {
-
-                    this.notify(
-                        'error',
-                        'Completa correctamente los campos obligatorios'
-                    );
-
-                    return;
-                }
+                if (this.loading || !this.validar()) return;
 
                 this.loading = true;
-
                 try {
+                    const creando = this.modo === 'create';
+                    const datos = { ...this.form };
+                    if (!creando && datos.usuario.trim() === this.usuarioOriginal) delete datos.usuario;
+                    if (this.correoVerificado || (!creando && datos.email.trim() === this.correoOriginal)) delete datos.email;
+                    if (datos.password === '') {
+                        delete datos.password;
+                        delete datos.password_confirmacion;
+                    }
 
-                    const url =
-                        this.modo === 'create'
-                            ? '/usuarios/create'
-                            : '/usuarios/update';
-
-                    const { data } =
-                        await axios.post(
-                            url,
-                            this.form
-                        );
-
+                    const { data } = await axios.post(creando ? '/usuarios/create' : '/usuarios/update', datos);
                     if (!data.success) {
-
-                        this.notify(
-                            data.type || 'error',
-                            data.message
-                        );
-
+                        this.mostrarErrorFormulario(data);
                         return;
                     }
 
-                    this.notify(
-                        'success',
-                        data.message
-                    );
-
+                    this.form.password = this.form.password_confirmacion = '';
+                    this.notify('success', data.message);
                     this.modal?.hide();
-
                     this.recargarTabla();
-
                 } catch (error) {
-
-                    console.error(error);
-
-                    this.notify(
-                        'error',
-                        'No fue posible guardar el usuario'
-                    );
-
+                    this.mostrarErrorFormulario(error.response?.data);
                 } finally {
-
                     this.loading = false;
                 }
             },
-
 
             /**
              * ----------------------------------------------------
@@ -567,6 +584,12 @@ document.addEventListener('alpine:init', () => {
                     'click',
                     event => {
 
+                        const recovery = event.target.closest('.btn-recovery');
+                        if (recovery) {
+                            this.abrirRecuperacion(Number(recovery.dataset.id));
+                            return;
+                        }
+
                         const editar =
                             event.target.closest(
                                 '.btn-edit'
@@ -617,6 +640,103 @@ document.addEventListener('alpine:init', () => {
                         }
                     }
                 );
+            },
+
+            async abrirRecuperacion(id) {
+                if (!Number.isInteger(id) || id <= 0 || this.recuperacionOcupada) return;
+
+                this.recuperacionOcupada = true;
+                try {
+                    const { data } = await axios.get('/usuarios/recuperacion/' + id);
+                    this.recuperacion = {
+                        id: id,
+                        nombre: data.nombre,
+                        verificada: false,
+                        resultado: null,
+                        error: '',
+                        urlCanje: '',
+                        avisoCopia: '',
+                        correo: '',
+                        correoIntentado: false,
+                        avisoCorreo: '',
+                        errorCorreo: false
+                    };
+                    this.modalRecuperacion?.show();
+                } catch (error) {
+                    this.notify('error', error.response?.data?.message || 'No fue posible consultar la recuperación.');
+                } finally {
+                    this.recuperacionOcupada = false;
+                }
+            },
+
+            async registrarRecuperacion() {
+                const cuenta = this.recuperacion;
+                if (!cuenta?.verificada || cuenta.resultado || this.recuperacionOcupada) return;
+
+                this.recuperacionOcupada = true;
+                cuenta.error = '';
+                try {
+                    const { data } = await axios.post('/usuarios/recuperacion/' + cuenta.id, {
+                        identidad_verificada: true
+                    });
+                    cuenta.urlCanje = data.url_canje || new URL('/recuperacion-asistida', window.location.origin).href;
+                    cuenta.resultado = data;
+                } catch (error) {
+                    cuenta.error = error.response?.data?.message || 'No fue posible registrar la recuperación.';
+                } finally {
+                    this.recuperacionOcupada = false;
+                }
+            },
+
+            async copiarUrlRecuperacion() {
+                const cuenta = this.recuperacion;
+                const input = this.$refs.urlRecuperacion;
+                if (!cuenta?.urlCanje || !input) return;
+
+                try {
+                    if (navigator.clipboard?.writeText) {
+                        await navigator.clipboard.writeText(cuenta.urlCanje);
+                        cuenta.avisoCopia = 'URL copiada.';
+                        return;
+                    }
+                } catch (_) {
+                    // En HTTP o con permisos restringidos, usar el campo seleccionable.
+                }
+
+                input.focus();
+                input.select();
+                try {
+                    if (document.execCommand('copy')) {
+                        cuenta.avisoCopia = 'URL copiada.';
+                        return;
+                    }
+                } catch (_) {
+                    // La selección permite copiar manualmente.
+                }
+                cuenta.avisoCopia = 'URL seleccionada. Copia el texto con Ctrl+C.';
+            },
+
+            async enviarRecuperacionPorCorreo() {
+                const cuenta = this.recuperacion;
+                if (!cuenta?.resultado?.codigo || !cuenta.correo.trim() || cuenta.correoIntentado || this.recuperacionOcupada) return;
+
+                this.recuperacionOcupada = true;
+                cuenta.avisoCorreo = '';
+                try {
+                    const { data } = await axios.post('/usuarios/recuperacion/' + cuenta.id + '/correo', {
+                        correo: cuenta.correo.trim(),
+                        codigo: cuenta.resultado.codigo
+                    });
+                    cuenta.correoIntentado = true;
+                    cuenta.errorCorreo = false;
+                    cuenta.avisoCorreo = data.message;
+                } catch (error) {
+                    cuenta.correoIntentado = error.response?.data?.correo_intentado === true;
+                    cuenta.errorCorreo = true;
+                    cuenta.avisoCorreo = error.response?.data?.message || 'No se pudo confirmar el envío.';
+                } finally {
+                    this.recuperacionOcupada = false;
+                }
             },
 
 

@@ -4,8 +4,16 @@ declare(strict_types=1);
 
 namespace App\Core;
 
+use App\Models\Usuario;
+
 final class PasswordService
 {
+    private const HASH_OPTIONS = [
+        'memory_cost' => 19456,
+        'time_cost' => 2,
+        'threads' => 1,
+    ];
+
     /**
      * Verifica una contraseña.
      *
@@ -17,10 +25,15 @@ final class PasswordService
      */
     public static function verify(
         string $plainPassword,
-        ?string $storedPassword
+        ?string $storedPassword,
+        ?string $passwordHash = null
     ): bool {
 
-        if (empty($storedPassword)) {
+        if ($passwordHash !== null) {
+            return self::isHash($passwordHash) && password_verify($plainPassword, $passwordHash);
+        }
+
+        if ($storedPassword === null || $storedPassword === '') {
             return false;
         }
 
@@ -48,8 +61,30 @@ final class PasswordService
 
         return password_hash(
             $password,
-            PASSWORD_DEFAULT
+            PASSWORD_ARGON2ID,
+            self::HASH_OPTIONS
         );
+    }
+
+    public static function assign(Usuario $usuario, string $password): void
+    {
+        $usuario->password_hash = self::hash($password);
+
+        if (!$usuario->exists) {
+            // La columna anterior es obligatoria en el esquema actual.
+            $usuario->password = '';
+        } else {
+            $usuario->auth_version = $usuario->getConnection()->raw('auth_version + 1');
+        }
+    }
+
+    public static function isPilotUser(int $id): bool
+    {
+        $configuredIds = $_ENV['PASSWORD_HASH_PILOT_USER_IDS']
+            ?? (getenv('PASSWORD_HASH_PILOT_USER_IDS') ?: '');
+        $ids = array_map('trim', explode(',', $configuredIds));
+
+        return $id > 0 && in_array((string) $id, $ids, true);
     }
 
     /**
@@ -65,7 +100,8 @@ final class PasswordService
 
         return password_needs_rehash(
             $hash,
-            PASSWORD_DEFAULT
+            PASSWORD_ARGON2ID,
+            self::HASH_OPTIONS
         );
     }
 
@@ -87,7 +123,7 @@ final class PasswordService
         ?string $password
     ): bool {
 
-        if ($password === null) {
+        if ($password === null || $password === '') {
             return false;
         }
 

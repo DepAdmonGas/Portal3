@@ -1,15 +1,369 @@
-﻿document.addEventListener('alpine:init', () => {
+document.addEventListener('alpine:init', () => {
+
+    Alpine.data('twoFactorSettings', (activo) => ({
+        activo,
+        configuracion: null,
+        password: '',
+        codigo: '',
+        respaldo: [],
+        error: '',
+        erroresCampos: {},
+        ocupado: false,
+        renovando: false,
+        completa: false,
+        requierePassword: false,
+        metodosRevocacion: [],
+        canalRevocacion: '',
+        codigoEnviado: false,
+
+        get listo() {
+            return this.activo || this.configuracion !== null;
+        },
+
+        init() {
+            this.$refs.twoFactorModal?.addEventListener('shown.bs.modal', () => {
+                if (!this.activo && this.configuracion) this.$refs.setupCode?.focus();
+            });
+            this.$refs.twoFactorModal?.addEventListener('hidden.bs.modal', () => {
+                this.configuracion = null;
+                this.password = this.codigo = this.error = '';
+                this.erroresCampos = {};
+                this.respaldo = [];
+                this.completa = false;
+                this.requierePassword = false;
+                this.metodosRevocacion = [];
+                this.canalRevocacion = '';
+                this.codigoEnviado = false;
+            });
+        },
+
+        async abrir() {
+            if (this.ocupado || this.completa) return;
+
+            bootstrap.Modal.getOrCreateInstance(this.$refs.twoFactorModal, { backdrop: 'static', keyboard: false }).show();
+            if (this.activo) {
+                await this.cargarRevocacion();
+            } else if (!this.configuracion) {
+                await this.preparar();
+            }
+        },
+
+        async cargarRevocacion() {
+            this.ocupado = true;
+            this.error = '';
+            try {
+                const { data } = await axios.post('/perfil/2fa/desactivar', { accion: 'metodos' });
+                this.metodosRevocacion = data.metodos;
+            } catch (error) {
+                this.mostrarError(error.response?.data?.message || 'No se pudieron consultar los métodos de verificación.');
+            } finally {
+                this.ocupado = false;
+            }
+        },
+
+        async enviarCodigoRevocacion() {
+            if (this.ocupado || !['correo', 'telegram'].includes(this.canalRevocacion)) return;
+            if (!this.password) {
+                this.erroresCampos.password = true;
+                this.mostrarError('Ingresa tu contraseña actual para solicitar el código.');
+                this.$refs.setupPassword?.focus();
+                return;
+            }
+            this.ocupado = true;
+            this.codigo = this.error = '';
+            this.erroresCampos = {};
+            try {
+                await axios.post('/perfil/2fa/desactivar', {
+                    accion: 'enviar',
+                    canal: this.canalRevocacion,
+                    password_actual: this.password,
+                });
+                this.codigoEnviado = true;
+                this.$nextTick(() => this.$refs.setupCode?.focus());
+            } catch (error) {
+                if (error.response?.status !== 429) this.codigoEnviado = false;
+                if (error.response?.status === 422) this.erroresCampos.password = true;
+                this.mostrarError(error.response?.data?.message || 'No se pudo enviar el código.');
+            } finally {
+                this.ocupado = false;
+            }
+        },
+
+        get puedeRevocar() {
+            return this.canalRevocacion === 'respaldo' || this.codigoEnviado;
+        },
+
+        get metodosRevocacionDisponibles() {
+            return this.metodosRevocacion.filter(metodo => metodo.disponible);
+        },
+
+        mostrarError(mensaje) {
+            this.error = mensaje;
+            if (this.activo || this.configuracion) return;
+            const aviso = document.createElement('span');
+            aviso.textContent = mensaje;
+            Notify.error(aviso.innerHTML);
+        },
+
+        async preparar(renovar = false) {
+            if (this.ocupado) return;
+
+            const password = this.password;
+            this.ocupado = true;
+            this.renovando = renovar;
+            this.codigo = this.error = '';
+            this.erroresCampos = {};
+            try {
+                const { data } = await axios.post('/perfil/2fa/preparar', { password_actual: password, renovar });
+                this.configuracion = data;
+                this.requierePassword = false;
+                this.$nextTick(() => this.$refs.setupCode?.focus());
+            } catch (error) {
+                const data = error.response?.data;
+                if (data?.requiere_password) {
+                    this.configuracion = null;
+                    this.requierePassword = true;
+                    if (password) {
+                        this.erroresCampos.password = true;
+                        this.mostrarError(data.message || 'La contraseña actual es incorrecta.');
+                    }
+                    this.$nextTick(() => this.$refs.setupPassword?.focus());
+                } else {
+                    this.mostrarError(data?.message || 'No se pudo preparar la configuración.');
+                }
+            } finally {
+                this.password = '';
+                this.ocupado = false;
+                this.renovando = false;
+            }
+        },
+
+        actualizarCodigoAutenticador(event) {
+            this.codigo = event.target.value.replace(/[^0-9]/g, '').slice(0, 6);
+            event.target.value = this.codigo;
+            this.erroresCampos.codigo = false;
+            this.error = '';
+        },
+
+        async guardar() {
+            if (this.ocupado || this.completa) return;
+
+            const preparando = !this.activo && this.requierePassword;
+            if (!preparando && !this.listo) return;
+            if (this.activo && !this.puedeRevocar) {
+                await this.enviarCodigoRevocacion();
+                return;
+            }
+
+            this.error = '';
+            const codigo = this.codigo.trim();
+            this.erroresCampos = {
+                password: (preparando || this.activo) && !this.password,
+                codigo: !preparando && !codigo,
+            };
+            if (this.erroresCampos.password || this.erroresCampos.codigo) {
+                this.mostrarError('Completa los campos obligatorios.');
+                (this.erroresCampos.password ? this.$refs.setupPassword : this.$refs.setupCode)?.focus();
+                return;
+            }
+
+            if (preparando) {
+                await this.preparar();
+                return;
+            }
+
+            const usaRespaldo = this.activo && this.canalRevocacion === 'respaldo';
+            const formato = usaRespaldo ? /^[A-Za-z0-9]{4}-?[A-Za-z0-9]{4}$/ : /^[0-9]{6}$/;
+            if (!formato.test(codigo)) {
+                this.erroresCampos.codigo = true;
+                this.mostrarError(usaRespaldo ? 'Ingresa un código de respaldo válido.' : 'Ingresa los seis dígitos de tu código.');
+                this.$refs.setupCode?.focus();
+                return;
+            }
+
+            this.ocupado = true;
+            try {
+                const action = this.activo ? 'desactivar' : 'activar';
+                const payload = { codigo };
+                if (this.activo) {
+                    payload.password_actual = this.password;
+                    payload.accion = 'confirmar';
+                    payload.canal = this.canalRevocacion;
+                } else {
+                    payload.configuracion_id = this.configuracion.configuracion_id;
+                }
+                const { data } = await axios.post('/perfil/2fa/' + action, payload);
+
+                if (this.activo) {
+                    this.completa = true;
+                    bootstrap.Modal.getInstance(this.$refs.twoFactorModal)?.hide();
+                    await Swal.fire({
+                        icon: 'success',
+                        title: 'Autenticador revocado',
+                        text: 'Se cerró tu sesión. Puedes volver a entrar por correo, Telegram o con un código de respaldo disponible.',
+                        confirmButtonText: 'Volver a iniciar sesión',
+                    });
+                    window.location.assign('/login');
+                    return;
+                }
+
+                this.configuracion = null;
+                this.respaldo = data.codigos_respaldo;
+                this.completa = true;
+            } catch (error) {
+                const reiniciar = error.response?.data?.reiniciar;
+                if (!this.activo && error.response?.status === 422 && !reiniciar) {
+                    this.erroresCampos.codigo = true;
+                    this.$nextTick(() => this.$refs.setupCode?.select());
+                }
+                if (reiniciar) this.configuracion = null;
+                this.mostrarError(error.response?.data?.message || 'No se pudo guardar la configuración.');
+                if (error.response?.data?.caducado) this.codigoEnviado = false;
+            } finally {
+                if (!this.activo || this.completa) this.password = '';
+                if (this.completa) this.codigo = '';
+                this.ocupado = false;
+            }
+        },
+    }));
+
+    Alpine.data('recoveryEmailSettings', () => ({
+        paso: '',
+        correo: '',
+        correoNuevo: '',
+        verificado: false,
+        ocupado: false,
+        password: '',
+        codigo: '',
+        mensaje: '',
+        error: '',
+        erroresCampos: {},
+        init() {
+            this.correo = this.$root.dataset.recoveryEmail || '';
+            this.verificado = this.$root.dataset.recoveryVerified === '1';
+            const modal = this.$refs.recoveryEmailModal;
+            modal?.addEventListener('shown.bs.modal', () => {
+                (this.verificado ? this.$refs.recoveryEmailPassword : this.$refs.recoveryEmailAddress).focus();
+            });
+            modal?.addEventListener('hidden.bs.modal', () => {
+                if (this.paso) this.limpiar();
+                this.paso = '';
+                this.$nextTick(() => this.$refs.recoveryEmailTrigger.focus());
+            });
+        },
+        abrir() {
+            this.limpiar();
+            this.correoNuevo = this.correo;
+            this.paso = this.verificado ? 'revocar' : 'enviar';
+            bootstrap.Modal.getOrCreateInstance(this.$refs.recoveryEmailModal).show();
+        },
+        limpiar() {
+            this.password = '';
+            this.codigo = '';
+            this.mensaje = '';
+            this.error = '';
+            this.erroresCampos = {};
+        },
+        validarCampos() {
+            const errores = {};
+            const avisoObligatorio = 'Completa los campos obligatorios.';
+            if (this.paso === 'enviar') {
+                const correo = this.correoNuevo.trim();
+                if (!correo) {
+                    errores.correo = avisoObligatorio;
+                } else if (correo.length > 190 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo)) {
+                    errores.correo = 'Escribe un correo electrónico válido.';
+                }
+            }
+            if (this.paso === 'enviar' || this.paso === 'revocar') {
+                if (!this.password) {
+                    errores.password = avisoObligatorio;
+                } else if (this.password.length > 128) {
+                    errores.password = 'La contraseña debe tener como máximo 128 caracteres.';
+                }
+            }
+            if (this.paso === 'verificar') {
+                const codigo = this.codigo.trim();
+                if (!codigo) {
+                    errores.codigo = avisoObligatorio;
+                } else if (!/^[0-9a-fA-F]{32}$/.test(codigo)) {
+                    errores.codigo = 'El código debe tener 32 caracteres, con números y letras de la A a la F.';
+                }
+            }
+
+            this.erroresCampos = errores;
+            const avisos = Object.values(errores);
+            if (!avisos.length) return true;
+
+            this.error = avisos.includes(avisoObligatorio) ? avisoObligatorio : avisos[0];
+            Notify.error(this.error);
+            const primerCampo = [
+                errores.correo && this.$refs.recoveryEmailAddress,
+                errores.password && this.$refs.recoveryEmailPassword,
+                errores.codigo && this.$refs.recoveryEmailCode,
+            ].find(Boolean);
+            primerCampo?.focus();
+            return false;
+        },
+        async procesar() {
+            if (this.ocupado || !this.paso) return;
+            this.error = '';
+            if (!this.validarCampos()) return;
+            this.ocupado = true;
+            const accion = this.paso;
+            const datos = { password_actual: this.password };
+            if (accion === 'enviar') datos.correo = this.correoNuevo;
+            this.password = '';
+            try {
+                const { data } = await axios.post('/perfil/correo-recuperacion/' + accion,
+                    accion === 'verificar' ? { codigo: this.codigo } : datos);
+                if (accion === 'enviar') {
+                    this.mensaje = data.message;
+                    this.paso = 'verificar';
+                    this.$nextTick(() => this.$refs.recoveryEmailCode.focus());
+                } else {
+                    this.verificado = accion === 'verificar';
+                    this.paso = '';
+                    this.limpiar();
+                    if (this.verificado) {
+                        this.correo = data.correo;
+                        this.$dispatch('correo-perfil-verificado', { correo: this.correo });
+                    }
+                    const modal = this.$refs.recoveryEmailModal;
+                    modal.addEventListener('hidden.bs.modal', () => {
+                        this.$nextTick(() => Swal.fire({
+                            icon: 'success',
+                            title: 'Correo de recuperación',
+                            text: data.message,
+                            confirmButtonText: 'Aceptar'
+                        }));
+                    }, { once: true });
+                    bootstrap.Modal.getInstance(modal)?.hide();
+                }
+            } catch (error) {
+                this.mensaje = '';
+                this.error = error.response?.data?.message || 'No fue posible completar la operación. Inténtalo de nuevo.';
+                const aviso = document.createElement('span');
+                aviso.textContent = this.error;
+                Notify.error(aviso.innerHTML);
+            } finally {
+                this.ocupado = false;
+            }
+        },
+    }));
 
     Alpine.data('perfilPage', () => ({
         modalPerfil: null, modalInfoPersonal: null, modalFotoCropper: null, guardandoPerfil: false, guardandoInfoPersonal: false, guardandoFirma: false, eliminandoFirma: false, guardandoFotoPerfil: false, eliminandoFotoPerfil: false, errorFotoPerfil: '',
         imagenFotoCrop: null, urlFotoCrop: '', zoomFotoCrop: 1, xFotoCrop: 0, yFotoCrop: 0, escalaFotoCrop: 1, arrastrandoFotoCrop: false, ultimoPuntoFotoCrop: null, fotoPersonalizada: false,
-        erroresPerfil: { email: '', telefono: '', usuario: '' },
-        formPerfil: { email: '', telefono: '', usuario: '' },
+        erroresPerfil: { telefono: '', usuario: '' },
+        formPerfil: { telefono: '', usuario: '' },
+        correoPerfil: '',
         infoPersonal: { nombre: '', fecha_nacimiento: '', estado_civil: '', seguro_social: '', domicilio: '' },
         formInfoPersonal: { nombre: '', fecha_nacimiento: '', estado_civil: '', seguro_social: '', domicilio: '' },
         erroresInfoPersonal: { nombre: '', fecha_nacimiento: '', estado_civil: '', seguro_social: '', domicilio: '' },
         modoFirma: 'pad', editorFirmaAbierto: false, firmaPad: null, archivoFirma: null, vistaPreviaFirma: '', errorFirma: '',
         init() {
+            this.correoPerfil = (this.$root.dataset.profileEmail || '').trim();
             this.modalPerfil = new bootstrap.Modal(this.$refs.modalPerfil);
             this.modalInfoPersonal = new bootstrap.Modal(this.$refs.modalInfoPersonal);
             this.modalFotoCropper = new bootstrap.Modal(this.$refs.modalFotoCropper);
@@ -49,8 +403,8 @@
             document.querySelectorAll('.profile-avatar').forEach((avatar) => { avatar.src = url; });
         },
         abrirModalPerfil() {
-            this.erroresPerfil = { email: '', telefono: '', usuario: '' };
-            this.formPerfil = { email: this.$root.dataset.profileEmail || '', telefono: this.$root.dataset.profilePhone || '', usuario: this.$root.dataset.profileUsername || '' };
+            this.erroresPerfil = { telefono: '', usuario: '' };
+            this.formPerfil = { telefono: this.$root.dataset.profilePhone || '', usuario: this.$root.dataset.profileUsername || '' };
             this.modalPerfil.show();
         },
         abrirModalInfoPersonal() {
@@ -96,11 +450,10 @@
             }
         },
         async guardarPerfil() {
-            this.erroresPerfil = { email: '', telefono: '', usuario: '' };
+            this.erroresPerfil = { telefono: '', usuario: '' };
             const usuario = this.formPerfil.usuario.trim();
             if (!usuario) { this.erroresPerfil.usuario = 'El usuario es obligatorio.'; Notify.error(this.erroresPerfil.usuario); return; }
             if (usuario.length < 3 || usuario.length > 50 || !/^[\p{L}\p{N}._-]+$/u.test(usuario)) { this.erroresPerfil.usuario = 'Escribe un usuario válido de 3 a 50 caracteres.'; Notify.error(this.erroresPerfil.usuario); return; }
-            if (this.formPerfil.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(this.formPerfil.email)) { this.erroresPerfil.email = 'Escribe un correo electrónico válido.'; Notify.error(this.erroresPerfil.email); return; }
             this.guardandoPerfil = true;
             try {
                 const { data } = await axios.post('/perfil/actualizar-datos', { ...this.formPerfil, usuario });
@@ -591,7 +944,7 @@
 
         async guardar() {
 
-            if (!this.validar()) {
+            if (this.guardando || !this.validar()) {
                 return;
             }
 
@@ -599,9 +952,10 @@
 
             this.limpiarErrores();
 
+            let mensaje;
             try {
 
-                const response = await axios.post(
+                const { data } = await axios.post(
                     '/perfil/cambiar-password',
                     {
                         password_actual:
@@ -615,13 +969,13 @@
                     }
                 );
 
-                this.modal.hide();
-                Notify.success(response.data.message || 'Contraseña actualizada. Inicia sesión de nuevo.');
-                const logoutResponse = await axios.post('/logout', {});
-                if (logoutResponse.data?.type !== 'success' && logoutResponse.data?.success !== true) {
-                    throw new Error(logoutResponse.data?.message || 'No fue posible cerrar la sesión.');
+                if (data?.success !== true) {
+                    this.errorGeneral = data?.message || 'No fue posible actualizar la contraseña.';
+                    Notify.error(this.errorGeneral);
+                    this.guardando = false;
+                    return;
                 }
-                window.location.assign('/login');
+                mensaje = data.message || 'Tu sesión se cerró por seguridad. Vuelve a ingresar con tu nueva contraseña.';
 
             } catch (error) {
 
@@ -651,10 +1005,29 @@
                     'No fue posible actualizar la contraseña.';
                 Notify.error(this.errorGeneral);
 
-            } finally {
-
                 this.guardando = false;
+                return;
             }
+
+            if (this.$refs.modal.classList.contains('show')) {
+                await new Promise((resolve) => {
+                    this.$refs.modal.addEventListener('hidden.bs.modal', resolve, { once: true });
+                    this.modal.hide();
+                });
+            }
+
+            if (typeof Swal !== 'undefined') {
+                await Swal.fire({
+                    icon: 'success',
+                    title: 'Contraseña actualizada',
+                    text: mensaje,
+                    confirmButtonText: 'Ir a iniciar sesión',
+                    allowOutsideClick: false,
+                    allowEscapeKey: false,
+                    returnFocus: false,
+                });
+            }
+            window.location.replace('/login');
         }
 
     }));
@@ -666,6 +1039,10 @@
         consultando: false,
         generando: false,
         revocando: false,
+        passwordRevocacion: '',
+        errorRevocacion: '',
+        passwordRevocacionInvalida: false,
+        modalRevocacionListo: false,
         enviando: false,
 
         estado: 'sin-registro',
@@ -686,6 +1063,19 @@
 
         init() {
 
+            const modal = this.$refs.telegramRevokeModal;
+            modal.addEventListener('shown.bs.modal', () => {
+                this.modalRevocacionListo = true;
+                this.$refs.telegramRevokePassword.focus();
+            });
+            modal.addEventListener('hide.bs.modal', () => {
+                this.modalRevocacionListo = false;
+            });
+            modal.addEventListener('hidden.bs.modal', () => {
+                this.passwordRevocacion = this.errorRevocacion = '';
+                this.passwordRevocacionInvalida = false;
+                this.$refs.telegramRevokeTrigger?.focus();
+            });
             this.cargar();
             this._poll = setInterval(() => {
                 if (this._cargaExitosa) this.cargar(false);
@@ -817,55 +1207,49 @@
 
 
         revocar() {
+            if (this.revocando) return;
 
-            if (this.revocando) {
+            bootstrap.Modal.getOrCreateInstance(this.$refs.telegramRevokeModal).show();
+        },
+
+        async confirmarRevocacion() {
+            if (this.revocando || !this.modalRevocacionListo) return;
+
+            this.errorRevocacion = '';
+            this.passwordRevocacionInvalida = false;
+            if (!this.passwordRevocacion) {
+                this.passwordRevocacionInvalida = true;
+                this.errorRevocacion = 'Ingresa tu contraseña actual.';
+                this.$refs.telegramRevokePassword.focus();
                 return;
             }
 
-            Swal.fire({
-                icon: 'warning',
-                title: '¿Deseas revocar el acceso a tu dispositivo móvil?',
-                text: 'Dejarás de recibir las notificaciones internas de Portal3 en tu Telegram.',
-                showCancelButton: true,
-                confirmButtonText: 'Sí, revocar',
-                cancelButtonText: 'Cancelar'
-            }).then((result) => {
-
-                if (!result.isConfirmed) {
-                    return;
-                }
-
-                this.revocando = true;
-
-                axios.post('/token-telegram/revoke')
-                    .then(() => {
-
-                        Swal.fire({
-                            icon: 'success',
-                            title: 'Acceso revocado',
-                            text: 'El acceso a tu dispositivo fue revocado correctamente.',
-                            confirmButtonText: 'Aceptar'
-                        });
-
-                        this.cargar();
-
-                    })
-                    .catch((error) => {
-
-                        Swal.fire({
-                            icon: 'error',
-                            title: 'Error',
-                            text: error.response?.data?.message ??
-                                'No fue posible revocar el acceso.',
-                            confirmButtonText: 'Aceptar'
-                        });
-
-                    })
-                    .finally(() => {
-
-                        this.revocando = false;
+            this.revocando = true;
+            try {
+                const { data } = await axios.post('/token-telegram/revoke', {
+                    password_actual: this.passwordRevocacion,
+                });
+                const modal = this.$refs.telegramRevokeModal;
+                modal.addEventListener('hidden.bs.modal', () => {
+                    this.cargar();
+                    Swal.fire({
+                        icon: 'success',
+                        title: 'Telegram desvinculado',
+                        text: data.message,
+                        confirmButtonText: 'Aceptar',
                     });
-            });
+                }, { once: true });
+                bootstrap.Modal.getInstance(modal)?.hide();
+            } catch (error) {
+                this.errorRevocacion = error.response?.data?.message || 'No fue posible revocar la autorización.';
+                if (error.response?.status === 422) {
+                    this.passwordRevocacionInvalida = true;
+                    this.$nextTick(() => this.$refs.telegramRevokePassword.focus());
+                }
+            } finally {
+                this.passwordRevocacion = '';
+                this.revocando = false;
+            }
         },
 
 

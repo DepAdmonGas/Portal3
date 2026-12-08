@@ -22,6 +22,7 @@ use App\Repositories\EstacionRepository;
 
 use App\Services\AuthenticationService;
 use App\Services\TokenService;
+use App\Services\TwoFactorRecoveryService;
 
 use App\Controllers\LoginController;
 
@@ -149,6 +150,9 @@ $container->singleton(
             ),
             $container->get(
                 TokenService::class
+            ),
+            $container->get(
+                TwoFactorRecoveryService::class
             )
         );
     }
