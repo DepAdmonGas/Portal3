@@ -130,7 +130,7 @@ final class ChecadorAdjustmentSqlReadService
     {
         if ($workplaceId < 1 || $workerId < 1 || !self::isCivilDate($startDate) || !self::isCivilDate($endDate)
             || $endDate < $startDate
-            || (int) (new DateTimeImmutable($startDate, new DateTimeZone('UTC'))
+            || (int) ((new DateTimeImmutable($startDate, new DateTimeZone('UTC')))
                 ->diff(new DateTimeImmutable($endDate, new DateTimeZone('UTC')))->format('%a')) + 1 > self::MAX_RANGE_DAYS) {
             return self::failure('invalid_filter');
         }
