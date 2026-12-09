@@ -2262,6 +2262,10 @@ final class ChecadorController extends BaseController
             static fn(): ?object => $currentUser instanceof \App\Models\Usuario ? $currentUser : null,
             static fn(): array => $access
         )['allowed'];
+        $auditRead = ChecadorAuditController::evaluateAccess(
+            static fn(): ?object => $currentUser instanceof \App\Models\Usuario ? $currentUser : null,
+            static fn(): array => $access
+        )['allowed'];
 
         $entries = [
             [
@@ -2378,6 +2382,16 @@ final class ChecadorController extends BaseController
                 'icon' => 'ti-chart-infographic',
                 'href' => $base . '/planeacion-cobertura',
                 'available' => $coveragePlanningRead,
+                'unavailable' => 'Disponible exclusivamente para Dirección de Operaciones.',
+            ],
+            [
+                'label' => 'Auditoría del Checador',
+                'description' => 'Consulta evidencia original, trazabilidad de jornadas, controles laborales, dispositivos, historial administrativo e integridad.',
+                'utility' => 'Control · Evidencia · Cumplimiento',
+                'action' => 'Abrir auditoría',
+                'icon' => 'ti-shield-check',
+                'href' => $base . '/auditoria',
+                'available' => $auditRead,
                 'unavailable' => 'Disponible exclusivamente para Dirección de Operaciones.',
             ],
             [
