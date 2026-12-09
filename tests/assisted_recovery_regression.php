@@ -61,7 +61,8 @@ $id = $mariaDb ? 'BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY' : 'INTEGE
 $pdo->exec("CREATE TEMPORARY TABLE tb_usuarios (
     id $id, nombre VARCHAR(80), usuario VARCHAR(80), id_puesto INT, estatus INT NOT NULL DEFAULT 0,
     email VARCHAR(100) NULL, telefono VARCHAR(20) NULL,
-    password VARCHAR(20) NOT NULL, password_hash VARCHAR(255) NULL, two_factor_enabled INT NOT NULL DEFAULT 0
+    password VARCHAR(20) NOT NULL, password_hash VARCHAR(255) NULL,
+    two_factor_enabled INT NOT NULL DEFAULT 0, two_factor_secret VARCHAR(255) NULL
 )");
 $pdo->exec("CREATE TEMPORARY TABLE op_token_telegram (id $id, id_usuario INT, chat_id BIGINT, estatus INT, token VARCHAR(40))");
 
@@ -125,6 +126,7 @@ foreach ([
             default => null,
         },
         'two_factor_enabled' => $userId === 28 ? 1 : 0,
+        'two_factor_secret' => $userId === 28 ? 'JBSWY3DPEHPK3PXP' : null,
     ]);
 }
 $db->table('op_token_telegram')->insert([
@@ -297,6 +299,8 @@ $check(!$service->redeem($revoked['codigo'], $new), 'Rechaza el canje si se reti
 
 $limits = sys_get_temp_dir() . '/portal3-login-recovery-' . bin2hex(random_bytes(8));
 RateLimiter::useStorageDirectoryForTesting($limits);
+$limiterTime = time();
+RateLimiter::useTimeForTesting($limiterTime);
 try {
     $telegram = new class extends TelegramService {
         public array $messages = [];
@@ -374,19 +378,21 @@ try {
     $expiredCode = end($telegram->messages)['code'];
     $requests(44)->where('solicitado_por', 0)->update(['vence_utc' => time()]);
     $check(!$service->redeemLoginCode('fixture-44', $expiredCode, $new), 'Se rechaza un código vencido');
+    RateLimiter::useTimeForTesting($limiterTime += 120);
     $service->sendLoginCode('fixture-44', $telegram);
     $relinkedCode = end($telegram->messages)['code'];
     $db->table('op_token_telegram')->where('id_usuario', 44)->update(['chat_id' => 5024]);
     $check(!$service->redeemLoginCode('fixture-44', $relinkedCode, $new), 'El código pierde validez al cambiar la vinculación');
 
     $telegram->canSend = false;
-    for ($attempt = 0; $attempt < 4; $attempt++) {
+    for ($attempt = 0; $attempt < 6; $attempt++) {
         $service->sendLoginCode('fixture-50', $telegram);
+        RateLimiter::useTimeForTesting($limiterTime += 120);
     }
     $failedCode = end($telegram->messages)['code'];
-    $check($requests(50)->where('estado', 'envio_fallido')->whereNull('codigo_digest')->count() === 3
+    $check($requests(50)->where('estado', 'envio_fallido')->whereNull('codigo_digest')->count() === 5
         && !$service->redeemLoginCode('fixture-50', $failedCode, $new), 'El fallo de entrega revoca el código y aplica la cuota de la cuenta');
-    $check($audit(50)->where('evento', 'telegram_fallido')->count() === 3, 'Audita los fallos de Telegram');
+    $check($audit(50)->where('evento', 'telegram_fallido')->count() === 5, 'Audita los fallos de Telegram');
 
     $telegram->canSend = true;
     $service->sendLoginCode('fixture-51', $telegram);
@@ -399,6 +405,7 @@ try {
     $firstCode = end($telegram->messages)['code'];
     $before = count($telegram->messages);
     $requests(58)->where('solicitado_por', 0)->update(['vence_utc' => time() + 779]);
+    RateLimiter::useTimeForTesting($limiterTime += 120);
     $service->sendLoginCode('fixture-58', $telegram);
     $secondCode = end($telegram->messages)['code'];
     $check(count($telegram->messages) === $before + 1 && $secondCode !== $firstCode,
@@ -554,6 +561,7 @@ try {
         'La revocación invalida los códigos de recuperación y los retos de verificación anteriores');
 
     $requests($userId)->where('solicitado_por', 0)->update(['vence_utc' => time() + 779]);
+    RateLimiter::useTimeForTesting($limiterTime += 120);
     $emailsBefore = count($transport->messages);
     $service->sendLoginCode('fixture-59', $telegram, $mailer);
     $check(count($transport->messages) === $emailsBefore && end($telegram->messages)['chat'] === 4059,
@@ -565,6 +573,7 @@ try {
         'Después de revocar se puede verificar un correo diferente');
 } finally {
     RateLimiter::useStorageDirectoryForTesting(null);
+    RateLimiter::useTimeForTesting(null);
     foreach (glob($limits . '/*') ?: [] as $counter) {
         unlink($counter);
     }

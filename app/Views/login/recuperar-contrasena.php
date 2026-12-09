@@ -1,5 +1,5 @@
 <div class="min-vh-100 d-flex justify-content-center align-items-center radial-gradient p-3 p-md-4"
-    x-data="recuperarContrasenaForm()">
+    x-data="recuperarContrasenaForm(<?= (int) ($requestWait ?? 0) ?>)">
     <main class="card border-0 shadow-lg rounded-4 w-100 overflow-hidden mb-0" style="max-width: 56rem;">
         <div class="row g-0">
 
@@ -65,11 +65,11 @@
                         <div class="d-grid mt-4">
                             <button type="submit"
                                 class="btn btn-primary py-2 px-4 rounded-2 fw-semibold d-inline-flex align-items-center justify-content-center gap-2"
-                                :disabled="loading"
+                                :disabled="loading || espera.segundos > 0"
                                 :aria-busy="loading">
                                 <span x-show="loading" class="spinner-border spinner-border-sm" aria-hidden="true"></span>
                                 <i x-show="!loading" class="ti ti-send" aria-hidden="true"></i>
-                                <span x-text="loading ? 'Solicitando código…' : 'Solicitar código'">Solicitar código</span>
+                                <span x-text="espera.texto || (loading ? 'Solicitando código…' : 'Solicitar código')">Solicitar código</span>
                             </button>
                         </div>
                     </form>
@@ -96,13 +96,13 @@
                     <div x-cloak x-show="solicitudAceptada" class="bg-body-tertiary border rounded-3 p-3 mt-4">
                         <div class="fw-semibold small mb-1">Límites de solicitud</div>
                         <p class="small text-body-secondary mb-2">
-                            Espera al menos <strong>2 minutos</strong> antes de pedir otro código. Puedes recibir hasta <strong>3 códigos en 15 minutos</strong>.
+                            Espera al menos <strong>2 minutos</strong> antes de pedir otro código. Puedes recibir hasta <strong>5 solicitudes en 15 minutos</strong>.
                         </p>
                         <button type="button"
                             class="btn btn-link link-primary fw-semibold text-decoration-none p-0 d-inline-flex align-items-center gap-1"
-                            @click="nuevaSolicitud()">
+                            @click="nuevaSolicitud()" :disabled="espera.segundos > 0">
                             <i class="ti ti-refresh" aria-hidden="true"></i>
-                            <span>Solicitar otro código</span>
+                            <span x-text="espera.texto || 'Solicitar otro código'">Solicitar otro código</span>
                         </button>
                     </div>
                 </div>

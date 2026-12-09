@@ -1,17 +1,26 @@
-function recuperarContrasenaForm() {
+function recuperarContrasenaForm(esperaInicial = 0) {
     return {
         usuario: '',
         usuarioInvalido: false,
         mensajeConfirmacion: '',
         loading: false,
         solicitudAceptada: false,
+        espera: crearCuentaRegresiva(),
+
+        init() {
+            this.espera.iniciar(esperaInicial);
+        },
+
+        destroy() {
+            this.espera.detener();
+        },
 
         get pasoRecuperacion() {
             return this.solicitudAceptada ? 2 : 1;
         },
 
         async solicitarCodigo() {
-            if (this.loading || this.solicitudAceptada) return;
+            if (this.loading || this.solicitudAceptada || this.espera.segundos > 0) return;
 
             const usuario = this.usuario.trim();
             this.usuarioInvalido = !usuario || new TextEncoder().encode(usuario).length > 255;
@@ -39,6 +48,7 @@ function recuperarContrasenaForm() {
                     return;
                 }
 
+                this.espera.iniciar(data.next_request_after);
                 this.solicitudAceptada = true;
                 this.mensajeConfirmacion = data.message;
                 this.$nextTick(() => this.$refs.ingresarCodigo.focus());
@@ -52,6 +62,10 @@ function recuperarContrasenaForm() {
                     } else {
                         Notify.error('La sesión de seguridad venció. Actualiza la página e inténtalo de nuevo.');
                     }
+                } else if (respuesta?.status === 429) {
+                    if (!this.espera.iniciar(respuesta.data?.retry_after)) {
+                        Notify.error(respuesta.data?.message || 'Espera antes de solicitar otro código.');
+                    }
                 } else {
                     this.usuarioInvalido = respuesta?.status === 422;
                     Notify.error(this.usuarioInvalido ? 'Ingresa un nombre de usuario válido.' : errorSolicitud);
@@ -63,6 +77,8 @@ function recuperarContrasenaForm() {
         },
 
         nuevaSolicitud() {
+            if (this.espera.segundos > 0) return;
+
             this.solicitudAceptada = false;
             this.mensajeConfirmacion = '';
             this.$nextTick(() => this.$refs.usuario.focus());

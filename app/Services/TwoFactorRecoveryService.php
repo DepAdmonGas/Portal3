@@ -6,6 +6,7 @@ namespace App\Services;
 
 use App\Core\Logger;
 use App\Core\PasswordService;
+use App\Core\RateLimitException;
 use App\Core\RateLimiter;
 use App\Core\Session;
 use App\Core\TwoFactorAuth;
@@ -20,7 +21,6 @@ final class TwoFactorRecoveryService
 {
     private const SESSION_KEY = 'login_two_factor_recovery';
     private const REVOCATION_KEY = 'profile_two_factor_revocation';
-    private const RESEND_SECONDS = 60;
     private const ATTEMPTS = 5;
 
     public static function discard(): void
@@ -42,7 +42,7 @@ final class TwoFactorRecoveryService
             'canales' => [],
             'motivo' => $reason,
             'autenticador' => $user?->hasAuthenticator() ?? true,
-            'respaldo' => $user !== null && $this->hasUnusedBackup($user),
+            'respaldo' => $reason === null && $this->hasUnusedBackup($user),
         ];
         foreach ($defaults as $channel => [$label, $detail]) {
             $contact = $reason === null ? $this->contact($user, $channel) : null;
@@ -71,7 +71,7 @@ final class TwoFactorRecoveryService
         ?EmailService $mailer = null,
         ?TelegramService $telegram = null,
         #[\SensitiveParameter] ?string $password = null
-    ): void {
+    ): int {
         $user = $context['user'];
         $revoking = !empty($context['revocation']);
         if ($revoking && ($password === null || !PasswordService::verify($password, $user->password, $user->password_hash))) {
@@ -86,14 +86,10 @@ final class TwoFactorRecoveryService
         if ($state['remaining'] <= 0) {
             throw new DomainException('Vuelve a iniciar sesión para solicitar otro código.', 429);
         }
-        if (($state['resend_at'] ?? 0) > time()) {
-            throw new DomainException('Espera un minuto antes de solicitar otro código.', 429);
-        }
-        $this->limit('two-factor-recovery-send', $user);
+        $nextRequest = $this->limit('two-factor-recovery-send', $user);
 
         $code = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
         $digest = $this->digest($context['id'], $channel, $code);
-        $state['resend_at'] = time() + self::RESEND_SECONDS;
         unset($state['digest']);
         Session::set($this->sessionKey($context), $state);
 
@@ -139,6 +135,8 @@ final class TwoFactorRecoveryService
             'digest' => $digest,
         ]));
         Logger::info('Código de verificación enviado', ['user_id' => $user->id, 'canal' => $channel, 'revocacion' => $revoking]);
+
+        return $nextRequest;
     }
 
     public function confirmLogin(array $context, #[\SensitiveParameter] string $code): array
@@ -223,26 +221,27 @@ final class TwoFactorRecoveryService
             throw new DomainException('La contraseña actual es incorrecta.', 422);
         }
         $state = $channel === 'respaldo' ? null : $this->verifyCode($context, $code, $channel);
+        if ($state === null) {
+            $this->limit('two-factor-recovery-check', $context['user']);
+        }
         $user = Capsule::connection()->transaction(function () use ($context, $password, $code, $state): Usuario {
             $current = $this->currentAccount($context);
             if (!$current->hasAuthenticator() || !PasswordService::verify($password, $current->password, $current->password_hash)) {
                 throw new DomainException('La contraseña actual es incorrecta o el autenticador cambió.', 422);
             }
-            $codes = $current->two_factor_backup_codes ?? [];
             if ($state === null) {
-                $index = TwoFactorAuth::verifyBackupCode($code, $codes);
+                $codes = $current->two_factor_backup_codes ?? [];
+                $index = TwoFactorAuth::matchStoredBackupCode($code, $codes);
                 if ($index === null) {
-                    throw new DomainException('El código de respaldo es incorrecto o ya se usó.', 422);
+                    throw new DomainException('Este código no coincide con tus códigos de respaldo vigentes.', 422);
                 }
-                $codes[$index]['used'] = true;
-                if (array_filter($codes, static fn (array $entry): bool => empty($entry['used'])) === []
-                    && $this->channelBindings($current, true) === []) {
-                    throw new DomainException('Es tu último respaldo y no hay otro medio de acceso. Contacta a soporte.', 422);
+                if (!empty($codes[$index]['used'])) {
+                    throw new DomainException('Este código de respaldo ya se usó. Ingresa uno que aún tengas disponible.', 422);
                 }
             } else {
                 $this->requireBinding($context, $current, $state);
             }
-            $current->revokeAuthenticator($codes);
+            $current->disableTwoFactor();
             return $current;
         }, 3);
 
@@ -253,8 +252,8 @@ final class TwoFactorRecoveryService
 
     public function notifyRevocation(Usuario $user): void
     {
-        $title = 'Autenticador revocado en Portal3';
-        $message = 'Tu aplicación anterior ya no puede generar códigos válidos para Portal3. Si no hiciste este cambio, contacta a soporte.';
+        $title = 'Verificación en dos pasos desactivada en Portal3';
+        $message = 'Revocaste tu autenticador. Para volver a proteger el inicio de sesión con dos pasos, configura un autenticador en Perfil. Si no hiciste este cambio, contacta a soporte.';
         foreach (['correo', 'telegram'] as $channel) {
             try {
                 $contact = $this->contact($user, $channel);
@@ -431,15 +430,16 @@ final class TwoFactorRecoveryService
         }
     }
 
-    private function limit(string $type, Usuario $user): void
+    private function limit(string $type, Usuario $user): int
     {
         $limit = RateLimiter::consume($type, (string) $user->id, 'cuenta');
         if ($limit['storage_failed']) {
             throw new DomainException('La recuperación no está disponible en este momento.', 503);
         }
         if (!$limit['allowed']) {
-            throw new DomainException('Llegaste al límite de recuperación. Espera unos minutos e inténtalo de nuevo.', 429);
+            throw new RateLimitException($limit['retry_after']);
         }
+        return $limit['next_request_after'];
     }
 
     private function takeAttempt(array $context, array $state): array
@@ -447,7 +447,9 @@ final class TwoFactorRecoveryService
         if ($state['remaining'] <= 0) {
             $this->invalidCode(0, '');
         }
-        $this->limit('two-factor-recovery-check', $context['user']);
+        if (!empty($context['revocation'])) {
+            $this->limit('two-factor-recovery-check', $context['user']);
+        }
         $state['remaining']--;
         Session::set($this->sessionKey($context), $state);
         return $state;

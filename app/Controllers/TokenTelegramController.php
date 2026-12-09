@@ -68,6 +68,13 @@ header('Content-Type: application/json; charset=utf-8');
 
 $idUsuario = $this->authenticatedUserId();
 $this->authorizeBindingChange();
+$limit = RateLimiter::consume('telegram-generate', (string) $idUsuario, 'perfil');
+if ($limit['storage_failed']) {
+    JsonResponse::error('La vinculación de Telegram no está disponible en este momento.', 503);
+}
+if (!$limit['allowed']) {
+    JsonResponse::tooManyRequests('La vinculación de Telegram alcanzó el límite de solicitudes.', $limit['retry_after']);
+}
 
 $record = TokenTelegram::generateToken($idUsuario);
 
@@ -76,6 +83,7 @@ $remainingSeconds = max(0, \Carbon\Carbon::now()->diffInSeconds($expiry, false))
 
 echo json_encode([
 'success' => true,
+'next_request_after' => $limit['next_request_after'],
 'data' => [
 'token' => $record->token,
 'fecha_creacion' => $record->fecha_creacion,

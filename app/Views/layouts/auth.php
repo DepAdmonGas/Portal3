@@ -72,6 +72,8 @@
     <script
         src="https://cdn.jsdelivr.net/npm/iconify-icon@1.0.8/dist/iconify-icon.min.js" integrity="sha384-D4fI2O1dD9gQnn73J775jfm7LFa+lp87psAf0aiqjF9EQjnhGwZwkGm+2bffcJSF" crossorigin="anonymous"></script>
 
+    <script src="<?= asset('js/core/retry-countdown.js?v=' . (@filemtime(PUBLIC_PATH . '/assets/js/core/retry-countdown.js') ?: 1)) ?>"></script>
+
     <!-- Scripts por vista -->
 
     <?php if (!empty($scripts)): ?>

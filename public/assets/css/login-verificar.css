@@ -114,6 +114,15 @@
     pointer-events: none;
 }
 
+.login-verificar-codigo-respaldo {
+    max-width: 24rem;
+}
+
+.login-verificar-codigo-respaldo .login-verificar-circulos {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+    gap: clamp(.2rem, 1vw, .5rem);
+}
+
 .login-verificar-circulos span {
     display: grid;
     place-items: center;

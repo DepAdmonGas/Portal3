@@ -11,10 +11,19 @@ function verificarAccesoForm(recuperacion = {}) {
         loading: false,
         enviando: false,
         caducado: false,
+        esperaEnvio: crearCuentaRegresiva(),
+        esperaVerificacion: crearCuentaRegresiva(),
         error: '',
 
         init() {
+            this.esperaEnvio.iniciar(recuperacion.espera_envio);
+            this.esperaVerificacion.iniciar(recuperacion.espera_verificacion);
             this.enfocarEtapa();
+        },
+
+        destroy() {
+            this.esperaEnvio.detener();
+            this.esperaVerificacion.detener();
         },
 
         get tieneMetodosAlternativos() {
@@ -71,10 +80,11 @@ function verificarAccesoForm(recuperacion = {}) {
         },
 
         async solicitarCodigo(canal) {
-            if (this.loading || this.caducado || !this.canales.some(medio => medio.id === canal)) return;
+            if (this.loading || this.caducado || this.esperaEnvio.segundos > 0 || !this.canales.some(medio => medio.id === canal)) return;
             const reenviando = this.etapa === 'recuperar';
             this.enviando = true;
-            await this.enviar('/login/verificar/recuperar', { accion: 'enviar', canal }, () => {
+            await this.enviar('/login/verificar/recuperar', { accion: 'enviar', canal }, (data) => {
+                this.esperaEnvio.iniciar(data.next_request_after);
                 this.canal = canal;
                 this.cambiarEtapa('recuperar');
             });
@@ -83,7 +93,7 @@ function verificarAccesoForm(recuperacion = {}) {
         },
 
         async verificar() {
-            if (this.loading || this.caducado || this.etapa === 'metodos') return;
+            if (this.loading || this.caducado || this.esperaVerificacion.segundos > 0 || this.etapa === 'metodos') return;
 
             const usarRespaldo = this.etapa === 'respaldo';
             const input = usarRespaldo ? this.$refs.respaldo : this.$refs.codigo;
@@ -121,7 +131,11 @@ function verificarAccesoForm(recuperacion = {}) {
                 if (respuesta?.status === 419 && respuesta.data?.new_token) {
                     meta.content = respuesta.data.new_token;
                 }
-                this.error = respuesta?.data?.message || 'No fue posible verificar el código. Inténtalo de nuevo.';
+                const espera = body.accion === 'enviar' ? this.esperaEnvio : this.esperaVerificacion;
+                const bloqueado = espera.iniciar(respuesta?.data?.retry_after ?? respuesta?.data?.next_request_after);
+                if (!(bloqueado && respuesta.status === 429 && !this.caducado)) {
+                    this.error = respuesta?.data?.message || 'No fue posible verificar el código. Inténtalo de nuevo.';
+                }
                 this.loading = false;
             }
         }
