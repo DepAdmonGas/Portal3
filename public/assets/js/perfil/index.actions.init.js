@@ -15,6 +15,13 @@ document.addEventListener('alpine:init', () => {
         metodosRevocacion: [],
         canalRevocacion: '',
         codigoEnviado: false,
+        esperaClave: crearCuentaRegresiva(),
+        esperaEnvio: crearCuentaRegresiva(),
+
+        destroy() {
+            this.esperaClave.detener();
+            this.esperaEnvio.detener();
+        },
 
         get listo() {
             return this.activo || this.configuracion !== null;
@@ -62,7 +69,7 @@ document.addEventListener('alpine:init', () => {
         },
 
         async enviarCodigoRevocacion() {
-            if (this.ocupado || !['correo', 'telegram'].includes(this.canalRevocacion)) return;
+            if (this.ocupado || this.esperaEnvio.segundos > 0 || !['correo', 'telegram'].includes(this.canalRevocacion)) return;
             if (!this.password) {
                 this.erroresCampos.password = true;
                 this.mostrarError('Ingresa tu contraseña actual para solicitar el código.');
@@ -73,14 +80,16 @@ document.addEventListener('alpine:init', () => {
             this.codigo = this.error = '';
             this.erroresCampos = {};
             try {
-                await axios.post('/perfil/2fa/desactivar', {
+                const { data } = await axios.post('/perfil/2fa/desactivar', {
                     accion: 'enviar',
                     canal: this.canalRevocacion,
                     password_actual: this.password,
                 });
+                this.esperaEnvio.iniciar(data.next_request_after);
                 this.codigoEnviado = true;
                 this.$nextTick(() => this.$refs.setupCode?.focus());
             } catch (error) {
+                if (error.response?.status === 429 && this.esperaEnvio.iniciar(error.response.data?.retry_after)) return;
                 if (error.response?.status !== 429) this.codigoEnviado = false;
                 if (error.response?.status === 422) this.erroresCampos.password = true;
                 this.mostrarError(error.response?.data?.message || 'No se pudo enviar el código.');
@@ -106,7 +115,7 @@ document.addEventListener('alpine:init', () => {
         },
 
         async preparar(renovar = false) {
-            if (this.ocupado) return;
+            if (this.ocupado || (renovar && this.esperaClave.segundos > 0)) return;
 
             const password = this.password;
             this.ocupado = true;
@@ -115,6 +124,7 @@ document.addEventListener('alpine:init', () => {
             this.erroresCampos = {};
             try {
                 const { data } = await axios.post('/perfil/2fa/preparar', { password_actual: password, renovar });
+                this.esperaClave.iniciar(data.next_request_after);
                 this.configuracion = data;
                 this.requierePassword = false;
                 this.$nextTick(() => this.$refs.setupCode?.focus());
@@ -128,7 +138,7 @@ document.addEventListener('alpine:init', () => {
                         this.mostrarError(data.message || 'La contraseña actual es incorrecta.');
                     }
                     this.$nextTick(() => this.$refs.setupPassword?.focus());
-                } else {
+                } else if (!(error.response?.status === 429 && this.esperaClave.iniciar(data?.retry_after) && this.configuracion)) {
                     this.mostrarError(data?.message || 'No se pudo preparar la configuración.');
                 }
             } finally {
@@ -138,8 +148,34 @@ document.addEventListener('alpine:init', () => {
             }
         },
 
-        actualizarCodigoAutenticador(event) {
-            this.codigo = event.target.value.replace(/[^0-9]/g, '').slice(0, 6);
+        get usaCodigoRespaldo() {
+            return this.activo && this.canalRevocacion === 'respaldo';
+        },
+
+        get longitudCodigo() {
+            return this.usaCodigoRespaldo ? 8 : 6;
+        },
+
+        descargarRespaldos() {
+            if (!this.completa || this.activo || !this.respaldo.length) return;
+
+            const archivo = new Blob([this.respaldo.join('\r\n') + '\r\n'], { type: 'text/plain;charset=utf-8' });
+            const url = URL.createObjectURL(archivo);
+            const enlace = document.createElement('a');
+            enlace.href = url;
+            enlace.download = 'Portal3-codigos-de-respaldo.txt';
+            document.body.append(enlace);
+            enlace.click();
+            enlace.remove();
+            window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        },
+
+        actualizarCodigo(event) {
+            const entrada = event.target.value;
+            const limpio = this.usaCodigoRespaldo
+                ? entrada.toUpperCase().replace(/[^A-Z0-9]/g, '')
+                : entrada.replace(/[^0-9]/g, '');
+            this.codigo = limpio.slice(0, this.longitudCodigo);
             event.target.value = this.codigo;
             this.erroresCampos.codigo = false;
             this.error = '';
@@ -172,11 +208,10 @@ document.addEventListener('alpine:init', () => {
                 return;
             }
 
-            const usaRespaldo = this.activo && this.canalRevocacion === 'respaldo';
-            const formato = usaRespaldo ? /^[A-Za-z0-9]{4}-?[A-Za-z0-9]{4}$/ : /^[0-9]{6}$/;
+            const formato = this.usaCodigoRespaldo ? /^[A-Z0-9]{8}$/ : /^[0-9]{6}$/;
             if (!formato.test(codigo)) {
                 this.erroresCampos.codigo = true;
-                this.mostrarError(usaRespaldo ? 'Ingresa un código de respaldo válido.' : 'Ingresa los seis dígitos de tu código.');
+                this.mostrarError(this.usaCodigoRespaldo ? 'Ingresa los 8 caracteres de tu código de respaldo (XXXX-XXXX).' : 'Ingresa los seis dígitos de tu código.');
                 this.$refs.setupCode?.focus();
                 return;
             }
@@ -199,8 +234,8 @@ document.addEventListener('alpine:init', () => {
                     bootstrap.Modal.getInstance(this.$refs.twoFactorModal)?.hide();
                     await Swal.fire({
                         icon: 'success',
-                        title: 'Autenticador revocado',
-                        text: 'Se cerró tu sesión. Puedes volver a entrar por correo, Telegram o con un código de respaldo disponible.',
+                        title: 'Verificación en dos pasos desactivada',
+                        text: 'Se cerró tu sesión. Vuelve a ingresar con tu contraseña.',
                         confirmButtonText: 'Volver a iniciar sesión',
                     });
                     window.location.assign('/login');
@@ -238,6 +273,10 @@ document.addEventListener('alpine:init', () => {
         mensaje: '',
         error: '',
         erroresCampos: {},
+        esperaEnvio: crearCuentaRegresiva(),
+        destroy() {
+            this.esperaEnvio.detener();
+        },
         init() {
             this.correo = this.$root.dataset.recoveryEmail || '';
             this.verificado = this.$root.dataset.recoveryVerified === '1';
@@ -306,7 +345,7 @@ document.addEventListener('alpine:init', () => {
             return false;
         },
         async procesar() {
-            if (this.ocupado || !this.paso) return;
+            if (this.ocupado || !this.paso || (this.paso === 'enviar' && this.esperaEnvio.segundos > 0)) return;
             this.error = '';
             if (!this.validarCampos()) return;
             this.ocupado = true;
@@ -318,6 +357,7 @@ document.addEventListener('alpine:init', () => {
                 const { data } = await axios.post('/perfil/correo-recuperacion/' + accion,
                     accion === 'verificar' ? { codigo: this.codigo } : datos);
                 if (accion === 'enviar') {
+                    this.esperaEnvio.iniciar(data.next_request_after);
                     this.mensaje = data.message;
                     this.paso = 'verificar';
                     this.$nextTick(() => this.$refs.recoveryEmailCode.focus());
@@ -341,6 +381,7 @@ document.addEventListener('alpine:init', () => {
                     bootstrap.Modal.getInstance(modal)?.hide();
                 }
             } catch (error) {
+                if (accion === 'enviar' && error.response?.status === 429 && this.esperaEnvio.iniciar(error.response.data?.retry_after)) return;
                 this.mensaje = '';
                 this.error = error.response?.data?.message || 'No fue posible completar la operación. Inténtalo de nuevo.';
                 const aviso = document.createElement('span');
@@ -1038,6 +1079,7 @@ document.addEventListener('alpine:init', () => {
         cargando: true,
         consultando: false,
         generando: false,
+        esperaGeneracion: crearCuentaRegresiva(),
         revocando: false,
         passwordRevocacion: '',
         errorRevocacion: '',
@@ -1083,6 +1125,8 @@ document.addEventListener('alpine:init', () => {
         },
 
         destroy() {
+            this.esperaGeneracion.detener();
+            this.limpiarContador();
             if (this._poll) {
                 clearInterval(this._poll);
             }
@@ -1175,7 +1219,7 @@ document.addEventListener('alpine:init', () => {
 
         generar() {
 
-            if (this.generando) {
+            if (this.generando || this.esperaGeneracion.segundos > 0 || (this.estado === 'pendiente' && this.segundos > 0)) {
                 return;
             }
 
@@ -1189,11 +1233,12 @@ document.addEventListener('alpine:init', () => {
 
                     this.estado = 'pendiente';
                     this.digits = d.digits || String(d.token || '').split('');
+                    this.esperaGeneracion.iniciar(data.next_request_after);
                     this.iniciarContador(d.remaining_seconds ?? 120);
 
                 })
                 .catch((error) => {
-
+                    if (error.response?.status === 429 && this.esperaGeneracion.iniciar(error.response.data?.retry_after)) return;
                     this.error =
                         error.response?.data?.message ??
                         'No fue posible generar el token.';

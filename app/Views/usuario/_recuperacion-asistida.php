@@ -35,8 +35,8 @@
                                                 aria-describedby="correoRecuperacionAyuda">
                                             <div id="correoRecuperacionAyuda" class="form-text">Usa el correo que la persona confirmó para recibir el código.</div>
                                             <button type="submit" class="btn btn-outline-primary mt-2"
-                                                :disabled="recuperacionOcupada || recuperacion.correoIntentado || !recuperacion.correo.trim()">
-                                                <i class="ti ti-mail me-1" aria-hidden="true"></i>Enviar por correo
+                                                :disabled="recuperacionOcupada || recuperacion.correoIntentado || !recuperacion.correo.trim() || esperaEnvio.segundos > 0">
+                                                <i class="ti ti-mail me-1" aria-hidden="true"></i><span x-text="(!recuperacion.correoIntentado && esperaEnvio.texto) || 'Enviar por correo'">Enviar por correo</span>
                                             </button>
                                             <p class="alert mt-3 mb-0" :class="recuperacion.errorCorreo ? 'alert-warning' : 'alert-success'"
                                                 role="status" x-show="recuperacion.avisoCorreo" x-text="recuperacion.avisoCorreo"></p>
@@ -64,9 +64,9 @@
  <template x-if="!recuperacion.resultado">
                             <button type="submit" class="btn btn-success d-inline-flex align-items-center "
     x-show="!recuperacion.resultado"
-    :disabled="!recuperacion.verificada || recuperacionOcupada">
+    :disabled="!recuperacion.verificada || recuperacionOcupada || esperaGeneracion.segundos > 0">
     <i class="ti ti-check me-1" aria-hidden="true"></i>
-    <span>Generar código</span>
+    <span x-text="esperaGeneracion.texto || 'Generar código'">Generar código</span>
 </button>
  </template>
 

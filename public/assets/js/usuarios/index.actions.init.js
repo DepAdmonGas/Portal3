@@ -12,6 +12,13 @@ document.addEventListener('alpine:init', () => {
             modalRecuperacion: null,
             recuperacion: null,
             recuperacionOcupada: false,
+            esperaGeneracion: crearCuentaRegresiva(),
+            esperaEnvio: crearCuentaRegresiva(),
+
+            destroy() {
+                this.esperaGeneracion.detener();
+                this.esperaEnvio.detener();
+            },
             correoOriginal: '',
             correoVerificado: false,
             usuarioOriginal: '',
@@ -671,7 +678,7 @@ document.addEventListener('alpine:init', () => {
 
             async registrarRecuperacion() {
                 const cuenta = this.recuperacion;
-                if (!cuenta?.verificada || cuenta.resultado || this.recuperacionOcupada) return;
+                if (!cuenta?.verificada || cuenta.resultado || this.recuperacionOcupada || this.esperaGeneracion.segundos > 0) return;
 
                 this.recuperacionOcupada = true;
                 cuenta.error = '';
@@ -680,8 +687,10 @@ document.addEventListener('alpine:init', () => {
                         identidad_verificada: true
                     });
                     cuenta.urlCanje = data.url_canje || new URL('/recuperacion-asistida', window.location.origin).href;
+                    this.esperaGeneracion.iniciar(data.next_request_after);
                     cuenta.resultado = data;
                 } catch (error) {
+                    if (error.response?.status === 429 && this.esperaGeneracion.iniciar(error.response.data?.retry_after)) return;
                     cuenta.error = error.response?.data?.message || 'No fue posible registrar la recuperación.';
                 } finally {
                     this.recuperacionOcupada = false;
@@ -718,7 +727,7 @@ document.addEventListener('alpine:init', () => {
 
             async enviarRecuperacionPorCorreo() {
                 const cuenta = this.recuperacion;
-                if (!cuenta?.resultado?.codigo || !cuenta.correo.trim() || cuenta.correoIntentado || this.recuperacionOcupada) return;
+                if (!cuenta?.resultado?.codigo || !cuenta.correo.trim() || cuenta.correoIntentado || this.recuperacionOcupada || this.esperaEnvio.segundos > 0) return;
 
                 this.recuperacionOcupada = true;
                 cuenta.avisoCorreo = '';
@@ -727,10 +736,12 @@ document.addEventListener('alpine:init', () => {
                         correo: cuenta.correo.trim(),
                         codigo: cuenta.resultado.codigo
                     });
+                    this.esperaEnvio.iniciar(data.next_request_after);
                     cuenta.correoIntentado = true;
                     cuenta.errorCorreo = false;
                     cuenta.avisoCorreo = data.message;
                 } catch (error) {
+                    if (error.response?.status === 429 && this.esperaEnvio.iniciar(error.response.data?.retry_after)) return;
                     cuenta.correoIntentado = error.response?.data?.correo_intentado === true;
                     cuenta.errorCorreo = true;
                     cuenta.avisoCorreo = error.response?.data?.message || 'No se pudo confirmar el envío.';

@@ -8,6 +8,7 @@ use App\Core\Auth;
 use App\Core\JsonResponse;
 use App\Core\Logger;
 use App\Core\PasswordService;
+use App\Core\RateLimitException;
 use App\Core\RateLimiter;
 use App\Core\Request;
 use App\Core\Session;
@@ -55,7 +56,9 @@ final class TwoFactorController extends BaseController
                 }
             }
 
+            $nextRequest = 0;
             if ($pending === null || Request::jsonInput('renovar') === true) {
+                $nextRequest = $this->limitSettings('two-factor-enrollment-generate', $userId);
                 $pending = [
                     'id' => bin2hex(random_bytes(16)),
                     'user_id' => $userId,
@@ -71,6 +74,7 @@ final class TwoFactorController extends BaseController
             $account = str_replace(':', '-', $user->usuario) . ' (' . strtoupper(substr($pending['id'], 0, 6)) . ')';
             JsonResponse::success('Vincula tu aplicación de autenticación.', [
                 'configuracion_id' => $pending['id'],
+                'next_request_after' => $nextRequest,
                 'emisor' => $issuer,
                 'cuenta' => $account,
                 'clave' => TwoFactorAuth::setupKey($pending['secret']),
@@ -100,6 +104,7 @@ final class TwoFactorController extends BaseController
                 JsonResponse::error('La configuración cambió o venció. Vuelve a abrirla para escanear el QR vigente.', 422, ['reiniciar' => true]);
             }
 
+            $this->limitSettings('two-factor-enrollment-check', $id);
             $codes = TwoFactorService::activate($id, $pending['version'], $pending['secret'], $code);
             $this->endSession();
             JsonResponse::success('Autenticación en dos pasos activada.', ['codigos_respaldo' => $codes]);
@@ -128,8 +133,8 @@ final class TwoFactorController extends BaseController
             $input = Request::jsonInput('canal');
             $channel = is_string($input) ? $input : '';
             if ($action === 'enviar') {
-                $verification->sendCode($context, $channel, password: $this->currentPassword());
-                JsonResponse::success('Enviamos un código para confirmar la revocación.');
+                $nextRequest = $verification->sendCode($context, $channel, password: $this->currentPassword());
+                JsonResponse::success('Enviamos un código para confirmar la revocación.', ['next_request_after' => $nextRequest]);
             }
             if ($action !== 'confirmar' || !in_array($channel, ['correo', 'telegram', 'respaldo'], true)) {
                 JsonResponse::error('Elige un método para confirmar la revocación.', 422);
@@ -142,7 +147,9 @@ final class TwoFactorController extends BaseController
             $updated = $verification->revokeAuthenticator($context, $channel, $password, trim($code));
             $this->endSession();
             $verification->notifyRevocation($updated);
-            JsonResponse::success('Autenticador revocado. Vuelve a iniciar sesión para continuar.');
+            JsonResponse::success('Verificación en dos pasos desactivada. Vuelve a iniciar sesión con tu contraseña.');
+        } catch (RateLimitException $exception) {
+            JsonResponse::tooManyRequests('La verificación alcanzó el límite de solicitudes.', $exception->retryAfter);
         } catch (DomainException $exception) {
             $status = $exception->getCode() ?: 422;
             JsonResponse::error($exception->getMessage(), $status, ['caducado' => $status === 410]);
@@ -163,15 +170,20 @@ final class TwoFactorController extends BaseController
             JsonResponse::error('La autenticación en dos pasos aún no está habilitada en este entorno.', 503);
         }
 
-        $limit = RateLimiter::consume('two-factor-settings', (string) $id, 'perfil');
+        $this->limitSettings('two-factor-settings', $id);
+        return $id;
+    }
+
+    private function limitSettings(string $type, int $userId): int
+    {
+        $limit = RateLimiter::consume($type, (string) $userId, 'perfil');
         if ($limit['storage_failed']) {
             JsonResponse::error('La configuración de 2FA no está disponible en este momento.', 503);
         }
         if (!$limit['allowed']) {
-            JsonResponse::tooManyRequests('Espera unos minutos antes de intentar otro cambio de 2FA.');
+            JsonResponse::tooManyRequests('La configuración de 2FA alcanzó el límite de solicitudes.', $limit['retry_after']);
         }
-
-        return $id;
+        return $limit['next_request_after'];
     }
 
     private function currentPassword(): string

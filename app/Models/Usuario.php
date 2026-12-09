@@ -206,7 +206,8 @@ class Usuario extends Model
      */
     public function hasTwoFactorEnabled(): bool
     {
-        return (bool) ($this->two_factor_enabled ?? false);
+        // La versión anterior de la revocación dejaba el indicador activo con el secreto en NULL.
+        return (bool) $this->two_factor_enabled && $this->two_factor_secret !== null;
     }
 
     public function hasAuthenticator(): bool
@@ -280,8 +281,7 @@ class Usuario extends Model
     public function setTwoFactorConfiguration(
         #[\SensitiveParameter] ?string $sealedSecret,
         #[\SensitiveParameter] array $backupCodes = [],
-        ?int $usedStep = null,
-        bool $keepVerification = false
+        ?int $usedStep = null
     ): self {
         $storedCodes = array_map(static fn (array $entry) => [
             'hash' => $entry['hash'],
@@ -291,18 +291,13 @@ class Usuario extends Model
         // Las rutas de configuración autorizadas escriben los campos protegidos juntas.
         self::query()->whereKey($this->getKey())->update([
             'two_factor_secret' => $sealedSecret,
-            'two_factor_enabled' => $sealedSecret !== null || $keepVerification,
-            'two_factor_backup_codes' => $sealedSecret !== null || $keepVerification ? json_encode($storedCodes, JSON_THROW_ON_ERROR) : null,
+            'two_factor_enabled' => $sealedSecret !== null,
+            'two_factor_backup_codes' => $sealedSecret !== null ? json_encode($storedCodes, JSON_THROW_ON_ERROR) : null,
             'two_factor_last_step' => $usedStep,
             'auth_version' => $this->getConnection()->raw('auth_version + 1'),
         ]);
 
         return $this->refresh();
-    }
-
-    public function revokeAuthenticator(#[\SensitiveParameter] array $backupCodes): self
-    {
-        return $this->setTwoFactorConfiguration(null, $backupCodes, keepVerification: true);
     }
 
     /**
