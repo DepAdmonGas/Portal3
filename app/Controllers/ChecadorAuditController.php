@@ -56,7 +56,7 @@ final class ChecadorAuditController extends BaseController
         'temporary_access',
     ];
 
-    private const ALLOWED_CAPTURE_METHODS = ['', 'BIOMETRIC', 'PIN'];
+    private const ALLOWED_CAPTURE_METHODS = ['', 'BIOMETRIC', 'PIN', 'TEMPORARY_CODE'];
 
     private const ALLOWED_REVIEW_STATES = [
         '',

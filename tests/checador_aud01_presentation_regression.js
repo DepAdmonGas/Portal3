@@ -106,4 +106,19 @@ check('AUD01.4 view renders false-zero overtime guard, empty integrity label, op
   assert.ok(!viewHtml.includes('<style'), 'Frozen visual design still has zero custom CSS');
 });
 
+check('AUD01.5 translates all PREPROD technical codes to institutional Mexican Spanish and guards against false zeros in Jornadas', () => {
+  assert.equal(helpers.translateTechnicalStatus('TEMPORARY_CODE'), 'Código temporal');
+  assert.equal(helpers.translateTechnicalStatus('SCHEDULED'), 'Jornada programada');
+  assert.equal(helpers.translateTechnicalStatus('EXACT_PAIR'), 'Pareo exacto');
+  assert.equal(helpers.translateTechnicalStatus('CALCULATED'), 'Calculado');
+  assert.equal(helpers.translateTechnicalStatus('PENDING_SYNC'), 'Sincronización pendiente');
+  assert.equal(helpers.translateTechnicalStatus('PENDING_SYNC_COMPLETION'), 'Pendiente de cierre de sincronización');
+  assert.equal(helpers.translateTechnicalStatus('AUTHORIZED_LATENESS_APPLIED'), 'Retardo autorizado aplicado');
+  assert.equal(helpers.translateTechnicalStatus('1'), 'Activo');
+  assert.equal(helpers.translateTechnicalStatus('0'), 'Inactivo');
+  assert.ok(viewHtml.includes("j.chain.outside_schedule_minutes === null ? 'No determinado'"), 'Jornadas table guards null outside_schedule_minutes as No determinado');
+  assert.ok(viewHtml.includes('dev.historical_generations_count'), 'Devices tab separates active generation from historical generations');
+  assert.ok(viewHtml.includes('item.labor_date_unaccredited_reason'), 'Attendance tab surfaces canonical unaccredited labor date reason');
+});
+
 console.log(`\nAUD01_PRESENTATION_JS: ${passes} PASS / 0 FAIL`);

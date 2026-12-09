@@ -79,8 +79,8 @@ $csrfToken = is_string($csrfToken ?? null) ? $csrfToken : '';
                         <label for="aud-method" class="form-label small fw-semibold mb-1">Método</label>
                         <select id="aud-method" class="form-select form-select-sm" x-model="captureMethod" @change="applyFilters()">
                             <option value="">Todos</option>
-                            <option value="BIOMETRIC">Biométrico</option>
-                            <option value="PIN">PIN temporal</option>
+                            <option value="BIOMETRIC">Registro biométrico</option>
+                            <option value="PIN">PIN / Código temporal</option>
                         </select>
                     </div>
                 </template>
@@ -311,7 +311,12 @@ $csrfToken = is_string($csrfToken ?? null) ? $csrfToken : '';
                                                 </template>
                                             </td>
                                             <td x-text="item.workplace_name"></td>
-                                            <td x-text="item.labor_date_display"></td>
+                                            <td>
+                                                <div x-text="item.labor_date_display"></div>
+                                                <template x-if="!item.labor_date && item.labor_date_unaccredited_reason">
+                                                    <div class="small text-body-secondary" x-text="item.labor_date_unaccredited_reason"></div>
+                                                </template>
+                                            </td>
                                             <td>
                                                 <div x-text="item.capture_local_display || 'No disponible'"></div>
                                                 <div class="small text-body-secondary" x-text="item.source_timestamp_raw || ''"></div>
@@ -404,7 +409,8 @@ $csrfToken = is_string($csrfToken ?? null) ? $csrfToken : '';
                                             </td>
                                             <td>
                                                 <div x-text="j.chain.calculation_status_label || translateTechnicalStatus(j.chain.calculation_status)"></div>
-                                                <div class="small text-body-secondary" x-text="'Trab.: ' + formatMinutesAsHours(j.chain.worked_minutes) + ' · Fuera horario: ' + formatMinutesAsHours(j.chain.outside_schedule_minutes)"></div>
+                                                <div class="small text-body-secondary"
+                                                     x-text="'Trab.: ' + (j.chain.worked_minutes === null ? 'No determinado' : formatMinutesAsHours(j.chain.worked_minutes)) + ' · Fuera horario: ' + (j.chain.outside_schedule_minutes === null ? 'No determinado' : formatMinutesAsHours(j.chain.outside_schedule_minutes))"></div>
                                             </td>
                                             <td>
                                                 <div x-text="j.chain.admin_evaluation_status_label || translateTechnicalStatus(j.chain.admin_evaluation_status)"></div>
@@ -554,7 +560,17 @@ $csrfToken = is_string($csrfToken ?? null) ? $csrfToken : '';
                                             <td>
                                                 <div class="fw-semibold" x-text="dev.device_name"></div>
                                                 <div class="small text-body-secondary" x-text="dev.workplace_name + ' · ' + (dev.device_status_label || translateTechnicalStatus(dev.device_status))"></div>
-                                                <div class="small text-body-secondary" x-text="dev.generation !== null ? ('Generación ' + dev.generation + (dev.generation_status_label ? ' (' + dev.generation_status_label + ')' : '')) : 'Sin generación'"></div>
+                                                <div class="small text-body-secondary" x-text="dev.generation !== null ? ('Generación vigente: ' + dev.generation + (dev.generation_status_label ? ' (' + dev.generation_status_label + ')' : '')) : 'Sin generación'"></div>
+                                                <template x-if="dev.historical_generations_count && dev.historical_generations_count > 0">
+                                                    <details class="small mt-1">
+                                                        <summary class="text-primary" x-text="dev.historical_generations_count + ' generación(es) histórica(s)'"></summary>
+                                                        <ul class="mb-0 ps-3 text-body-secondary">
+                                                            <template x-for="(hg, hi) in (dev.historical_generations || [])" :key="'hg-' + dev.device_id + '-' + hi">
+                                                                <li x-text="hg.generation + ' (' + hg.status_label + ')' + (hg.closed_at_local ? (' · cerrada ' + hg.closed_at_local) : '')"></li>
+                                                            </template>
+                                                        </ul>
+                                                    </details>
+                                                </template>
                                             </td>
                                             <td class="small">
                                                 <div x-text="(dev.period_punches_count ?? 0) + ' marcación(es)'"></div>
@@ -604,10 +620,10 @@ $csrfToken = is_string($csrfToken ?? null) ? $csrfToken : '';
                 <div class="card-header bg-body-tertiary py-2 px-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
                     <div>
                         <h3 class="h6 fw-semibold mb-0">B. Evaluaciones de verificación de entrega en el periodo seleccionado</h3>
-                        <p class="small text-body-secondary mb-0" x-text="'Periodo filtrado: ' + (devicesData.period_display || (dateFrom + ' → ' + dateTo))"></p>
+                        <p class="small text-body-secondary mb-0" x-text="'Periodo filtrado: ' + (devicesData.period_display || (dateFrom + ' → ' + dateTo)) + (devicesData.level2_summary?.temporal_criterion ? (' · ' + devicesData.level2_summary.temporal_criterion) : '')"></p>
                     </div>
                     <span class="badge bg-secondary-subtle text-body-secondary border"
-                          x-text="(devicesData.level2_windows_in_period?.length ?? 0) + ' evaluación(es) en periodo'"></span>
+                          x-text="(devicesData.level2_summary?.in_period_unique_windows ?? (devicesData.level2_windows_in_period?.length ?? 0)) + ' ventana(s) única(s)' + ((devicesData.level2_summary?.in_period_total_revisions ?? 0) > (devicesData.level2_summary?.in_period_unique_windows ?? 0) ? (' · ' + devicesData.level2_summary.in_period_total_revisions + ' evaluaciones') : '')"></span>
                 </div>
                 <div class="card-body p-3">
                     <template x-if="!devicesData.level2_windows_in_period || devicesData.level2_windows_in_period.length === 0">

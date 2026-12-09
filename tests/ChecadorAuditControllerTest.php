@@ -587,6 +587,428 @@ $assert(($sumWorkerScoped['data']['worker_filter_applied'] ?? false) === true
     && ($int['data']['worker_filter_applied'] ?? true) === false,
     'AUD01.4 clearly distinguishes worker-filtered indicators from station/institutional controls');
 
+// ---------------------------------------------------------------------------
+// 2d. AUD01.5 PREPROD Reconciliation Fixtures:
+//     - 16 BIOMETRIC + 1 TEMPORARY_CODE (+ unknown method reconciliation)
+//     - Multiple calculation revisions per journey (NO duplication in Summary/Compliance)
+//     - PENDING_SYNC / PENDING_SYNC_COMPLETION classification & no false 0.0 h
+//     - Level 2 window deduplication + delivery vs coverage separation (>50 historical rows)
+//     - Active VARCHAR device_generation vs CLOSED historical generation (never cast to 0)
+//     - Unaccredited labor date canonical reason (never substitutes civil capture date)
+//     - Complete Spanish executive translations
+// ---------------------------------------------------------------------------
+$schema->create('op_rh_v2_dispositivo_generaciones_v5check', static function (Blueprint $t): void {
+    $t->increments('id');
+});
+$schema->drop('op_rh_v2_dispositivo_generaciones_v5check');
+
+// Dedicated isolated SQLite connection for clean AUD01.5 PREPROD scenarios
+$aud5Capsule = new Capsule();
+$aud5Capsule->addConnection(['driver' => 'sqlite', 'database' => ':memory:', 'prefix' => ''], 'default');
+$aud5Capsule->setAsGlobal();
+$aud5Capsule->bootEloquent();
+$s5 = Capsule::schema('default');
+
+$s5->create('op_rh_personal', static function (Blueprint $t): void {
+    $t->integer('id')->primary();
+    $t->string('nombre_completo');
+    $t->string('no_colaborador')->nullable();
+    $t->integer('id_estacion')->nullable();
+    $t->integer('puesto')->nullable();
+    $t->integer('estado')->default(1);
+});
+$s5->create('op_rh_v2_dispositivos', static function (Blueprint $t): void {
+    $t->integer('id')->primary();
+    $t->string('uuid_dispositivo');
+    $t->integer('id_estacion');
+    $t->string('nombre');
+    $t->string('timezone')->nullable();
+    $t->string('estado');
+    $t->dateTime('creado_at')->nullable();
+});
+$s5->create('op_rh_v2_dispositivo_generaciones', static function (Blueprint $t): void {
+    $t->increments('id');
+    $t->integer('id_dispositivo');
+    $t->string('device_generation');
+    $t->string('estado');
+    $t->dateTime('registrado_at_utc')->nullable();
+    $t->dateTime('cerrado_at_utc')->nullable();
+});
+$s5->create('op_rh_v2_dispositivo_telemetria', static function (Blueprint $t): void {
+    $t->increments('id');
+    $t->integer('id_dispositivo');
+    $t->string('device_generation')->nullable();
+    $t->integer('telemetry_sequence')->nullable();
+    $t->dateTime('observado_at_utc')->nullable();
+    $t->dateTime('server_received_at_utc')->nullable();
+    $t->integer('battery_level')->nullable();
+    $t->string('network_status')->nullable();
+    $t->string('clock_status')->nullable();
+});
+$s5->create('op_rh_v2_marcaciones_crudas', static function (Blueprint $t): void {
+    $t->increments('id');
+    $t->string('event_uuid');
+    $t->integer('id_dispositivo')->nullable();
+    $t->integer('id_estacion_resuelta');
+    $t->integer('id_personal_resuelto')->nullable();
+    $t->string('source_timestamp_raw')->nullable();
+    $t->string('source_timezone_reported')->nullable();
+    $t->string('effective_timezone')->nullable();
+    $t->integer('timezone_fallback_applied')->default(0);
+    $t->dateTime('ocurrido_at_utc');
+    $t->dateTime('recibido_at_utc');
+    $t->string('metodo_captura')->nullable();
+    $t->integer('secuencia_dispositivo')->nullable();
+    $t->string('processing_status')->nullable();
+    $t->text('validation_flags')->nullable();
+    $t->string('integrity_version')->nullable();
+    $t->string('integrity_key_id')->nullable();
+    $t->string('integrity_seal')->nullable();
+});
+$s5->create('op_rh_v2_jornadas_programadas', static function (Blueprint $t): void {
+    $t->integer('id')->primary();
+    $t->integer('id_personal');
+    $t->integer('id_estacion');
+    $t->date('fecha_jornada_local');
+    $t->string('tipo_jornada')->nullable();
+    $t->dateTime('scheduled_start_utc')->nullable();
+    $t->dateTime('scheduled_end_utc')->nullable();
+    $t->string('timezone_local')->nullable();
+});
+$s5->create('op_rh_v2_pareos_jornada', static function (Blueprint $t): void {
+    $t->integer('id')->primary();
+    $t->integer('id_jornada_programada');
+    $t->integer('id_personal');
+    $t->integer('id_estacion');
+    $t->date('fecha_jornada_local');
+    $t->integer('revision_numero')->default(1);
+    $t->string('estado_completitud_l2')->nullable();
+    $t->string('estado_pareo')->nullable();
+    $t->dateTime('creado_at_utc')->nullable();
+});
+$s5->create('op_rh_v2_pareos_segmentos', static function (Blueprint $t): void {
+    $t->increments('id');
+    $t->integer('id_pareo_jornada');
+    $t->integer('ordinal_segmento');
+    $t->integer('id_marcacion_entrada')->nullable();
+    $t->integer('id_marcacion_salida')->nullable();
+    $t->string('estado_segmento')->nullable();
+});
+$s5->create('op_rh_v2_calculos_jornada', static function (Blueprint $t): void {
+    $t->increments('id');
+    $t->integer('id_jornada_programada');
+    $t->integer('id_pareo_jornada')->nullable();
+    $t->integer('id_personal');
+    $t->integer('id_estacion');
+    $t->date('fecha_jornada_local');
+    $t->integer('revision_numero')->default(1);
+    $t->string('estado_calculo');
+    $t->integer('segundos_programados_totales')->nullable();
+    $t->integer('segundos_trabajados_totales')->nullable();
+    $t->integer('segundos_candidatos_fuera_horario')->nullable();
+    $t->dateTime('creado_at_utc')->nullable();
+});
+$s5->create('op_rh_v2_evaluaciones_administrativas', static function (Blueprint $t): void {
+    $t->increments('id');
+    $t->integer('id_jornada_programada');
+    $t->integer('id_calculo_jornada')->nullable();
+    $t->integer('revision_numero')->default(1);
+    $t->string('estado_evaluacion');
+    $t->string('estado_revision_humana')->nullable();
+    $t->dateTime('creado_at_utc')->nullable();
+});
+$s5->create('op_rh_v2_level2_window_evaluations', static function (Blueprint $t): void {
+    $t->increments('id');
+    $t->string('evaluation_ref');
+    $t->integer('id_estacion');
+    $t->dateTime('window_from_utc');
+    $t->dateTime('window_to_utc');
+    $t->string('delivery_completeness')->nullable();
+    $t->string('operational_coverage')->nullable();
+    $t->string('time_window_attribution')->nullable();
+    $t->string('window_level2_status')->nullable();
+    $t->integer('has_zero_governed_events')->default(0);
+    $t->dateTime('evaluated_at_utc')->nullable();
+});
+
+$aud5Capsule->table('op_rh_personal')->insert([
+    ['id' => 501, 'nombre_completo' => 'Colaborador Real A', 'no_colaborador' => '5001', 'id_estacion' => 10, 'puesto' => 4, 'estado' => 1],
+    ['id' => 502, 'nombre_completo' => 'Colaborador Sin Turno', 'no_colaborador' => '5002', 'id_estacion' => 10, 'puesto' => 4, 'estado' => 1],
+]);
+$aud5Capsule->table('op_rh_v2_dispositivos')->insert([
+    ['id' => 10, 'uuid_dispositivo' => 'dev-preprod-win', 'id_estacion' => 10, 'nombre' => 'Lector Windows Piloto Preprod', 'timezone' => 'America/Mexico_City', 'estado' => '1', 'creado_at' => '2026-10-01 00:00:00'],
+]);
+// CLOSED generation sorts lexicographically AFTER ACTIVE generation to reproduce PREPROD bug
+$aud5Capsule->table('op_rh_v2_dispositivo_generaciones')->insert([
+    ['id' => 1, 'id_dispositivo' => 10, 'device_generation' => 'gen-z-20261001-legacy', 'estado' => 'CLOSED', 'registrado_at_utc' => '2026-10-01 00:00:00', 'cerrado_at_utc' => '2026-11-15 00:00:00'],
+    ['id' => 2, 'id_dispositivo' => 10, 'device_generation' => 'gen-a-20261201-active', 'estado' => 'ACTIVE', 'registrado_at_utc' => '2026-12-01 00:00:00', 'cerrado_at_utc' => null],
+]);
+$aud5Capsule->table('op_rh_v2_dispositivo_telemetria')->insert([
+    ['id_dispositivo' => 10, 'device_generation' => 'gen-a-20261201-active', 'telemetry_sequence' => 12, 'observado_at_utc' => '2026-12-09 13:00:00', 'server_received_at_utc' => '2026-12-09 13:00:05', 'battery_level' => 100, 'network_status' => 'CONNECTED', 'clock_status' => 'SYNCED'],
+]);
+
+// 16 BIOMETRIC + 1 TEMPORARY_CODE = 17 punches
+$punchBatch = [];
+for ($i = 1; $i <= 16; $i++) {
+    $punchBatch[] = [
+        'id' => $i, 'event_uuid' => sprintf('880e8400-e29b-41d4-a716-44665544%04d', $i),
+        'id_dispositivo' => 10, 'id_estacion_resuelta' => 10, 'id_personal_resuelto' => $i === 16 ? 502 : 501,
+        'effective_timezone' => 'America/Mexico_City', 'ocurrido_at_utc' => '2026-12-07 14:00:00', 'recibido_at_utc' => '2026-12-07 14:00:05',
+        'metodo_captura' => 'BIOMETRIC', 'secuencia_dispositivo' => $i, 'processing_status' => 'RECEIVED', 'integrity_seal' => 'SEAL-OK',
+    ];
+}
+$punchBatch[] = [
+    'id' => 17, 'event_uuid' => '880e8400-e29b-41d4-a716-446655440017',
+    'id_dispositivo' => 10, 'id_estacion_resuelta' => 10, 'id_personal_resuelto' => 501,
+    'effective_timezone' => 'America/Mexico_City', 'ocurrido_at_utc' => '2026-12-07 20:43:00', 'recibido_at_utc' => '2026-12-07 20:43:04',
+    'metodo_captura' => 'TEMPORARY_CODE', 'secuencia_dispositivo' => 17, 'processing_status' => 'RECEIVED', 'integrity_seal' => 'SEAL-OK',
+];
+$aud5Capsule->table('op_rh_v2_marcaciones_crudas')->insert($punchBatch);
+
+// 3 unique journeys:
+// - Journey 500: 4 historical calculation revisions (8h worked + 1h outside schedule each) -> MUST NOT sum to 32h / 4h!
+// - Journey 501: PENDING_SYNC_COMPLETION with 0 placeholders -> MUST NOT render false 0.0 h!
+// - Journey 502: CALCULATED with legitimate 0 outside schedule -> MUST preserve 0.0 h!
+$aud5Capsule->table('op_rh_v2_jornadas_programadas')->insert([
+    ['id' => 500, 'id_personal' => 501, 'id_estacion' => 10, 'fecha_jornada_local' => '2026-12-07', 'tipo_jornada' => 'DIURNA', 'timezone_local' => 'America/Mexico_City'],
+    ['id' => 501, 'id_personal' => 501, 'id_estacion' => 10, 'fecha_jornada_local' => '2026-12-08', 'tipo_jornada' => 'SCHEDULED', 'timezone_local' => 'America/Mexico_City'],
+    ['id' => 502, 'id_personal' => 501, 'id_estacion' => 10, 'fecha_jornada_local' => '2026-12-09', 'tipo_jornada' => 'DIURNA', 'timezone_local' => 'America/Mexico_City'],
+]);
+$aud5Capsule->table('op_rh_v2_pareos_jornada')->insert([
+    ['id' => 600, 'id_jornada_programada' => 500, 'id_personal' => 501, 'id_estacion' => 10, 'fecha_jornada_local' => '2026-12-07', 'revision_numero' => 1, 'estado_completitud_l2' => 'UNKNOWN', 'estado_pareo' => 'EXACT_PAIR'],
+    ['id' => 601, 'id_jornada_programada' => 500, 'id_personal' => 501, 'id_estacion' => 10, 'fecha_jornada_local' => '2026-12-07', 'revision_numero' => 2, 'estado_completitud_l2' => 'VERIFIED', 'estado_pareo' => 'EXACT_PAIR'],
+    ['id' => 602, 'id_jornada_programada' => 501, 'id_personal' => 501, 'id_estacion' => 10, 'fecha_jornada_local' => '2026-12-08', 'revision_numero' => 1, 'estado_completitud_l2' => 'UNKNOWN', 'estado_pareo' => 'PENDING_SYNC'],
+    ['id' => 603, 'id_jornada_programada' => 502, 'id_personal' => 501, 'id_estacion' => 10, 'fecha_jornada_local' => '2026-12-09', 'revision_numero' => 1, 'estado_completitud_l2' => 'VERIFIED', 'estado_pareo' => 'EXACT_PAIR'],
+]);
+$aud5Capsule->table('op_rh_v2_pareos_segmentos')->insert([
+    ['id_pareo_jornada' => 601, 'ordinal_segmento' => 1, 'id_marcacion_entrada' => 1, 'id_marcacion_salida' => 17, 'estado_segmento' => 'COMPLETE'],
+]);
+$aud5Capsule->table('op_rh_v2_calculos_jornada')->insert([
+    // 4 revisions for Journey 500 (naive sum would be 32h worked + 4h outside schedule!)
+    ['id_jornada_programada' => 500, 'id_pareo_jornada' => 600, 'id_personal' => 501, 'id_estacion' => 10, 'fecha_jornada_local' => '2026-12-07', 'revision_numero' => 1, 'estado_calculo' => 'CALCULATED', 'segundos_programados_totales' => 28800, 'segundos_trabajados_totales' => 32400, 'segundos_candidatos_fuera_horario' => 3600],
+    ['id_jornada_programada' => 500, 'id_pareo_jornada' => 600, 'id_personal' => 501, 'id_estacion' => 10, 'fecha_jornada_local' => '2026-12-07', 'revision_numero' => 2, 'estado_calculo' => 'CALCULATED', 'segundos_programados_totales' => 28800, 'segundos_trabajados_totales' => 32400, 'segundos_candidatos_fuera_horario' => 3600],
+    ['id_jornada_programada' => 500, 'id_pareo_jornada' => 601, 'id_personal' => 501, 'id_estacion' => 10, 'fecha_jornada_local' => '2026-12-07', 'revision_numero' => 1, 'estado_calculo' => 'CALCULATED', 'segundos_programados_totales' => 28800, 'segundos_trabajados_totales' => 32400, 'segundos_candidatos_fuera_horario' => 3600],
+    ['id_jornada_programada' => 500, 'id_pareo_jornada' => 601, 'id_personal' => 501, 'id_estacion' => 10, 'fecha_jornada_local' => '2026-12-07', 'revision_numero' => 2, 'estado_calculo' => 'CALCULATED', 'segundos_programados_totales' => 28800, 'segundos_trabajados_totales' => 32400, 'segundos_candidatos_fuera_horario' => 3600],
+    // Journey 501: PENDING_SYNC_COMPLETION with 0 placeholders
+    ['id_jornada_programada' => 501, 'id_pareo_jornada' => 602, 'id_personal' => 501, 'id_estacion' => 10, 'fecha_jornada_local' => '2026-12-08', 'revision_numero' => 1, 'estado_calculo' => 'PENDING_SYNC_COMPLETION', 'segundos_programados_totales' => 28800, 'segundos_trabajados_totales' => 0, 'segundos_candidatos_fuera_horario' => 0],
+    // Journey 502: CALCULATED with legitimate 0 outside schedule
+    ['id_jornada_programada' => 502, 'id_pareo_jornada' => 603, 'id_personal' => 501, 'id_estacion' => 10, 'fecha_jornada_local' => '2026-12-09', 'revision_numero' => 1, 'estado_calculo' => 'CALCULATED', 'segundos_programados_totales' => 28800, 'segundos_trabajados_totales' => 28800, 'segundos_candidatos_fuera_horario' => 0],
+]);
+$aud5Capsule->table('op_rh_v2_evaluaciones_administrativas')->insert([
+    ['id_jornada_programada' => 502, 'id_calculo_jornada' => 6, 'revision_numero' => 1, 'estado_evaluacion' => 'AUTHORIZED_LATENESS_APPLIED', 'estado_revision_humana' => 'NOT_REQUIRED'],
+]);
+
+// Level 2: 2 revisions of SAME in-period window (delivery VERIFIED, coverage INCOMPLETE) + 55 older historical rows!
+$l2Batch = [
+    ['evaluation_ref' => 'l2-dec-r1', 'id_estacion' => 10, 'window_from_utc' => '2026-12-07 06:00:00', 'window_to_utc' => '2026-12-08 06:00:00', 'delivery_completeness' => 'VERIFIED', 'operational_coverage' => 'INCOMPLETE', 'window_level2_status' => 'INCOMPLETE', 'evaluated_at_utc' => '2026-12-08 07:00:00'],
+    ['evaluation_ref' => 'l2-dec-r2', 'id_estacion' => 10, 'window_from_utc' => '2026-12-07 06:00:00', 'window_to_utc' => '2026-12-08 06:00:00', 'delivery_completeness' => 'VERIFIED', 'operational_coverage' => 'INCOMPLETE', 'window_level2_status' => 'INCOMPLETE', 'evaluated_at_utc' => '2026-12-08 08:00:00'],
+];
+for ($h = 1; $h <= 55; $h++) {
+    $day = sprintf('2026-10-%02d', (($h - 1) % 28) + 1);
+    $l2Batch[] = [
+        'evaluation_ref' => 'l2-hist-' . $h, 'id_estacion' => 10,
+        'window_from_utc' => $day . ' 06:00:00', 'window_to_utc' => $day . ' 18:00:00',
+        'delivery_completeness' => 'VERIFIED', 'operational_coverage' => 'UNKNOWN',
+        'window_level2_status' => 'UNKNOWN', 'evaluated_at_utc' => '2026-12-09 10:00:00',
+    ];
+}
+$aud5Capsule->table('op_rh_v2_level2_window_evaluations')->insert($l2Batch);
+
+$aud5Svc = new ChecadorAuditSqlReadService(
+    stationResolver: static fn(int $locId): ?int => $locId === 1 ? 10 : null,
+    departmentChecker: static fn(int $locId): bool => $locId === 9,
+    clock: static fn(): DateTimeImmutable => new DateTimeImmutable('2026-12-09 14:00:00', new DateTimeZone('UTC'))
+);
+$aud5Scope = $aud5Svc->resolveScope([['id' => 1, 'nombre' => 'Interlomas']]);
+
+// 1. Capture method reconciliation (16 BIOMETRIC + 1 TEMPORARY_CODE = 17)
+$s5Sum = $aud5Svc->readExecutiveSummary($aud5Scope, '2026-12-07', '2026-12-13');
+$assert($s5Sum['ok'] === true
+    && ($s5Sum['data']['kpis']['punches_total']['value'] ?? -1) === 17
+    && ($s5Sum['data']['kpis']['punches_biometric']['value'] ?? -1) === 16
+    && ($s5Sum['data']['kpis']['punches_pin']['value'] ?? -1) === 1
+    && ($s5Sum['data']['punch_methods_reconciliation']['reconciles'] ?? false) === true,
+    'AUD01.5 classifies TEMPORARY_CODE with PIN/temporary code and reconciles 16 + 1 = 17 punches');
+
+// Unrecognized capture method explicitly accounted for without arbitrary reclassification
+$aud5Capsule->table('op_rh_v2_marcaciones_crudas')->insert([
+    'id' => 18, 'event_uuid' => '880e8400-e29b-41d4-a716-446655440018',
+    'id_dispositivo' => 10, 'id_estacion_resuelta' => 10, 'id_personal_resuelto' => 501,
+    'effective_timezone' => 'America/Mexico_City', 'ocurrido_at_utc' => '2026-12-07 21:00:00', 'recibido_at_utc' => '2026-12-07 21:00:02',
+    'metodo_captura' => 'FUTURE_METHOD_X', 'secuencia_dispositivo' => 18, 'processing_status' => 'RECEIVED', 'integrity_seal' => 'SEAL-OK',
+]);
+$s5SumUnk = $aud5Svc->readExecutiveSummary($aud5Scope, '2026-12-07', '2026-12-13');
+$assert(($s5SumUnk['data']['punch_methods_reconciliation']['total'] ?? -1) === 18
+    && ($s5SumUnk['data']['punch_methods_reconciliation']['unknown'] ?? -1) === 1
+    && ($s5SumUnk['data']['punch_methods_reconciliation']['reconciles'] ?? false) === true,
+    'AUD01.5 accounts for unrecognized capture methods explicitly while reconciling total === 18');
+
+// Attendance method filter 'PIN' matches TEMPORARY_CODE and formats as 'Código temporal'
+$s5AttPin = $aud5Svc->readAttendanceRecords($aud5Scope, '2026-12-07', '2026-12-13', null, 'PIN');
+$assert($s5AttPin['ok'] === true
+    && count($s5AttPin['data']['items']) === 1
+    && ($s5AttPin['data']['items'][0]['capture_method_code'] ?? '') === 'TEMPORARY_CODE'
+    && ($s5AttPin['data']['items'][0]['capture_method'] ?? '') === 'Código temporal',
+    'AUD01.5 PIN filter includes TEMPORARY_CODE and reuses ChecadorPresentationFormatter ("Código temporal")');
+
+// 2. Journey deduplication: 3 unique journeys (NOT 6 raw calculation revisions!), pending_sync = 1
+$s5Jour = $aud5Svc->readJourneys($aud5Scope, '2026-12-07', '2026-12-13');
+$assert(($s5Sum['data']['journey_reconciliation']['unique_journeys'] ?? -1) === 3
+    && ($s5Jour['data']['pagination']['total'] ?? -1) === 3
+    && ($s5Sum['data']['journey_reconciliation']['historical_calculation_revisions'] ?? -1) === 6
+    && ($s5Sum['data']['journey_reconciliation']['pending_sync'] ?? -1) === 1
+    && ($s5Sum['data']['kpis']['journeys_incomplete']['value'] ?? -1) === 1,
+    'AUD01.5 reconciles Summary unique journeys (3) with Jornadas list (3), separates 6 historical revisions, and detects PENDING_SYNC_COMPLETION');
+
+// 3. Compliance deduplication: Journey 500 contributes ONCE (9h + 8h = 17h, NOT 36h+; 1 outside-schedule case = 60 min, NOT 4 cases / 240 min!)
+$s5Comp = $aud5Svc->readLaborCompliance($dirUser, $aud5Scope, '2026-12-07', '2026-12-13');
+$assert($s5Comp['ok'] === true
+    && ($s5Comp['data']['deduplication_summary']['unique_journeys_in_period'] ?? -1) === 3
+    && ($s5Comp['data']['deduplication_summary']['usable_effective_calculations'] ?? -1) === 2
+    && ($s5Comp['data']['deduplication_summary']['pending_or_unusable_calculations'] ?? -1) === 1
+    && ($s5Comp['data']['deduplication_summary']['outside_schedule_cases'] ?? -1) === 1
+    && ($s5Comp['data']['deduplication_summary']['outside_schedule_minutes_total'] ?? -1.0) === 60.0
+    && ($s5Comp['data']['deduplication_summary']['weekly_limit_exceeded_workers'] ?? -1) === 0,
+    'AUD01.5 Compliance deduplicates calculation revisions (1 case / 60 min, 0 false weekly breaches) and excludes PENDING_SYNC_COMPLETION from worked totals');
+
+// 4. False zero eliminated on PENDING_SYNC_COMPLETION journey while legitimate 0.0 h preserved on CALCULATED journey + Spanish labels
+$jourByDate = [];
+foreach ($s5Jour['data']['items'] as $ji) {
+    $jourByDate[$ji['labor_date']] = $ji;
+}
+$assert(array_key_exists('outside_schedule_minutes', $jourByDate['2026-12-08']['chain'])
+    && $jourByDate['2026-12-08']['chain']['outside_schedule_minutes'] === null
+    && ($jourByDate['2026-12-08']['chain']['calculation_status_label'] ?? '') === 'Pendiente de cierre de sincronización'
+    && ($jourByDate['2026-12-08']['schedule_type_label'] ?? '') === 'Jornada programada',
+    'AUD01.5 PENDING_SYNC_COMPLETION journey emits null (No determinado) instead of false 0.0 h and translates labels to Spanish');
+$assert(($jourByDate['2026-12-09']['chain']['outside_schedule_minutes'] ?? -1.0) === 0.0
+    && ($jourByDate['2026-12-09']['chain']['pairing_status_label'] ?? '') === 'Pareo exacto'
+    && ($jourByDate['2026-12-09']['chain']['calculation_status_label'] ?? '') === 'Calculado'
+    && ($jourByDate['2026-12-09']['chain']['admin_evaluation_status_label'] ?? '') === 'Retardo autorizado aplicado',
+    'AUD01.5 CALCULATED journey preserves legitimate 0.0 h and translates EXACT_PAIR / CALCULATED / AUTHORIZED_LATENESS_APPLIED');
+
+// 5. Level 2 reconciliation (Summary === Devices = 1 unique window / 2 revisions, NOT truncated by 55 historical rows!) & delivery vs coverage separation
+$s5Dev = $aud5Svc->readDevices($aud5Scope, '2026-12-07', '2026-12-13');
+$assert(($s5Sum['data']['delivery_reconciliation']['unique_windows_in_period'] ?? -1) === 1
+    && ($s5Dev['data']['level2_summary']['in_period_unique_windows'] ?? -1) === 1
+    && ($s5Dev['data']['level2_summary']['in_period_total_revisions'] ?? -1) === 2
+    && ($s5Dev['data']['level2_summary']['in_period_delivery_incomplete_count'] ?? -1) === 0
+    && ($s5Dev['data']['level2_summary']['in_period_coverage_incomplete_count'] ?? -1) === 1,
+    'AUD01.5 reconciles Summary and Devices Level 2 counts (1 unique window / 2 revisions) despite >50 historical rows and separates delivery vs coverage');
+
+// 6. Active VARCHAR device_generation selected over CLOSED lexicographically-greater generation (never cast to 0!)
+$dev0 = $s5Dev['data']['devices'][0] ?? [];
+$assert(($dev0['generation'] ?? '') === 'gen-a-20261201-active'
+    && ($dev0['generation_status_label'] ?? '') === 'Activo'
+    && ($dev0['device_status_label'] ?? '') === 'Activo'
+    && ($dev0['historical_generations_count'] ?? -1) === 1
+    && ($dev0['historical_generations'][0]['generation'] ?? '') === 'gen-z-20261001-legacy',
+    'AUD01.5 Devices preserves VARCHAR active generation (never casts to 0) and separates CLOSED historical generation');
+
+// 7. Unaccredited labor date provides canonical reason without assigning civil capture date
+$s5AttAll = $aud5Svc->readAttendanceRecords($aud5Scope, '2026-12-07', '2026-12-13', 502);
+$assert($s5AttAll['ok'] === true
+    && count($s5AttAll['data']['items']) === 1
+    && array_key_exists('labor_date', $s5AttAll['data']['items'][0])
+    && $s5AttAll['data']['items'][0]['labor_date'] === null
+    && ($s5AttAll['data']['items'][0]['labor_date_unaccredited_reason'] ?? '') === 'Sin jornada programada persistida',
+    'AUD01.5 explains unaccredited labor date canonically without assigning civil capture date');
+
+// 8. Contiguous Level 2 boundary window [2026-12-06 06:00:00, 2026-12-07 06:00:00) MUST be excluded from Dec 7–13 (half-open boundary)
+$aud5Capsule->table('op_rh_v2_level2_window_evaluations')->insert([
+    [
+        'evaluation_ref' => 'l2-contiguous-prev',
+        'id_estacion' => 10,
+        'window_from_utc' => '2026-12-06 06:00:00',
+        'window_to_utc' => '2026-12-07 06:00:00',
+        'delivery_completeness' => 'VERIFIED',
+        'operational_coverage' => 'VERIFIED',
+        'window_level2_status' => 'VERIFIED',
+        'evaluated_at_utc' => '2026-12-07 07:00:00',
+    ],
+    // NULL and empty-string Level 2 statuses MUST normalize to UNKNOWN (never satisfactory/verified!)
+    [
+        'evaluation_ref' => 'l2-null-status',
+        'id_estacion' => 10,
+        'window_from_utc' => '2026-12-08 06:00:00',
+        'window_to_utc' => '2026-12-09 06:00:00',
+        'delivery_completeness' => null,
+        'operational_coverage' => '',
+        'window_level2_status' => null,
+        'evaluated_at_utc' => '2026-12-09 07:00:00',
+    ],
+]);
+$s5DevEdge = $aud5Svc->readDevices($aud5Scope, '2026-12-07', '2026-12-13');
+$s5SumEdge = $aud5Svc->readExecutiveSummary($aud5Scope, '2026-12-07', '2026-12-13');
+$inPeriodRefs = array_column($s5DevEdge['data']['level2_windows_in_period'] ?? [], 'evaluation_ref');
+$nullWinRow = null;
+foreach ($s5DevEdge['data']['level2_windows_in_period'] ?? [] as $wRow) {
+    if (($wRow['evaluation_ref'] ?? '') === 'l2-null-status') {
+        $nullWinRow = $wRow;
+    }
+}
+$assert(!in_array('l2-contiguous-prev', $inPeriodRefs, true)
+    && ($s5DevEdge['data']['level2_summary']['in_period_unique_windows'] ?? -1) === 2
+    && ($s5SumEdge['data']['delivery_reconciliation']['unique_windows_in_period'] ?? -1) === 2,
+    'AUD01.5 half-open Level 2 boundary excludes contiguous previous window [2026-12-06 06:00, 2026-12-07 06:00) from Dec 7-13');
+$assert($nullWinRow !== null
+    && ($nullWinRow['delivery_completeness'] ?? '') === 'UNKNOWN'
+    && ($nullWinRow['operational_coverage'] ?? '') === 'UNKNOWN'
+    && ($nullWinRow['window_status'] ?? '') === 'UNKNOWN'
+    && ($s5DevEdge['data']['level2_summary']['in_period_delivery_incomplete_count'] ?? -1) === 1
+    && ($s5DevEdge['data']['level2_summary']['in_period_delivery_null_or_unknown_count'] ?? -1) === 1
+    && ($s5SumEdge['data']['delivery_reconciliation']['delivery_null_or_unknown_count'] ?? -1) === 1,
+    'AUD01.5 Level 2 normalizes NULL/empty statuses to UNKNOWN and counts them as non-verified (never satisfactory)');
+
+// 9. Calculation revision_numero tie breaks deterministically by highest id + separates calculated_valid vs definitive
+$aud5Capsule->table('op_rh_v2_calculos_jornada')->insert([
+    // Tie on revision_numero = 2 for Journey 500 with newer id and 1800s (30 min) outside schedule -> MUST win over earlier rev=2 (3600s), no duplication!
+    [
+        'id_jornada_programada' => 500, 'id_pareo_jornada' => 601, 'id_personal' => 501, 'id_estacion' => 10,
+        'fecha_jornada_local' => '2026-12-07', 'revision_numero' => 2, 'estado_calculo' => 'CALCULATED',
+        'segundos_programados_totales' => 28800, 'segundos_trabajados_totales' => 30600, 'segundos_candidatos_fuera_horario' => 1800,
+    ],
+]);
+// Add Journey 503 with CALCULATED effective metrics but NULL Level 2 completeness -> calculated_valid YES, definitive NO!
+$aud5Capsule->table('op_rh_v2_jornadas_programadas')->insert([
+    ['id' => 503, 'id_personal' => 501, 'id_estacion' => 10, 'fecha_jornada_local' => '2026-12-10', 'tipo_jornada' => 'DIURNA', 'timezone_local' => 'America/Mexico_City'],
+]);
+$aud5Capsule->table('op_rh_v2_pareos_jornada')->insert([
+    ['id' => 604, 'id_jornada_programada' => 503, 'id_personal' => 501, 'id_estacion' => 10, 'fecha_jornada_local' => '2026-12-10', 'revision_numero' => 1, 'estado_completitud_l2' => null, 'estado_pareo' => 'EXACT_PAIR'],
+]);
+$aud5Capsule->table('op_rh_v2_calculos_jornada')->insert([
+    [
+        'id_jornada_programada' => 503, 'id_pareo_jornada' => 604, 'id_personal' => 501, 'id_estacion' => 10,
+        'fecha_jornada_local' => '2026-12-10', 'revision_numero' => 1, 'estado_calculo' => 'CALCULATED',
+        'segundos_programados_totales' => 28800, 'segundos_trabajados_totales' => 28800, 'segundos_candidatos_fuera_horario' => 0,
+    ],
+]);
+$s5CompTie = $aud5Svc->readLaborCompliance($dirUser, $aud5Scope, '2026-12-07', '2026-12-13');
+$s5SumTie = $aud5Svc->readExecutiveSummary($aud5Scope, '2026-12-07', '2026-12-13');
+$assert(($s5CompTie['data']['deduplication_summary']['outside_schedule_minutes_total'] ?? -1.0) === 30.0
+    && ($s5CompTie['data']['deduplication_summary']['outside_schedule_cases'] ?? -1) === 1
+    && ($s5SumTie['data']['journey_reconciliation']['unique_journeys'] ?? -1) === 4
+    && ($s5SumTie['data']['journey_reconciliation']['calculated_valid'] ?? -1) === 3
+    && ($s5SumTie['data']['journey_reconciliation']['definitive'] ?? -1) === 2,
+    'AUD01.5 resolves revision_numero ties deterministically by highest id without duplication and separates calculated_valid (3) vs definitive (2)');
+
+// 10. Credited labor date ignores superseded pairing revisions (punch only linked to obsolete rev=1 pairing is NOT falsely credited)
+$aud5Capsule->table('op_rh_v2_pareos_segmentos')->insert([
+    ['id_pareo_jornada' => 600, 'ordinal_segmento' => 1, 'id_marcacion_entrada' => 2, 'id_marcacion_salida' => null, 'estado_segmento' => 'INCOMPLETE'],
+]);
+$s5AttSup = $aud5Svc->readAttendanceRecords($aud5Scope, '2026-12-07', '2026-12-13', 501);
+$punch2Item = null;
+foreach ($s5AttSup['data']['items'] ?? [] as $pi) {
+    if (($pi['event_uuid'] ?? '') === '880e8400-e29b-41d4-a716-446655440002') {
+        $punch2Item = $pi;
+    }
+}
+$assert($punch2Item !== null && array_key_exists('labor_date', $punch2Item) && $punch2Item['labor_date'] === null,
+    'AUD01.5 does not credit labor_date from a superseded pairing revision (rev=1 when rev=2 is effective)');
+
+// Restore primary SQLite fixture before optional-source drop test
+$capsule->setAsGlobal();
+
 // Optional-source fault isolation in Labor File (drop optional tables -> core worker file still loads cleanly + reports warnings, out-of-scope STILL denied 403)
 $schema->drop('op_rh_v2_jornadas_programadas');
 $schema->drop('op_rh_v2_incidencias_maestro');

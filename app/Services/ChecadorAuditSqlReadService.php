@@ -234,10 +234,13 @@ final class ChecadorAuditSqlReadService
             $sourcesAvailable = [];
             $sourcesUnavailable = [];
 
-            // 1. Raw punches
+            // 1. Raw punches (reconciled canonical capture methods: BIOMETRIC + PIN/TEMPORARY_CODE + other known + unknown === total)
             $punchesTotal = null;
             $punchesBiometric = null;
             $punchesPin = null;
+            $punchesOtherKnown = null;
+            $punchesUnknownMethod = null;
+            $punchesMethodsBreakdown = [];
             $punchesWithSeal = null;
             $punchesWithoutSeal = null;
             $lastPunchUtc = null;
@@ -251,10 +254,12 @@ final class ChecadorAuditSqlReadService
                     if ($workerId !== null) {
                         $q->where('id_personal_resuelto', $workerId);
                     }
-                    $agg = $q->selectRaw(
+                    $agg = (clone $q)->selectRaw(
                         "COUNT(*) as total,
-                         SUM(CASE WHEN UPPER(COALESCE(metodo_captura, '')) = 'BIOMETRIC' THEN 1 ELSE 0 END) as biometric_cnt,
-                         SUM(CASE WHEN UPPER(COALESCE(metodo_captura, '')) LIKE '%PIN%' THEN 1 ELSE 0 END) as pin_cnt,
+                         SUM(CASE WHEN UPPER(TRIM(COALESCE(metodo_captura, ''))) = 'BIOMETRIC' THEN 1 ELSE 0 END) as biometric_cnt,
+                         SUM(CASE WHEN UPPER(TRIM(COALESCE(metodo_captura, ''))) IN ('PIN', 'TEMPORARY_CODE')
+                                    OR UPPER(TRIM(COALESCE(metodo_captura, ''))) LIKE '%PIN%' THEN 1 ELSE 0 END) as pin_cnt,
+                         SUM(CASE WHEN UPPER(TRIM(COALESCE(metodo_captura, ''))) IN ('CARD', 'NFC', 'MOBILE', 'WEB_TERMINAL', 'WEB_CAPTURE', 'PORTAL_TELEGRAM_VERIFIED') THEN 1 ELSE 0 END) as other_known_cnt,
                          SUM(CASE WHEN integrity_seal IS NOT NULL AND TRIM(integrity_seal) <> '' THEN 1 ELSE 0 END) as sealed_cnt,
                          SUM(CASE WHEN integrity_seal IS NULL OR TRIM(integrity_seal) = '' THEN 1 ELSE 0 END) as unsealed_cnt,
                          MAX(recibido_at_utc) as last_received_utc"
@@ -262,13 +267,30 @@ final class ChecadorAuditSqlReadService
                     $punchesTotal = (int) ($agg->total ?? 0);
                     $punchesBiometric = (int) ($agg->biometric_cnt ?? 0);
                     $punchesPin = (int) ($agg->pin_cnt ?? 0);
+                    $punchesOtherKnown = (int) ($agg->other_known_cnt ?? 0);
+                    $punchesUnknownMethod = max(0, $punchesTotal - $punchesBiometric - $punchesPin - $punchesOtherKnown);
                     $punchesWithSeal = (int) ($agg->sealed_cnt ?? 0);
                     $punchesWithoutSeal = (int) ($agg->unsealed_cnt ?? 0);
                     $lastPunchUtc = $agg->last_received_utc !== null ? (string) $agg->last_received_utc : null;
+
+                    $mRows = (clone $q)
+                        ->groupByRaw("UPPER(TRIM(COALESCE(metodo_captura, '')))")
+                        ->selectRaw("UPPER(TRIM(COALESCE(metodo_captura, ''))) as method_code, COUNT(*) as cnt")
+                        ->get();
+                    foreach ($mRows as $mr) {
+                        $code = (string) ($mr->method_code ?? '');
+                        $punchesMethodsBreakdown[] = [
+                            'code' => $code !== '' ? $code : 'UNKNOWN',
+                            'label' => self::formatCaptureMethod($code),
+                            'count' => (int) ($mr->cnt ?? 0),
+                        ];
+                    }
                 } else {
                     $punchesTotal = 0;
                     $punchesBiometric = 0;
                     $punchesPin = 0;
+                    $punchesOtherKnown = 0;
+                    $punchesUnknownMethod = 0;
                     $punchesWithSeal = 0;
                     $punchesWithoutSeal = 0;
                 }
@@ -276,53 +298,60 @@ final class ChecadorAuditSqlReadService
                 $sourcesUnavailable[] = 'op_rh_v2_marcaciones_crudas';
             }
 
-            // 2. Journeys (J2 calculations)
+            // 2. Journeys (deduplicated canonical journey identity + effective revision per MAX(revision_numero))
+            $journeysUnique = null;
             $journeysProcessed = null;
+            $journeysCalculatedValid = null;
+            $journeysDefinitive = null;
+            $journeysPendingSync = null;
             $journeysIncomplete = null;
-            if ($schema->hasTable('op_rh_v2_calculos_jornada')) {
-                $sourcesAvailable[] = 'op_rh_v2_calculos_jornada';
-                if ($stationIds !== []) {
-                    $jq = $c->table('op_rh_v2_calculos_jornada')
-                        ->whereIn('id_estacion', $stationIds)
-                        ->whereBetween('fecha_jornada_local', [$dateFrom, $dateTo]);
-                    if ($workerId !== null) {
-                        $jq->where('id_personal', $workerId);
-                    }
-                    $jAgg = $jq->selectRaw(
-                        "COUNT(*) as total,
-                         SUM(CASE WHEN UPPER(COALESCE(estado_calculo, '')) LIKE '%INCOMPLETE%'
-                                    OR UPPER(COALESCE(estado_calculo, '')) LIKE '%PARTIAL%'
-                                    OR UPPER(COALESCE(estado_calculo, '')) LIKE '%PROVISIONAL%' THEN 1 ELSE 0 END) as incomplete_cnt"
-                    )->first();
-                    $journeysProcessed = (int) ($jAgg->total ?? 0);
-                    $journeysIncomplete = (int) ($jAgg->incomplete_cnt ?? 0);
-                } else {
-                    $journeysProcessed = 0;
-                    $journeysIncomplete = 0;
+            $journeysProvisional = null;
+            $journeysWithoutCalc = null;
+            $journeysHistoricalRevisions = null;
+            if ($schema->hasTable('op_rh_v2_jornadas_programadas') || $schema->hasTable('op_rh_v2_calculos_jornada')) {
+                if ($schema->hasTable('op_rh_v2_jornadas_programadas')) {
+                    $sourcesAvailable[] = 'op_rh_v2_jornadas_programadas';
                 }
+                if ($schema->hasTable('op_rh_v2_calculos_jornada')) {
+                    $sourcesAvailable[] = 'op_rh_v2_calculos_jornada';
+                }
+                $effJourneys = $this->resolveEffectiveJourneys($c, $schema, $stationIds, $dateFrom, $dateTo, $workerId);
+                $jStats = $effJourneys['stats'];
+                $journeysUnique = $jStats['unique_journeys'];
+                $journeysProcessed = $jStats['with_effective_calculation'];
+                $journeysCalculatedValid = $jStats['calculated_valid'];
+                $journeysDefinitive = $jStats['definitive'];
+                $journeysPendingSync = $jStats['pending_sync'];
+                $journeysIncomplete = $jStats['non_definitive_total'];
+                $journeysProvisional = $jStats['provisional'];
+                $journeysWithoutCalc = $jStats['without_calculation'];
+                $journeysHistoricalRevisions = $jStats['historical_calculation_revisions'];
             } else {
                 $sourcesUnavailable[] = 'op_rh_v2_calculos_jornada';
             }
 
-            // 3. Level 2 evaluations
+            // 3. Delivery verification (Level 2) evaluations — consistent temporal overlap + deduplicated unique windows
             $level2Evaluations = null;
+            $level2UniqueWindows = null;
+            $level2TotalRevisions = null;
+            $level2DeliveryIncomplete = 0;
+            $level2DeliveryNullOrUnknown = 0;
+            $level2CoverageIncomplete = 0;
+            $level2CoverageNullOrUnknown = 0;
             $level2NonComplete = 0;
             if ($schema->hasTable('op_rh_v2_level2_window_evaluations')) {
                 $sourcesAvailable[] = 'op_rh_v2_level2_window_evaluations';
-                if ($stationIds !== []) {
-                    $l2q = $c->table('op_rh_v2_level2_window_evaluations')
-                        ->whereIn('id_estacion', $stationIds)
-                        ->where('window_to_utc', '>=', $utcFrom)
-                        ->where('window_from_utc', '<', $utcToExclusive);
-                    $l2Agg = $l2q->selectRaw(
-                        "COUNT(*) as total,
-                         SUM(CASE WHEN UPPER(COALESCE(window_level2_status, '')) NOT IN ('COMPLETE', 'VERIFIED', 'SUFFICIENT') THEN 1 ELSE 0 END) as non_complete_cnt"
-                    )->first();
-                    $level2Evaluations = (int) ($l2Agg->total ?? 0);
-                    $level2NonComplete = (int) ($l2Agg->non_complete_cnt ?? 0);
-                } else {
-                    $level2Evaluations = 0;
-                }
+                $l2Data = $this->resolveLevel2WindowEvaluations(
+                    $c, $schema, $stationIds, $scope['station_to_locality'] ?? [], $scope['locality_names'] ?? [], $utcFrom, $utcToExclusive
+                );
+                $level2UniqueWindows = $l2Data['in_period_unique_count'];
+                $level2TotalRevisions = $l2Data['in_period_total_revisions'];
+                $level2Evaluations = $level2UniqueWindows;
+                $level2DeliveryIncomplete = $l2Data['in_period_delivery_incomplete_count'];
+                $level2DeliveryNullOrUnknown = $l2Data['in_period_delivery_null_or_unknown_count'];
+                $level2CoverageIncomplete = $l2Data['in_period_coverage_incomplete_count'];
+                $level2CoverageNullOrUnknown = $l2Data['in_period_coverage_null_or_unknown_count'];
+                $level2NonComplete = $l2Data['in_period_window_non_verified_count'];
             } else {
                 $sourcesUnavailable[] = 'op_rh_v2_level2_window_evaluations';
             }
@@ -477,13 +506,22 @@ final class ChecadorAuditSqlReadService
                     'source' => 'Marcaciones y cálculos de jornada',
                 ];
             }
-            if ($level2NonComplete > 0) {
+            if ($level2DeliveryIncomplete > 0) {
                 $alerts[] = [
                     'severity' => 'warning',
                     'state' => self::STATE_REVIEW_REQUIRED,
                     'state_label' => self::STATE_LABELS[self::STATE_REVIEW_REQUIRED],
-                    'title' => 'Ventanas de verificación de entrega con cobertura no definitiva',
-                    'detail' => $level2NonComplete . ' evaluación(es) de verificación de entrega requieren revisión de completitud.',
+                    'title' => 'Ventanas con completitud de entrega no verificada',
+                    'detail' => $level2DeliveryIncomplete . ' de ' . $level2UniqueWindows . ' ventana(s) única(s) del periodo presentan completitud de entrega no verificada.',
+                    'source' => 'Evaluaciones de verificación de entrega',
+                ];
+            } elseif ($level2CoverageIncomplete > 0 || $level2NonComplete > 0) {
+                $alerts[] = [
+                    'severity' => 'info',
+                    'state' => self::STATE_PENDING_VALIDATION,
+                    'state_label' => self::STATE_LABELS[self::STATE_PENDING_VALIDATION],
+                    'title' => 'Ventanas con cobertura operativa parcial o estado no definitivo',
+                    'detail' => $level2NonComplete . ' de ' . $level2UniqueWindows . ' ventana(s) única(s) presentan cobertura operativa incompleta o estado no determinado; la cobertura operativa incompleta no equivale automáticamente a pérdida de marcaciones.',
                     'source' => 'Evaluaciones de verificación de entrega',
                 ];
             }
@@ -492,6 +530,21 @@ final class ChecadorAuditSqlReadService
             $policyShort = $policyRef !== null
                 ? ('Tope ' . $policyRef['year'] . ': ' . $policyRef['ordinary_weekly_max_hours'] . ' h/sem')
                 : 'Sin regla versionada';
+
+            $punchMethodParts = [];
+            if ($punchesTotal !== null && $punchesTotal > 0) {
+                $punchMethodParts[] = $punchesBiometric . ' biométricas';
+                $punchMethodParts[] = $punchesPin . ' por PIN / código temporal';
+                if ($punchesOtherKnown > 0) {
+                    $punchMethodParts[] = $punchesOtherKnown . ' por otros métodos';
+                }
+                if ($punchesUnknownMethod > 0) {
+                    $punchMethodParts[] = $punchesUnknownMethod . ' sin método reconocido';
+                }
+            }
+            $punchMethodSubtitle = $punchesTotal === null
+                ? 'Fuente no disponible'
+                : ($punchesTotal === 0 ? 'Sin capturas registradas en el periodo' : implode(' · ', $punchMethodParts));
 
             // 6 Operative Status Components (§4) — strictly distinguishing unevaluated from healthy
             $operativeStatus = [
@@ -507,27 +560,33 @@ final class ChecadorAuditSqlReadService
                     'summary' => $punchesTotal === null
                         ? 'Fuente de marcaciones no disponible.'
                         : ($punchesTotal > 0
-                            ? $punchesTotal . ' marcación(es) recibida(s) (' . $punchesBiometric . ' biométricas, ' . $punchesPin . ' por PIN).'
+                            ? $punchesTotal . ' marcación(es) recibida(s) (' . $punchMethodSubtitle . ').'
                             : 'No se recibieron marcaciones en el periodo seleccionado; la ausencia de marcaciones no equivale a falla.'),
                 ],
                 [
                     'key' => 'journey_processing',
                     'label' => 'Procesamiento de jornadas',
-                    'state' => $journeysProcessed === null
+                    'state' => $journeysUnique === null
                         ? self::STATE_UNAVAILABLE
-                        : ($journeysProcessed === 0
+                        : ($journeysUnique === 0
                             ? self::STATE_INSUFFICIENT
-                            : ($journeysIncomplete > 0 ? self::STATE_REVIEW_REQUIRED : self::STATE_NO_FINDINGS)),
-                    'state_label' => $journeysProcessed === null
+                            : ($journeysIncomplete > 0 || $journeysPendingSync > 0 || $journeysWithoutCalc > 0
+                                ? self::STATE_PENDING_VALIDATION
+                                : self::STATE_NO_FINDINGS)),
+                    'state_label' => $journeysUnique === null
                         ? self::STATE_LABELS[self::STATE_UNAVAILABLE]
-                        : ($journeysProcessed === 0
+                        : ($journeysUnique === 0
                             ? self::STATE_LABELS[self::STATE_INSUFFICIENT]
-                            : ($journeysIncomplete > 0 ? self::STATE_LABELS[self::STATE_REVIEW_REQUIRED] : self::STATE_LABELS[self::STATE_NO_FINDINGS])),
-                    'summary' => $journeysProcessed === null
-                        ? 'Fuente de cálculos de jornada no disponible.'
-                        : ($journeysProcessed === 0
-                            ? 'Sin jornadas calculadas persistidas en el periodo.'
-                            : ($journeysProcessed . ' procesada(s) · ' . $journeysIncomplete . ' incompleta(s) o provisional(es).')),
+                            : ($journeysPendingSync > 0
+                                ? 'Pendiente de sincronización'
+                                : ($journeysIncomplete > 0 || $journeysWithoutCalc > 0
+                                    ? self::STATE_LABELS[self::STATE_PENDING_VALIDATION]
+                                    : self::STATE_LABELS[self::STATE_NO_FINDINGS]))),
+                    'summary' => $journeysUnique === null
+                        ? 'Fuente de jornadas no disponible.'
+                        : ($journeysUnique === 0
+                            ? 'Sin jornadas únicas persistidas en el periodo.'
+                            : ($journeysUnique . ' jornada(s) única(s) · ' . $journeysCalculatedValid . ' calculada(s) · ' . $journeysPendingSync . ' pendiente(s) de sincronización · ' . $journeysIncomplete . ' no definitiva(s) (' . $journeysHistoricalRevisions . ' revisión(es) histórica(s) de cálculo).')),
                 ],
                 [
                     'key' => 'reader_communication',
@@ -545,17 +604,17 @@ final class ChecadorAuditSqlReadService
                         ? self::STATE_UNAVAILABLE
                         : ($level2Evaluations === 0
                             ? self::STATE_INSUFFICIENT
-                            : ($level2NonComplete > 0 ? self::STATE_REVIEW_REQUIRED : self::STATE_PENDING_VALIDATION)),
+                            : ($level2DeliveryIncomplete > 0 ? self::STATE_REVIEW_REQUIRED : self::STATE_PENDING_VALIDATION)),
                     'state_label' => $level2Evaluations === null
                         ? self::STATE_LABELS[self::STATE_UNAVAILABLE]
                         : ($level2Evaluations === 0
                             ? 'Sin evaluaciones en el periodo'
-                            : ($level2NonComplete > 0 ? self::STATE_LABELS[self::STATE_REVIEW_REQUIRED] : 'Evaluaciones observadas')),
+                            : ($level2DeliveryIncomplete > 0 ? self::STATE_LABELS[self::STATE_REVIEW_REQUIRED] : ($level2CoverageIncomplete > 0 ? 'Entrega verificada · cobertura parcial' : 'Ventanas evaluadas'))),
                     'summary' => $level2Evaluations === null
                         ? 'Fuente de verificación de entrega no disponible.'
                         : ($level2Evaluations === 0
-                            ? 'No existen evaluaciones de verificación de entrega dentro del periodo consultado.'
-                            : ($level2Evaluations . ' ventana(s) evaluada(s) en el periodo · ' . $level2NonComplete . ' con estado no definitivo.')),
+                            ? 'No existen evaluaciones de verificación de entrega correspondientes al periodo consultado.'
+                            : ($level2UniqueWindows . ' ventana(s) única(s) en el periodo (' . $level2TotalRevisions . ' evaluación(es) registradas) · ' . $level2DeliveryIncomplete . ' con entrega incompleta · ' . $level2CoverageIncomplete . ' con cobertura operativa incompleta.')),
                 ],
                 [
                     'key' => 'cryptographic_integrity',
@@ -583,7 +642,7 @@ final class ChecadorAuditSqlReadService
                         : 'Revisión operativa disponible',
                     'summary' => $policyShort . ' · ' . ($journeysProcessed === null || $journeysProcessed === 0
                         ? 'Sin jornadas calculadas para revisar topes diarios/semanales en el periodo.'
-                        : 'Sujeto a revisión en pestaña Cumplimiento laboral; sin jornada pactada individual estructurada.'),
+                        : 'Sujeto a revisión en pestaña Cumplimiento laboral (usando exclusivamente la revisión efectiva por jornada); sin jornada pactada individual estructurada.'),
                 ],
             ];
 
@@ -593,6 +652,24 @@ final class ChecadorAuditSqlReadService
                     $unevaluatedControls++;
                 }
             }
+
+            $punchDetails = [
+                ['label' => 'Registro biométrico', 'value' => $punchesBiometric !== null ? (string) $punchesBiometric : 'No disponible'],
+                ['label' => 'PIN / Código temporal', 'value' => $punchesPin !== null ? (string) $punchesPin : 'No disponible'],
+            ];
+            if ($punchesOtherKnown !== null && $punchesOtherKnown > 0) {
+                $punchDetails[] = ['label' => 'Otros métodos institucionales', 'value' => (string) $punchesOtherKnown];
+            }
+            if ($punchesUnknownMethod !== null && $punchesUnknownMethod > 0) {
+                $punchDetails[] = ['label' => 'Métodos no reconocidos', 'value' => (string) $punchesUnknownMethod];
+            }
+            foreach ($punchesMethodsBreakdown as $mb) {
+                if (!in_array($mb['code'], ['BIOMETRIC', 'PIN', 'TEMPORARY_CODE'], true)) {
+                    $punchDetails[] = ['label' => $mb['label'] . ' (' . $mb['code'] . ')', 'value' => (string) $mb['count']];
+                }
+            }
+            $punchDetails[] = ['label' => 'Alcance del filtro', 'value' => $workerId !== null ? 'Filtrado por colaborador seleccionado' : 'Alcance de estación/red autorizada'];
+            $punchDetails[] = ['label' => 'Origen técnico', 'value' => 'op_rh_v2_marcaciones_crudas'];
 
             // 6 Executive Indicator Groups (§4) — zero SQL table names on main card; technical details expandable
             $executiveGroups = [
@@ -623,41 +700,46 @@ final class ChecadorAuditSqlReadService
                     'value_display' => $punchesTotal !== null ? (string) $punchesTotal : 'No disponible',
                     'state' => $punchesTotal === null ? self::STATE_UNAVAILABLE : ($punchesTotal > 0 ? self::STATE_NO_FINDINGS : self::STATE_INSUFFICIENT),
                     'state_label' => $punchesTotal === null ? self::STATE_LABELS[self::STATE_UNAVAILABLE] : ($punchesTotal > 0 ? 'Dato observado' : 'Sin registros en periodo'),
-                    'subtitle' => $punchesTotal === null
-                        ? 'Fuente no disponible'
-                        : ($punchesTotal === 0
-                            ? 'Sin capturas registradas en el periodo'
-                            : ($punchesBiometric . ' biométricas · ' . $punchesPin . ' por PIN')),
+                    'subtitle' => $punchMethodSubtitle,
                     'applies_worker_filter' => true,
-                    'details' => [
-                        ['label' => 'Capturas biométricas', 'value' => $punchesBiometric !== null ? (string) $punchesBiometric : 'No disponible'],
-                        ['label' => 'Capturas por PIN temporal', 'value' => $punchesPin !== null ? (string) $punchesPin : 'No disponible'],
-                        ['label' => 'Alcance del filtro', 'value' => $workerId !== null ? 'Filtrado por colaborador seleccionado' : 'Alcance de estación/red autorizada'],
-                        ['label' => 'Origen técnico', 'value' => 'op_rh_v2_marcaciones_crudas'],
-                    ],
+                    'details' => $punchDetails,
                 ],
                 [
                     'key' => 'journeys_processed',
                     'label' => 'Jornadas procesadas',
-                    'value' => $journeysProcessed,
-                    'value_display' => $journeysProcessed !== null ? (string) $journeysProcessed : 'No disponible',
-                    'state' => $journeysProcessed === null
+                    'value' => $journeysUnique,
+                    'value_display' => $journeysUnique !== null ? (string) $journeysUnique : 'No disponible',
+                    'state' => $journeysUnique === null
                         ? self::STATE_UNAVAILABLE
-                        : ($journeysProcessed === 0 ? self::STATE_INSUFFICIENT : ($journeysIncomplete > 0 ? self::STATE_REVIEW_REQUIRED : self::STATE_NO_FINDINGS)),
-                    'state_label' => $journeysProcessed === null
+                        : ($journeysUnique === 0
+                            ? self::STATE_INSUFFICIENT
+                            : ($journeysIncomplete > 0 || $journeysPendingSync > 0 || $journeysWithoutCalc > 0
+                                ? self::STATE_PENDING_VALIDATION
+                                : self::STATE_NO_FINDINGS)),
+                    'state_label' => $journeysUnique === null
                         ? self::STATE_LABELS[self::STATE_UNAVAILABLE]
-                        : ($journeysProcessed === 0 ? 'Sin cálculos en periodo' : ($journeysIncomplete > 0 ? self::STATE_LABELS[self::STATE_REVIEW_REQUIRED] : 'Dato observado')),
-                    'subtitle' => $journeysProcessed === null
+                        : ($journeysUnique === 0
+                            ? 'Sin jornadas en periodo'
+                            : ($journeysPendingSync > 0
+                                ? 'Incluye pendientes de sincronización'
+                                : ($journeysIncomplete > 0 ? self::STATE_LABELS[self::STATE_PENDING_VALIDATION] : 'Dato observado'))),
+                    'subtitle' => $journeysUnique === null
                         ? 'Fuente no disponible'
-                        : ($journeysProcessed === 0
-                            ? 'Sin jornadas calculadas en el periodo'
-                            : ($journeysIncomplete . ' incompleta(s) o provisional(es)')),
+                        : ($journeysUnique === 0
+                            ? 'Sin jornadas únicas persistidas en el periodo'
+                            : ($journeysCalculatedValid . ' calculada(s) · ' . $journeysPendingSync . ' pendiente(s) · ' . $journeysIncomplete . ' no definitiva(s)')),
                     'applies_worker_filter' => true,
                     'details' => [
-                        ['label' => 'Jornadas incompletas / provisionales', 'value' => $journeysProcessed === 0 ? 'No aplicable (sin jornadas calculadas)' : ($journeysIncomplete !== null ? (string) $journeysIncomplete : 'No disponible')],
-                        ['label' => 'Evaluaciones de entrega en periodo (alcance estación)', 'value' => $level2Evaluations !== null ? (string) $level2Evaluations : 'No disponible'],
+                        ['label' => 'Jornadas únicas en el periodo', 'value' => $journeysUnique !== null ? (string) $journeysUnique : 'No disponible'],
+                        ['label' => 'Jornadas con cálculo efectivo', 'value' => $journeysCalculatedValid !== null ? (string) $journeysCalculatedValid : 'No disponible'],
+                        ['label' => 'Jornadas con resultado definitivo', 'value' => $journeysDefinitive !== null ? (string) $journeysDefinitive : 'No disponible'],
+                        ['label' => 'Pendientes de sincronización', 'value' => $journeysPendingSync !== null ? (string) $journeysPendingSync : 'No disponible'],
+                        ['label' => 'Incompletas / provisionales / no definitivas', 'value' => $journeysUnique === 0 ? 'No aplicable' : ($journeysIncomplete !== null ? (string) $journeysIncomplete : 'No disponible')],
+                        ['label' => 'Sin cálculo persistido', 'value' => $journeysWithoutCalc !== null ? (string) $journeysWithoutCalc : 'No disponible'],
+                        ['label' => 'Revisiones históricas de cálculo (auditoría)', 'value' => $journeysHistoricalRevisions !== null ? (string) $journeysHistoricalRevisions : 'No disponible'],
+                        ['label' => 'Ventanas únicas de entrega en periodo (alcance estación)', 'value' => $level2UniqueWindows !== null ? ($level2UniqueWindows . ' (' . $level2TotalRevisions . ' evaluaciones)') : 'No disponible'],
                         ['label' => 'Alcance del filtro', 'value' => $workerId !== null ? 'Jornadas filtradas por colaborador · Entregas a nivel estación' : 'Alcance de estación/red autorizada'],
-                        ['label' => 'Origen técnico', 'value' => 'op_rh_v2_calculos_jornada · op_rh_v2_level2_window_evaluations'],
+                        ['label' => 'Origen técnico', 'value' => 'op_rh_v2_jornadas_programadas · op_rh_v2_calculos_jornada (revisión efectiva)'],
                     ],
                 ],
                 [
@@ -748,13 +830,44 @@ final class ChecadorAuditSqlReadService
                 'filter_scope_note' => $filterScopeNote,
                 'executive_groups' => $executiveGroups,
                 'operative_status' => $operativeStatus,
+                'punch_methods_reconciliation' => [
+                    'total' => $punchesTotal,
+                    'biometric' => $punchesBiometric,
+                    'pin_or_temporary_code' => $punchesPin,
+                    'other_known' => $punchesOtherKnown,
+                    'unknown' => $punchesUnknownMethod,
+                    'reconciles' => $punchesTotal === null ? null : (($punchesBiometric + $punchesPin + $punchesOtherKnown + $punchesUnknownMethod) === $punchesTotal),
+                    'breakdown' => $punchesMethodsBreakdown,
+                ],
+                'journey_reconciliation' => [
+                    'unique_journeys' => $journeysUnique,
+                    'with_effective_calculation' => $journeysProcessed,
+                    'calculated_valid' => $journeysCalculatedValid,
+                    'definitive' => $journeysDefinitive,
+                    'pending_sync' => $journeysPendingSync,
+                    'non_definitive_total' => $journeysIncomplete,
+                    'provisional' => $journeysProvisional,
+                    'without_calculation' => $journeysWithoutCalc,
+                    'historical_calculation_revisions' => $journeysHistoricalRevisions,
+                ],
+                'delivery_reconciliation' => [
+                    'unique_windows_in_period' => $level2UniqueWindows,
+                    'total_revisions_in_period' => $level2TotalRevisions,
+                    'delivery_incomplete_count' => $level2DeliveryIncomplete,
+                    'delivery_null_or_unknown_count' => $level2DeliveryNullOrUnknown,
+                    'coverage_incomplete_count' => $level2CoverageIncomplete,
+                    'coverage_null_or_unknown_count' => $level2CoverageNullOrUnknown,
+                ],
                 'kpis' => [
                     'punches_total' => self::kpi($punchesTotal, 'Marcaciones originales recibidas', 'op_rh_v2_marcaciones_crudas'),
                     'punches_biometric' => self::kpi($punchesBiometric, 'Capturas biométricas', 'op_rh_v2_marcaciones_crudas'),
-                    'punches_pin' => self::kpi($punchesPin, 'Capturas mediante PIN', 'op_rh_v2_marcaciones_crudas'),
-                    'journeys_processed' => self::kpi($journeysProcessed, 'Jornadas procesadas', 'op_rh_v2_calculos_jornada'),
-                    'journeys_incomplete' => self::kpi($journeysIncomplete, 'Jornadas incompletas o provisionales', 'op_rh_v2_calculos_jornada'),
-                    'level2_evaluations' => self::kpi($level2Evaluations, 'Evaluaciones de verificación de entrega', 'op_rh_v2_level2_window_evaluations'),
+                    'punches_pin' => self::kpi($punchesPin, 'Capturas mediante PIN / código temporal', 'op_rh_v2_marcaciones_crudas'),
+                    'punches_other_methods' => self::kpi($punchesOtherKnown, 'Otros métodos institucionales', 'op_rh_v2_marcaciones_crudas'),
+                    'punches_unknown_method' => self::kpi($punchesUnknownMethod, 'Métodos no reconocidos', 'op_rh_v2_marcaciones_crudas'),
+                    'journeys_processed' => self::kpi($journeysProcessed, 'Jornadas con cálculo efectivo', 'op_rh_v2_calculos_jornada'),
+                    'journeys_unique' => self::kpi($journeysUnique, 'Jornadas únicas del periodo', 'op_rh_v2_jornadas_programadas'),
+                    'journeys_incomplete' => self::kpi($journeysIncomplete, 'Jornadas incompletas, pendientes o provisionales', 'op_rh_v2_calculos_jornada'),
+                    'level2_evaluations' => self::kpi($level2Evaluations, 'Ventanas únicas de verificación de entrega', 'op_rh_v2_level2_window_evaluations'),
                     'pending_incidences' => self::kpi($pendingIncidences, 'Incidencias pendientes', 'op_rh_v2_incidencias_maestro'),
                     'linked_devices' => self::kpi($linkedDevices, 'Lectores vinculados', 'op_rh_v2_dispositivos'),
                     'punches_with_seal' => self::kpi($punchesWithSeal, 'Marcaciones con sello almacenado', 'op_rh_v2_marcaciones_crudas'),
@@ -829,9 +942,11 @@ final class ChecadorAuditSqlReadService
                 $base->where('m.id_personal_resuelto', $workerId);
             }
             if ($methodFilter === 'BIOMETRIC') {
-                $base->whereRaw("UPPER(COALESCE(m.metodo_captura, '')) = 'BIOMETRIC'");
+                $base->whereRaw("UPPER(TRIM(COALESCE(m.metodo_captura, ''))) = 'BIOMETRIC'");
             } elseif ($methodFilter === 'PIN') {
-                $base->whereRaw("UPPER(COALESCE(m.metodo_captura, '')) LIKE '%PIN%'");
+                $base->whereRaw("UPPER(TRIM(COALESCE(m.metodo_captura, ''))) IN ('PIN', 'TEMPORARY_CODE') OR UPPER(TRIM(COALESCE(m.metodo_captura, ''))) LIKE '%PIN%'");
+            } elseif ($methodFilter === 'TEMPORARY_CODE') {
+                $base->whereRaw("UPPER(TRIM(COALESCE(m.metodo_captura, ''))) = 'TEMPORARY_CODE'");
             }
             if ($statusFilter === 'review_required') {
                 $base->where(static function ($q): void {
@@ -874,9 +989,10 @@ final class ChecadorAuditSqlReadService
                     'd.nombre as device_name',
                 ]);
 
-            // Batch-resolve credited labor date ONLY from persisted pairings (never from recibido_at_utc)
+            // Batch-resolve credited labor date ONLY from effective persisted pairings (never from recibido_at_utc or civil capture date)
             $punchIds = $rows->map(static fn(object $r): int => (int) $r->id)->all();
             $laborDatesByPunch = $this->resolveCreditedLaborDatesByPunch($c, $schema, $punchIds);
+            $unaccreditedReasons = $this->resolveUnaccreditedLaborDateReasons($c, $schema, $rows->all(), $laborDatesByPunch);
 
             $items = [];
             foreach ($rows as $row) {
@@ -886,6 +1002,7 @@ final class ChecadorAuditSqlReadService
                 $tz = self::validTimezoneOrDefault((string) ($row->effective_timezone ?? ''));
                 $hasSeal = (int) ($row->has_seal ?? 0) === 1;
                 $laborDate = $laborDatesByPunch[$pid] ?? null;
+                $unaccreditedReason = $laborDate === null ? ($unaccreditedReasons[$pid] ?? 'Marcación no asociada a jornada acreditada') : null;
                 $latencySec = self::utcDiffSeconds((string) ($row->ocurrido_at_utc ?? ''), (string) ($row->recibido_at_utc ?? ''));
 
                 $items[] = [
@@ -897,6 +1014,7 @@ final class ChecadorAuditSqlReadService
                     'workplace_name' => $locId !== null ? ($localityNames[$locId] ?? 'Estación autorizada') : 'Estación sin mapeo canónico',
                     'labor_date' => $laborDate,
                     'labor_date_display' => $laborDate !== null ? self::formatCivilDateEsMx($laborDate) : 'Sin fecha laboral acreditada',
+                    'labor_date_unaccredited_reason' => $unaccreditedReason,
                     'source_timestamp_raw' => $row->source_timestamp_raw !== null ? (string) $row->source_timestamp_raw : null,
                     'source_timezone_reported' => $row->source_timezone_reported !== null ? (string) $row->source_timezone_reported : null,
                     'effective_timezone' => $tz,
@@ -1157,11 +1275,11 @@ final class ChecadorAuditSqlReadService
                 $stationId = (int) $s->id_estacion;
                 $locId = $stationToLocality[$stationId] ?? null;
                 $pairings = $pairingsBySchedule[$sid] ?? [];
-                $latestPairing = $pairings[0] ?? null;
+                $latestPairing = self::pickEffectiveRevision($pairings);
                 $calcs = $calcsBySchedule[$sid] ?? [];
-                $latestCalc = $calcs[0] ?? null;
+                $latestCalc = self::pickEffectiveCalculation($calcs, $latestPairing !== null ? (int) $latestPairing->id : null);
                 $evals = $evalsBySchedule[$sid] ?? [];
-                $latestEval = $evals[0] ?? null;
+                $latestEval = self::pickEffectiveEvaluation($evals, $latestCalc !== null ? (int) $latestCalc->id : null);
                 $segs = $latestPairing !== null ? ($segmentsByPairing[(int) $latestPairing->id] ?? []) : [];
 
                 $punchesLinkedCount = 0;
@@ -1178,6 +1296,14 @@ final class ChecadorAuditSqlReadService
                 if ($statusFilter !== null && $statusFilter !== '' && $classification['state'] !== $statusFilter) {
                     continue;
                 }
+
+                $hasValidCalc = self::hasEffectiveCalculatedMetrics($latestCalc);
+                $workedMinutes = $latestCalc !== null && $latestCalc->segundos_trabajados_totales !== null && ($hasValidCalc || (int) $latestCalc->segundos_trabajados_totales > 0)
+                    ? round(((int) $latestCalc->segundos_trabajados_totales) / 60, 1)
+                    : null;
+                $outsideMinutes = $latestCalc !== null && $latestCalc->segundos_candidatos_fuera_horario !== null && ($hasValidCalc || (int) $latestCalc->segundos_candidatos_fuera_horario > 0)
+                    ? round(((int) $latestCalc->segundos_candidatos_fuera_horario) / 60, 1)
+                    : null;
 
                 $items[] = [
                     'worker_id' => (int) $s->id_personal,
@@ -1199,9 +1325,10 @@ final class ChecadorAuditSqlReadService
                         'calculation_status' => $latestCalc !== null ? (string) $latestCalc->estado_calculo : 'Sin cálculo persistido',
                         'calculation_status_label' => $latestCalc !== null ? self::translateTechnicalStatus((string) $latestCalc->estado_calculo) : 'Sin cálculo persistido',
                         'calculation_revisions' => count($calcs),
+                        'has_effective_calculation' => $hasValidCalc,
                         'scheduled_minutes' => $latestCalc !== null && $latestCalc->segundos_programados_totales !== null ? round(((int) $latestCalc->segundos_programados_totales) / 60, 1) : null,
-                        'worked_minutes' => $latestCalc !== null && $latestCalc->segundos_trabajados_totales !== null ? round(((int) $latestCalc->segundos_trabajados_totales) / 60, 1) : null,
-                        'outside_schedule_minutes' => $latestCalc !== null && $latestCalc->segundos_candidatos_fuera_horario !== null ? round(((int) $latestCalc->segundos_candidatos_fuera_horario) / 60, 1) : null,
+                        'worked_minutes' => $workedMinutes,
+                        'outside_schedule_minutes' => $outsideMinutes,
                         'admin_evaluation_status' => $latestEval !== null ? (string) $latestEval->estado_evaluacion : 'Sin evaluación administrativa',
                         'admin_evaluation_status_label' => $latestEval !== null ? self::translateTechnicalStatus((string) $latestEval->estado_evaluacion) : 'Sin evaluación administrativa',
                         'human_review_status' => $latestEval !== null ? (string) ($latestEval->estado_revision_humana ?? '') : null,
@@ -1254,24 +1381,16 @@ final class ChecadorAuditSqlReadService
                     : ('Regla vigente ' . $activePolicy['year'] . ' · Máx. legal ' . $activePolicy['ordinary_weekly_max_hours'] . ' h/sem · Ref. Art. 66: ' . $activePolicy['extraordinary_weekly_reference_hours'] . ' h/sem'))
                 : 'Sin regla versionada para el año consultado';
 
+            // Deduplicated canonical effective calculations: strictly ONE effective calculation per unique journey (NEVER sums historical revisions!)
+            $effJourneys = $this->resolveEffectiveJourneys($c, $schema, $stationIds, $dateFrom, $dateTo, $workerId);
+            $effectiveItems = $effJourneys['items'];
+            $journeyStats = $effJourneys['stats'];
+
             $calcRows = [];
-            if ($schema->hasTable('op_rh_v2_calculos_jornada') && $stationIds !== []) {
-                $q = $c->table('op_rh_v2_calculos_jornada as cj')
-                    ->leftJoin('op_rh_v2_jornadas_programadas as jp', 'jp.id', '=', 'cj.id_jornada_programada')
-                    ->whereIn('cj.id_estacion', $stationIds)
-                    ->whereBetween('cj.fecha_jornada_local', [$dateFrom, $dateTo]);
-                if ($workerId !== null) {
-                    $q->where('cj.id_personal', $workerId);
+            foreach ($effectiveItems as $ej) {
+                if ($ej['calc'] !== null) {
+                    $calcRows[] = $ej;
                 }
-                $calcRows = $q->get([
-                    'cj.id_personal',
-                    'cj.id_estacion',
-                    'cj.fecha_jornada_local',
-                    'cj.estado_calculo',
-                    'cj.segundos_trabajados_totales',
-                    'cj.segundos_candidatos_fuera_horario',
-                    'jp.tipo_jornada',
-                ])->all();
             }
 
             $dailyExceeded = 0;
@@ -1283,12 +1402,20 @@ final class ChecadorAuditSqlReadService
             $workedSecondsByWorkerWeek = [];
             $workedDaysByWorkerWeek = [];
             $weeklyLimitExceededWorkers = 0;
+            $pendingOrUnusableCalcCount = 0;
 
-            foreach ($calcRows as $row) {
-                $dateStr = (string) $row->fecha_jornada_local;
+            foreach ($calcRows as $ej) {
+                $row = $ej['calc'];
+                $dateStr = (string) $ej['labor_date'];
+                $isUsableForTotals = $ej['has_usable_metrics'];
+                if (!$isUsableForTotals) {
+                    $pendingOrUnusableCalcCount++;
+                    continue;
+                }
+
                 $workedSec = $row->segundos_trabajados_totales !== null ? (int) $row->segundos_trabajados_totales : null;
                 $outSec = $row->segundos_candidatos_fuera_horario !== null ? (int) $row->segundos_candidatos_fuera_horario : 0;
-                $tipo = strtoupper(trim((string) ($row->tipo_jornada ?? '')));
+                $tipo = strtoupper(trim((string) ($ej['schedule_type'] ?? '')));
 
                 if (str_contains($tipo, 'NOCT')) {
                     $shiftTypeMix['NOCTURNA']++;
@@ -1320,7 +1447,7 @@ final class ChecadorAuditSqlReadService
                     if ((int) $dt->format('N') === 7 && $workedSec !== null && $workedSec > 0) {
                         $sundayWorkedCases++;
                     }
-                    $isoWeekKey = ((int) $row->id_personal) . ':' . $dt->format('o-W');
+                    $isoWeekKey = ((int) $ej['worker_id']) . ':' . $dt->format('o-W');
                     $yearRef = ChecadorLaborPolicy::referenceForDate($dateStr);
                     $workedSecondsByWorkerWeek[$isoWeekKey] = [
                         'seconds' => ($workedSecondsByWorkerWeek[$isoWeekKey]['seconds'] ?? 0) + ($workedSec ?? 0),
@@ -1369,15 +1496,11 @@ final class ChecadorAuditSqlReadService
                 $payrollAuthAllowed = false;
             }
 
-            $hasCalculations = count($calcRows) > 0;
-            $hasIncompleteCalcs = false;
-            foreach ($calcRows as $cr) {
-                $st = strtoupper(trim((string) ($cr->estado_calculo ?? '')));
-                if (str_contains($st, 'INCOMPLETE') || str_contains($st, 'PARTIAL') || str_contains($st, 'PROVISIONAL')) {
-                    $hasIncompleteCalcs = true;
-                    break;
-                }
-            }
+            $usableCalculationsCount = count($calcRows) - $pendingOrUnusableCalcCount;
+            $hasCalculations = $usableCalculationsCount > 0;
+            $hasIncompleteCalcs = ($journeyStats['non_definitive_total'] > 0)
+                || ($journeyStats['pending_sync'] > 0)
+                || ($journeyStats['without_calculation'] > 0);
 
             $todayLocal = ($this->clock)()->setTimezone(new DateTimeZone(self::DEFAULT_TIMEZONE))->format('Y-m-d');
             $dtStart = DateTimeImmutable::createFromFormat('!Y-m-d', $dateFrom, new DateTimeZone('UTC'));
@@ -1621,6 +1744,16 @@ final class ChecadorAuditSqlReadService
                 'filter_scope_note' => $workerId !== null
                     ? 'Filtro de colaborador aplicado a límites diarios/semanales, tiempo fuera de horario, descanso semanal, trabajo dominical e incidencias; los controles de catálogo oficial y autorización de nómina corresponden al alcance institucional.'
                     : 'Revisión agregada sobre el alcance de estación/red autorizado.',
+                'deduplication_summary' => [
+                    'unique_journeys_in_period' => $journeyStats['unique_journeys'],
+                    'usable_effective_calculations' => $usableCalculationsCount,
+                    'pending_or_unusable_calculations' => $pendingOrUnusableCalcCount,
+                    'historical_calculation_revisions' => $journeyStats['historical_calculation_revisions'],
+                    'outside_schedule_cases' => $outsideScheduleCases,
+                    'outside_schedule_minutes_total' => round($outsideScheduleMinutesTotal, 1),
+                    'weekly_limit_exceeded_workers' => $weeklyLimitExceededWorkers,
+                    'rule' => 'Cada jornada única contribuye una sola vez usando su revisión efectiva (máximo revision_numero del pareo efectivo); nunca se suman revisiones históricas.',
+                ],
                 'period_classification' => [
                     'code' => $periodStatusCode,
                     'label' => $periodStatusLabel,
@@ -1695,17 +1828,40 @@ final class ChecadorAuditSqlReadService
 
             $deviceIds = $devices->map(static fn(object $d): int => (int) $d->id)->all();
 
-            // Batch latest generation per device
+            // Batch effective + historical generations per device:
+            // Prioritize ACTIVE generation first, then latest registrado_at_utc DESC, id DESC.
+            // NEVER cast VARCHAR device_generation to (int)!
             $genByDevice = [];
+            $histGensByDevice = [];
             if ($deviceIds !== [] && $schema->hasTable('op_rh_v2_dispositivo_generaciones')) {
+                $hasCerradoCol = $schema->hasColumn('op_rh_v2_dispositivo_generaciones', 'cerrado_at_utc');
+                $genSelect = ['id', 'id_dispositivo', 'device_generation', 'estado', 'registrado_at_utc'];
+                if ($hasCerradoCol) {
+                    $genSelect[] = 'cerrado_at_utc';
+                }
                 $gRows = $c->table('op_rh_v2_dispositivo_generaciones')
                     ->whereIn('id_dispositivo', $deviceIds)
-                    ->orderByDesc('device_generation')
-                    ->get(['id_dispositivo', 'device_generation', 'estado', 'registrado_at_utc']);
+                    ->orderByRaw("CASE WHEN UPPER(COALESCE(estado, '')) = 'ACTIVE' THEN 0 ELSE 1 END ASC")
+                    ->orderByDesc('registrado_at_utc')
+                    ->orderByDesc('id')
+                    ->get($genSelect);
                 foreach ($gRows as $gr) {
                     $did = (int) $gr->id_dispositivo;
                     if (!isset($genByDevice[$did])) {
                         $genByDevice[$did] = $gr;
+                    } else {
+                        $stRaw = (string) ($gr->estado ?? 'UNKNOWN');
+                        $histGensByDevice[$did][] = [
+                            'generation' => trim((string) $gr->device_generation),
+                            'status' => $stRaw,
+                            'status_label' => self::translateTechnicalStatus($stRaw),
+                            'registered_at_local' => $gr->registrado_at_utc !== null
+                                ? self::formatUtcToLocalDisplay((string) $gr->registrado_at_utc, self::DEFAULT_TIMEZONE)
+                                : null,
+                            'closed_at_local' => $hasCerradoCol && $gr->cerrado_at_utc !== null
+                                ? self::formatUtcToLocalDisplay((string) $gr->cerrado_at_utc, self::DEFAULT_TIMEZONE)
+                                : null,
+                        ];
                     }
                 }
             }
@@ -1769,59 +1925,15 @@ final class ChecadorAuditSqlReadService
                 }
             }
 
-            // Delivery verification (Level 2) window evaluations: strictly separate IN PERIOD vs HISTORICAL (§6)
-            $l2Windows = [];
-            $l2WindowsInPeriod = [];
-            $l2WindowsHistorical = [];
-            $l2CountByStation = [];
-            $l2PeriodCountByStation = [];
-            if ($schema->hasTable('op_rh_v2_level2_window_evaluations')) {
-                $wRows = $c->table('op_rh_v2_level2_window_evaluations')
-                    ->whereIn('id_estacion', $stationIds)
-                    ->orderByDesc('evaluated_at_utc')
-                    ->limit(50)
-                    ->get([
-                        'evaluation_ref', 'id_estacion', 'window_from_utc', 'window_to_utc',
-                        'delivery_completeness', 'operational_coverage', 'time_window_attribution',
-                        'window_level2_status', 'has_zero_governed_events', 'evaluated_at_utc',
-                    ]);
-                foreach ($wRows as $wr) {
-                    $stId = (int) $wr->id_estacion;
-                    $l2CountByStation[$stId] = ($l2CountByStation[$stId] ?? 0) + 1;
-                    $locId = $stationToLocality[$stId] ?? null;
-                    $wFrom = (string) ($wr->window_from_utc ?? '');
-                    $wTo = (string) ($wr->window_to_utc ?? '');
-                    $inPeriod = $wTo !== '' && $wFrom !== '' && strcmp($wTo, $utcFrom) >= 0 && strcmp($wFrom, $utcToExclusive) < 0;
-                    if ($inPeriod) {
-                        $l2PeriodCountByStation[$stId] = ($l2PeriodCountByStation[$stId] ?? 0) + 1;
-                    }
-                    $dcRaw = (string) ($wr->delivery_completeness ?? 'UNKNOWN');
-                    $ocRaw = (string) ($wr->operational_coverage ?? 'UNKNOWN');
-                    $wsRaw = (string) ($wr->window_level2_status ?? 'UNKNOWN');
-
-                    $winRow = [
-                        'evaluation_ref' => (string) $wr->evaluation_ref,
-                        'workplace_name' => $locId !== null ? ($localityNames[$locId] ?? 'Estación autorizada') : 'Estación ' . $stId,
-                        'window_from_local' => self::formatUtcToLocalDisplay($wFrom, self::DEFAULT_TIMEZONE),
-                        'window_to_local' => self::formatUtcToLocalDisplay($wTo, self::DEFAULT_TIMEZONE),
-                        'delivery_completeness' => $dcRaw,
-                        'delivery_completeness_label' => self::translateTechnicalStatus($dcRaw),
-                        'operational_coverage' => $ocRaw,
-                        'operational_coverage_label' => self::translateTechnicalStatus($ocRaw),
-                        'window_status' => $wsRaw,
-                        'window_status_label' => self::translateTechnicalStatus($wsRaw),
-                        'evaluated_at_local' => self::formatUtcToLocalDisplay((string) $wr->evaluated_at_utc, self::DEFAULT_TIMEZONE),
-                        'in_selected_period' => $inPeriod,
-                        'temporal_scope_label' => $inPeriod ? 'Dentro del periodo consultado' : 'Evidencia histórica fuera del periodo',
-                    ];
-                    $l2Windows[] = $winRow;
-                    if ($inPeriod) {
-                        $l2WindowsInPeriod[] = $winRow;
-                    } else {
-                        $l2WindowsHistorical[] = $winRow;
-                    }
-                }
-            }
+            // Delivery verification (Level 2) window evaluations: unified temporal overlap + deduplicated effective windows (§6)
+            $l2Data = $this->resolveLevel2WindowEvaluations(
+                $c, $schema, $stationIds, $stationToLocality, $localityNames, $utcFrom, $utcToExclusive
+            );
+            $l2WindowsInPeriod = $l2Data['in_period_windows'];
+            $l2WindowsHistorical = $l2Data['historical_windows'];
+            $l2Windows = array_merge($l2WindowsInPeriod, $l2WindowsHistorical);
+            $l2CountByStation = $l2Data['total_unique_by_station'];
+            $l2PeriodCountByStation = $l2Data['in_period_unique_by_station'];
 
             $deviceItems = [];
             foreach ($devices as $d) {
@@ -1830,6 +1942,7 @@ final class ChecadorAuditSqlReadService
                 $locId = $stationToLocality[$stId] ?? null;
                 $tz = self::validTimezoneOrDefault((string) ($d->timezone ?? ''));
                 $gen = $genByDevice[$did] ?? null;
+                $histGens = $histGensByDevice[$did] ?? [];
                 $tel = $telByDevice[$did] ?? null;
                 $ps = $punchByDevice[$did] ?? null;
                 $l2m = $l2MetaByDevice[$did] ?? null;
@@ -1851,6 +1964,7 @@ final class ChecadorAuditSqlReadService
                         : self::translateTechnicalStatus($clockReported) . ' (requiere revisión)');
 
                 $deviceStatusRaw = (string) ($d->estado ?? 'UNKNOWN');
+                $genValueStr = $gen !== null ? trim((string) $gen->device_generation) : null;
                 $genStatusRaw = $gen !== null ? (string) ($gen->estado ?? '') : null;
 
                 if ($lastTelUtc === null && $lastPunchUtc === null) {
@@ -1874,9 +1988,11 @@ final class ChecadorAuditSqlReadService
                     'workplace_name' => $locId !== null ? ($localityNames[$locId] ?? 'Estación autorizada') : 'Estación ' . $stId,
                     'device_status' => $deviceStatusRaw,
                     'device_status_label' => self::translateTechnicalStatus($deviceStatusRaw),
-                    'generation' => $gen !== null ? (int) $gen->device_generation : null,
+                    'generation' => $genValueStr !== '' ? $genValueStr : null,
                     'generation_status' => $genStatusRaw,
                     'generation_status_label' => $genStatusRaw !== null && $genStatusRaw !== '' ? self::translateTechnicalStatus($genStatusRaw) : null,
+                    'historical_generations_count' => count($histGens),
+                    'historical_generations' => $histGens,
                     'last_telemetry_local' => $lastTelUtc !== null ? self::formatUtcToLocalDisplay($lastTelUtc, $tz) : null,
                     'last_telemetry_age' => $lastTelUtc !== null ? self::humanAgeFromUtc($lastTelUtc, $nowUtc) : null,
                     'last_punch_local' => $lastPunchUtc !== null ? self::formatUtcToLocalDisplay($lastPunchUtc, $tz) : null,
@@ -1910,8 +2026,20 @@ final class ChecadorAuditSqlReadService
                 'level2_windows' => $l2Windows,
                 'level2_windows_in_period' => $l2WindowsInPeriod,
                 'level2_windows_historical' => $l2WindowsHistorical,
+                'level2_summary' => [
+                    'temporal_criterion' => 'Ventanas cuya franja semiabierta [window_from_utc, window_to_utc) traslapa estrictamente el periodo seleccionado (window_to_utc > inicio AND window_from_utc < fin); cada ventana única muestra su evaluación efectiva más reciente.',
+                    'in_period_unique_windows' => $l2Data['in_period_unique_count'],
+                    'in_period_total_revisions' => $l2Data['in_period_total_revisions'],
+                    'in_period_delivery_incomplete_count' => $l2Data['in_period_delivery_incomplete_count'],
+                    'in_period_delivery_null_or_unknown_count' => $l2Data['in_period_delivery_null_or_unknown_count'],
+                    'in_period_coverage_incomplete_count' => $l2Data['in_period_coverage_incomplete_count'],
+                    'in_period_coverage_null_or_unknown_count' => $l2Data['in_period_coverage_null_or_unknown_count'],
+                    'historical_unique_windows_total' => $l2Data['historical_unique_total'],
+                    'historical_total_revisions' => $l2Data['historical_total_revisions'],
+                ],
                 'methodology_notes' => [
                     'El estado «Sincronización reportada» proviene únicamente de telemetría autodeclarada del lector; no acredita sincronización independiente de reloj.',
+                    'Una cobertura operativa incompleta NO equivale automáticamente a pérdida de marcaciones cuando la completitud de entrega está verificada.',
                     'La ausencia de marcaciones en el periodo consultado no constituye prueba de desconexión del lector.',
                     'No se declara que la cola local de un lector esté vacía sin evidencia explícita de frontera de captura y confirmación de entrega.',
                     'Sin umbral operativo autorizado formal, se muestra la antigüedad exacta de la última comunicación observada sin declarar desconexión automática.',
@@ -2007,7 +2135,9 @@ final class ChecadorAuditSqlReadService
                     $events[] = [
                         'event_type' => 'adjustments',
                         'event_type_label' => 'Ajuste administrativo',
-                        'action' => trim((string) $r->tipo_ajuste . ' (' . (string) $r->estado_ajuste . ')'),
+                        'action' => ChecadorPresentationFormatter::administrativeAdjustmentTypeLabel($r->tipo_ajuste)
+                            . ' (' . ChecadorPresentationFormatter::administrativeAdjustmentStatusLabel($r->estado_ajuste) . ')',
+                        'technical_action' => trim((string) $r->tipo_ajuste . ' (' . (string) $r->estado_ajuste . ')'),
                         'occurred_at_utc' => (string) $r->creado_at_utc,
                         'workplace_id' => $stationToLocality[(int) $r->id_estacion] ?? null,
                         'worker_id' => $r->id_personal !== null ? (int) $r->id_personal : null,
@@ -2039,13 +2169,14 @@ final class ChecadorAuditSqlReadService
                     $events[] = [
                         'event_type' => 'scheduling',
                         'event_type_label' => 'Horarios y programación',
-                        'action' => trim((string) $r->entity_type . ' · ' . (string) $r->operacion),
+                        'action' => self::formatHistoryEntityOperation((string) $r->entity_type, (string) $r->operacion),
+                        'technical_action' => trim((string) $r->entity_type . ' · ' . (string) $r->operacion),
                         'occurred_at_utc' => (string) $r->recorded_at_utc,
                         'workplace_id' => $locId,
                         'worker_id' => $r->id_personal !== null ? (int) $r->id_personal : null,
                         'actor_id' => $actorId > 0 ? $actorId : null,
                         'reason' => $r->valido_desde !== null ? ('Vigencia: ' . $r->valido_desde . ($r->valido_hasta ? (' al ' . $r->valido_hasta) : ' en adelante')) : null,
-                        'reference' => 'Registro ' . (string) $r->entity_type . ' #' . (int) $r->entity_id,
+                        'reference' => 'Registro #' . (int) $r->entity_id,
                     ];
                 }
             }
@@ -2072,13 +2203,14 @@ final class ChecadorAuditSqlReadService
                     $events[] = [
                         'event_type' => 'configuration',
                         'event_type_label' => 'Configuración y permisos',
-                        'action' => trim((string) $r->entity_type . ' · ' . (string) $r->action),
+                        'action' => self::formatHistoryEntityOperation((string) $r->entity_type, (string) $r->action),
+                        'technical_action' => trim((string) $r->entity_type . ' · ' . (string) $r->action),
                         'occurred_at_utc' => (string) $r->created_at_utc,
                         'workplace_id' => $r->workplace_id !== null ? (int) $r->workplace_id : null,
                         'worker_id' => null,
                         'actor_id' => $actorId > 0 ? $actorId : null,
                         'reason' => $r->permission_key !== null ? ('Capacidad: ' . (string) $r->permission_key) : null,
-                        'reference' => (string) $r->entity_type . ' #' . (string) ($r->entity_id ?? '—'),
+                        'reference' => 'Registro #' . (string) ($r->entity_id ?? '—'),
                     ];
                 }
             }
@@ -2102,7 +2234,8 @@ final class ChecadorAuditSqlReadService
                     $events[] = [
                         'event_type' => 'temporary_access',
                         'event_type_label' => 'Acceso temporal',
-                        'action' => 'Solicitud de acceso temporal · ' . (string) $r->status,
+                        'action' => 'Solicitud de acceso temporal · ' . self::translateTechnicalStatus((string) $r->status),
+                        'technical_action' => (string) $r->status,
                         'occurred_at_utc' => (string) $r->requested_at_utc,
                         'workplace_id' => $stationToLocality[(int) $r->id_estacion] ?? null,
                         'worker_id' => $r->id_personal_resuelto !== null ? (int) $r->id_personal_resuelto : null,
@@ -2132,10 +2265,12 @@ final class ChecadorAuditSqlReadService
                     $actorId = (int) ($r->transition_actor_usuario_id ?? $r->requested_by_usuario_id ?? 0);
                     if ($actorId > 0) $actorIds[$actorId] = true;
                     if ($r->id_personal !== null) $workerIds[(int) $r->id_personal] = true;
+                    $rawAct = (string) ($r->transition_action ?: $r->status);
                     $events[] = [
                         'event_type' => 'comodines',
                         'event_type_label' => 'Comodines',
-                        'action' => 'Cobertura de comodín · ' . (string) ($r->transition_action ?: $r->status),
+                        'action' => 'Cobertura de comodín · ' . self::translateTechnicalStatus($rawAct),
+                        'technical_action' => $rawAct,
                         'occurred_at_utc' => (string) $r->recorded_at_utc,
                         'workplace_id' => (int) $r->id_coverage_workplace,
                         'worker_id' => (int) $r->id_personal,
@@ -2884,16 +3019,461 @@ final class ChecadorAuditSqlReadService
         ];
     }
 
+    /**
+     * Canonical journey deduplication & effective revision resolver (§4 & §5).
+     * Identity = op_rh_v2_jornadas_programadas.id; effective pairing = MAX(revision_numero);
+     * effective calculation = MAX(revision_numero) linked to effective pairing (or per journey when pairing is null).
+     * Never sums historical calculation revisions.
+     *
+     * @param list<int> $stationIds
+     * @return array{
+     *   items:list<array<string,mixed>>,
+     *   stats:array{
+     *     unique_journeys:int,
+     *     with_effective_calculation:int,
+     *     calculated_valid:int,
+     *     pending_sync:int,
+     *     incomplete:int,
+     *     provisional:int,
+     *     non_definitive_total:int,
+     *     without_calculation:int,
+     *     historical_calculation_revisions:int
+     *   }
+     * }
+     */
+    private function resolveEffectiveJourneys(
+        mixed $c,
+        mixed $schema,
+        array $stationIds,
+        string $dateFrom,
+        string $dateTo,
+        ?int $workerId = null
+    ): array {
+        $emptyStats = [
+            'unique_journeys' => 0,
+            'with_effective_calculation' => 0,
+            'calculated_valid' => 0,
+            'definitive' => 0,
+            'pending_sync' => 0,
+            'incomplete' => 0,
+            'provisional' => 0,
+            'non_definitive_total' => 0,
+            'without_calculation' => 0,
+            'historical_calculation_revisions' => 0,
+        ];
+        if ($stationIds === []) {
+            return ['items' => [], 'stats' => $emptyStats];
+        }
+
+        $hasJourneysTable = $schema->hasTable('op_rh_v2_jornadas_programadas');
+        $hasCalcsTable = $schema->hasTable('op_rh_v2_calculos_jornada');
+        $hasPairingsTable = $schema->hasTable('op_rh_v2_pareos_jornada');
+
+        $journeysById = [];
+        if ($hasJourneysTable) {
+            $jq = $c->table('op_rh_v2_jornadas_programadas')
+                ->whereIn('id_estacion', $stationIds)
+                ->whereBetween('fecha_jornada_local', [$dateFrom, $dateTo]);
+            if ($workerId !== null) {
+                $jq->where('id_personal', $workerId);
+            }
+            foreach ($jq->get(['id', 'id_personal', 'id_estacion', 'fecha_jornada_local', 'tipo_jornada']) as $jr) {
+                $journeysById[(int) $jr->id] = $jr;
+            }
+        }
+
+        $calcRowsAll = [];
+        if ($hasCalcsTable) {
+            $cq = $c->table('op_rh_v2_calculos_jornada')
+                ->whereIn('id_estacion', $stationIds)
+                ->whereBetween('fecha_jornada_local', [$dateFrom, $dateTo]);
+            if ($workerId !== null) {
+                $cq->where('id_personal', $workerId);
+            }
+            $calcRowsAll = $cq->get([
+                'id', 'id_jornada_programada', 'id_pareo_jornada', 'id_personal', 'id_estacion',
+                'fecha_jornada_local', 'revision_numero', 'estado_calculo',
+                'segundos_programados_totales', 'segundos_trabajados_totales', 'segundos_candidatos_fuera_horario',
+            ])->all();
+        }
+
+        $calcsByJourney = [];
+        foreach ($calcRowsAll as $cr) {
+            $jid = (int) $cr->id_jornada_programada;
+            $calcsByJourney[$jid][] = $cr;
+            // Support minimal fixtures where op_rh_v2_calculos_jornada exists without matching op_rh_v2_jornadas_programadas row
+            if (!isset($journeysById[$jid]) && !$hasJourneysTable) {
+                $journeysById[$jid] = (object) [
+                    'id' => $jid,
+                    'id_personal' => (int) $cr->id_personal,
+                    'id_estacion' => (int) $cr->id_estacion,
+                    'fecha_jornada_local' => (string) $cr->fecha_jornada_local,
+                    'tipo_jornada' => null,
+                ];
+            }
+        }
+
+        $journeyIds = array_keys($journeysById);
+        $pairingsByJourney = [];
+        if ($journeyIds !== [] && $hasPairingsTable) {
+            foreach ($c->table('op_rh_v2_pareos_jornada')
+                ->whereIn('id_jornada_programada', $journeyIds)
+                ->get(['id', 'id_jornada_programada', 'revision_numero', 'estado_completitud_l2', 'estado_pareo']) as $pr) {
+                $pairingsByJourney[(int) $pr->id_jornada_programada][] = $pr;
+            }
+        }
+
+        $items = [];
+        $stats = $emptyStats;
+        $stats['unique_journeys'] = count($journeysById);
+        $stats['historical_calculation_revisions'] = count($calcRowsAll);
+
+        foreach ($journeysById as $jid => $jr) {
+            $effectivePairing = self::pickEffectiveRevision($pairingsByJourney[$jid] ?? []);
+            $effectiveCalc = self::pickEffectiveCalculation(
+                $calcsByJourney[$jid] ?? [],
+                $effectivePairing !== null ? (int) $effectivePairing->id : null
+            );
+
+            $calcSt = $effectiveCalc !== null ? strtoupper(trim((string) ($effectiveCalc->estado_calculo ?? ''))) : '';
+            $pairSt = $effectivePairing !== null ? strtoupper(trim((string) ($effectivePairing->estado_pareo ?? ''))) : '';
+            $l2St = $effectivePairing !== null ? strtoupper(trim((string) ($effectivePairing->estado_completitud_l2 ?? ''))) : '';
+
+            $isPendingSync = str_contains($calcSt, 'PENDING_SYNC')
+                || str_contains($pairSt, 'PENDING_SYNC')
+                || ($l2St !== '' && str_contains($l2St, 'PENDING'));
+            $isIncomplete = str_contains($calcSt, 'INCOMPLETE')
+                || str_contains($calcSt, 'PARTIAL')
+                || str_contains($calcSt, 'AMBIGUOUS')
+                || str_contains($pairSt, 'INCOMPLETE')
+                || str_contains($pairSt, 'MISSING')
+                || str_contains($pairSt, 'SINGLE');
+            $l2Verified = $effectivePairing === null
+                ? true
+                : in_array($l2St, ['COMPLETE', 'VERIFIED', 'SUFFICIENT'], true);
+            $isProvisional = str_contains($calcSt, 'PROVISIONAL')
+                || ($effectiveCalc !== null && $effectivePairing !== null && !$l2Verified);
+            $hasUsableMetrics = self::hasEffectiveCalculatedMetrics($effectiveCalc);
+
+            if ($effectiveCalc === null) {
+                $stats['without_calculation']++;
+            } else {
+                $stats['with_effective_calculation']++;
+            }
+            if ($hasUsableMetrics && !$isPendingSync) {
+                $stats['calculated_valid']++;
+                if (!$isIncomplete && !$isProvisional && $l2Verified) {
+                    $stats['definitive']++;
+                }
+            }
+            if ($isPendingSync) {
+                $stats['pending_sync']++;
+            }
+            if ($isIncomplete) {
+                $stats['incomplete']++;
+            }
+            if ($isProvisional) {
+                $stats['provisional']++;
+            }
+            if ($effectiveCalc !== null && ($isPendingSync || $isIncomplete || $isProvisional)) {
+                $stats['non_definitive_total']++;
+            }
+
+            $items[] = [
+                'journey_id' => $jid,
+                'worker_id' => (int) $jr->id_personal,
+                'station_id' => (int) $jr->id_estacion,
+                'labor_date' => (string) $jr->fecha_jornada_local,
+                'schedule_type' => $jr->tipo_jornada !== null ? (string) $jr->tipo_jornada : null,
+                'pairing' => $effectivePairing,
+                'calc' => $effectiveCalc,
+                'has_usable_metrics' => $hasUsableMetrics,
+                'is_pending_sync' => $isPendingSync,
+                'is_incomplete' => $isIncomplete,
+                'is_provisional' => $isProvisional,
+            ];
+        }
+
+        return ['items' => $items, 'stats' => $stats];
+    }
+
+    /**
+     * Select canonical effective revision by highest revision_numero (tie-breaker: highest id).
+     *
+     * @param list<object> $revisions
+     */
+    private static function pickEffectiveRevision(array $revisions): ?object
+    {
+        $best = null;
+        foreach ($revisions as $rev) {
+            if ($best === null) {
+                $best = $rev;
+                continue;
+            }
+            $rNum = (int) ($rev->revision_numero ?? 0);
+            $bNum = (int) ($best->revision_numero ?? 0);
+            if ($rNum > $bNum || ($rNum === $bNum && (int) ($rev->id ?? 0) > (int) ($best->id ?? 0))) {
+                $best = $rev;
+            }
+        }
+        return $best;
+    }
+
+    /**
+     * Select canonical effective calculation linked to the effective pairing (MAX(revision_numero));
+     * falls back to MAX(revision_numero) for the journey when pairing linkage is absent in minimal fixtures.
+     *
+     * @param list<object> $calculations
+     */
+    private static function pickEffectiveCalculation(array $calculations, ?int $effectivePairingId): ?object
+    {
+        if ($calculations === []) {
+            return null;
+        }
+        if ($effectivePairingId !== null) {
+            $linked = [];
+            foreach ($calculations as $calc) {
+                if ($calc->id_pareo_jornada !== null && (int) $calc->id_pareo_jornada === $effectivePairingId) {
+                    $linked[] = $calc;
+                }
+            }
+            if ($linked !== []) {
+                return self::pickEffectiveRevision($linked);
+            }
+        }
+        return self::pickEffectiveRevision($calculations);
+    }
+
+    /**
+     * Select canonical effective administrative evaluation linked to effective calculation (MAX(revision_numero)).
+     *
+     * @param list<object> $evaluations
+     */
+    private static function pickEffectiveEvaluation(array $evaluations, ?int $effectiveCalcId): ?object
+    {
+        if ($evaluations === []) {
+            return null;
+        }
+        if ($effectiveCalcId !== null) {
+            $linked = [];
+            foreach ($evaluations as $ev) {
+                if ($ev->id_calculo_jornada !== null && (int) $ev->id_calculo_jornada === $effectiveCalcId) {
+                    $linked[] = $ev;
+                }
+            }
+            if ($linked !== []) {
+                return self::pickEffectiveRevision($linked);
+            }
+        }
+        return self::pickEffectiveRevision($evaluations);
+    }
+
+    /**
+     * Determine whether a persisted calculation row carries usable computed time metrics
+     * (never treats PENDING_SYNC / PENDING_SYNC_COMPLETION / UNPAIRED / NO_PUNCHES zero-placeholders as valid 0.0 h).
+     */
+    private static function hasEffectiveCalculatedMetrics(?object $calc): bool
+    {
+        if ($calc === null) {
+            return false;
+        }
+        $st = strtoupper(trim((string) ($calc->estado_calculo ?? '')));
+        if ($st === '' || str_contains($st, 'PENDING_SYNC') || in_array($st, ['UNPAIRED', 'NO_PUNCHES', 'AMBIGUOUS', 'NOT_CALCULATED'], true)) {
+            return false;
+        }
+        if ($st === 'CALCULATED' || $st === 'COMPLETE') {
+            return true;
+        }
+        // Provisional/partial calculations are usable for partial observations only when worked seconds were explicitly computed (>0)
+        return $calc->segundos_trabajados_totales !== null && (int) $calc->segundos_trabajados_totales > 0;
+    }
+
+    /**
+     * Shared Level 2 delivery verification window resolver (§6).
+     * Ensures 100% consistency between Executive Summary and Devices tab by filtering in-period vs historical
+     * directly in SQL using canonical half-open interval overlap [window_from_utc, window_to_utc) ∩ [utcFrom, utcToExclusive):
+     *   in-period:  window_to_utc > utcFrom AND window_from_utc < utcToExclusive (excludes contiguous prior window ending at utcFrom!)
+     *   historical: window_to_utc <= utcFrom OR window_from_utc >= utcToExclusive
+     * Deduplicates re-evaluations of the same (station, window_from_utc, window_to_utc) keeping latest (evaluated_at_utc DESC, id DESC),
+     * normalizes NULL/empty states to UNKNOWN (never satisfactory), and separates delivery_completeness from operational_coverage.
+     *
+     * @param list<int> $stationIds
+     * @param array<int,int> $stationToLocality
+     * @param array<int,string> $localityNames
+     * @return array<string,mixed>
+     */
+    private function resolveLevel2WindowEvaluations(
+        mixed $c,
+        mixed $schema,
+        array $stationIds,
+        array $stationToLocality,
+        array $localityNames,
+        string $utcFrom,
+        string $utcToExclusive
+    ): array {
+        $empty = [
+            'in_period_windows' => [],
+            'historical_windows' => [],
+            'in_period_unique_count' => 0,
+            'in_period_total_revisions' => 0,
+            'in_period_delivery_incomplete_count' => 0,
+            'in_period_delivery_null_or_unknown_count' => 0,
+            'in_period_coverage_incomplete_count' => 0,
+            'in_period_coverage_null_or_unknown_count' => 0,
+            'in_period_window_non_verified_count' => 0,
+            'historical_unique_total' => 0,
+            'historical_total_revisions' => 0,
+            'in_period_unique_by_station' => [],
+            'total_unique_by_station' => [],
+        ];
+        if ($stationIds === [] || !$schema->hasTable('op_rh_v2_level2_window_evaluations')) {
+            return $empty;
+        }
+
+        $cols = [
+            'id', 'evaluation_ref', 'id_estacion', 'window_from_utc', 'window_to_utc',
+            'delivery_completeness', 'operational_coverage', 'time_window_attribution',
+            'window_level2_status', 'has_zero_governed_events', 'evaluated_at_utc',
+        ];
+
+        $inPeriodRows = $c->table('op_rh_v2_level2_window_evaluations')
+            ->whereIn('id_estacion', $stationIds)
+            ->where('window_to_utc', '>', $utcFrom)
+            ->where('window_from_utc', '<', $utcToExclusive)
+            ->orderByDesc('evaluated_at_utc')
+            ->orderByDesc('id')
+            ->get($cols)
+            ->all();
+
+        $historicalRows = $c->table('op_rh_v2_level2_window_evaluations')
+            ->whereIn('id_estacion', $stationIds)
+            ->where(static function ($q) use ($utcFrom, $utcToExclusive): void {
+                $q->where('window_to_utc', '<=', $utcFrom)
+                    ->orWhere('window_from_utc', '>=', $utcToExclusive);
+            })
+            ->orderByDesc('evaluated_at_utc')
+            ->orderByDesc('id')
+            ->limit(500)
+            ->get($cols)
+            ->all();
+
+        $normalizeStatus = static function (mixed $raw): string {
+            $s = strtoupper(trim((string) ($raw ?? '')));
+            return $s !== '' ? $s : 'UNKNOWN';
+        };
+
+        $projectGroup = static function (array $rows, bool $inPeriod) use ($stationToLocality, $localityNames, $normalizeStatus): array {
+            $grouped = [];
+            foreach ($rows as $wr) {
+                $stId = (int) $wr->id_estacion;
+                $wFrom = (string) ($wr->window_from_utc ?? '');
+                $wTo = (string) ($wr->window_to_utc ?? '');
+                $winKey = $stId . '|' . $wFrom . '|' . $wTo;
+                if (!isset($grouped[$winKey])) {
+                    $grouped[$winKey] = ['latest' => $wr, 'revisions' => 1];
+                } else {
+                    $grouped[$winKey]['revisions']++;
+                }
+            }
+            $out = [];
+            foreach ($grouped as $entry) {
+                $wr = $entry['latest'];
+                $stId = (int) $wr->id_estacion;
+                $locId = $stationToLocality[$stId] ?? null;
+                $wFrom = (string) ($wr->window_from_utc ?? '');
+                $wTo = (string) ($wr->window_to_utc ?? '');
+                $dcRaw = $normalizeStatus($wr->delivery_completeness ?? null);
+                $ocRaw = $normalizeStatus($wr->operational_coverage ?? null);
+                $wsRaw = $normalizeStatus($wr->window_level2_status ?? null);
+                $out[] = [
+                    'station_id' => $stId,
+                    'evaluation_ref' => (string) $wr->evaluation_ref,
+                    'workplace_name' => $locId !== null ? ($localityNames[$locId] ?? 'Estación autorizada') : 'Estación ' . $stId,
+                    'window_from_local' => self::formatUtcToLocalDisplay($wFrom, self::DEFAULT_TIMEZONE),
+                    'window_to_local' => self::formatUtcToLocalDisplay($wTo, self::DEFAULT_TIMEZONE),
+                    'delivery_completeness' => $dcRaw,
+                    'delivery_completeness_label' => self::translateTechnicalStatus($dcRaw),
+                    'operational_coverage' => $ocRaw,
+                    'operational_coverage_label' => self::translateTechnicalStatus($ocRaw),
+                    'window_status' => $wsRaw,
+                    'window_status_label' => self::translateTechnicalStatus($wsRaw),
+                    'evaluated_at_local' => self::formatUtcToLocalDisplay((string) $wr->evaluated_at_utc, self::DEFAULT_TIMEZONE),
+                    'revisions_count' => $entry['revisions'],
+                    'in_selected_period' => $inPeriod,
+                    'temporal_scope_label' => $inPeriod ? 'Dentro del periodo consultado' : 'Evidencia histórica fuera del periodo',
+                ];
+            }
+            return $out;
+        };
+
+        $inPeriodUnique = $projectGroup($inPeriodRows, true);
+        $historicalUniqueAll = $projectGroup($historicalRows, false);
+
+        $deliveryIncomplete = 0;
+        $deliveryNullOrUnknown = 0;
+        $coverageIncomplete = 0;
+        $coverageNullOrUnknown = 0;
+        $windowNonVerified = 0;
+        $inPeriodByStation = [];
+        $totalByStation = [];
+
+        foreach ($inPeriodUnique as $w) {
+            $stId = (int) $w['station_id'];
+            $inPeriodByStation[$stId] = ($inPeriodByStation[$stId] ?? 0) + 1;
+            $totalByStation[$stId] = ($totalByStation[$stId] ?? 0) + 1;
+            if (!in_array($w['delivery_completeness'], ['VERIFIED', 'COMPLETE', 'SUFFICIENT'], true)) {
+                $deliveryIncomplete++;
+                if ($w['delivery_completeness'] === 'UNKNOWN') {
+                    $deliveryNullOrUnknown++;
+                }
+            }
+            if (!in_array($w['operational_coverage'], ['VERIFIED', 'COMPLETE', 'SUFFICIENT'], true)) {
+                $coverageIncomplete++;
+                if ($w['operational_coverage'] === 'UNKNOWN') {
+                    $coverageNullOrUnknown++;
+                }
+            }
+            if (!in_array($w['window_status'], ['VERIFIED', 'COMPLETE', 'SUFFICIENT'], true)) {
+                $windowNonVerified++;
+            }
+        }
+        foreach ($historicalUniqueAll as $w) {
+            $stId = (int) $w['station_id'];
+            $totalByStation[$stId] = ($totalByStation[$stId] ?? 0) + 1;
+        }
+
+        return [
+            'in_period_windows' => array_slice($inPeriodUnique, 0, 100),
+            'historical_windows' => array_slice($historicalUniqueAll, 0, 50),
+            'in_period_unique_count' => count($inPeriodUnique),
+            'in_period_total_revisions' => count($inPeriodRows),
+            'in_period_delivery_incomplete_count' => $deliveryIncomplete,
+            'in_period_delivery_null_or_unknown_count' => $deliveryNullOrUnknown,
+            'in_period_coverage_incomplete_count' => $coverageIncomplete,
+            'in_period_coverage_null_or_unknown_count' => $coverageNullOrUnknown,
+            'in_period_window_non_verified_count' => $windowNonVerified,
+            'historical_unique_total' => count($historicalUniqueAll),
+            'historical_total_revisions' => count($historicalRows),
+            'in_period_unique_by_station' => $inPeriodByStation,
+            'total_unique_by_station' => $totalByStation,
+        ];
+    }
+
     /** @return array{state:string,detail:string} */
     private static function classifyJourneyAuditState(?object $pairing, ?object $calc, ?object $eval): array
     {
         if ($pairing === null && $calc === null) {
             return ['state' => self::STATE_INSUFFICIENT, 'detail' => 'Sin pareo ni cálculo persistido para esta jornada programada.'];
         }
-        $calcSt = strtoupper((string) ($calc->estado_calculo ?? ''));
-        $l2St = strtoupper((string) ($pairing->estado_completitud_l2 ?? ''));
-        if ($calc === null || str_contains($calcSt, 'INCOMPLETE') || str_contains($calcSt, 'PARTIAL') || str_contains($calcSt, 'PROVISIONAL')) {
-            return ['state' => self::STATE_PENDING_VALIDATION, 'detail' => 'Cálculo provisional o incompleto; no constituye resultado definitivo.'];
+        $calcSt = strtoupper(trim((string) ($calc->estado_calculo ?? '')));
+        $pairSt = strtoupper(trim((string) ($pairing->estado_pareo ?? '')));
+        $l2St = strtoupper(trim((string) ($pairing->estado_completitud_l2 ?? '')));
+
+        if (str_contains($calcSt, 'PENDING_SYNC') || str_contains($pairSt, 'PENDING_SYNC')) {
+            return ['state' => self::STATE_PENDING_VALIDATION, 'detail' => 'Jornada pendiente de cierre de sincronización; no constituye resultado definitivo.'];
+        }
+        if ($calc === null || str_contains($calcSt, 'INCOMPLETE') || str_contains($calcSt, 'PARTIAL') || str_contains($calcSt, 'PROVISIONAL') || str_contains($calcSt, 'AMBIGUOUS')) {
+            return ['state' => self::STATE_PENDING_VALIDATION, 'detail' => 'Cálculo provisional, parcial o incompleto; no constituye resultado definitivo.'];
         }
         if ($l2St !== '' && !in_array($l2St, ['COMPLETE', 'VERIFIED', 'SUFFICIENT'], true)) {
             return ['state' => self::STATE_REVIEW_REQUIRED, 'detail' => 'Verificación de entrega no definitiva (' . self::translateTechnicalStatus($l2St) . ').'];
@@ -2905,29 +3485,243 @@ final class ChecadorAuditSqlReadService
     }
 
     /**
+     * Resolve credited labor date ONLY from effective pairing revisions (MAX(revision_numero) per journey),
+     * checking both op_rh_v2_pareos_segmentos and op_rh_v2_pareos_marcaciones_asociadas.
+     * Never substitutes civil capture date.
+     *
      * @param list<int> $punchIds
      * @return array<int, string>
      */
     private function resolveCreditedLaborDatesByPunch(mixed $c, mixed $schema, array $punchIds): array
     {
-        if ($punchIds === [] || !$schema->hasTable('op_rh_v2_pareos_segmentos') || !$schema->hasTable('op_rh_v2_pareos_jornada')) {
+        if ($punchIds === [] || !$schema->hasTable('op_rh_v2_pareos_jornada')) {
             return [];
         }
-        $rows = $c->table('op_rh_v2_pareos_segmentos as ps')
-            ->join('op_rh_v2_pareos_jornada as pj', 'pj.id', '=', 'ps.id_pareo_jornada')
-            ->where(static function ($q) use ($punchIds): void {
-                $q->whereIn('ps.id_marcacion_entrada', $punchIds)
-                    ->orWhereIn('ps.id_marcacion_salida', $punchIds);
-            })
-            ->get(['ps.id_marcacion_entrada', 'ps.id_marcacion_salida', 'pj.fecha_jornada_local']);
+        $rawLinks = [];
+        $journeyIds = [];
+        if ($schema->hasTable('op_rh_v2_pareos_segmentos')) {
+            $rows = $c->table('op_rh_v2_pareos_segmentos as ps')
+                ->join('op_rh_v2_pareos_jornada as pj', 'pj.id', '=', 'ps.id_pareo_jornada')
+                ->where(static function ($q) use ($punchIds): void {
+                    $q->whereIn('ps.id_marcacion_entrada', $punchIds)
+                        ->orWhereIn('ps.id_marcacion_salida', $punchIds);
+                })
+                ->get(['ps.id_marcacion_entrada', 'ps.id_marcacion_salida', 'pj.id as pareo_id', 'pj.id_jornada_programada', 'pj.revision_numero', 'pj.fecha_jornada_local']);
+            foreach ($rows as $r) {
+                $d = (string) ($r->fecha_jornada_local ?? '');
+                if ($d === '') continue;
+                $jid = (int) ($r->id_jornada_programada ?? 0);
+                $pareoId = (int) ($r->pareo_id ?? 0);
+                $rev = (int) ($r->revision_numero ?? 0);
+                if ($jid > 0) {
+                    $journeyIds[$jid] = true;
+                }
+                if ($r->id_marcacion_entrada !== null) {
+                    $rawLinks[] = ['pid' => (int) $r->id_marcacion_entrada, 'jid' => $jid, 'pareo_id' => $pareoId, 'rev' => $rev, 'date' => $d, 'priority' => 2];
+                }
+                if ($r->id_marcacion_salida !== null) {
+                    $rawLinks[] = ['pid' => (int) $r->id_marcacion_salida, 'jid' => $jid, 'pareo_id' => $pareoId, 'rev' => $rev, 'date' => $d, 'priority' => 2];
+                }
+            }
+        }
+        if ($schema->hasTable('op_rh_v2_pareos_marcaciones_asociadas')) {
+            $aRows = $c->table('op_rh_v2_pareos_marcaciones_asociadas as pma')
+                ->join('op_rh_v2_pareos_jornada as pj', 'pj.id', '=', 'pma.id_pareo_jornada')
+                ->whereIn('pma.id_marcacion_cruda', $punchIds)
+                ->get(['pma.id_marcacion_cruda', 'pj.id as pareo_id', 'pj.id_jornada_programada', 'pj.revision_numero', 'pj.fecha_jornada_local']);
+            foreach ($aRows as $r) {
+                $d = (string) ($r->fecha_jornada_local ?? '');
+                if ($d === '') continue;
+                $jid = (int) ($r->id_jornada_programada ?? 0);
+                $pareoId = (int) ($r->pareo_id ?? 0);
+                $rev = (int) ($r->revision_numero ?? 0);
+                if ($jid > 0) {
+                    $journeyIds[$jid] = true;
+                }
+                $rawLinks[] = ['pid' => (int) $r->id_marcacion_cruda, 'jid' => $jid, 'pareo_id' => $pareoId, 'rev' => $rev, 'date' => $d, 'priority' => 1];
+            }
+        }
+
+        // Keep only links belonging to each journey's effective pairing revision (MAX(revision_numero), tie-break MAX(id))
+        $effectivePareoByJourney = [];
+        if ($journeyIds !== []) {
+            $effRows = $c->table('op_rh_v2_pareos_jornada')
+                ->whereIn('id_jornada_programada', array_keys($journeyIds))
+                ->orderByDesc('revision_numero')
+                ->orderByDesc('id')
+                ->get(['id', 'id_jornada_programada']);
+            foreach ($effRows as $er) {
+                $jid = (int) $er->id_jornada_programada;
+                if (!isset($effectivePareoByJourney[$jid])) {
+                    $effectivePareoByJourney[$jid] = (int) $er->id;
+                }
+            }
+        }
+
+        $candidates = [];
+        foreach ($rawLinks as $link) {
+            $jid = $link['jid'];
+            if ($jid > 0 && isset($effectivePareoByJourney[$jid]) && $link['pareo_id'] !== $effectivePareoByJourney[$jid]) {
+                continue;
+            }
+            $pid = $link['pid'];
+            if (!isset($candidates[$pid])) {
+                $candidates[$pid] = $link;
+                continue;
+            }
+            $cur = $candidates[$pid];
+            if (
+                $link['priority'] > $cur['priority']
+                || ($link['priority'] === $cur['priority'] && $link['rev'] > $cur['rev'])
+                || ($link['priority'] === $cur['priority'] && $link['rev'] === $cur['rev'] && $link['pareo_id'] > $cur['pareo_id'])
+            ) {
+                $candidates[$pid] = $link;
+            }
+        }
+
         $out = [];
-        foreach ($rows as $r) {
-            $d = (string) ($r->fecha_jornada_local ?? '');
-            if ($d === '') continue;
-            if ($r->id_marcacion_entrada !== null) $out[(int) $r->id_marcacion_entrada] = $d;
-            if ($r->id_marcacion_salida !== null) $out[(int) $r->id_marcacion_salida] = $d;
+        foreach ($candidates as $pid => $info) {
+            $out[$pid] = $info['date'];
         }
         return $out;
+    }
+
+    /**
+     * Batch-classify canonical reason why punches have no credited labor date (§8), without assigning civil date.
+     *
+     * @param list<object> $punchRows
+     * @param array<int,string> $creditedDates
+     * @return array<int,string>
+     */
+    private function resolveUnaccreditedLaborDateReasons(mixed $c, mixed $schema, array $punchRows, array $creditedDates): array
+    {
+        $uncredited = [];
+        $workerIds = [];
+        $minDate = null;
+        $maxDate = null;
+        foreach ($punchRows as $row) {
+            $pid = (int) $row->id;
+            if (isset($creditedDates[$pid])) {
+                continue;
+            }
+            $wid = $row->id_personal_resuelto !== null ? (int) $row->id_personal_resuelto : null;
+            $tz = self::validTimezoneOrDefault((string) ($row->effective_timezone ?? ''));
+            $dtUtc = self::parseUtc((string) ($row->ocurrido_at_utc ?? ''));
+            $localDate = $dtUtc !== null ? $dtUtc->setTimezone(new DateTimeZone($tz))->format('Y-m-d') : null;
+            $uncredited[$pid] = ['worker_id' => $wid, 'local_date' => $localDate];
+            if ($wid !== null) {
+                $workerIds[$wid] = true;
+            }
+            if ($localDate !== null) {
+                if ($minDate === null || $localDate < $minDate) $minDate = $localDate;
+                if ($maxDate === null || $localDate > $maxDate) $maxDate = $localDate;
+            }
+        }
+
+        if ($uncredited === []) {
+            return [];
+        }
+
+        $journeysByWorkerDate = [];
+        $pairingStateByJourney = [];
+        if ($workerIds !== [] && $minDate !== null && $maxDate !== null && $schema->hasTable('op_rh_v2_jornadas_programadas')) {
+            $fromPad = (new DateTimeImmutable($minDate, new DateTimeZone('UTC')))->modify('-1 day')->format('Y-m-d');
+            $toPad = (new DateTimeImmutable($maxDate, new DateTimeZone('UTC')))->modify('+1 day')->format('Y-m-d');
+            $jRows = $c->table('op_rh_v2_jornadas_programadas')
+                ->whereIn('id_personal', array_keys($workerIds))
+                ->whereBetween('fecha_jornada_local', [$fromPad, $toPad])
+                ->get(['id', 'id_personal', 'fecha_jornada_local']);
+            $jIds = [];
+            foreach ($jRows as $jr) {
+                $jid = (int) $jr->id;
+                $jIds[] = $jid;
+                $journeysByWorkerDate[(int) $jr->id_personal][(string) $jr->fecha_jornada_local][] = $jid;
+            }
+            if ($jIds !== [] && $schema->hasTable('op_rh_v2_pareos_jornada')) {
+                $pRows = $c->table('op_rh_v2_pareos_jornada')
+                    ->whereIn('id_jornada_programada', $jIds)
+                    ->get(['id', 'id_jornada_programada', 'revision_numero', 'estado_pareo', 'estado_completitud_l2']);
+                $groupedP = [];
+                foreach ($pRows as $pr) {
+                    $groupedP[(int) $pr->id_jornada_programada][] = $pr;
+                }
+                foreach ($groupedP as $jid => $revs) {
+                    $eff = self::pickEffectiveRevision($revs);
+                    if ($eff !== null) {
+                        $pairingStateByJourney[$jid] = strtoupper(trim((string) ($eff->estado_pareo ?? '')));
+                    }
+                }
+            }
+        }
+
+        $reasons = [];
+        foreach ($uncredited as $pid => $meta) {
+            if ($meta['worker_id'] === null) {
+                $reasons[$pid] = 'Identidad del colaborador no resuelta';
+                continue;
+            }
+            $wid = $meta['worker_id'];
+            $ld = $meta['local_date'];
+            if ($ld === null || !isset($journeysByWorkerDate[$wid])) {
+                $reasons[$pid] = 'Sin jornada programada persistida';
+                continue;
+            }
+            $nearbyJourneyIds = [];
+            foreach ([-1, 0, 1] as $offset) {
+                $dKey = (new DateTimeImmutable($ld, new DateTimeZone('UTC')))->modify(($offset >= 0 ? '+' : '') . $offset . ' day')->format('Y-m-d');
+                foreach (($journeysByWorkerDate[$wid][$dKey] ?? []) as $jid) {
+                    $nearbyJourneyIds[] = $jid;
+                }
+            }
+            if ($nearbyJourneyIds === []) {
+                $reasons[$pid] = 'Sin jornada programada persistida';
+                continue;
+            }
+            $hasPending = false;
+            foreach ($nearbyJourneyIds as $jid) {
+                $pSt = $pairingStateByJourney[$jid] ?? null;
+                if ($pSt === null || str_contains($pSt, 'PENDING')) {
+                    $hasPending = true;
+                    break;
+                }
+            }
+            $reasons[$pid] = $hasPending
+                ? 'Pendiente de pareo o sincronización de jornada'
+                : 'Marcación no asociada a segmento de jornada';
+        }
+
+        return $reasons;
+    }
+
+    private static function formatHistoryEntityOperation(string $entityType, string $operation): string
+    {
+        $ent = match (strtoupper(trim($entityType))) {
+            'TEMPLATE', 'SHIFT_TEMPLATE', 'PLANTILLA' => 'Plantilla de turno',
+            'ASSIGNMENT', 'SHIFT_ASSIGNMENT', 'ASIGNACION' => 'Asignación de horario',
+            'SCHEDULE', 'WEEKLY_SCHEDULE', 'PROGRAMACION' => 'Programación semanal',
+            'COVERAGE', 'COMODIN_COVERAGE' => 'Cobertura de comodín',
+            'ATTENDANCE_POLICY', 'POLICY', 'M11_POLICY' => 'Política de asistencia',
+            'PERMISSION_GRANT', 'PERMISSION' => 'Concesión de permiso',
+            'WORKPLACE_POLICY', 'STATION_POLICY' => 'Política de estación',
+            'DEVICE', 'READER' => 'Lector vinculado',
+            default => $entityType !== '' ? $entityType : 'Registro operativo',
+        };
+        $op = match (strtoupper(trim($operation))) {
+            'CREATE', 'CREATED', 'INSERT', 'ALTA' => 'Creación',
+            'UPDATE', 'UPDATED', 'UPSERT', 'UPSERTED', 'MODIFICACION' => 'Actualización',
+            'DELETE', 'DELETED', 'REMOVE', 'REMOVED', 'BAJA' => 'Eliminación / Baja',
+            'DEACTIVATE', 'DEACTIVATED', 'CLOSE', 'CLOSED' => 'Desactivación / Cierre',
+            'ACTIVATE', 'ACTIVATED' => 'Activación',
+            'GRANT', 'GRANTED' => 'Concesión',
+            'REVOKE', 'REVOKED' => 'Revocación',
+            'PUBLISH', 'PUBLISHED' => 'Publicación',
+            'ASSIGN', 'ASSIGNED' => 'Asignación',
+            'APPROVE', 'APPROVED' => 'Autorización',
+            'REJECT', 'REJECTED' => 'Rechazo',
+            'CANCEL', 'CANCELLED' => 'Cancelación',
+            default => self::translateTechnicalStatus($operation),
+        };
+        return $ent . ' · ' . $op;
     }
 
     /**
@@ -3030,12 +3824,16 @@ final class ChecadorAuditSqlReadService
             'INCOMPLETE_PROVISIONAL' => 'Incompleto · Provisional',
             'PROVISIONAL' => 'Provisional',
             'PARTIAL' => 'Parcial',
+            'PARTIAL_DATA' => 'Datos parciales',
+            'AMBIGUOUS' => 'Resultado ambiguo',
             'COMPLETE', 'SUFFICIENT' => 'Completo',
-            'ACTIVE' => 'Activo',
-            'INACTIVE' => 'Inactivo',
+            'ACTIVE', '1' => 'Activo',
+            'INACTIVE', '0' => 'Inactivo',
             'REVOKED' => 'Revocado',
             'CANCELLED' => 'Cancelado',
             'CLOSED' => 'Cerrado',
+            'USED' => 'Utilizado',
+            'EXPIRED' => 'Expirado',
             'SYNCED' => 'Sincronización reportada',
             'UNSYNCED', 'DRIFT', 'OUT_OF_SYNC' => 'Desfase reportado',
             'CONNECTED', 'ONLINE' => 'Conectado (reportado)',
@@ -3043,7 +3841,24 @@ final class ChecadorAuditSqlReadService
             'RECEIVED' => 'Recibida',
             'PROCESSED' => 'Procesada',
             'PAIRED' => 'Pareada',
+            'EXACT_PAIR' => 'Pareo exacto',
             'UNPAIRED' => 'Sin parear',
+            'SINGLE_ENTRY', 'SINGLE_PUNCH' => 'Marcación única',
+            'MISSING_EXIT' => 'Sin salida registrada',
+            'MISSING_ENTRY' => 'Sin entrada registrada',
+            'NO_PUNCHES' => 'Sin marcaciones',
+            'CALCULATED' => 'Calculado',
+            'PENDING_SYNC' => 'Sincronización pendiente',
+            'PENDING_SYNC_COMPLETION' => 'Pendiente de cierre de sincronización',
+            'SCHEDULED' => 'Jornada programada',
+            'DAY_OFF' => 'Día de descanso',
+            'UNSCHEDULED', 'UNSCHEDULED_DAY' => 'Sin programación',
+            'TEMPORARY_CODE' => 'Código temporal',
+            'AUTHORIZED_LATENESS_APPLIED' => 'Retardo autorizado aplicado',
+            'AUTHORIZED_EARLY_DEPARTURE_APPLIED' => 'Salida anticipada autorizada aplicada',
+            'EVALUATED' => 'Evaluada',
+            'NOT_REQUIRED' => 'No requerida',
+            'PENDING_REVIEW' => 'Pendiente de revisión',
             'AUTHORIZED', 'APPROVED' => 'Autorizada',
             'REJECTED' => 'Rechazada',
             'PENDING', 'PENDING_APPROVAL' => 'Pendiente de autorización',
@@ -3071,18 +3886,22 @@ final class ChecadorAuditSqlReadService
     {
         $u = strtoupper(trim($type));
         if ($u === '') return 'Sin clasificar';
+        if ($u === 'SCHEDULED') return 'Jornada programada';
+        if ($u === 'DAY_OFF') return 'Día de descanso';
+        if ($u === 'UNSCHEDULED' || $u === 'UNSCHEDULED_DAY') return 'Sin programación';
         if (str_contains($u, 'NOCT')) return 'Nocturna';
         if (str_contains($u, 'MIXT')) return 'Mixta';
         if (str_contains($u, 'DIURN')) return 'Diurna';
-        return $type;
+        return self::translateTechnicalStatus($type);
     }
 
     private static function formatCaptureMethod(string $method): string
     {
         $u = strtoupper(trim($method));
-        if ($u === 'BIOMETRIC') return 'Biométrico';
-        if (str_contains($u, 'PIN')) return 'PIN temporal';
-        return $u !== '' ? $u : 'No especificado';
+        if ($u === '') {
+            return 'No especificado';
+        }
+        return ChecadorPresentationFormatter::captureMethodLabel($u);
     }
 
     private static function formatIncidenceRevisionAction(int $revNo, string $status, string $category): string
