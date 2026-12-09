@@ -1,5 +1,5 @@
 <div class="min-vh-100 d-flex justify-content-center align-items-center radial-gradient p-3 p-md-4"
-    x-data="canjearContrasenaForm(<?= $isAssisted ? 'true' : 'false' ?>)">
+    x-data="canjearContrasenaForm(<?= $isAssisted ? 'true' : 'false' ?>, <?= (int) ($redeemWait ?? 0) ?>, <?= (int) ($requestWait ?? 0) ?>)">
     <main class="card border-0 shadow-lg rounded-4 w-100 overflow-hidden mb-0" style="max-width: 56rem;">
         <div class="row g-0">
             <?php require __DIR__ . '/_recuperacion-guia.php'; ?>
@@ -110,10 +110,10 @@
 
                             <button type="submit"
                                 class="btn btn-primary w-100 py-2 px-4 rounded-2 fw-semibold d-inline-flex align-items-center justify-content-center gap-2"
-                                :aria-busy="loading">
+                                :aria-busy="loading" :disabled="loading || completado || espera.segundos > 0">
                                 <span x-show="loading" class="spinner-border spinner-border-sm" aria-hidden="true"></span>
                                 <i x-show="!loading" class="ti ti-device-floppy" aria-hidden="true"></i>
-                                <span x-text="completado ? 'Volviendo al inicio de sesión…' : (loading ? 'Actualizando contraseña…' : 'Actualizar contraseña')">
+                                <span x-text="espera.texto || (completado ? 'Volviendo al inicio de sesión…' : (loading ? 'Actualizando contraseña…' : 'Actualizar contraseña'))">
                                     Actualizar contraseña
                                 </span>
                             </button>
@@ -121,9 +121,10 @@
                     </form>
 
                     <?php if (!$isAssisted): ?>
-                        <a href="/recuperar-password" class="btn login-verificar-accion w-100 fw-semibold mt-2">
-                            Solicitar otro código
-                        </a>
+                        <a href="/recuperar-password" class="btn login-verificar-accion w-100 fw-semibold mt-2"
+                            x-show="solicitud.segundos === 0">Solicitar otro código</a>
+                        <button type="button" class="btn login-verificar-accion w-100 fw-semibold mt-2" disabled
+                            x-cloak x-show="solicitud.segundos > 0" x-text="solicitud.texto"></button>
                     <?php endif; ?>
                 </div>
 

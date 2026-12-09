@@ -519,12 +519,12 @@ generar uno nuevo en caso de que expire.
 type="button"
 class="btn btn-success"
 @click="generar()"
-:disabled="generando || (estado === 'pendiente' && segundos > 0)">
+:disabled="generando || esperaGeneracion.segundos > 0 || (estado === 'pendiente' && segundos > 0)">
 
 <template x-if="!generando">
 <span>
 <i class="ti ti-refresh me-2"></i>
-<span x-text="estado === 'pendiente' && segundos > 0 ? 'En espera de verificación (restante ' + segundos + 's)' : 'Generar un nuevo token'"></span>
+<span x-text="estado === 'pendiente' && segundos > 0 ? 'En espera de verificación (restante ' + segundos + 's)' : (esperaGeneracion.texto || 'Generar un nuevo token')"></span>
 </span>
 </template>
 
@@ -975,7 +975,7 @@ Autenticación en dos pasos
 </h6>
 
 
-<?php if (!empty($user->two_factor_enabled)): ?>
+<?php if (!empty($twoFactorActive)): ?>
 
 <span
 class="badge bg-success-subtle text-success">
@@ -994,9 +994,7 @@ Inactiva
 </div>
 
 <small class="text-muted">
-<?= !empty($user->two_factor_enabled) && empty($authenticatorActive)
-    ? 'Autenticador revocado. Puedes verificar tu acceso con otro método.'
-    : 'Agrega una capa adicional de seguridad.' ?>
+Agrega una capa adicional de seguridad.
 </small>
 
 </div>

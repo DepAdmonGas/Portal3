@@ -19,6 +19,7 @@ use App\Repositories\UsuarioRepository;
 use App\Repositories\EstacionRepository;
 
 use App\Services\SessionService;
+use DomainException;
 use Illuminate\Database\QueryException;
 
 class AuthenticationService
@@ -187,19 +188,24 @@ public function verifyPendingTwoFactor(#[\SensitiveParameter] string $code): Log
         return $this->expireTwoFactor();
     }
 
-    $limit = RateLimiter::consume('login', $pending['subject']);
-    if (!$limit['allowed']) {
-        $this->cancelPendingTwoFactor();
-        return new LoginResult('two_factor_expired', 'Demasiados intentos. Espera unos minutos y vuelve a iniciar sesión.', 429);
+    $nextRequest = 0;
+    $blocked = $this->checkPendingTwoFactorLimit($user, $nextRequest);
+    if ($blocked !== null) {
+        return $blocked;
     }
 
     $pending['remaining']--;
     Session::set(self::PENDING_TWO_FACTOR, $pending);
     if (strlen($code) > 32 || TwoFactorService::validate($user, $code) !== TwoFactorService::SUCCESS) {
         if ($pending['remaining'] === 0) {
-            return $this->expireTwoFactor('Llegaste al límite de intentos. Vuelve a iniciar sesión.', 429);
+            $this->cancelPendingTwoFactor();
+            return new LoginResult('two_factor_expired', 'Llegaste al límite de intentos. Vuelve a iniciar sesión para verificar.', 429, [
+                'retry_after' => max(1, $nextRequest),
+            ]);
         }
-        return new LoginResult('two_factor_invalid', 'El código es incorrecto o ya se usó. Inténtalo de nuevo.', 401);
+        return new LoginResult('two_factor_invalid', 'El código es incorrecto o ya se usó. Inténtalo de nuevo.', 401, [
+            'next_request_after' => $nextRequest,
+        ]);
     }
 
     $this->cancelPendingTwoFactor();
@@ -210,7 +216,8 @@ public function verifyPendingTwoFactor(#[\SensitiveParameter] string $code): Log
 
     $result = $this->finishLogin($current, $pending['password_complies']);
     if ($result->type === 'success') {
-        RateLimiter::clear('login', $pending['subject']);
+        RateLimiter::clear('login', $pending['subject'], 'cuenta');
+        RateLimiter::clear('login-two-factor', (string) $current->id, 'cuenta');
     }
     return $result;
 }
@@ -225,13 +232,51 @@ public function verifyPendingChannel(TwoFactorRecoveryService $verification, #[\
     if ($pending === null) {
         return $this->expireTwoFactor();
     }
-    $proof = $verification->confirmLogin($context, $code);
+    $nextRequest = 0;
+    $blocked = $this->checkPendingTwoFactorLimit($context['user'], $nextRequest);
+    if ($blocked !== null) {
+        return $blocked;
+    }
+    try {
+        $proof = $verification->confirmLogin($context, $code);
+    } catch (DomainException $error) {
+        if ($nextRequest === 0) {
+            throw $error;
+        }
+        if ($error->getCode() === 410) {
+            $this->cancelPendingTwoFactor();
+            return new LoginResult('two_factor_expired', $error->getMessage(), 410, ['next_request_after' => $nextRequest]);
+        }
+        if ($error->getCode() === 422) {
+            return new LoginResult('two_factor_invalid', $error->getMessage(), 422, ['next_request_after' => $nextRequest]);
+        }
+        throw $error;
+    }
     $this->cancelPendingTwoFactor();
     $result = $this->finishLogin($proof['user'], $pending['password_complies'], channel: $proof['channel']);
     if ($result->type === 'success') {
-        RateLimiter::clear('login', $pending['subject']);
+        RateLimiter::clear('login', $pending['subject'], 'cuenta');
+        RateLimiter::clear('login-two-factor', (string) $proof['user']->id, 'cuenta');
     }
     return $result;
+}
+
+private function checkPendingTwoFactorLimit(Usuario $user, int &$nextRequest): ?LoginResult
+{
+    foreach ([['login-two-factor-ip', 'verificar', null], ['login-two-factor', (string) $user->id, 'cuenta']] as [$type, $subject, $scope]) {
+        $limit = RateLimiter::consume($type, $subject, $scope);
+        if ($limit['storage_failed']) {
+            return new LoginResult('error', 'La verificación no está disponible en este momento.', 503);
+        }
+        if (!$limit['allowed']) {
+            $retryAfter = max($nextRequest, $limit['retry_after']);
+            return new LoginResult('rate_limit_exceeded', RateLimiter::waitMessage($retryAfter), 429, [
+                'retry_after' => $retryAfter,
+            ]);
+        }
+        $nextRequest = max($nextRequest, $limit['next_request_after']);
+    }
+    return null;
 }
 
 private function pendingTwoFactor(): ?array

@@ -156,6 +156,8 @@ $auth = new AuthenticationService($repository, new EstacionRepository(), $tokens
 $recovery = new AssistedRecoveryService();
 $limiterDirectory = sys_get_temp_dir() . '/portal3-2fa-login-' . bin2hex(random_bytes(8));
 RateLimiter::useStorageDirectoryForTesting($limiterDirectory);
+$limiterTime = time();
+RateLimiter::useTimeForTesting($limiterTime);
 $check($auth->login('fixture_2', $legacy, null)->type === 'success', 'Una cuenta sin 2FA entra con su contraseña');
 $beforeActivation = $_COOKIE['token'];
 $setupCode = TwoFactorAuth::getCode($secret);
@@ -193,6 +195,11 @@ for ($attempt = 1; $attempt < 5; $attempt++) {
     $check($auth->verifyPendingTwoFactor('invalido')->type === 'two_factor_invalid', 'Un código incorrecto consume un intento');
 }
 $check($auth->verifyPendingTwoFactor('invalido')->status === 429 && !$auth->hasPendingTwoFactor(), 'El quinto código inválido cierra el reto');
+$auth->login('fixture_2', $legacy);
+$blocked = $auth->verifyPendingTwoFactor($backup[2]);
+$check($blocked->status === 429 && $blocked->data['retry_after'] === 300,
+    'Abrir un reto nuevo conserva la cuota de segundo factor hasta completar la espera');
+RateLimiter::useTimeForTesting($limiterTime += 300);
 
 $auth->login('fixture_2', $legacy);
 $db->table('tb_usuarios')->where('id', 2)->update(['password_hash' => PasswordService::hash($legacy)]);
@@ -284,10 +291,15 @@ $check($emailMethod['disponible'] && $emailMethod['label'] === 'Correo verificad
 $check($rejects(fn () => $factorRecovery->sendCode($revocation, 'correo', $mailer, password: $new))
     && $rejects(fn () => $factorRecovery->sendCode($revocation, 'correo', $mailer)),
     'Perfil exige la contraseña actual antes de enviar un código');
+$check($rejects(fn () => $factorRecovery->sendCode($revocation, 'correo', $mailer, password: $legacy)),
+    'Pasar del inicio de sesión a Perfil no reinicia la espera de envío');
+RateLimiter::useTimeForTesting($limiterTime += 60);
 $factorRecovery->sendCode($revocation, 'correo', $mailer, password: $legacy);
 $check(str_contains($mailer->send['texto'], 'para revocar tu autenticador'), 'El correo identifica el código nuevo como confirmación de revocación');
 $updated = $factorRecovery->revokeAuthenticator($revocation, 'correo', $legacy, $mailer->send['code']);
-$check(!$updated->hasAuthenticator() && $updated->hasTwoFactorEnabled(), 'La misma cuenta puede revocar por el correo usado al entrar');
+$check(!$updated->hasAuthenticator() && !$updated->hasTwoFactorEnabled()
+    && $updated->recovery_email_binding === $context['user']->recovery_email_binding,
+    'La cuenta puede desactivar 2FA por el correo usado al entrar y conserva el correo verificado');
 
 $auth->login('fixture_4', $legacy);
 $context = $auth->twoFactorRecoveryContext();
@@ -302,6 +314,7 @@ $db->table('op_token_telegram')->where('id', 1)->update(['estatus' => 0]);
 $check($rejects(fn () => $auth->verifyPendingChannel($factorRecovery, $telegram->send['code'])), 'Desvincular Telegram invalida un código enviado');
 $db->table('op_token_telegram')->where('id', 1)->update(['estatus' => 1]);
 $auth->login('fixture_4', $legacy);
+RateLimiter::useTimeForTesting($limiterTime += 60);
 $factorRecovery->sendCode($auth->twoFactorRecoveryContext(), 'telegram', $mailer, $telegram);
 $check($auth->verifyPendingChannel($factorRecovery, $telegram->send['code'])->type === 'success'
     && Usuario::findOrFail(4)->two_factor_secret === $encrypted, 'Telegram permite entrar con el autenticador original intacto');
@@ -329,6 +342,7 @@ foreach (['correo', 'telegram'] as $channel) {
     $methods = array_column($factorRecovery->revocationMethods($revocation), null, 'id');
     $check(array_column($methods, 'disponible') === [true, true, true],
         'Perfil permite elegir ambos canales verificados y respaldo con cualquier método de inicio de sesión');
+    RateLimiter::useTimeForTesting($limiterTime += 60);
 }
 $oldAccess = $_COOKIE['token'];
 $check($rejects(fn () => $factorRecovery->revokeAuthenticator($revocation, 'telegram', $legacy, $code)),
@@ -338,33 +352,48 @@ $check(str_contains($telegram->send['mensaje'], 'para revocar tu autenticador'),
 $check($rejects(fn () => $factorRecovery->revokeAuthenticator($revocation, 'telegram', $new, $telegram->send['code'])),
     'Revocar requiere la contraseña actual');
 $admin = $factorRecovery->revokeAuthenticator($revocation, 'telegram', $legacy, $telegram->send['code']);
-$check(!$admin->hasAuthenticator() && $admin->hasTwoFactorEnabled() && $admin->two_factor_secret === null && (int) $admin->auth_version === 2,
-    'Revocar invalida la clave anterior y conserva la verificación en dos pasos');
+$check(!$admin->hasTwoFactorEnabled() && !$admin->two_factor_enabled && $admin->two_factor_secret === null
+    && $admin->two_factor_backup_codes === null && (int) $admin->auth_version === 2,
+    'Revocar desactiva 2FA, elimina el secreto y todos los respaldos e incrementa la versión de sesión');
+$check($db->table('op_token_telegram')->where('id_usuario', 5)->where('estatus', 1)->exists(),
+    'Desactivar 2FA conserva el vínculo de Telegram');
 $_COOKIE['token'] = $oldAccess;
 $check($tokens->validateAccessToken() === null, 'La revocación invalida los accesos anteriores');
-$check($auth->login('fixture_5', $legacy)->type === 'two_factor_required'
-    && $auth->verifyPendingTwoFactor(TwoFactorAuth::getCode($secret))->type === 'two_factor_invalid', 'El autenticador revocado deja de funcionar');
-$check($auth->verifyPendingTwoFactor($adminBackups[0]['code'])->type === 'success', 'Los respaldos sin usar siguen permitiendo entrar');
-$check($auth->login('fixture_5', $legacy)->type === 'two_factor_required'
-    && $auth->verifyPendingTwoFactor($adminBackups[0]['code'])->type === 'two_factor_invalid', 'El respaldo consumido sigue siendo de un solo uso');
+$check($auth->login('fixture_5', $legacy)->type === 'success' && !$auth->hasPendingTwoFactor(),
+    'La cuenta del puesto 25 entra solo con su contraseña después de desactivar 2FA');
+$check($auth->verifyPendingTwoFactor($adminBackups[0]['code'])->type === 'two_factor_expired'
+    && $auth->verifyPendingChannel($factorRecovery, $telegram->send['code'])->type === 'two_factor_expired',
+    'Sin 2FA activa no hay desafío para respaldos ni códigos por Telegram');
 $check(count(TwoFactorService::activate(5, 2, $encrypted, TwoFactorAuth::getCode($secret))) === 10
     && Usuario::findOrFail(5)->hasAuthenticator(), 'Perfil puede configurar un autenticador después de revocarlo');
 
-$backupFixture = TwoFactorAuth::generateBackupCodes();
+$backupFixture = array_slice(TwoFactorAuth::generateBackupCodes(), 0, 2);
 Usuario::findOrFail(3)->setTwoFactorConfiguration($encrypted, $backupFixture);
+$db->table('tb_usuarios')->where('id', 3)->update(['recovery_email_binding' => null]);
 $auth->login('fixture_3', $legacy);
 $auth->verifyPendingTwoFactor($backupFixture[0]['code']);
 $revocation = $factorRecovery->revocationContext(Usuario::findOrFail(3), Session::get('two_factor_verification'));
-$check($rejects(fn () => $factorRecovery->revokeAuthenticator($revocation, 'respaldo', $legacy, $backupFixture[0]['code'])),
-    'Revocar desde Perfil rechaza un respaldo utilizado al entrar');
-$updated = $factorRecovery->revokeAuthenticator($revocation, 'respaldo', $legacy, $backupFixture[1]['code']);
-$check(!$updated->hasAuthenticator() && $updated->two_factor_backup_codes[1]['used'], 'Revocar con respaldo consume el código y elimina el autenticador');
-$check($auth->login('fixture_3', $legacy)->type === 'two_factor_required', 'Una cuenta sin la aplicación sigue obligada a verificar el acceso');
-$context = $auth->twoFactorRecoveryContext();
-$check($factorRecovery->progress($context)['autenticador'] === false, 'La pantalla distingue una cuenta con el autenticador revocado');
-$factorRecovery->sendCode($context, 'correo', $mailer);
-$check($auth->verifyPendingChannel($factorRecovery, $mailer->send['code'])->type === 'success'
-    && !Usuario::findOrFail(3)->hasAuthenticator(), 'Se puede volver a entrar por correo sin configurar el reemplazo todavía');
+foreach ([
+    [$backupFixture[0]['code'], 'Este código de respaldo ya se usó. Ingresa uno que aún tengas disponible.'],
+    ['0000-0000', 'Este código no coincide con tus códigos de respaldo vigentes.'],
+] as [$code, $expectedMessage]) {
+    $message = null;
+    try {
+        $factorRecovery->revokeAuthenticator($revocation, 'respaldo', $legacy, $code);
+    } catch (DomainException $error) {
+        $message = $error->getMessage();
+    }
+    $check($message === $expectedMessage && Usuario::findOrFail(3)->hasTwoFactorEnabled(),
+        'Perfil distingue un respaldo utilizado al entrar de uno que no coincide y conserva la verificación activa');
+}
+$unusedCode = strtolower(str_replace('-', '', $backupFixture[1]['code']));
+$updated = $factorRecovery->revokeAuthenticator($revocation, 'respaldo', $legacy, $unusedCode);
+$check(!$updated->hasTwoFactorEnabled() && $updated->two_factor_backup_codes === null,
+    'El último respaldo permite desactivar 2FA aunque la cuenta no tenga correo ni Telegram');
+$check($auth->login('fixture_3', $legacy)->type === 'success' && $auth->twoFactorRecoveryContext() === null,
+    'Una cuenta que revocó con respaldo entra con la contraseña sin un desafío pendiente');
+$check($auth->verifyPendingChannel($factorRecovery, $mailer->send['code'])->type === 'two_factor_expired',
+    'Sin 2FA activa no se acepta un código de correo previamente enviado');
 
 $auth->login('fixture_6', $legacy);
 $context = $auth->twoFactorRecoveryContext();
@@ -385,6 +414,7 @@ foreach ([7, 8, 9] as $userId) {
     $db->table('tb_usuarios')->insert([
         'id' => $userId, 'usuario' => "fixture_$userId", 'nombre' => 'Cuenta para desvincular Telegram',
         'password' => $legacy, 'two_factor_enabled' => $userId === 9 ? 0 : 1,
+        'two_factor_secret' => $userId === 7 ? 'secreto-no-utilizable!' : null,
     ]);
     $db->table('op_token_telegram')->insert([
         'id' => $userId, 'id_usuario' => $userId, 'chat_id' => 81000 + $userId, 'token' => "telegram-fixture-$userId", 'estatus' => 1,
@@ -392,7 +422,7 @@ foreach ([7, 8, 9] as $userId) {
 }
 $telegramOnly = Usuario::findOrFail(7);
 $check($rejects(fn () => $factorRecovery->revokeTelegram($telegramOnly, $legacy)),
-    'No elimina el último factor de una cuenta cuyo autenticador fue revocado');
+    'No elimina el último factor si 2FA está activa pero el secreto del autenticador quedó inutilizable');
 $check($db->table('op_token_telegram')->where('id_usuario', 7)->exists(), 'El bloqueo conserva el vínculo de Telegram');
 $db->table('tb_usuarios')->where('id', 7)->update([
     'email' => $address, 'recovery_email_binding' => $nonce . hash('sha256', $nonce . ':' . $address),
@@ -417,8 +447,27 @@ $check($rejects(fn () => $factorRecovery->revokeTelegram($notificationsOnly, $ne
 $factorRecovery->revokeTelegram($notificationsOnly, $legacy);
 $check(!$db->table('op_token_telegram')->where('id_usuario', 9)->exists(), 'Una cuenta sin 2FA puede desvincular con la contraseña actual');
 
+$check($auth->login('fixture_4', $legacy)->type === 'two_factor_required' && $auth->hasPendingTwoFactor(),
+    'Se puede abrir un reto mientras la verificación está activa');
+$db->table('tb_usuarios')->where('id', 4)->update([
+    'two_factor_enabled' => 1, 'two_factor_secret' => null, 'two_factor_last_step' => null,
+    'two_factor_backup_codes' => json_encode([['hash' => $freshBackup['hash'], 'used' => false]]),
+]);
+$oldRevocation = Usuario::findOrFail(4);
+$check($auth->twoFactorRecoveryContext() === null && !$auth->hasPendingTwoFactor(),
+    'Al volver a abrir la pantalla se cancela un reto que seguía en sesión después de revocar');
+$check(!$oldRevocation->hasTwoFactorEnabled() && $auth->login('fixture_4', $legacy)->type === 'success'
+    && !$auth->hasPendingTwoFactor(), 'Una revocación anterior sin secreto se reconoce como inactiva aunque conserve el indicador antiguo');
+$oldContext = ['user' => $oldRevocation, 'id' => 'legacy-revocation', 'expires' => time() + 300];
+$oldProgress = $factorRecovery->progress($oldContext);
+$check(!$oldProgress['respaldo'] && !in_array(true, array_column($oldProgress['canales'], 'disponible'), true)
+    && $rejects(fn () => $factorRecovery->sendCode($oldContext, 'telegram', $mailer, $telegram))
+    && $rejects(fn () => $factorRecovery->sendCode($oldContext, 'correo', $mailer, $telegram)),
+    'Una revocación anterior ya no ofrece respaldos ni envía códigos de acceso por los contactos registrados');
+
 session_destroy();
 RateLimiter::useStorageDirectoryForTesting(null);
+RateLimiter::useTimeForTesting(null);
 foreach (glob($limiterDirectory . '/*.json') ?: [] as $counter) {
     unlink($counter);
 }

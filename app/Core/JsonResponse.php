@@ -86,7 +86,8 @@ final class JsonResponse
      */
     public static function validation(
         string $message = 'Los datos enviados no son válidos.',
-        array $errors = []
+        array $errors = [],
+        array $data = []
     ): never {
 
         self::send([
@@ -94,7 +95,7 @@ final class JsonResponse
             'type' => self::TYPE_VALIDATION,
             'message' => $message,
             'errors' => $errors
-        ], 422);
+        ] + $data, 422);
     }
 
     /**
@@ -141,9 +142,17 @@ final class JsonResponse
      * Rate limit.
      */
     public static function tooManyRequests(
-        string $message = 'Demasiadas solicitudes.'
+        string $message = 'Demasiadas solicitudes.',
+        ?int $retryAfter = null
     ): never {
-
+        if ($retryAfter !== null) {
+            self::send([
+                'success' => false,
+                'type' => self::TYPE_ERROR,
+                'message' => $message . ' ' . RateLimiter::waitMessage($retryAfter),
+                'retry_after' => $retryAfter,
+            ], 429, ['Retry-After' => (string) $retryAfter]);
+        }
         self::error($message, 429);
     }
 

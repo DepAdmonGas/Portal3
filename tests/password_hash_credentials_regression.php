@@ -80,6 +80,7 @@ foreach ([
         'usuario' => $username,
         'nombre' => 'Cuenta sintética',
         'two_factor_enabled' => $twoFactor,
+        'two_factor_secret' => $twoFactor ? 'JBSWY3DPEHPK3PXP' : null,
         'password' => $stored,
     ]);
 }

@@ -26,10 +26,10 @@
                             <i class="ti ti-chevron-right login-verificar-metodo-flecha" aria-hidden="true"></i>
                         </button>
                         <template x-for="medio in canales" :key="medio.id">
-                            <button type="button" class="btn login-verificar-metodo" :disabled="loading || caducado"
+                            <button type="button" class="btn login-verificar-metodo" :disabled="loading || caducado || esperaEnvio.segundos > 0"
                                 @click="solicitarCodigo(medio.id)">
                                 <span class="login-verificar-metodo-icono" aria-hidden="true"><i class="ti" :class="medio.id === 'correo' ? 'ti-mail' : 'ti-brand-telegram'"></i></span>
-                                <span x-text="medio.label"></span>
+                                <span x-text="esperaEnvio.texto || medio.label"></span>
                                 <i class="ti ti-chevron-right login-verificar-metodo-flecha" aria-hidden="true"></i>
                             </button>
                         </template>
@@ -69,9 +69,9 @@
 
                     <div x-show="etapa !== 'metodos'" class="mt-4">
                         <button type="submit" class="btn login-verificar-boton w-100 py-2 fw-semibold d-inline-flex justify-content-center align-items-center gap-2"
-                            :disabled="loading || caducado" :aria-busy="loading">
+                            :disabled="loading || caducado || esperaVerificacion.segundos > 0" :aria-busy="loading">
                             <span aria-hidden="true" :class="loading ? 'spinner-border spinner-border-sm' : 'ti ti-shield-check'"></span>
-                            <span x-text="enviando ? 'Enviando…' : (loading ? 'Verificando…' : 'Verificar')">Verificar</span>
+                            <span x-text="esperaVerificacion.texto || (enviando ? 'Enviando…' : (loading ? 'Verificando…' : 'Verificar'))">Verificar</span>
                         </button>
                     </div>
                     <div class="d-grid gap-1 mt-3">
@@ -79,8 +79,8 @@
                             @click="cambiarEtapa('respaldo')">Usar un código de respaldo</button>
                         <button type="button" x-show="autenticador && (etapa === 'metodos' || etapa === 'respaldo')" class="btn login-verificar-accion" :disabled="loading || caducado"
                             @click="cambiarEtapa('autenticador')">Usar mi aplicación de autenticación</button>
-                        <button type="button" x-show="etapa === 'recuperar'" class="btn login-verificar-accion" :disabled="loading || caducado"
-                            @click="solicitarCodigo(canal)">Reenviar código</button>
+                        <button type="button" x-show="etapa === 'recuperar'" class="btn login-verificar-accion" :disabled="loading || caducado || esperaEnvio.segundos > 0"
+                            @click="solicitarCodigo(canal)" x-text="esperaEnvio.texto || 'Reenviar código'">Reenviar código</button>
                         <button type="button" x-show="etapa !== 'metodos' && (etapa === 'respaldo' ? canales.length : tieneMetodosAlternativos)"
                             class="btn login-verificar-accion fw-semibold" :disabled="loading || caducado" @click="cambiarEtapa('metodos')">Probar otro método</button>
                     </div>

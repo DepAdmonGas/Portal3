@@ -1,4 +1,4 @@
-function loginForm() {
+function loginForm(esperaInicial = 0) {
     return {
         usuario: '',
         password: '',
@@ -7,9 +7,18 @@ function loginForm() {
         loading: false,
         avanzando: false,
         mensajeAvance: '',
+        espera: crearCuentaRegresiva(),
+
+        init() {
+            this.espera.iniciar(esperaInicial);
+        },
+
+        destroy() {
+            this.espera.detener();
+        },
 
         async login() {
-            if (this.loading || this.avanzando) return;
+            if (this.loading || this.avanzando || this.espera.segundos > 0) return;
 
             this.message = '';
             this.errors.usuario = this.usuario.trim() ? '' : 'El usuario es obligatorio.';
@@ -34,7 +43,11 @@ function loginForm() {
 
                 this.message = data.message || 'No fue posible iniciar sesión.';
             } catch (error) {
-                this.message = error.response?.data?.message || 'No fue posible iniciar sesión.';
+                const respuesta = error.response;
+                const enEspera = this.espera.iniciar(respuesta?.data?.retry_after ?? respuesta?.data?.next_request_after);
+                this.message = enEspera && respuesta.status === 429
+                    ? ''
+                    : (respuesta?.data?.message || 'No fue posible iniciar sesión.');
             } finally {
                 this.loading = false;
             }
