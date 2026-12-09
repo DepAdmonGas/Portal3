@@ -126,7 +126,7 @@
     <img src="<?= asset('images/logos/logo-empresaMov.gif') ?>" alt="Cargando..." class="logo-loader-admongas" />
 </div>
 
-<div id="main-wrapper" class="auth-customizer-none" x-data="loginForm()">
+<div id="main-wrapper" class="auth-customizer-none" x-data="loginForm(<?= (int) ($loginWait ?? 0) ?>)">
     <div class="position-relative overflow-hidden radial-gradient min-vh-100 w-100">
         <div class="position-relative z-index-5">
 
@@ -268,13 +268,11 @@
                                 <button
                                     type="submit"
                                     class="btn btn-primary w-100 py-3 rounded-2 fw-semibold"
-                                    :disabled="loading || avanzando">
+                                    :disabled="loading || avanzando || espera.segundos > 0" :aria-busy="loading">
 
                                     <template x-if="!loading">
 
-                                        <span>
-                                            Iniciar sesión
-                                        </span>
+                                        <span x-text="espera.texto || 'Iniciar sesión'">Iniciar sesión</span>
 
                                     </template>
 

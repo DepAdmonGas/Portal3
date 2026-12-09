@@ -89,13 +89,12 @@
                                 :class="{ 'is-invalid': erroresCampos.codigo }" :aria-invalid="erroresCampos.codigo ? 'true' : null"
                                 @input="erroresCampos.codigo = ''"
                                 pattern="[0-9a-fA-F]{32}" :disabled="ocupado || paso !== 'verificar'">
-<button type="button" 
-        class="btn btn-link text-decoration-none d-inline-flex align-items-center gap-1 px-0 mt-2" 
-        :disabled="ocupado"
-        @click="limpiar(); paso = 'enviar'; $nextTick(() => $refs.recoveryEmailAddress.focus())">
-    <i class="ti ti-refresh" :class="{ 'ti-spin': ocupado }"></i>
-    <span x-text="ocupado ? 'Procesando...' : 'Solicitar otro código'">Solicitar otro código</span>
-</button>
+                            <button type="button" class="btn login-verificar-accion w-100 fw-semibold mt-3"
+                                :disabled="ocupado || esperaEnvio.segundos > 0"
+                                @click="limpiar(); paso = 'enviar'; $nextTick(() => $refs.recoveryEmailAddress.focus())"
+                                x-text="esperaEnvio.texto || 'Solicitar otro código'">
+                                Solicitar otro código
+                            </button>
                         </div>
                     </div>
                     <div class="modal-footer">
@@ -105,13 +104,13 @@
 <button type="submit" 
         class="btn d-inline-flex align-items-center justify-content-center gap-1" 
         :class="paso === 'revocar' ? 'btn-danger' : 'btn-success'"
-        :disabled="ocupado">
+        :disabled="ocupado || (paso === 'enviar' && esperaEnvio.segundos > 0)">
     
     <!-- Icono dinámico -->
     <i class="ti" :class="paso === 'revocar' ? 'ti-mail-cancel' : 'ti-check'"></i>
     
     <!-- Texto dinámico -->
-    <span x-text="{ enviar: 'Enviar código', verificar: 'Confirmar correo', revocar: 'Confirmar revocación' }[paso]"></span>
+    <span x-text="(paso === 'enviar' && esperaEnvio.texto) || { enviar: 'Enviar código', verificar: 'Confirmar correo', revocar: 'Confirmar revocación' }[paso]"></span>
 </button>
                     </div>
                 </form>

@@ -1,4 +1,4 @@
-function canjearContrasenaForm(esAsistida = false) {
+function canjearContrasenaForm(esAsistida = false, esperaCanje = 0, esperaSolicitud = 0) {
     return {
         pasoRecuperacion: 3,
         usuario: '',
@@ -8,6 +8,18 @@ function canjearContrasenaForm(esAsistida = false) {
         errores: {},
         loading: false,
         completado: false,
+        espera: crearCuentaRegresiva(),
+        solicitud: crearCuentaRegresiva(),
+
+        init() {
+            this.espera.iniciar(esperaCanje);
+            this.solicitud.iniciar(esperaSolicitud);
+        },
+
+        destroy() {
+            this.espera.detener();
+            this.solicitud.detener();
+        },
 
         get fortalezaPassword() {
             const longitud = new TextEncoder().encode(this.password).length;
@@ -68,7 +80,7 @@ function canjearContrasenaForm(esAsistida = false) {
         },
 
         async canjearCodigo() {
-            if (this.loading || this.completado) return;
+            if (this.loading || this.completado || this.espera.segundos > 0) return;
 
             const datos = {
                 ...(!esAsistida && { usuario: this.usuario.trim() }),
@@ -114,6 +126,9 @@ function canjearContrasenaForm(esAsistida = false) {
                     }
                     return;
                 }
+
+                const bloqueado = this.espera.iniciar(respuesta?.data?.retry_after ?? respuesta?.data?.next_request_after);
+                if (bloqueado && respuesta.status === 429) return;
 
                 if (respuesta?.status === 422) {
                     for (const campo of Object.keys(datos)) {

@@ -211,13 +211,19 @@ final class TwoFactorAuth
 
     public static function verifyBackupCode(#[\SensitiveParameter] string $code, array $storedCodes): ?int
     {
+        $unusedCodes = array_filter($storedCodes, static fn ($entry): bool => is_array($entry) && empty($entry['used']));
+        return self::matchStoredBackupCode($code, $unusedCodes);
+    }
+
+    public static function matchStoredBackupCode(#[\SensitiveParameter] string $code, array $storedCodes): ?int
+    {
         if (preg_match('/\A([A-Za-z0-9]{4})-?([A-Za-z0-9]{4})\z/', $code, $groups) !== 1) {
             return null;
         }
 
         $normalized = strtoupper($groups[1] . '-' . $groups[2]);
         foreach ($storedCodes as $index => $stored) {
-            if (empty($stored['used']) && is_string($stored['hash'] ?? null) && password_verify($normalized, $stored['hash'])) {
+            if (is_array($stored) && is_string($stored['hash'] ?? null) && password_verify($normalized, $stored['hash'])) {
                 return (int) $index;
             }
         }

@@ -57,8 +57,9 @@ class PerfilController extends BaseController
             'twoFactorAvailable' => TwoFactorService::isAvailable()
                 && (TwoFactorAuth::hasEncryptionKey() || $usuarioActual?->hasTwoFactorEnabled()),
             'authenticatorActive' => $usuarioActual?->hasAuthenticator() ?? false,
+            'twoFactorActive' => $usuarioActual?->hasTwoFactorEnabled() ?? false,
             'fotoPerfilUrl' => PerfilFotoService::url($usuarioActual),
-            'links' => ['css/login-verificar.css?v=9'],
+            'links' => ['css/login-verificar.css?v=10'],
             'scripts' => [
                 '/js/vendor.min.js',
                 '/libs/signature_pad/docs/js/signature_pad.umd.min.js',

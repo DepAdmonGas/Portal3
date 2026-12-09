@@ -72,11 +72,22 @@ Ejecutar `php tests/assisted_recovery_regression.php` para las pruebas sintétic
 
 ## Recuperación desde Login
 
-**¿Olvidaste tu contraseña?** solicita el nombre de usuario y muestra la misma confirmación para todas las solicitudes. Portal3 entrega el mismo código al chat de Telegram vinculado y al correo verificado cuando ambos están disponibles. El código vence en 15 minutos y se consume una sola vez. Se puede volver a solicitar después de dos minutos, sujeto al límite por cuenta y por IP. Al canjear un código, quedan invalidados los demás códigos de recuperación de la cuenta. Si la cuenta carece de un medio verificado disponible, puede acudir al procedimiento asistido.
+**¿Olvidaste tu contraseña?** solicita el nombre de usuario y muestra la misma confirmación para todas las solicitudes. Portal3 entrega el mismo código al chat de Telegram vinculado y al correo verificado cuando ambos están disponibles. El código vence en 15 minutos y se consume una sola vez. El servidor exige dos minutos entre solicitudes de una misma IP, aunque se escriba otro usuario, y aplica un límite de emisión por cuenta. Al canjear un código, quedan invalidados los demás códigos de recuperación de la cuenta. Si la cuenta carece de un medio verificado disponible, puede acudir al procedimiento asistido.
 
 Para habilitar el correo, aplicar [tb_usuarios_recovery_email.sql](../../database/migrations/tb_usuarios_recovery_email.sql). En **Perfil → Seguridad → Correo de recuperación**, el usuario captura su correo, confirma la contraseña actual y canjea el código enviado a esa dirección. La dirección se guarda al verificarla. **Revocar correo** pide la contraseña actual, invalida los códigos de recuperación enviados a esa dirección y conserva el dato de contacto. Para usar ese correo u otro para recuperación se requiere una nueva verificación. Los envíos de recuperación y verificación usan SMTP con validación TLS.
 
-Los códigos de Login utilizan las tablas de recuperación existentes con `solicitado_por = 0` y un digest ligado a los medios verificados al momento de emitirlos. Los límites se aplican por IP y por cuenta. Cada formulario acepta los códigos de su propio flujo. Al completar cualquiera de los dos canjes, Portal3 invalida las sesiones anteriores, conserva 2FA y vuelve al Login con una confirmación. Si vence el token de seguridad del formulario, Portal3 vuelve a mostrarlo con un aviso y solicita capturar de nuevo los datos.
+Los códigos de Login utilizan las tablas de recuperación existentes con `solicitado_por = 0` y un digest ligado a los medios verificados al momento de emitirlos. Cada formulario acepta los códigos de su propio flujo. Al completar cualquiera de los dos canjes, Portal3 invalida las sesiones anteriores, conserva 2FA y vuelve al Login con una confirmación. Si vence el token de seguridad del formulario, Portal3 vuelve a mostrarlo con un aviso y solicita capturar de nuevo los datos.
+
+| Operación | Límite en el servidor |
+|---|---|
+| Contraseña de inicio de sesión | Cinco intentos por nombre de usuario en cinco minutos. También se limita el volumen total por IP. |
+| Segundo paso de inicio de sesión | Cinco intentos por cuenta y treinta por IP en cinco minutos, compartidos entre autenticador, respaldo, correo y Telegram. |
+| Solicitud de restablecimiento de contraseña | Cinco solicitudes por IP y cinco emisiones por cuenta en quince minutos, con dos minutos entre solicitudes de una misma IP o emisiones de una misma cuenta. |
+| Canje de contraseña | Cinco intentos por IP en cinco minutos, compartidos entre el restablecimiento desde Login y la recuperación asistida. |
+| Códigos y claves de Perfil | Cinco envíos o generaciones por cuenta y operación en quince minutos, con un minuto entre solicitudes. Los códigos de segundo factor enviados desde Login comparten el límite por cuenta y tienen un límite adicional de treinta envíos por IP en quince minutos. |
+| Recuperación asistida | Cinco generaciones y cinco envíos por administrador en quince minutos, con un minuto entre solicitudes de cada tipo. |
+
+Los contadores se conservan fuera de la sesión, incluso al recargar o abrir otra pestaña. Si hay varias instancias, el directorio privado del limitador debe ser compartido. La aplicación pausa las operaciones limitadas cuando ese almacenamiento no está disponible.
 
 ## Flujo de validación por petición (confirmado)
 
@@ -116,9 +127,9 @@ Desde **Perfil → Seguridad**, el usuario vincula una aplicación de autenticac
 
 En el Login, después de comprobar el usuario y la contraseña, las cuentas con 2FA pasan a `/login/verificar`. La sesión se inicia cuando el servidor valida un código de la aplicación o uno de respaldo. El verificador usa TOTP de 30 segundos, acepta un paso de desfase y registra el último intervalo consumido para impedir su reutilización. Los códigos de respaldo se almacenan como hashes y se consumen una vez.
 
-**Probar otro método** ofrece el código de respaldo. Las cuentas sin un puesto privilegiado y las del puesto 25 también pueden recuperar el autenticador mediante un correo verificado o un chat de Telegram verificado y exclusivo de la cuenta. El código enviado se usa una sola vez y vence junto con la solicitud de inicio de sesión, cuyo plazo es de cinco minutos. Se aplica un límite por cuenta y una espera de un minuto entre envíos. El medio debe seguir verificado al canjear el código y al guardar el autenticador nuevo.
+Con 2FA activa, **Probar otro método** muestra los respaldos disponibles, el correo verificado y el chat de Telegram verificado y exclusivo de la cuenta. El código enviado completa el inicio de sesión y vence junto con la solicitud, cuyo plazo es de cinco minutos. Se aplica un límite por cuenta y una espera de un minuto entre envíos. El medio debe seguir verificado al confirmar el código.
 
-El código enviado habilita la configuración de un autenticador nuevo. Portal3 verifica el primer TOTP de ese autenticador antes de reemplazar el anterior, renovar los códigos de respaldo e invalidar las sesiones previas. Al terminar, la persona guarda sus nuevos códigos de respaldo y vuelve a iniciar sesión. La recuperación asistida de contraseña conserva el segundo factor.
+**Revocar autenticador** confirma la contraseña y un código de respaldo disponible o un código nuevo de correo o Telegram. Portal3 desactiva 2FA, invalida todos los respaldos y cierra las sesiones. Los contactos siguen vinculados y vuelven a estar disponibles como segundo factor al configurar un autenticador nuevo. La recuperación de contraseña conserva el estado de 2FA.
 
 Para habilitar la configuración, aplicar [tb_usuarios_totp.sql](../../database/migrations/tb_usuarios_totp.sql) después de las migraciones de `password_hash` y `auth_version`, y configurar `TOTP_ENCRYPTION_KEY` con 32 bytes aleatorios en Base64. Portal3 cifra con esa llave los secretos nuevos y puede verificar secretos Base32 de instalaciones anteriores. La misma llave debe mantenerse disponible para las cuentas configuradas. El QR se genera localmente con BaconQrCode. Si PHP carece de XMLWriter, la clave manual sigue disponible.
 

@@ -43,10 +43,21 @@ final class RecuperacionAsistidaController extends BaseController
         }
 
         try {
-            $data = $this->recovery->request((int) $this->userId(), (int) $id);
+            $administratorId = (int) $this->userId();
+            $limit = RateLimiter::consume('assisted-recovery-generate', (string) $administratorId, 'administrador');
+            if ($limit['storage_failed']) {
+                JsonResponse::error('La generación de códigos no está disponible en este momento.', 503);
+            }
+            if (!$limit['allowed']) {
+                JsonResponse::tooManyRequests('Llegaste al límite de generación de códigos.', $limit['retry_after']);
+            }
+            $data = $this->recovery->request($administratorId, (int) $id);
             JsonResponse::success(
                 'Código de un solo uso generado.',
-                $data + ['url_canje' => AssistedRecoveryService::redemptionUrl()]
+                $data + [
+                    'url_canje' => AssistedRecoveryService::redemptionUrl(),
+                    'next_request_after' => $limit['next_request_after'],
+                ]
             );
         } catch (DomainException $exception) {
             JsonResponse::error($exception->getMessage(), 403);
@@ -73,7 +84,7 @@ final class RecuperacionAsistidaController extends BaseController
                 JsonResponse::error('El envío por correo no está disponible en este momento.', 503);
             }
             if (!$limit['allowed']) {
-                JsonResponse::tooManyRequests('Espera unos minutos antes de enviar más códigos.');
+                JsonResponse::tooManyRequests('Llegaste al límite de envío por correo.', $limit['retry_after']);
             }
 
             if (!$this->recovery->sendCodeByEmail($administratorId, (int) $id, $code, $email, new EmailService())) {
@@ -84,7 +95,10 @@ final class RecuperacionAsistidaController extends BaseController
                 );
             }
 
-            JsonResponse::success('Se envió el código y la URL de recuperación.', ['correo_intentado' => true]);
+            JsonResponse::success('Se envió el código y la URL de recuperación.', [
+                'correo_intentado' => true,
+                'next_request_after' => $limit['next_request_after'],
+            ]);
         } catch (InvalidArgumentException $exception) {
             JsonResponse::error($exception->getMessage(), 422);
         } catch (DomainException $exception) {

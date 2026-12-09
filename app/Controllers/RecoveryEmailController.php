@@ -25,7 +25,7 @@ final class RecoveryEmailController
 
     public function send(): void
     {
-        $user = $this->authorize('recovery-email-send');
+        $user = $this->authorize('recovery-email-send', $nextRequest);
         $address = Request::jsonInput('correo');
         if (!is_string($address) || strlen($address) > 254) {
             JsonResponse::error('Escribe un correo electrónico válido.', 422);
@@ -35,7 +35,7 @@ final class RecoveryEmailController
         try {
             $pending = $this->recovery->prepare($user, $address, $password, new EmailService());
             Session::set(self::PENDING, $pending);
-            JsonResponse::success('Revisa tu correo e ingresa el código de verificación.');
+            JsonResponse::success('Revisa tu correo e ingresa el código de verificación.', ['next_request_after' => $nextRequest]);
         } catch (DomainException $exception) {
             JsonResponse::error($exception->getMessage(), 422);
         } catch (Throwable) {
@@ -95,7 +95,7 @@ final class RecoveryEmailController
         return $password;
     }
 
-    private function authorize(string $limitType): Usuario
+    private function authorize(string $limitType, ?int &$nextRequest = null): Usuario
     {
         header('Cache-Control: private, no-store');
         $user = Auth::user();
@@ -114,8 +114,9 @@ final class RecoveryEmailController
             JsonResponse::error('La verificación de correo no está disponible en este momento.', 503);
         }
         if (!$limit['allowed']) {
-            JsonResponse::tooManyRequests('Espera unos minutos antes de volver a intentarlo.');
+            JsonResponse::tooManyRequests('Llegaste al límite de verificación por correo.', $limit['retry_after']);
         }
+        $nextRequest = $limit['next_request_after'];
         return $user;
     }
 }

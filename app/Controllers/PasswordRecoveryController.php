@@ -43,12 +43,20 @@ final class PasswordRecoveryController
         if ($username === '') {
             JsonResponse::validation('Ingresa un nombre de usuario válido.');
         }
+        $limit = RateLimiter::consume('login-recovery-request', 'solicitud');
+        if ($limit['storage_failed']) {
+            JsonResponse::error('La recuperación no está disponible en este momento.', 503);
+        }
+        if (!$limit['allowed']) {
+            JsonResponse::tooManyRequests('Llegaste al límite de solicitudes de recuperación.', $limit['retry_after']);
+        }
 
         // Responde antes de consultar la cuenta para que la confirmación sea la misma en todos los casos.
         $response = json_encode([
             'success' => true,
             'type' => JsonResponse::TYPE_SUCCESS,
             'message' => 'Si vinculaste Telegram, revisa el chat de Portal3. Si verificaste tu correo, revisa también la bandeja de entrada y la carpeta de spam. El código vence en 15 minutos.',
+            'next_request_after' => $limit['next_request_after'],
         ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
 
         http_response_code(202);
@@ -67,10 +75,7 @@ final class PasswordRecoveryController
         }
 
         try {
-            $limit = RateLimiter::consume('login-recovery-request', 'solicitud');
-            if ($limit['allowed'] && !$limit['storage_failed']) {
-                $this->recovery->sendLoginCode($username, $this->telegram);
-            }
+            $this->recovery->sendLoginCode($username, $this->telegram);
         } catch (Throwable) {
             Logger::error('No se pudo procesar una solicitud de recuperación desde Login.');
         }
@@ -96,7 +101,7 @@ final class PasswordRecoveryController
         $this->setPrivacyHeaders();
 
         try {
-            $limit = RateLimiter::consume($isAssisted ? 'assisted-recovery' : 'login-recovery-redeem', 'canje');
+            $limit = RateLimiter::consume('login-recovery-redeem', 'canje');
             if ($limit['storage_failed']) {
                 JsonResponse::error('El canje está temporalmente limitado. Inténtalo más tarde.', 503);
             }
@@ -104,10 +109,12 @@ final class PasswordRecoveryController
                 JsonResponse::send([
                     'success' => false,
                     'type' => JsonResponse::TYPE_ERROR,
-                    'message' => 'El canje está temporalmente limitado. Inténtalo más tarde.',
+                    'message' => RateLimiter::waitMessage($limit['retry_after']),
+                    'retry_after' => $limit['retry_after'],
                 ], 429, ['Retry-After' => (string) $limit['retry_after']]);
             }
 
+            $wait = ['next_request_after' => $limit['next_request_after']];
             $username = $isAssisted ? '' : $this->normalizeUsername(Request::jsonInput('usuario'));
             $code = Request::jsonInput('codigo');
             $password = Request::jsonInput('password');
@@ -129,7 +136,7 @@ final class PasswordRecoveryController
                 $errors['password_confirmacion'] = 'La confirmación debe coincidir con la contraseña nueva.';
             }
             if ($errors !== []) {
-                JsonResponse::validation(reset($errors), $errors);
+                JsonResponse::validation(reset($errors), $errors, $wait);
             }
 
             $redeemed = $isAssisted
@@ -138,11 +145,11 @@ final class PasswordRecoveryController
             if (!$redeemed) {
                 if ($isAssisted) {
                     $message = 'El código no es válido, ya se usó o venció. Si necesitas otro, solicítalo a un administrador.';
-                    JsonResponse::validation($message, ['codigo' => $message]);
+                    JsonResponse::validation($message, ['codigo' => $message], $wait);
                 }
 
                 $message = 'Verifica tu usuario y el código de recuperación. Si el código venció, solicita uno nuevo.';
-                JsonResponse::validation($message, ['usuario' => $message, 'codigo' => $message]);
+                JsonResponse::validation($message, ['usuario' => $message, 'codigo' => $message], $wait);
             }
 
             $this->finishRedemption();
@@ -159,11 +166,13 @@ final class PasswordRecoveryController
         View::render('login/' . $view, [
             'title' => $title,
             'isAssisted' => $isAssisted,
+            'requestWait' => $isAssisted ? 0 : RateLimiter::remaining('login-recovery-request', 'solicitud'),
+            'redeemWait' => $view === 'canjear-contrasena' ? RateLimiter::remaining('login-recovery-redeem', 'canje') : 0,
             'csrfToken' => CsrfToken::token(),
             'links' => ['css/recuperacion-contrasena.css', 'css/login-verificar.css?v=9'],
             'scripts' => [
                 'js/core/notify.js?v=1.2',
-                'js/login/' . $view . '.init.js?v=2',
+                'js/login/' . $view . '.init.js?v=5',
             ],
         ], 'auth');
     }
