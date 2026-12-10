@@ -1,4 +1,28 @@
 <div class="row g-3 mt-3">
+    <div class="col-xl-4 col-lg-6 mb-4 d-flex align-items-stretch">
+        <a href="/sistemas/novedades"
+           class="card h-100 w-100 text-decoration-none card-hover overflow-hidden position-relative">
+            <div class="card-body p-4 pb-0 mb-0 d-flex flex-column justify-content-between">
+                <div class="d-flex align-items-start gap-3">
+                    <div class="rounded-circle bg-primary text-white fw-bold d-flex align-items-center justify-content-center flex-shrink-0"
+                         style="width: 60px; height: 60px; font-size: 1.1rem;">
+                        <i class="ti ti-bell text-white display-6"></i>
+                    </div>
+                    <div class="flex-grow-1 d-flex align-items-center" style="min-height: 60px;">
+                        <h4 class="fw-bold text-dark mb-0 lh-sm text-end w-100">
+                            Novedades de Portal3
+                        </h4>
+                    </div>
+                </div>
+            </div>
+            <div class="card-footer bg-transparent border-top border-light px-4 py-3 d-flex align-items-center justify-content-between text-primary fw-semibold mt-auto">
+                <span class="small">Ver elemento</span>
+                <div class="icon-transition">
+                    <i class="ti ti-arrow-right fs-5"></i>
+                </div>
+            </div>
+        </a>
+    </div>
 
     <!-- 1. Estaciones -->
     <div class="col-xl-4 col-lg-6 mb-4 d-flex align-items-stretch">
