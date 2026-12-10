@@ -14,6 +14,10 @@
     <link rel="stylesheet" href="<?= asset('css/portal-tables.css') ?>?v=<?= @filemtime(PUBLIC_PATH . '/assets/css/portal-tables.css') ?: 1 ?>" />
     <link rel="stylesheet" href="<?= asset('libs/sweetalert2/dist/sweetalert2.min.css') ?>">
 
+    <?php if (!empty($mostrarNovedades) || !empty($administrarNovedades)): ?>
+        <link rel="stylesheet" href="<?= asset('css/novedades.css') ?>">
+    <?php endif; ?>
+
     <!-- Scripts por vista -->
     <?php if (!empty($links)): ?>
         <?php foreach ($links as $link): ?>
@@ -187,6 +191,10 @@
                                         </li>
                                     <?php endif; ?>
 
+                                    <?php if (!empty($mostrarNovedades)): ?>
+                                        <?php require __DIR__ . '/../novedades/_campana.php'; ?>
+                                    <?php endif; ?>
+
                                     <li class="nav-item nav-icon-hover-bg rounded-circle">
                                         <a class="nav-link moon dark-layout pointer" style="display: flex;">
                                             <i class="ti ti-moon moon" style="display: flex;"></i>
@@ -281,6 +289,11 @@
         </div>
 
     </div>
+
+    <?php if (!empty($mostrarNovedades)): ?>
+        <?php require __DIR__ . '/../novedades/_detalle.php'; ?>
+        <script src="<?= asset('js/novedades/novedades.js') ?>"></script>
+    <?php endif; ?>
 
     <div class="dark-transparent sidebartoggler"></div>
     <!-- Import Js Files -->

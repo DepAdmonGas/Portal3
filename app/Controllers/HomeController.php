@@ -72,6 +72,7 @@ class HomeController extends BaseController
             'conteoSolicitudesHome' => $conteoSolicitudes,
             'tutorialPendiente' => $tutorialPendiente,
             'tutorialDisponible' => $tutorialDisponible,
+            'mostrarNovedades' => true,
             'tutorialMultiestacion' => $tutorialMultiestacion,
             'tutorialCapturasDisponibles' => $tutorialDisponible
                 ? TutorialBienvenidaService::capturasDisponibles()
