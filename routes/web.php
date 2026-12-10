@@ -29,6 +29,14 @@ $r->addRoute('GET', '/download', Route::auth(['DownloadController', 'download'])
 $r->addRoute('GET', '/home', Route::auth(['HomeController', 'index']));
 $r->addRoute('POST', '/home/tutorial/complete', Route::auth(['TutorialBienvenidaController', 'complete']));
 
+$r->addGroup('/novedades', function (RouteCollector $r) {
+    $r->addRoute('GET', '', Route::auth(['NovedadesController', 'historial']));
+    $r->addRoute('GET', '/campana', Route::auth(['NovedadesController', 'campana']));
+    $r->addRoute('GET', '/datos', Route::auth(['NovedadesController', 'datos']));
+    $r->addRoute('GET', '/{id:\d+}', Route::auth(['NovedadesController', 'detalle']));
+    $r->addRoute('POST', '/{id:\d+}/lectura', Route::auth(['NovedadesController', 'lectura']));
+});
+
 // ---------------- SWITCHEO DE LA SESION DE LA ESTACION ----------------
 $r->addRoute('POST', '/switch-estacion', Route::auth(['SwitchEstacionController', 'switchSessionEstacion']));
 $r->addRoute('POST', '/api/module-context/set', Route::auth(['ModuleContextController', 'setContext']));
@@ -2363,6 +2371,16 @@ $r->addRoute('POST', '/calendario/{id:\d+}/comentarios/create', Route::auth(['Sa
 // ---------------- DEPARTAMENTO DE SISTEMAS ----------------
 $r->addGroup('/sistemas', function (RouteCollector $r) {
 $r->addRoute('GET', '', Route::auth(['SistemasController', 'index']));
+$r->addRoute('GET', '/novedades', Route::auth(['NovedadesController', 'sistemas']));
+$r->addRoute('GET', '/novedades/datos', Route::auth(['NovedadesController', 'borradores']));
+$r->addRoute('GET', '/novedades/{id:\d+}', Route::auth(['NovedadesController', 'publicacion']));
+$r->addRoute('GET', '/novedades/{id:\d+}/detalle', Route::auth(['NovedadesController', 'detalleSistema']));
+$r->addRoute('GET', '/novedades/{id:\d+}/modulo/{modulo:\d+}', Route::auth(['NovedadesController', 'irModuloSistema']));
+$r->addRoute('POST', '/novedades/borrador', Route::auth(['NovedadesController', 'guardar']));
+$r->addRoute('POST', '/novedades/{id:\d+}/eliminar', Route::auth(['NovedadesController', 'eliminar']));
+$r->addRoute('POST', '/novedades/{id:\d+}/publicar', Route::auth(['NovedadesController', 'publicar']));
+$r->addRoute('POST', '/novedades/{id:\d+}/secciones/{modulo:\d+}/editar', Route::auth(['NovedadesController', 'editarSeccion']));
+$r->addRoute('POST', '/novedades/{id:\d+}/secciones/{modulo:\d+}/eliminar', Route::auth(['NovedadesController', 'eliminar']));
 $r->addRoute('GET', '/soporte', Route::auth(['SoporteController', 'index']));
 $r->addRoute('GET', '/soporte-formulario/{id:\d+}', Route::auth(['SoporteController', 'formulario']));
 $r->addRoute('GET', '/soporte/data', Route::auth(['SoporteController', 'data']));
