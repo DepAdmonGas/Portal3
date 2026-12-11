@@ -2356,19 +2356,19 @@ final class ChecadorController extends BaseController
                 'unavailable' => 'No disponible para este centro o perfil.',
             ],
             [
-                'label' => 'Reportes',
-                'description' => 'Consulta marcaciones por estación, trabajador y periodo, con opción de exportación.',
-                'utility' => 'Marcaciones · Filtros · CSV',
-                'action' => 'Abrir reportes',
+                'label' => 'Reportes de asistencia',
+                'description' => 'Consulta marcaciones y reportes integrales de asistencia en horas por estación, colaborador y periodo, con exportación XLSX y CSV.',
+                'utility' => 'Horas · Marcaciones · XLSX · CSV',
+                'action' => 'Abrir reportes de asistencia',
                 'icon' => 'ti-file-report',
                 'href' => $base . '/reporte',
                 'available' => true,
             ],
             [
-                'label' => 'Comparación con Nómina',
-                'description' => 'Revisa información de asistencia y referencias de nómina por trabajador y periodo.',
-                'utility' => 'Periodos · Referencias · Consulta',
-                'action' => 'Ver comparación',
+                'label' => 'Nómina y asistencia',
+                'description' => 'Consolida días, horas, incidencias y referencias documentales de nómina por estación, periodo automático y colaborador.',
+                'utility' => 'Periodos · Horas · Excel Nómina',
+                'action' => 'Abrir nómina y asistencia',
                 'icon' => 'ti-scale',
                 'href' => $base . '/comparacion-nomina',
                 'available' => $payrollRead,
@@ -5177,11 +5177,29 @@ final class ChecadorController extends BaseController
         Breadcrumb::add('Dirección de Operaciones', '/departamento-operativo');
         Breadcrumb::add('Recursos Humanos', '/departamento-operativo/recursos-humanos');
         Breadcrumb::add('Checador', '/departamento-operativo/recursos-humanos/checador');
-        Breadcrumb::add('Reporte de marcaciones', '');
+        Breadcrumb::add('Reportes de asistencia', '');
 
-        $query = Request::method() === 'POST'
-            ? $this->scheduleNavigationPost(['workplace_id', 'worker_id', 'from_date', 'to_date', 'source_work_date', 'source_worker_id', 'period', 'year', 'month', 'capture_method', 'processing_status', 'device_id', 'export', 'dt_search', 'dt_order_direction', 'dt_order_column', 'sort'])
-            : Request::query();
+        $navigationStateError = false;
+        $navigationFields = ['workplace_id', 'worker_id', 'from_date', 'to_date', 'source_work_date', 'source_worker_id', 'period', 'year', 'month', 'capture_method', 'processing_status', 'device_id', 'export', 'dt_search', 'dt_order_direction', 'dt_order_column', 'sort'];
+        if (Request::method() === 'POST') {
+            $postedFilters = $this->scheduleNavigationPost($navigationFields, Request::isAjax());
+            $token = $this->storePunchReportNavigationState($postedFilters);
+            $redirect = '/departamento-operativo/recursos-humanos/checador/reporte?state=' . rawurlencode($token);
+            if (!headers_sent()) {
+                header('Cache-Control: private, no-store, no-cache, must-revalidate, max-age=0');
+                header('Pragma: no-cache');
+                header('Expires: 0');
+            }
+            if (Request::isAjax()) {
+                JsonResponse::send(['success' => true, 'redirect' => $redirect], 200, [
+                    'Cache-Control' => 'private, no-store, no-cache, must-revalidate, max-age=0',
+                    'Pragma' => 'no-cache', 'Expires' => '0',
+                ]);
+            }
+            self::redirect($redirect);
+        }
+
+        $query = Request::query();
         if ($workerIdPath !== null || $datePath !== null) {
             if (self::positiveInteger($workerIdPath) === null || !is_string($datePath) || !self::isCivilDate($datePath)) {
                 self::renderAccessDenied('invalid_station_selection', null); return;
@@ -5189,16 +5207,33 @@ final class ChecadorController extends BaseController
             $query = ['worker_id' => $workerIdPath, 'from_date' => $datePath, 'to_date' => $datePath,
                 'source_work_date' => $datePath, 'source_worker_id' => $workerIdPath];
         }
-        if (Request::method() === 'GET' && $query !== []) {
-            $this->storeLegacyNavigation('checador_punch_report_navigation', array_intersect_key($query, array_flip([
-                'workplace_id', 'worker_id', 'from_date', 'to_date', 'source_work_date', 'source_worker_id',
-                'period', 'year', 'month', 'capture_method', 'processing_status', 'device_id', 'export',
-            ])));
+        if (array_key_exists('state', $query)) {
+            $token = is_string($query['state']) ? $query['state'] : '';
+            $restored = $this->loadPunchReportNavigationState($token);
+            if ($restored === null || count($query) !== 1) {
+                $query = [];
+                $navigationStateError = true;
+            } else {
+                $query = $restored;
+            }
+        } elseif ($query !== []) {
+            $safeQuery = array_intersect_key($query, array_flip($navigationFields));
+            if ($safeQuery !== []) {
+                $token = $this->storePunchReportNavigationState($safeQuery);
+                self::redirect('/departamento-operativo/recursos-humanos/checador/reporte?state=' . rawurlencode($token));
+            }
             self::redirect('/departamento-operativo/recursos-humanos/checador/reporte');
-        }
-        if (Request::method() === 'GET') {
+        } elseif (Request::method() === 'GET') {
             $legacy = Session::get('checador_punch_report_navigation');
-            if (is_array($legacy)) { Session::remove('checador_punch_report_navigation'); $query = $legacy; }
+            if (is_array($legacy)) {
+                Session::remove('checador_punch_report_navigation');
+                $token = $this->storePunchReportNavigationState($legacy);
+                self::redirect('/departamento-operativo/recursos-humanos/checador/reporte?state=' . rawurlencode($token));
+            }
+        }
+        if (array_key_exists('_invalid_navigation_value', $query)) {
+            $query = [];
+            $navigationStateError = true;
         }
         $requestedWorkplace = null;
         $fromDate = is_string($query['from_date'] ?? null) ? trim($query['from_date']) : '';
@@ -5271,11 +5306,11 @@ final class ChecadorController extends BaseController
         $periodError = false;
         $periodTimezoneError = false;
         $periodPreset = 'custom';
-        $periodLabel = 'Rango personalizado (UTC)';
+        $periodLabel = 'Rango personalizado (fecha local)';
         $periodYear = (int) $nowUtc->format('Y');
         $periodMonth = (int) $nowUtc->format('n');
         $hasExplicitDateRange = $fromDate !== '' || $toDate !== '';
-        if (!$hasExplicitDateRange && $selectedWorkplaceForView !== null) {
+        if (!$hasExplicitDateRange && $selectedWorkplaceForView !== null && !$navigationStateError) {
             $localToday = (new ChecadorRawPunchReadService())->currentLocalDate($selectedWorkplaceForView);
             if (!($localToday['ok'] ?? false)) {
                 $periodError = true;
@@ -5286,26 +5321,55 @@ final class ChecadorController extends BaseController
                 $periodMonth = (int)$nowUtc->format('n');
             }
             $currentUserForPeriod = Auth::user();
-            $periodPreset = $periodInput !== ''
-                ? $periodInput
-                : ((int) ($currentUserForPeriod->id_puesto ?? 0) === 13 ? 'month' : 'today');
-            if ($periodError || !in_array($periodPreset, ['today', 'last7', 'month', 'year'], true)) {
-                $periodError = true;
-            } else {
-                $periodRange = ChecadorOperationalPeriod::reportRange(
-                    $periodPreset,
-                    $nowUtc,
-                    $periodYearInput,
-                    $periodMonthInput
+            if (!$periodError && $periodInput === '') {
+                $alignedPeriod = (new \App\Services\ChecadorIntegralReportSqlReadService())->resolvePeriod(
+                    $selectedWorkplaceForView,
+                    ['mode' => 'weekly', 'anchor_date' => $nowUtc->format('Y-m-d')]
                 );
-                if ($periodRange === null) {
+                if (($alignedPeriod['ok'] ?? false) === true
+                    && is_string($alignedPeriod['start_date'] ?? null)
+                    && is_string($alignedPeriod['end_date'] ?? null)) {
+                    $periodPreset = 'custom';
+                    $fromDate = $alignedPeriod['start_date'];
+                    $toDate = $alignedPeriod['end_date'];
+                    $periodLabel = (string) ($alignedPeriod['label'] ?? 'Periodo semanal') . ' (fecha local de captura)';
+                    $periodYear = (int) ($alignedPeriod['year'] ?? $periodYear);
+                    $periodMonth = (int) ($alignedPeriod['month'] ?? $periodMonth);
+                } else {
+                    $periodPreset = (int) ($currentUserForPeriod->id_puesto ?? 0) === 13 ? 'month' : 'today';
+                    $periodRange = ChecadorOperationalPeriod::reportRange($periodPreset, $nowUtc, $periodYearInput, $periodMonthInput);
+                    if ($periodRange === null) {
+                        $periodError = true;
+                    } else {
+                        $fromDate = $periodRange['from_date'];
+                        $toDate = $periodRange['to_date'];
+                        $periodLabel = str_replace('UTC', 'fecha local', $periodRange['label']);
+                        $periodYear = $periodRange['year'];
+                        $periodMonth = $periodRange['month'];
+                    }
+                }
+            } else {
+                $periodPreset = $periodInput !== ''
+                    ? $periodInput
+                    : ((int) ($currentUserForPeriod->id_puesto ?? 0) === 13 ? 'month' : 'today');
+                if ($periodError || !in_array($periodPreset, ['today', 'last7', 'month', 'year'], true)) {
                     $periodError = true;
                 } else {
-                    $fromDate = $periodRange['from_date'];
-                    $toDate = $periodRange['to_date'];
-                    $periodLabel = str_replace('UTC', 'fecha local', $periodRange['label']);
-                    $periodYear = $periodRange['year'];
-                    $periodMonth = $periodRange['month'];
+                    $periodRange = ChecadorOperationalPeriod::reportRange(
+                        $periodPreset,
+                        $nowUtc,
+                        $periodYearInput,
+                        $periodMonthInput
+                    );
+                    if ($periodRange === null) {
+                        $periodError = true;
+                    } else {
+                        $fromDate = $periodRange['from_date'];
+                        $toDate = $periodRange['to_date'];
+                        $periodLabel = str_replace('UTC', 'fecha local', $periodRange['label']);
+                        $periodYear = $periodRange['year'];
+                        $periodMonth = $periodRange['month'];
+                    }
                 }
             }
         } elseif ($hasExplicitDateRange) {
@@ -5355,7 +5419,14 @@ final class ChecadorController extends BaseController
             }
         }
 
-        if ($selectedWorkerForView !== '') {
+        $requestedRangeTooLong = false;
+        if (self::isCivilDate($fromDate) && self::isCivilDate($toDate) && $fromDate <= $toDate) {
+            $rangeStart = \DateTimeImmutable::createFromFormat('!Y-m-d', $fromDate, new \DateTimeZone('UTC'));
+            $rangeEnd = \DateTimeImmutable::createFromFormat('!Y-m-d', $toDate, new \DateTimeZone('UTC'));
+            $requestedRangeTooLong = $rangeStart !== false && $rangeEnd !== false && $rangeStart->diff($rangeEnd)->days > 30;
+        }
+
+        if ($selectedWorkerForView !== '' && !$requestedRangeTooLong) {
             $selectedWorkerId = self::positiveInteger($selectedWorkerForView);
             if ($selectedWorkerId === null || $requestedWorkplace === null) {
                 $selectedWorkerError = 'worker_scope_mismatch';
@@ -5378,9 +5449,12 @@ final class ChecadorController extends BaseController
 
         // A daily-screen source context may preselect station/worker, but only
         // explicit UTC date criteria or export initiate a raw SQL read.
-        $hasAnyFilter = $fromDate !== '' || $toDate !== '' || $workerIdInput !== ''
-            || $captureMethodInput !== '' || $processingStatusInput !== '' || $exportCsv || $periodError;
-        if ($selectedWorkerError !== null) {
+        $hasAnyFilter = !$navigationStateError && ($fromDate !== '' || $toDate !== '' || $workerIdInput !== ''
+            || $captureMethodInput !== '' || $processingStatusInput !== '' || $exportCsv || $periodError);
+        if ($requestedRangeTooLong) {
+            $state = 'error';
+            $stateMessage = 'El rango excede el límite de 31 días locales. Acorta el periodo antes de consultar.';
+        } elseif ($selectedWorkerError !== null) {
             $state = 'error';
             $stateMessage = $selectedWorkerError === 'worker_scope_mismatch'
                 ? 'El colaborador seleccionado no está disponible en esta localidad.'
@@ -5505,7 +5579,7 @@ final class ChecadorController extends BaseController
         View::render(
             'departamento-operativo/2-recursos-humanos/checador/punch-report',
             [
-                'title' => 'Reporte de marcaciones',
+                'title' => 'Reportes de asistencia',
             'demoMode' => false,
                 'moduleStationKey' => ChecadorAccessService::MODULE_KEY,
                 'workplaces' => $workplaces,
@@ -5557,7 +5631,8 @@ final class ChecadorController extends BaseController
                     '/assets/js/departamento-operativo/2-recursos-humanos/checador.module-station.init.js?v=20261113-2',
                     '/assets/js/departamento-operativo/2-recursos-humanos/checador.filters.init.js?v=20261202-weekly-1',
                     '/assets/libs/datatables.net/js/jquery.dataTables.min.js',
-                    '/assets/js/departamento-operativo/2-recursos-humanos/checador.datatable.init.js?v=20261201-9',
+                    '/assets/js/departamento-operativo/2-recursos-humanos/checador.datatable.init.js?v=20261209-nav01',
+                    '/assets/js/departamento-operativo/2-recursos-humanos/checador.integral-report.init.js?v=20261209-rep01',
                 ],
                 'help' => false,
             ],
@@ -5846,19 +5921,23 @@ final class ChecadorController extends BaseController
         Breadcrumb::add('Dirección de Operaciones', '/departamento-operativo');
         Breadcrumb::add('Recursos Humanos', '/departamento-operativo/recursos-humanos');
         Breadcrumb::add('Checador', '/departamento-operativo/recursos-humanos/checador');
-        Breadcrumb::add('Comparación informativa con Nómina', '');
+        Breadcrumb::add('Nómina y asistencia', '');
 
-        $query = Request::method() === 'POST'
-            ? $this->scheduleNavigationPost(['workplace_id', 'worker_id', 'year', 'period_type', 'period_number', 'compare', 'load_roster'])
-            : Request::query();
-        if (Request::method() === 'GET' && $query !== []) {
+        $navigation = $this->readOnlyNavigation(['workplace_id', 'worker_id', 'year', 'period_type', 'period_number', 'compare', 'load_roster']);
+        $query = $navigation['filters'];
+        $navigationStateRestored = $navigation['restored'];
+        if (Request::method() === 'GET' && !$navigationStateRestored && $query !== []) {
             $this->storeLegacyNavigation('checador_payroll_navigation', array_intersect_key($query,
                 array_flip(['workplace_id', 'worker_id', 'year', 'period_type', 'period_number', 'compare', 'load_roster'])));
             self::redirect('/departamento-operativo/recursos-humanos/checador/comparacion-nomina');
         }
-        if (Request::method() === 'GET') {
+        if (Request::method() === 'GET' && !$navigationStateRestored) {
             $legacy = Session::get('checador_payroll_navigation');
-            if (is_array($legacy)) { Session::remove('checador_payroll_navigation'); $query = $legacy; }
+            if (is_array($legacy)) {
+                Session::remove('checador_payroll_navigation');
+                $token = $this->storeChecadorNavigationState(Request::uri(), $legacy);
+                self::redirect(Request::uri() . '?nav_state=' . rawurlencode($token));
+            }
         }
         $hasExplicitWorkplace = array_key_exists('workplace_id', $query);
         $workplaceInput = $query['workplace_id'] ?? null;
@@ -5888,9 +5967,15 @@ final class ChecadorController extends BaseController
         }
 
         $periodType = $workplaceId !== null && RecibosNominaService::esSemanal($workplaceId) ? 'week' : 'fortnight';
+        $defaultPayrollPeriod = null;
+        if ($workplaceId !== null) {
+            $localTodayForPayroll = (new \DateTimeImmutable('now', new \DateTimeZone('America/Mexico_City')))->format('Y-m-d');
+            $defaultPayrollPeriod = \App\Services\ChecadorPayrollPeriodService::currentForDate($workplaceId, $localTodayForPayroll);
+        }
         $yearFilter = is_string($query['year'] ?? null) && preg_match('/\\A20[0-9]{2}\\z/', $query['year'])
-            ? (int) $query['year'] : null;
-        $numberFilter = self::positiveInteger($query['period_number'] ?? null);
+            ? (int) $query['year'] : ($defaultPayrollPeriod !== null ? (int) $defaultPayrollPeriod['year'] : null);
+        $numberFilter = self::positiveInteger($query['period_number'] ?? null)
+            ?? ($defaultPayrollPeriod !== null ? (int) $defaultPayrollPeriod['number'] : null);
         $rosterPeriod = $workplaceId !== null && $yearFilter !== null && $numberFilter !== null
             ? ChecadorPayrollComparisonReadService::resolvePeriod($workplaceId, $yearFilter, $periodType, $numberFilter)
             : null;
@@ -5915,13 +6000,18 @@ final class ChecadorController extends BaseController
         if ($hasCompareRequest) {
             $result = $comparisonReader->compare(array_merge($query, ['workplace_id' => $workplaceId]));
             if (empty($result['ok'])) {
-                $errorMessage = match ((string) ($result['error']['kind'] ?? '')) {
-                    'filters_required' => 'Selecciona trabajador, año y periodo para consultar.',
-                    'invalid_period' => 'El periodo no corresponde al tipo configurado para la localidad o está fuera de rango.',
-                    'worker_not_available' => 'El trabajador no está disponible en la localidad autorizada.',
-                    'forbidden' => 'No se pudo autorizar la consulta simultáneamente para Checador y Nómina.',
-                    default => 'No fue posible validar la consulta solicitada.',
-                };
+                $errorKind = (string) ($result['error']['kind'] ?? '');
+                if ($errorKind === 'worker_not_available' && ($rosterOptions['status'] ?? '') === 'unavailable') {
+                    $errorMessage = 'No existe padrón histórico versionado verificable para el periodo seleccionado. Consulta el periodo vigente o un periodo con historial de adscripción confirmado.';
+                } else {
+                    $errorMessage = match ($errorKind) {
+                        'filters_required' => 'Selecciona trabajador, año y periodo para consultar.',
+                        'invalid_period' => 'El periodo no corresponde al tipo configurado para la localidad o está fuera de rango.',
+                        'worker_not_available' => 'El trabajador no está disponible en la localidad autorizada para el periodo consultado.',
+                        'forbidden' => 'No se pudo autorizar la consulta simultáneamente para Checador y Nómina.',
+                        default => 'No fue posible validar la consulta solicitada.',
+                    };
+                }
             }
         }
 
@@ -5931,23 +6021,30 @@ final class ChecadorController extends BaseController
         }
         $selectedWorkplaceName = $workplaceId !== null ? ($workplaceMap[$workplaceId] ?? '') : '';
 
+        $checadorDownloadAccess = $workplaceId !== null ? ChecadorAccessService::authorize($workplaceId) : ['descargar' => false];
+
         View::render(
             'departamento-operativo/2-recursos-humanos/checador/payroll-comparison',
             [
-                'title' => 'Comparación informativa de asistencia y Nómina',
+                'title' => 'Nómina y asistencia',
                 'moduleStationKey' => ChecadorAccessService::MODULE_KEY,
                 'workplaces' => $authorization['workplaces'] ?? [],
                 'selectedWorkplaceId' => $workplaceId,
                 'selectedWorkplaceName' => $selectedWorkplaceName,
                 'periodType' => $periodType,
+                'canDownload' => !empty($checadorDownloadAccess['descargar']),
                 'workerOptions' => $rosterOptions['workers'] ?? [],
                 'workerOptionsStatus' => $rosterOptions['status'] ?? 'unavailable',
                 'workerOptionsMessage' => $rosterOptions['message'] ?? '',
                 'rosterOnly' => ($query['load_roster'] ?? null) === '1',
                 'filters' => [
                     'worker_id' => is_string($query['worker_id'] ?? null) ? trim($query['worker_id']) : '',
-                    'year' => is_string($query['year'] ?? null) ? trim($query['year']) : (string) date('Y'),
-                    'period_number' => is_string($query['period_number'] ?? null) ? trim($query['period_number']) : '',
+                    'year' => is_string($query['year'] ?? null) && trim($query['year']) !== ''
+                        ? trim($query['year'])
+                        : ($yearFilter !== null ? (string) $yearFilter : (string) date('Y')),
+                    'period_number' => is_string($query['period_number'] ?? null) && trim($query['period_number']) !== ''
+                        ? trim($query['period_number'])
+                        : ($numberFilter !== null ? (string) $numberFilter : ''),
                 ],
                 'comparison' => is_array($result['data'] ?? null) ? $result['data'] : null,
                 'errorMessage' => $errorMessage,
@@ -5965,6 +6062,7 @@ final class ChecadorController extends BaseController
                     '/assets/libs/datatables.net/js/jquery.dataTables.min.js',
                     '/assets/js/departamento-operativo/2-recursos-humanos/checador.module-station.init.js?v=20261120-payroll-1',
                     '/assets/js/departamento-operativo/2-recursos-humanos/checador.payroll-comparison.init.js?v=20261201-9',
+                    '/assets/js/departamento-operativo/2-recursos-humanos/checador.payroll-consolidated.init.js?v=20261209-nom01',
                 ],
             ],
             'departamento-operativo'
@@ -7319,17 +7417,151 @@ final class ChecadorController extends BaseController
     }
 
     /** Accept only CSRF-protected navigation fields; station scope stays in the institutional session. */
-    private function scheduleNavigationPost(array $allowedFields): array
+    private function scheduleNavigationPost(array $allowedFields, bool $jsonErrors = false): array
     {
         $input = Request::all();
         $token = is_string($input['_csrf_token'] ?? null) ? trim($input['_csrf_token']) : '';
         $keys = array_values(array_diff(array_keys($input), ['_csrf_token']));
         if (!CsrfToken::validate($token) || $keys === [] || array_diff($keys, $allowedFields) !== []) {
+            if ($jsonErrors) {
+                JsonResponse::send(['success' => false, 'message' => 'La sesión venció o los filtros no son válidos. Recarga la página e inténtalo de nuevo.'], 419, [
+                    'Cache-Control' => 'private, no-store, no-cache, must-revalidate, max-age=0', 'Vary' => 'X-Requested-With',
+                ]);
+            }
             http_response_code(419);
             self::renderAccessDenied('csrf_invalid', null);
             exit;
         }
         return array_intersect_key($input, array_flip($allowedFields));
+    }
+
+    /** Convert read-only filter POSTs to session-scoped GET navigation without exposing worker IDs. */
+    private function readOnlyNavigation(array $allowedFields): array
+    {
+        $route = Request::uri();
+        if (!str_starts_with($route, '/departamento-operativo/recursos-humanos/checador/')) {
+            http_response_code(400);
+            self::renderAccessDenied('invalid_navigation_route', null);
+            exit;
+        }
+
+        if (Request::method() === 'POST') {
+            $input = Request::all();
+            $token = is_string($input['_csrf_token'] ?? null) ? trim($input['_csrf_token']) : '';
+            $keys = array_values(array_diff(array_keys($input), ['_csrf_token']));
+            if (!CsrfToken::validate($token) || $keys === [] || array_diff($keys, $allowedFields) !== []) {
+                http_response_code(419);
+                self::renderAccessDenied('csrf_invalid', null);
+                exit;
+            }
+            $stateToken = $this->storeChecadorNavigationState($route, array_intersect_key($input, array_flip($allowedFields)));
+            self::redirect($route . '?nav_state=' . rawurlencode($stateToken));
+        }
+
+        $query = Request::query();
+        if (array_key_exists('nav_state', $query)) {
+            $stateToken = is_string($query['nav_state']) ? $query['nav_state'] : '';
+            $filters = $this->loadChecadorNavigationState($route, $stateToken);
+            if ($filters === null || count($query) !== 1) {
+                http_response_code(400);
+                self::renderAccessDenied('navigation_state_expired', null);
+                exit;
+            }
+            return ['filters' => $filters, 'restored' => true];
+        }
+        if ($query !== []) {
+            $filters = array_intersect_key($query, array_flip($allowedFields));
+            if ($filters !== []) {
+                $stateToken = $this->storeChecadorNavigationState($route, $filters);
+                self::redirect($route . '?nav_state=' . rawurlencode($stateToken));
+            }
+            self::redirect($route);
+        }
+        return ['filters' => [], 'restored' => false];
+    }
+
+    private function storeChecadorNavigationState(string $route, array $filters): string
+    {
+        $safe = [];
+        foreach ($filters as $key => $value) {
+            if (is_string($value) || is_int($value)) $safe[$key] = substr((string) $value, 0, 256);
+            else $safe['_invalid_navigation_value'] = '1';
+        }
+        $actor = Auth::user();
+        $actorId = (int) ($actor->id ?? 0);
+        $now = time();
+        $states = Session::get('checador_navigation_states', []);
+        $states = is_array($states) ? $states : [];
+        foreach ($states as $key => $state) {
+            if (!is_array($state) || (int) ($state['created_at'] ?? 0) < $now - 86400) unset($states[$key]);
+        }
+        $stateToken = bin2hex(random_bytes(16));
+        $states[$stateToken] = ['actor_id' => $actorId, 'route' => $route, 'created_at' => $now, 'filters' => $safe];
+        uasort($states, static fn(array $left, array $right): int => (int) ($left['created_at'] ?? 0) <=> (int) ($right['created_at'] ?? 0));
+        while (count($states) > 30) array_shift($states);
+        Session::set('checador_navigation_states', $states);
+        return $stateToken;
+    }
+
+    /** @return array<string,mixed>|null */
+    private function loadChecadorNavigationState(string $route, string $stateToken): ?array
+    {
+        if (preg_match('/\A[a-f0-9]{32}\z/D', $stateToken) !== 1) return null;
+        $actor = Auth::user();
+        $actorId = (int) ($actor->id ?? 0);
+        $states = Session::get('checador_navigation_states', []);
+        $state = is_array($states) ? ($states[$stateToken] ?? null) : null;
+        if (!is_array($state) || $actorId < 1
+            || (int) ($state['actor_id'] ?? 0) !== $actorId
+            || ($state['route'] ?? '') !== $route
+            || (int) ($state['created_at'] ?? 0) < time() - 86400
+            || !is_array($state['filters'] ?? null)) return null;
+        if (array_key_exists('_invalid_navigation_value', $state['filters'])) return null;
+        return $state['filters'];
+    }
+
+    /** Store report filters in the authenticated session so they never appear in the URL. */
+    private function storePunchReportNavigationState(array $filters): string
+    {
+        $allowed = ['workplace_id', 'worker_id', 'from_date', 'to_date', 'source_work_date', 'source_worker_id', 'period', 'year', 'month', 'capture_method', 'processing_status', 'device_id', 'export', 'dt_search', 'dt_order_direction', 'dt_order_column', 'sort'];
+        $safe = [];
+        foreach (array_intersect_key($filters, array_flip($allowed)) as $key => $value) {
+            if (is_string($value) || is_int($value)) {
+                $safe[$key] = substr((string) $value, 0, 256);
+            } else {
+                $safe['_invalid_navigation_value'] = '1';
+            }
+        }
+        $actor = Auth::user();
+        $actorId = (int) ($actor->id ?? 0);
+        $token = bin2hex(random_bytes(16));
+        $states = Session::get('checador_punch_report_states', []);
+        $states = is_array($states) ? $states : [];
+        $now = time();
+        foreach ($states as $key => $state) {
+            if (!is_array($state) || (int) ($state['created_at'] ?? 0) < $now - 86400) unset($states[$key]);
+        }
+        $states[$token] = ['actor_id' => $actorId, 'created_at' => $now, 'filters' => $safe];
+        uasort($states, static fn(array $left, array $right): int => (int) ($left['created_at'] ?? 0) <=> (int) ($right['created_at'] ?? 0));
+        while (count($states) > 30) array_shift($states);
+        Session::set('checador_punch_report_states', $states);
+        return $token;
+    }
+
+    /** @return array<string,mixed>|null */
+    private function loadPunchReportNavigationState(string $token): ?array
+    {
+        if (preg_match('/\A[a-f0-9]{32}\z/D', $token) !== 1) return null;
+        $actor = Auth::user();
+        $actorId = (int) ($actor->id ?? 0);
+        $states = Session::get('checador_punch_report_states', []);
+        $state = is_array($states) ? ($states[$token] ?? null) : null;
+        if (!is_array($state)
+            || $actorId < 1
+            || (int) ($state['actor_id'] ?? 0) !== $actorId
+            || (int) ($state['created_at'] ?? 0) < time() - 86400
+            || !is_array($state['filters'] ?? null)) return null;
+        return $state['filters'];
     }
 
     /** Store legacy filters only when the locality matches the authorized session context. */

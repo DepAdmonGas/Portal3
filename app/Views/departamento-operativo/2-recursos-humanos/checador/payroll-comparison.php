@@ -85,23 +85,47 @@ $adjustmentTypeLabel = static function (mixed $value): string {
 $comparison = is_array($comparison ?? null) ? $comparison : null;
 $workplaceId = isset($selectedWorkplaceId) ? (int) $selectedWorkplaceId : null;
 $filters = is_array($filters ?? null) ? $filters : [];
+$naturalDateRange = static function (string $start, string $end): string {
+    $parse = static function (string $date): ?array {
+        if (preg_match('/\A(\d{4})-(\d{2})-(\d{2})\z/', $date, $parts) !== 1
+            || !checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1])) return null;
+        return ['year' => (int) $parts[1], 'month' => (int) $parts[2], 'day' => (int) $parts[3]];
+    };
+    $from = $parse($start);
+    $to = $parse($end);
+    if ($from === null || $to === null || $end < $start) return '';
+    $months = [1 => 'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+    if ($from['year'] === $to['year'] && $from['month'] === $to['month']) {
+        return 'Del ' . $from['day'] . ' al ' . $to['day'] . ' de ' . $months[$to['month']] . '.';
+    }
+    $fromLabel = $from['day'] . ' de ' . $months[$from['month']];
+    $toLabel = $to['day'] . ' de ' . $months[$to['month']];
+    if ($from['year'] !== $to['year']) {
+        $fromLabel .= ' de ' . $from['year'];
+        $toLabel .= ' de ' . $to['year'];
+    }
+    return 'Del ' . $fromLabel . ' al ' . $toLabel . '.';
+};
 ?>
 
 <div id="container" class="mt-4 mb-5">
     <section class="card" aria-labelledby="payroll-comparison-heading">
         <div class="card-header bg-primary text-white d-flex align-items-center gap-2">
             <span class="rounded-circle bg-white text-primary d-inline-flex align-items-center justify-content-center p-2" aria-hidden="true"><i class="ti ti-report-money fs-5"></i></span>
-            <h1 class="h5 mb-0 text-white" id="payroll-comparison-heading">Comparación con Nómina</h1>
+            <div>
+                <h1 class="h5 mb-0 text-white" id="payroll-comparison-heading">Nómina y asistencia</h1>
+                <span class="small text-white-50">Consolidación informativa en horas (HH:mm y decimal) y referencias documentales</span>
+            </div>
             <div class="dropdown ms-auto">
-                <button type="button" class="btn btn-light dropdown-toggle text-dark" id="payroll-comparison-options" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Opciones de comparación"><i class="ti ti-dots-vertical fs-4" aria-hidden="true"></i></button>
+                <button type="button" class="btn btn-light dropdown-toggle text-dark" id="payroll-comparison-options" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Opciones de nómina y asistencia"><i class="ti ti-dots-vertical fs-4" aria-hidden="true"></i></button>
                 <ul class="dropdown-menu dropdown-menu-end shadow-sm" aria-labelledby="payroll-comparison-options">
-                    <li><button type="button" class="dropdown-item pointer" data-bs-toggle="modal" data-bs-target="#payroll-comparison-search" <?= empty($selectedWorkplaceId) ? 'disabled' : '' ?>><i class="ti ti-search me-1" aria-hidden="true"></i>Buscar comparación</button></li>
+                    <li><button type="button" class="dropdown-item pointer" data-bs-toggle="modal" data-bs-target="#payroll-comparison-search" <?= empty($selectedWorkplaceId) ? 'disabled' : '' ?>><i class="ti ti-search me-1" aria-hidden="true"></i>Comparación individual detallada</button></li>
                 </ul>
             </div>
         </div>
         <div class="card-body">
             <?php if (($selectedWorkplaceId ?? null) !== null): ?>
-                <p class="small text-muted mb-3">Localidad: <?= $e($selectedWorkplaceName !== '' ? $selectedWorkplaceName : 'Localidad autorizada') ?> · ID canónico <?= (int) $selectedWorkplaceId ?>. La comparación es informativa y de solo lectura.</p>
+                <p class="small text-muted mb-3">Estación: <?= $e($selectedWorkplaceName !== '' ? $selectedWorkplaceName : 'Estación autorizada') ?>. La consulta es informativa y de solo lectura.</p>
             <?php endif; ?>
 
     <?php if (!empty($demoMode)): ?>
@@ -115,13 +139,137 @@ $filters = is_array($filters ?? null) ? $filters : [];
             <p class="small text-muted" role="status" data-payroll-roster-message><?= $e($workerOptionsMessage) ?></p>
         <?php endif; ?>
         <?php if (($errorMessage ?? '') !== ''): ?><div class="alert alert-warning" role="alert"><?= $e($errorMessage) ?></div><?php endif; ?>
-        <?php if (empty($rosterOnly) && $comparison === null && empty($demoMode) && ($errorMessage ?? '') === ''): ?><p class="text-body-secondary mb-0" role="status">Usa «Buscar comparación» para seleccionar trabajador y periodo.</p><?php endif; ?>
+        <?php if (empty($rosterOnly) && $comparison === null && empty($demoMode) && ($errorMessage ?? '') === ''): ?><p class="text-body-secondary mb-3" role="status">Consulta el consolidado automático del periodo abajo o usa «Comparación individual detallada» para revisar el desglose documental de un colaborador.</p><?php endif; ?>
+
+        <?php if (empty($demoMode)): ?>
+        <section class="card border mb-4" id="payroll-consolidated-section"
+            data-consolidated-endpoint="/departamento-operativo/recursos-humanos/checador/comparacion-nomina/consolidado"
+            data-xlsx-endpoint="/departamento-operativo/recursos-humanos/checador/comparacion-nomina/exportar-xlsx"
+            data-workplace-id="<?= (int) $selectedWorkplaceId ?>"
+            data-csrf-token="<?= $e(\App\Core\CsrfToken::token()) ?>"
+            aria-labelledby="payroll-consolidated-heading">
+            <div class="card-header bg-light d-flex flex-wrap align-items-center gap-2">
+                <div class="me-auto">
+                    <h2 class="h6 mb-0" id="payroll-consolidated-heading"><i class="ti ti-table-export me-1 text-primary" aria-hidden="true"></i>Consolidado de Nómina y asistencia</h2>
+                </div>
+                <?php if (!empty($canDownload)): ?>
+                    <div class="btn-group btn-group-sm">
+                        <button type="button" class="btn btn-success d-inline-flex align-items-center" id="payroll-xlsx-corporate-btn">
+                            <i class="ti ti-file-spreadsheet me-1" aria-hidden="true"></i>Exportar Excel para Nómina
+                        </button>
+                        <button type="button" class="btn btn-success dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Opciones de exportación Excel para Nómina"></button>
+                        <ul class="dropdown-menu dropdown-menu-end">
+                            <li><button type="button" class="dropdown-item" id="payroll-xlsx-corporate-item"><i class="ti ti-file-spreadsheet me-1 text-success" aria-hidden="true"></i>Excel corporativo para Nómina (4 hojas)</button></li>
+                            <li><button type="button" class="dropdown-item" id="payroll-xlsx-technical-item"><i class="ti ti-report-analytics me-1 text-secondary" aria-hidden="true"></i>Excel técnico detallado con trazabilidad</button></li>
+                        </ul>
+                    </div>
+                    <form id="payroll-xlsx-form" method="post" action="/departamento-operativo/recursos-humanos/checador/comparacion-nomina/exportar-xlsx" class="d-none">
+                        <input type="hidden" name="_csrf_token" value="<?= $e(\App\Core\CsrfToken::token()) ?>">
+                        <input type="hidden" name="workplace_id" value="<?= (int) $selectedWorkplaceId ?>">
+                        <input type="hidden" name="format" id="payroll-xlsx-format" value="corporate">
+                        <input type="hidden" name="anchor_date" id="payroll-xlsx-anchor" value="">
+                        <input type="hidden" name="worker_id" id="payroll-xlsx-worker" value="">
+                    </form>
+                <?php endif; ?>
+            </div>
+            <div class="card-body">
+                <div class="row g-2 align-items-end mb-3">
+                    <div class="col-12 col-md-4">
+                        <label class="form-label mb-1 small fw-semibold" for="payroll-consolidated-worker">Personal</label>
+                        <select class="form-select form-select-sm" id="payroll-consolidated-worker">
+                            <option value="">Todo el personal autorizado</option>
+                            <?php foreach (is_array($workerOptions ?? null) ? $workerOptions : [] as $option): if (!is_array($option)) continue;
+                                $oId = (int) ($option['worker_id'] ?? 0);
+                                $oName = trim((string) ($option['full_name'] ?? ''));
+                                $oNum = trim((string) ($option['employee_number'] ?? ''));
+                                if ($oId < 1 || $oName === '') continue;
+                            ?>
+                                <option value="<?= $oId ?>"><?= $e($oName . ($oNum !== '' && $oNum !== '0' ? ' · ' . $oNum : '')) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                    <div class="col-12 col-md-auto d-flex flex-wrap gap-2 ms-md-auto">
+                        <div class="btn-group btn-group-sm" role="group" aria-label="Navegación de periodo de nómina">
+                            <button type="button" class="btn btn-outline-secondary" id="payroll-prev-btn"><i class="ti ti-chevron-left" aria-hidden="true"></i> Anterior</button>
+                            <button type="button" class="btn btn-outline-secondary" id="payroll-current-btn">Actual</button>
+                            <button type="button" class="btn btn-outline-secondary" id="payroll-next-btn">Siguiente <i class="ti ti-chevron-right" aria-hidden="true"></i></button>
+                        </div>
+                        <button type="button" class="btn btn-sm btn-primary" id="payroll-load-btn"><i class="ti ti-refresh me-1" aria-hidden="true"></i>Actualizar</button>
+                    </div>
+                </div>
+
+                <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3 small">
+                    <div class="d-flex flex-wrap align-items-center gap-2">
+                        <div class="d-flex flex-column">
+                            <span class="badge text-bg-primary" id="payroll-period-badge">Cargando periodo…</span>
+                            <span class="text-muted" id="payroll-period-range"></span>
+                        </div>
+                        <span class="text-muted" id="payroll-period-state"></span>
+                    </div>
+                    <span class="text-muted">N/D = No determinado · Duraciones en HH:mm y decimal</span>
+                </div>
+
+                <div id="payroll-consolidated-error" class="alert alert-danger d-none" role="alert"></div>
+                <div id="payroll-consolidated-loading" class="alert alert-info d-none" role="status">Consolidando asistencia en horas y referencias de nómina…</div>
+
+                <div id="payroll-consolidated-results" class="d-none">
+                    <div class="row g-2 mb-3" id="payroll-consolidated-kpis"></div>
+                    <div id="payroll-attention-banner" class="alert alert-warning py-2 small d-none" role="status"></div>
+                    <div class="table-responsive">
+                        <table class="table table-sm table-hover table-bordered align-middle mb-0">
+                            <thead class="table-light">
+                                <tr>
+                                    <th style="width: 7%;">No.</th>
+                                    <th>Colaborador</th>
+                                    <th class="text-end" style="width: 11%;">Días trab. acred.</th>
+                                    <th class="text-end" style="width: 14%;">Horas trabajadas</th>
+                                    <th class="text-end" style="width: 10%;">Faltas acred.</th>
+                                    <th class="text-end" style="width: 10%;">Incid. pend.</th>
+                                    <th style="width: 22%;">Estado</th>
+                                    <th class="text-center" style="width: 10%;">Detalle</th>
+                                </tr>
+                            </thead>
+                            <tbody id="payroll-consolidated-body"></tbody>
+                            <tfoot id="payroll-consolidated-foot" class="table-light fw-semibold"></tfoot>
+                        </table>
+                    </div>
+                    <p class="small text-muted mt-2 mb-0">Consulta informativa no monetaria. No calcula salarios, deducciones, sanciones ni timbrado CFDI.</p>
+                </div>
+            </div>
+        </section>
+
+        <!-- Modal de detalle completo por colaborador (NOM-01) -->
+        <div class="modal fade" id="payroll-worker-detail-modal" tabindex="-1" aria-labelledby="payroll-worker-detail-title" aria-hidden="true">
+            <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+                <div class="modal-content">
+                    <div class="modal-header bg-primary text-white">
+                        <div>
+                            <h2 class="modal-title h5 text-white mb-0" id="payroll-worker-detail-title">Detalle de Nómina y asistencia</h2>
+                            <span class="small text-white-50" id="payroll-worker-detail-subtitle"></span>
+                        </div>
+                        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+                    </div>
+                    <div class="modal-body" id="payroll-worker-detail-body"></div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cerrar</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <?php endif; ?>
     <?php endif; ?>
 
     <?php if ($comparison !== null): ?>
         <?php
         $worker = $comparison['worker'] ?? [];
         $period = $comparison['period'] ?? [];
+        $comparisonPeriodNumber = (int) ($period['number'] ?? 0);
+        $comparisonPeriodYear = (int) ($period['year'] ?? 0);
+        $comparisonPeriodTitle = match ((string) ($period['type'] ?? '')) {
+            'week' => $comparisonPeriodNumber > 0 && $comparisonPeriodYear > 0 ? 'Semana ' . $comparisonPeriodNumber . ' de ' . $comparisonPeriodYear : 'Periodo no disponible',
+            'fortnight' => $comparisonPeriodNumber > 0 && $comparisonPeriodYear > 0 ? 'Quincena ' . $comparisonPeriodNumber . ' de ' . $comparisonPeriodYear : 'Periodo no disponible',
+            default => 'Periodo no disponible',
+        };
         $attendance = $comparison['attendance'] ?? [];
         $payroll = $comparison['payroll'] ?? [];
         ?>
@@ -139,8 +287,8 @@ $filters = is_array($filters ?? null) ? $filters : [];
                             <dt class="col-sm-4">Trabajador</dt><dd class="col-sm-8"><?= $e($worker['name'] ?? '') ?> · ID interno <?= (int) ($worker['id'] ?? 0) ?></dd>
                             <dt class="col-sm-4">Número de empleado</dt><dd class="col-sm-8"><?= $e($worker['employee_number'] ?? 'No disponible') ?></dd>
                             <dt class="col-sm-4">Localidad</dt><dd class="col-sm-8"><?= $e($comparison['workplace']['nombre'] ?? '') ?> · <?= (int) ($worker['workplace_id'] ?? 0) ?></dd>
-                            <dt class="col-sm-4">Periodo</dt><dd class="col-sm-8"><?= $e($period['label'] ?? '') ?> <?= (int) ($period['number'] ?? 0) ?> · <?= (int) ($period['year'] ?? 0) ?></dd>
-                            <dt class="col-sm-4">Fechas</dt><dd class="col-sm-8"><?= $e($period['start_date'] ?? '') ?> a <?= $e($period['end_date'] ?? '') ?></dd>
+                            <dt class="col-sm-4">Periodo</dt><dd class="col-sm-8"><?= $e($comparisonPeriodTitle) ?></dd>
+                            <dt class="col-sm-4">Fechas</dt><dd class="col-sm-8"><?= $e($naturalDateRange((string) ($period['start_date'] ?? ''), (string) ($period['end_date'] ?? ''))) ?></dd>
                             <dt class="col-sm-4">Fuente</dt><dd class="col-sm-8"><?= $e($sourceLabel((string) ($attendance['status'] ?? 'unavailable'))) ?></dd>
                             <dt class="col-sm-4">Integridad</dt><dd class="col-sm-8">No verificada por Portal3</dd>
                             <dt class="col-sm-4">Completitud</dt><dd class="col-sm-8">No establecida</dd>
@@ -301,7 +449,9 @@ $filters = is_array($filters ?? null) ? $filters : [];
                                 $pairing = is_array($journey['pairing'] ?? null) ? $journey['pairing'] : [];
                                 $seconds = ($calculation['estado_calculo'] ?? '') === 'CALCULATED' && is_numeric($calculation['segundos_trabajados_totales'] ?? null)
                                     ? (int) $calculation['segundos_trabajados_totales'] : null;
-                                $duration = $seconds === null ? 'No disponible' : sprintf('%02d:%02d', intdiv($seconds, 3600), intdiv($seconds % 3600, 60));
+                                $duration = $seconds === null
+                                    ? \App\Services\ChecadorDurationFormatter::NOT_DETERMINED_LABEL
+                                    : (\App\Services\ChecadorDurationFormatter::formatHoursMinutes($seconds) . ' (' . \App\Services\ChecadorDurationFormatter::formatDecimalHours($seconds) . ' h)');
                                 $startUtc = trim((string) ($schedule['scheduled_start_utc'] ?? ''));
                                 $endUtc = trim((string) ($schedule['scheduled_end_utc'] ?? ''));
                                 $scheduleText = $startUtc !== '' && $endUtc !== '' ? $startUtc . ' – ' . $endUtc . ' UTC' : (string) ($schedule['estado_jornada'] ?? 'No disponible');
@@ -367,7 +517,7 @@ $filters = is_array($filters ?? null) ? $filters : [];
                             <div class="col-12 col-md-6">
                                 <label class="form-label" for="comparison-period">Número de <?= $periodType === 'week' ? 'semana' : 'quincena' ?></label>
                                 <input class="form-control" id="comparison-period" name="period_number" type="number" min="1" <?= $periodType === 'fortnight' ? 'max="24"' : '' ?> required value="<?= $e($filters['period_number'] ?? '') ?>">
-                                <div class="form-text">Periodo <?= $periodType === 'week' ? 'semanal' : 'quincenal' ?> según la regla vigente de esta localidad.</div>
+                                <div class="form-text">Periodo correspondiente a la localidad seleccionada.</div>
                             </div>
                         </div>
                     </div>

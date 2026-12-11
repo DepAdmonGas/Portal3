@@ -47,7 +47,7 @@ $assert(str_contains($reportMethod, 'ChecadorAccessService::authorize(null)')
     && str_contains($reportMethod, '$this->requestWorkplaceId($query)')
     && str_contains($reportMethod, 'ChecadorAccessService::authorize($selectedWorkplaceForView)')
     && str_contains($reportMethod, 'setChecadorWorkplaceContext($selectedWorkplaceForView)'), 'server-authorized session locality is rechecked before M02 reads');
-$assert(str_contains($reportMethod, "'title' => 'Reporte de marcaciones'") && str_contains($reportMethod, "Breadcrumb::add('Recursos Humanos'") && str_contains($reportMethod, "Breadcrumb::add('Reporte de marcaciones'"), 'report uses its specific title and institutional breadcrumb');
+$assert(str_contains($reportMethod, "'title' => 'Reportes de asistencia'") && str_contains($reportMethod, "Breadcrumb::add('Recursos Humanos'") && str_contains($reportMethod, "Breadcrumb::add('Reportes de asistencia'"), 'report uses its specific title and institutional breadcrumb');
 $scopeCheckPosition = strpos($reportMethod, 'requested_station_out_of_scope');
 $sqlReadPosition = strpos($reportMethod, '$reader->readDataTablePage(');
 $assert($scopeCheckPosition !== false && $sqlReadPosition !== false && $scopeCheckPosition < $sqlReadPosition, 'requested URL station is denied before any raw SQL read');

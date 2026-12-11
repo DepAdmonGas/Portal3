@@ -7,6 +7,59 @@ document.addEventListener('DOMContentLoaded', function () {
     var filterForm = document.getElementById('punch-report-filter-form');
     var workerFilter = document.getElementById('punch-report-worker');
     var periodWorkerValue = document.getElementById('punch-report-worker-value');
+    var navigationError = document.getElementById('punch-report-navigation-error');
+    var navigationBusy = false;
+
+    function submitReportNavigation(form, event) {
+        if (navigationBusy || !form || event.defaultPrevented) return;
+        event.preventDefault();
+        var body = new FormData(form);
+        var submitter = event.submitter;
+        if (submitter && submitter.name && submitter.value && !body.has(submitter.name)) {
+            body.append(submitter.name, submitter.value);
+        }
+        var controls = Array.from(form.querySelectorAll('button[type="submit"], input[type="submit"]'));
+        controls.forEach(function (control) { control.disabled = true; });
+        form.setAttribute('aria-busy', 'true');
+        navigationBusy = true;
+        if (navigationError) {
+            navigationError.textContent = '';
+            navigationError.classList.add('d-none');
+        }
+        fetch(form.action || window.location.pathname, {
+            method: 'POST',
+            body: body,
+            credentials: 'same-origin',
+            cache: 'no-store',
+            redirect: 'follow',
+            headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }
+        }).then(function (response) {
+            return response.json().catch(function () { return null; }).then(function (payload) {
+                if (!response.ok || !payload || payload.success !== true || typeof payload.redirect !== 'string') {
+                    throw new Error(payload && typeof payload.message === 'string'
+                        ? payload.message
+                        : 'No se pudo procesar la consulta. Tus filtros siguen disponibles para reintentar.');
+                }
+                var target = new URL(payload.redirect, window.location.origin);
+                if (target.origin !== window.location.origin
+                    || target.pathname !== '/departamento-operativo/recursos-humanos/checador/reporte'
+                    || !/^[a-f0-9]{32}$/.test(target.searchParams.get('state') || '')) {
+                    throw new Error('El destino de la consulta no es válido. Vuelve a intentarlo.');
+                }
+                window.location.assign(target.pathname + target.search);
+            });
+        }).catch(function (error) {
+            if (navigationError) {
+                navigationError.textContent = error && error.message
+                    ? error.message
+                    : 'No se pudo procesar la consulta. Tus filtros siguen disponibles para reintentar.';
+                navigationError.classList.remove('d-none');
+            }
+            controls.forEach(function (control) { control.disabled = false; });
+            form.setAttribute('aria-busy', 'false');
+            navigationBusy = false;
+        });
+    }
 
     if (workerFilter && window.jQuery && jQuery.fn && jQuery.fn.select2
         && !jQuery(workerFilter).hasClass('select2-hidden-accessible')) {
@@ -92,7 +145,7 @@ document.addEventListener('DOMContentLoaded', function () {
             setHiddenValue(periodForm, 'from_date', firstDate);
             setHiddenValue(periodForm, 'to_date', lastDate);
             periodSelect.value = 'year';
-            periodForm.submit();
+            periodForm.requestSubmit();
         });
     }
 
@@ -112,15 +165,25 @@ document.addEventListener('DOMContentLoaded', function () {
                 var searchInput = document.getElementById('dt_search');
                 if (searchInput) searchInput.value = '';
                 setHiddenValue(filterForm, 'period', 'today');
-                filterForm.submit();
+                filterForm.requestSubmit();
             });
         }
         filterForm.addEventListener('submit', function (event) {
             var workerInput = filterForm.querySelector('input[name="worker_id"]');
             if (workerInput && workerFilter) workerInput.value = workerFilter.value;
-            setHiddenValue(filterForm, 'period', 'custom');
+            var start = filterForm.querySelector('[name="from_date"]');
+            var end = filterForm.querySelector('[name="to_date"]');
+            if (start && end && start.value && end.value) setHiddenValue(filterForm, 'period', 'custom');
         });
     }
+
+    [periodForm, filterForm, document.getElementById('punch-report-previous-period-form'), document.getElementById('punch-report-csv-form')]
+        .filter(Boolean)
+        .forEach(function (reportForm) {
+            reportForm.addEventListener('submit', function (event) {
+                submitReportNavigation(reportForm, event);
+            });
+        });
 
     var tableElement = document.getElementById('checador-punch-table');
     if (!tableElement) return;

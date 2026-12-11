@@ -699,8 +699,12 @@ $r->addRoute('POST', '/recursos-humanos/checador/reporte', Route::auth(['Checado
 $r->addRoute('GET', '/recursos-humanos/checador/reporte/{workerId:\d+}/{date:\d{4}-\d{2}-\d{2}}', Route::auth(['ChecadorController', 'punchReport']));
 $r->addRoute('GET', '/recursos-humanos/checador/reporte/colaboradores', Route::auth(['ChecadorController', 'punchReportWorkers']));
 $r->addRoute('GET', '/recursos-humanos/checador/reporte/data', Route::auth(['ChecadorController', 'punchReportData']));
+$r->addRoute('POST', '/recursos-humanos/checador/reporte/integral/datos', Route::auth(['ChecadorReportController', 'integralData']));
+$r->addRoute('POST', '/recursos-humanos/checador/reporte/exportar-xlsx', Route::auth(['ChecadorReportController', 'exportIntegralXlsx']));
 $r->addRoute('GET', '/recursos-humanos/checador/comparacion-nomina', Route::auth(['ChecadorController', 'payrollComparison']));
 $r->addRoute('POST', '/recursos-humanos/checador/comparacion-nomina', Route::auth(['ChecadorController', 'payrollComparison']));
+$r->addRoute('POST', '/recursos-humanos/checador/comparacion-nomina/consolidado', Route::auth(['ChecadorReportController', 'payrollConsolidatedData']));
+$r->addRoute('POST', '/recursos-humanos/checador/comparacion-nomina/exportar-xlsx', Route::auth(['ChecadorReportController', 'exportPayrollXlsx']));
 $r->addRoute('GET', '/recursos-humanos/checador/planeacion-cobertura', Route::auth(['ChecadorCoveragePlanningController', 'index']));
 $r->addRoute('POST', '/recursos-humanos/checador/planeacion-cobertura/datos', Route::auth(['ChecadorCoveragePlanningController', 'baselineData']));
 $r->addRoute('GET', '/recursos-humanos/checador/auditoria', Route::auth(['ChecadorAuditController', 'index']));
