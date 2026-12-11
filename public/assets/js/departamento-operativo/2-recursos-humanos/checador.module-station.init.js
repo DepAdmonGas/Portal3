@@ -105,6 +105,12 @@
     selectorApi.init('checador', {
         customReload: function (selector) {
             if (window.location.pathname.replace(/\/$/, '') === scheduleWeekPath) {
+                var selected = selector && typeof selector.getValue === 'function' ? selector.getValue() : {};
+                var selectedWorkplaceId = Number(selected.id_estacion || selected.id_depto || 0);
+                if (selectedWorkplaceId > 0 && window.ChecadorScheduleWeek?.changeWorkplace) {
+                    window.ChecadorScheduleWeek.changeWorkplace(selectedWorkplaceId);
+                    return;
+                }
                 var form = document.createElement('form');
                 form.method = 'post';
                 form.action = scheduleWeekPath;

@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../vendor/autoload.php';
 
+// CLI fixture: the schedule read path may consult Auth for a verified timezone cache.
+// This isolated SQLite test intentionally runs without an authenticated browser session.
+$_SESSION = [];
+
 use App\Models\Usuario;
 use App\Services\ChecadorWeeklyScheduleSqlWriteService;
 use Illuminate\Database\Capsule\Manager as Capsule;
@@ -19,6 +23,7 @@ $capsule->addConnection(['driver' => 'sqlite', 'database' => ':memory:', 'prefix
 $capsule->setAsGlobal(); $capsule->bootEloquent();
 
 Capsule::schema()->create('op_rh_personal', static function (Blueprint $t): void { $t->increments('id'); $t->integer('estado'); });
+Capsule::schema()->create('op_rh_localidades', static function (Blueprint $t): void { $t->increments('id'); });
 Capsule::schema()->create('op_rh_v2_turnos_plantillas', static function (Blueprint $t): void {
     $t->increments('id'); $t->string('clave'); $t->integer('version'); $t->string('nombre');
     $t->string('tipo_turno'); $t->string('scope'); $t->integer('id_estacion')->nullable(); $t->integer('es_activo');
@@ -32,6 +37,7 @@ Capsule::schema()->create('op_rh_v2_turnos_asignaciones', static function (Bluep
     $t->string('tipo_asignacion'); $t->string('dia_semana'); $t->date('valido_desde'); $t->date('valido_hasta')->nullable();
     $t->integer('es_activo'); $t->dateTime('creado_at'); $t->dateTime('registrado_at_utc');
     $t->integer('creado_por_usuario_id')->nullable(); $t->integer('actualizado_por_usuario_id')->nullable(); $t->string('motivo')->nullable();
+    $t->bigInteger('id_cobertura_version')->nullable();
 });
 Capsule::schema()->create('op_rh_v2_turnos_audit_log', static function (Blueprint $t): void {
     $t->increments('id'); $t->string('entity_type'); $t->integer('entity_id'); $t->string('operacion');
@@ -47,7 +53,8 @@ Capsule::schema()->create('op_rh_v2_localidades_zonas_horarias', static function
 Capsule::schema()->create('op_rh_v2_jornadas_programadas', static function (Blueprint $t): void {
     $t->increments('id'); $t->integer('id_personal'); $t->integer('id_estacion'); $t->date('fecha_jornada_local');
 });
-Capsule::table('op_rh_personal')->insert(array_map(static fn(int $id): array => ['id' => $id, 'estado' => 1], [40, 41, 42, 43, 44, 45, 46, 47, 478, 558]));
+Capsule::table('op_rh_personal')->insert(array_map(static fn(int $id): array => ['id' => $id, 'estado' => 1], [40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 478, 558]));
+Capsule::table('op_rh_localidades')->insert(['id' => 9]);
 Capsule::table('op_rh_v2_localidades_zonas_horarias')->insert([
     'id_localidad' => 9, 'valido_desde' => '2020-01-01', 'valido_hasta' => null,
     'timezone_iana' => 'America/Mexico_City',
@@ -72,7 +79,7 @@ putenv('CHECADOR_M03_SQL_WRITES_ENABLED=0');
 putenv('CHECADOR_M03_API_WRITER_DISABLED=0');
 putenv('CHECADOR_M03_SCHEMA_PREFLIGHT_OK=0');
 $membership = static fn(int $workerId, int $workplaceId, string $from, string $to): array =>
-    ($workplaceId === 9 && in_array($workerId, [40, 41, 42, 43, 44, 45, 46, 47, 478, 558], true)
+    ($workplaceId === 9 && in_array($workerId, [40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 478, 558], true)
         && !($workerId === 44 && $from === '2026-11-25'))
         ? ['ok' => true, 'valid_to' => null] : ['ok' => false, 'error' => 'membership_unverified'];
 $service = new ChecadorWeeklyScheduleSqlWriteService(
@@ -172,6 +179,131 @@ $assert($novemberWeek === ['2026-11-23', '2026-11-24', '2026-11-25', '2026-11-26
     && ($fullWeek['ok'] ?? false) && count($fullWeekDates) === 7 && $fullWeekDates === $novemberWeek,
     'full Monday 2026-11-23 pattern writes and reads back all dates through Sunday 2026-11-29');
 
+$rangeHabitual = $service->createHabitualPattern($actor, [
+    'workplace_id' => 9, 'worker_id' => 46, 'week_start' => '2026-11-23', 'effective_start_date' => '2026-11-23',
+    'schedule' => array_fill_keys(['LUNES', 'MARTES', 'MIERCOLES', 'JUEVES', 'VIERNES', 'SABADO', 'DOMINGO'], '10'),
+    'idempotency_key' => 'range-base-habitual-46-20261123',
+]);
+$rangeInput = ['workplace_id' => 9, 'worker_id' => 46, 'start_date' => '2026-11-27', 'end_date' => '2026-11-29',
+    'template_id' => '32', 'preserve_habitual_rests' => true, 'idempotency_key' => 'temporary-range-cross-week-46-001'];
+$range = $service->createTemporaryRange($actor, $rangeInput);
+$rangeDates = array_column($range['assignments'] ?? [], 'valido_desde');
+$rangeEnds = array_column($range['assignments'] ?? [], 'valido_hasta');
+$assert(($range['ok'] ?? false) && $rangeDates === ['2026-11-27', '2026-11-28', '2026-11-29']
+    && $rangeEnds === ['2026-11-28', '2026-11-29', '2026-11-30']
+    && Capsule::table('op_rh_v2_turnos_asignaciones')->where('id_personal', 46)->where('tipo_asignacion', 'HABITUAL')->count() === 7,
+    'three-day temporary range crosses the week boundary, is inclusive, and leaves the habitual pattern untouched');
+$rangeAuditCount = Capsule::table('op_rh_v2_turnos_audit_log')->where('id_personal', 46)->where('operacion', 'TEMPORARY_RANGE_CREATE')->count();
+$rangeReplay = $service->createTemporaryRange($actor, $rangeInput);
+$assert(($rangeReplay['ok'] ?? false) && ($rangeReplay['replayed'] ?? false)
+    && array_column($rangeReplay['assignments'] ?? [], 'id') === array_column($range['assignments'] ?? [], 'id')
+    && Capsule::table('op_rh_v2_turnos_audit_log')->where('id_personal', 46)->where('operacion', 'TEMPORARY_RANGE_CREATE')->count() === $rangeAuditCount,
+    'temporary range idempotency replays the entire persisted range without duplicate rows or audits');
+$rangeConflict = $service->createTemporaryRange($actor, array_replace($rangeInput, [
+    'start_date' => '2026-11-28', 'end_date' => '2026-11-30', 'idempotency_key' => 'temporary-range-overlap-46-001',
+]));
+$assert(($rangeConflict['error'] ?? '') === 'assignment_conflict'
+    && Capsule::table('op_rh_v2_turnos_asignaciones')->where('id_personal', 46)->where('tipo_asignacion', 'TEMPORAL')->count() === 3,
+    'an overlapping temporary range is rejected without partially extending the original range');
+
+$restHabitual = $service->createHabitualPattern($actor, [
+    'workplace_id' => 9, 'worker_id' => 48, 'week_start' => '2026-11-23', 'effective_start_date' => '2026-11-23',
+    'schedule' => ['DOMINGO' => 'REST', 'LUNES' => '10'], 'idempotency_key' => 'range-rest-base-48-001',
+]);
+$preservedRest = $service->createTemporaryRange($actor, [
+    'workplace_id' => 9, 'worker_id' => 48, 'start_date' => '2026-11-29', 'end_date' => '2026-11-30',
+    'template_id' => '32', 'preserve_habitual_rests' => true, 'idempotency_key' => 'range-preserve-rest-48-001',
+]);
+$assert(($restHabitual['ok'] ?? false) && ($preservedRest['ok'] ?? false)
+    && array_column($preservedRest['assignments'] ?? [], 'valido_desde') === ['2026-11-30']
+    && Capsule::table('op_rh_v2_turnos_asignaciones')->where('id_personal', 48)->where('tipo_asignacion', 'TEMPORAL')->count() === 1,
+    'preserving habitual rests skips Sunday while assigning the next working day in the same inclusive range');
+
+$temporaryRestHabitual = $service->createHabitualPattern($actor, [
+    'workplace_id' => 9, 'worker_id' => 49, 'week_start' => '2026-11-23', 'effective_start_date' => '2026-11-23',
+    'schedule' => ['LUNES' => 'REST', 'MARTES' => '10', 'MIERCOLES' => '10', 'JUEVES' => '10'],
+    'idempotency_key' => 'range-explicit-rest-base-49-001',
+]);
+$temporaryRestRange = $service->createTemporaryRange($actor, [
+    'workplace_id' => 9, 'worker_id' => 49, 'start_date' => '2026-11-23', 'end_date' => '2026-11-26',
+    'template_id' => '32', 'preserve_habitual_rests' => true, 'temporary_rest_weekdays' => ['MIERCOLES'],
+    'idempotency_key' => 'range-explicit-rest-49-001',
+]);
+$temporaryRestRows = $temporaryRestRange['assignments'] ?? [];
+$assert(($temporaryRestHabitual['ok'] ?? false) && ($temporaryRestRange['ok'] ?? false)
+    && array_column($temporaryRestRows, 'valido_desde') === ['2026-11-24', '2026-11-25', '2026-11-26']
+    && array_column($temporaryRestRows, 'id_plantilla') === [32, null, 32]
+    && Capsule::table('op_rh_v2_turnos_asignaciones')->where('id_personal', 49)->where('tipo_asignacion', 'HABITUAL')->count() === 4,
+    'temporary range can add an explicit Wednesday rest, preserves the habitual Monday rest, and leaves the habitual role intact');
+$invalidTemporaryRests = $service->createTemporaryRange($actor, [
+    'workplace_id' => 9, 'worker_id' => 49, 'start_date' => '2026-12-02', 'end_date' => '2026-12-03',
+    'template_id' => '32', 'preserve_habitual_rests' => false, 'temporary_rest_weekdays' => ['NO_ES_DIA'],
+    'idempotency_key' => 'range-invalid-rest-days-49',
+]);
+$assert(($invalidTemporaryRests['error'] ?? '') === 'invalid_request'
+    && Capsule::table('op_rh_v2_turnos_asignaciones')->where('id_personal', 49)->where('tipo_asignacion', 'TEMPORAL')->count() === 3,
+    'unknown temporary-rest weekdays are rejected before any assignment is written');
+
+$singleDayRange = $service->createTemporaryRange($actor, [
+    'workplace_id' => 9, 'worker_id' => 47, 'start_date' => '2026-12-01', 'end_date' => '2026-12-01',
+    'template_id' => 'REST', 'preserve_habitual_rests' => false, 'idempotency_key' => 'temporary-range-single-day-47',
+]);
+$assert(($singleDayRange['ok'] ?? false) && count($singleDayRange['assignments'] ?? []) === 1
+    && ($singleDayRange['assignments'][0]['valido_desde'] ?? '') === '2026-12-01'
+    && array_key_exists('id_plantilla', $singleDayRange['assignments'][0] ?? []) && $singleDayRange['assignments'][0]['id_plantilla'] === null,
+    'same start and end date is persisted as one explicit temporary rest day');
+
+$crossYearRange = $service->createTemporaryRange($actor, [
+    'workplace_id' => 9, 'worker_id' => 47, 'start_date' => '2026-12-30', 'end_date' => '2027-01-02',
+    'template_id' => '32', 'preserve_habitual_rests' => false, 'idempotency_key' => 'temporary-range-cross-year-47',
+]);
+$assert(($crossYearRange['ok'] ?? false) && array_column($crossYearRange['assignments'] ?? [], 'valido_desde')
+    === ['2026-12-30', '2026-12-31', '2027-01-01', '2027-01-02'],
+    'temporary range crosses month and year boundaries without depending on the visible payroll period');
+$crossFortnightRange = $service->createTemporaryRange($actor, [
+    'workplace_id' => 9, 'worker_id' => 47, 'start_date' => '2026-12-15', 'end_date' => '2026-12-16',
+    'template_id' => '32', 'preserve_habitual_rests' => false, 'idempotency_key' => 'temporary-range-cross-fortnight-47',
+]);
+$assert(($crossFortnightRange['ok'] ?? false) && array_column($crossFortnightRange['assignments'] ?? [], 'valido_desde')
+    === ['2026-12-15', '2026-12-16'],
+    'temporary range crosses the December 15 payroll cut without depending on the visible period');
+
+$maxRange = $service->createTemporaryRange($actor, [
+    'workplace_id' => 9, 'worker_id' => 40, 'start_date' => '2027-01-01', 'end_date' => '2027-01-31',
+    'template_id' => '32', 'preserve_habitual_rests' => false, 'idempotency_key' => 'temporary-range-31-day-40',
+]);
+$tooLongRange = $service->createTemporaryRange($actor, [
+    'workplace_id' => 9, 'worker_id' => 41, 'start_date' => '2027-01-01', 'end_date' => '2027-02-01',
+    'template_id' => '32', 'preserve_habitual_rests' => false, 'idempotency_key' => 'temporary-range-32-day-41',
+]);
+$assert(($maxRange['ok'] ?? false) && count($maxRange['assignments'] ?? []) === 31
+    && ($tooLongRange['error'] ?? '') === 'range_limit_exceeded',
+    'inclusive ranges accept 31 days and reject 32 days before writing');
+
+$beforeRangeRollbackRows = Capsule::table('op_rh_v2_turnos_asignaciones')->count();
+$beforeRangeRollbackAudits = Capsule::table('op_rh_v2_turnos_audit_log')->count();
+$rangeMembershipFailure = $service->createTemporaryRange($actor, [
+    'workplace_id' => 9, 'worker_id' => 44, 'start_date' => '2026-11-24', 'end_date' => '2026-11-26',
+    'template_id' => '32', 'preserve_habitual_rests' => false, 'idempotency_key' => 'temporary-range-membership-fail-44',
+]);
+$assert(($rangeMembershipFailure['error'] ?? '') === 'membership_unverified'
+    && Capsule::table('op_rh_v2_turnos_asignaciones')->count() === $beforeRangeRollbackRows
+    && Capsule::table('op_rh_v2_turnos_audit_log')->count() === $beforeRangeRollbackAudits,
+    'an unverified membership on a later day rolls the complete range and its audits back');
+
+Capsule::statement("CREATE TRIGGER fail_temporary_range_insert BEFORE INSERT ON op_rh_v2_turnos_asignaciones WHEN NEW.id_personal = 45 AND NEW.tipo_asignacion = 'TEMPORAL' BEGIN SELECT RAISE(ABORT, 'range insert failure'); END");
+$beforeRangeSqlRollbackRows = Capsule::table('op_rh_v2_turnos_asignaciones')->count();
+$beforeRangeSqlRollbackAudits = Capsule::table('op_rh_v2_turnos_audit_log')->count();
+$rangeSqlRollback = $service->createTemporaryRange($actor, [
+    'workplace_id' => 9, 'worker_id' => 45, 'start_date' => '2026-12-05', 'end_date' => '2026-12-07',
+    'template_id' => '32', 'preserve_habitual_rests' => false, 'idempotency_key' => 'temporary-range-sql-rollback-45',
+]);
+$assert(($rangeSqlRollback['error'] ?? '') === 'database_write_failed'
+    && Capsule::table('op_rh_v2_turnos_asignaciones')->count() === $beforeRangeSqlRollbackRows
+    && Capsule::table('op_rh_v2_turnos_audit_log')->count() === $beforeRangeSqlRollbackAudits,
+    'SQL failure within a temporary range rolls back all assignments and audit events');
+Capsule::statement('DROP TRIGGER fail_temporary_range_insert');
+
 $sameDayService = new ChecadorWeeklyScheduleSqlWriteService(
     static fn(Usuario $actor, int $place): bool => $actor->id === 77 && $place === 9,
     $membership,
@@ -181,17 +313,11 @@ $sameDayService = new ChecadorWeeklyScheduleSqlWriteService(
 $sameDayInput = ['workplace_id' => 9, 'worker_id' => 558, 'week_start' => '2026-11-23', 'target_date' => '2026-11-24',
     'effective_start_date' => '', 'tipo_asignacion' => 'TEMPORAL', 'template_id' => '30',
     'idempotency_key' => 'same-day-future-shift-558'];
+$beforeSameDayRows = Capsule::table('op_rh_v2_turnos_asignaciones')->count();
 $sameDay = $sameDayService->create($actor, $sameDayInput);
-$assert(($sameDay['ok'] ?? false) && (int) ($sameDay['assignment']['id_personal'] ?? 0) === 558
-    && ($sameDay['assignment']['valido_desde'] ?? '') === '2026-11-24'
-    && Capsule::table('op_rh_v2_turnos_asignaciones')->where('id', $sameDay['assignment']['id'] ?? 0)->exists(),
-    'same-day assignment for worker 558 persists and reads back even though the selected turn starts later that morning');
-$sameDayAudit = Capsule::table('op_rh_v2_turnos_audit_log')->where('entity_id', $sameDay['assignment']['id'] ?? 0)->first();
-$sameDayAuditDetail = is_object($sameDayAudit) ? json_decode((string) $sameDayAudit->detalle_json, true) : null;
-$assert(is_object($sameDayAudit) && (int) $sameDayAudit->id_usuario_actor === 77
-    && trim((string) $sameDayAudit->recorded_at_utc) !== ''
-    && ($sameDayAuditDetail['writer'] ?? '') === 'portal3_m03_sql_v1',
-    'same-day assignment audit persists the authenticated actor and UTC creation timestamp');
+$assert(($sameDay['error'] ?? '') === 'same_day_not_safe'
+    && Capsule::table('op_rh_v2_turnos_asignaciones')->count() === $beforeSameDayRows,
+    'same-day assignment is blocked even when no Motor journey is materialized');
 
 $beforePastDateRows = Capsule::table('op_rh_v2_turnos_asignaciones')->count();
 $pastDate = array_replace($sameDayInput, [
@@ -209,10 +335,10 @@ $atEightService = new ChecadorWeeklyScheduleSqlWriteService(
     static fn(string $lock): bool => true,
     static fn(): \DateTimeImmutable => new \DateTimeImmutable('2026-11-24T14:00:00Z', new \DateTimeZone('UTC'))
 );
-$atEight = array_replace($sameDayInput, ['worker_id' => 40, 'template_id' => '32', 'idempotency_key' => 'same-day-0800-0900-start']);
+$atEight = array_replace($sameDayInput, ['worker_id' => 40, 'target_date' => '2026-11-25', 'template_id' => '32', 'idempotency_key' => 'future-0800-0900-start']);
 $atEightResult = $atEightService->create($actor, $atEight);
-$assert(($atEightResult['ok'] ?? false) && ($atEightResult['assignment']['valido_desde'] ?? '') === '2026-11-24',
-    'an 08:00 local assignment for a 09:00–18:00 shift is persisted and read back');
+$assert(($atEightResult['ok'] ?? false) && ($atEightResult['assignment']['valido_desde'] ?? '') === '2026-11-25',
+    'future assignment for a 09:00–18:00 shift is persisted and read back');
 $beforeConflict = Capsule::table('op_rh_v2_turnos_asignaciones')->count();
 $conflictingSameDay = array_replace($atEight, ['template_id' => '30', 'idempotency_key' => 'same-day-temporal-conflict']);
 $assert(($atEightService->create($actor, $conflictingSameDay)['error'] ?? '') === 'assignment_conflict'
@@ -225,11 +351,10 @@ $at1022Service = new ChecadorWeeklyScheduleSqlWriteService(
     static fn(string $lock): bool => true,
     static fn(): \DateTimeImmutable => new \DateTimeImmutable('2026-11-24T16:22:00Z', new \DateTimeZone('UTC'))
 );
-$at1022 = array_replace($sameDayInput, ['worker_id' => 478, 'template_id' => '32', 'idempotency_key' => 'worker478-1022-shift-09-18']);
+$at1022 = array_replace($sameDayInput, ['worker_id' => 478, 'template_id' => '32', 'idempotency_key' => 'worker478-same-day-blocked']);
 $at1022Result = $at1022Service->create($actor, $at1022);
-$assert(($at1022Result['ok'] ?? false) && (int) ($at1022Result['assignment']['id_personal'] ?? 0) === 478
-    && ($at1022Result['assignment']['valido_desde'] ?? '') === '2026-11-24',
-    'worker 478 can be assigned at 10:22 local to the 09:00–18:00 shift and receives persisted readback');
+$assert(($at1022Result['error'] ?? '') === 'same_day_not_safe',
+    'same-day assignment remains blocked even when the turn starts after the current time');
 
 $afterExitService = new ChecadorWeeklyScheduleSqlWriteService(
     static fn(Usuario $actor, int $place): bool => $actor->id === 77 && $place === 9,
@@ -239,16 +364,15 @@ $afterExitService = new ChecadorWeeklyScheduleSqlWriteService(
 );
 $afterExit = array_replace($sameDayInput, ['worker_id' => 46, 'template_id' => '32', 'idempotency_key' => 'same-day-after-exit-0900-1800']);
 $afterExitResult = $afterExitService->create($actor, $afterExit);
-$assert(($afterExitResult['ok'] ?? false) && ($afterExitResult['assignment']['valido_desde'] ?? '') === '2026-11-24',
-    'same-day assignment remains allowed after the scheduled 18:00 exit when no Motor journey exists');
+$assert(($afterExitResult['error'] ?? '') === 'same_day_not_safe',
+    'a schedule cannot be edited for today even after the local shift end time');
 
 $sameDayPattern = $at1022Service->createHabitualPattern($actor, [
     'workplace_id' => 9, 'worker_id' => 41, 'week_start' => '2026-11-23', 'effective_start_date' => '2026-11-24',
     'schedule' => ['MARTES' => '32'], 'idempotency_key' => 'same-day-pattern-558-past-start',
 ]);
-$assert(($sameDayPattern['ok'] ?? false) && count($sameDayPattern['assignments'] ?? []) === 1
-    && ($sameDayPattern['assignments'][0]['valido_desde'] ?? '') === '2026-11-24',
-    'same-day habitual assignment is allowed after the 09:00 shift start and returns persisted readback');
+$assert(($sameDayPattern['error'] ?? '') === 'same_day_not_safe',
+    'same-day habitual assignment is blocked while attendance may still be processing');
 
 $journeyBeforeMaterializedCheck = Capsule::table('op_rh_v2_turnos_asignaciones')->count();
 Capsule::table('op_rh_v2_jornadas_programadas')->insert([

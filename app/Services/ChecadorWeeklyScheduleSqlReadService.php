@@ -17,10 +17,16 @@ final class ChecadorWeeklyScheduleSqlReadService
 {
     /** @var callable(Usuario,int):bool */
     private $authorizeRead;
+    private bool $cacheVerifiedAuthorization;
+    /** @var array<string,true> Successful read grants scoped to this service instance/request. */
+    private array $verifiedReadContexts = [];
+    /** @var array<string,string> Verified timezone resolutions scoped to this service instance/request. */
+    private array $verifiedTimezones = [];
 
     /** @param callable(Usuario,int):bool|null $authorizeRead Test seam; production binds the active session and M03 ACL. */
     public function __construct(?callable $authorizeRead = null)
     {
+        $this->cacheVerifiedAuthorization = $authorizeRead === null;
         $this->authorizeRead = $authorizeRead ?? static function (Usuario $user, int $workplaceId): bool {
             $authenticated = Auth::user();
             return $authenticated !== null
@@ -29,13 +35,52 @@ final class ChecadorWeeklyScheduleSqlReadService
         };
     }
 
+    /**
+     * Verify M03 read scope once for this reader/request. A successful result is
+     * reused only for the exact actor, position, locality, and read operation.
+     * Injected test/adapter callbacks are never cached, and write authorization
+     * is deliberately outside this class.
+     *
+     * @return array{allowed:bool,reason?:string}
+     */
+    public function authorizeReadContext(?Usuario $user, int $workplaceId): array
+    {
+        if ($user === null || $workplaceId < 1) {
+            return ['allowed' => false, 'reason' => 'permission_denied'];
+        }
+        if ($this->cacheVerifiedAuthorization) {
+            $sessionUser = Auth::user();
+            if ((int) (Auth::id() ?? 0) !== (int) ($user->id ?? 0)
+                || $sessionUser === null) {
+                return ['allowed' => false, 'reason' => 'permission_denied'];
+            }
+        }
+        $sessionPositionId = $this->cacheVerifiedAuthorization
+            ? (int) (Auth::user()->id_puesto ?? 0)
+            : (int) ($user->id_puesto ?? 0);
+        $key = implode(':', [
+            (int) ($user->id ?? 0),
+            $sessionPositionId,
+            $workplaceId,
+            'leer',
+        ]);
+        if ($this->cacheVerifiedAuthorization && isset($this->verifiedReadContexts[$key])) {
+            return ['allowed' => true];
+        }
+        if (!(($this->authorizeRead)($user, $workplaceId))) {
+            return ['allowed' => false, 'reason' => 'permission_denied'];
+        }
+        if ($this->cacheVerifiedAuthorization) $this->verifiedReadContexts[$key] = true;
+        return ['allowed' => true];
+    }
+
     /** @return array{ok:bool,data?:array,error?:array{kind:string,status:int}} */
     public function readWeek(Usuario $user, int $workplaceId, string $monday, array $workers): array
     {
         if ($workplaceId < 1 || ChecadorWeeklyScheduleService::monday($monday) !== $monday) {
             return self::failure('bad_request', 400);
         }
-        if (!(($this->authorizeRead)($user, $workplaceId))) {
+        if (!($this->authorizeReadContext($user, $workplaceId)['allowed'] ?? false)) {
             return self::failure('permission_denied', 403);
         }
 
@@ -59,7 +104,7 @@ final class ChecadorWeeklyScheduleSqlReadService
                 ->orderBy('id_personal')->orderBy('valido_desde')->orderBy('id')
                 ->get([
                     'id', 'id_personal', 'id_estacion', 'id_plantilla', 'tipo_asignacion',
-                    'dia_semana', 'valido_desde', 'valido_hasta', 'es_activo', 'motivo',
+                    'dia_semana', 'valido_desde', 'valido_hasta', 'es_activo', 'motivo', 'id_cobertura_version',
                 ]);
             $assignmentsByWorker = array_fill_keys($workerIds, []);
             $templateIds = [];
@@ -75,6 +120,7 @@ final class ChecadorWeeklyScheduleSqlReadService
                     'valido_hasta' => $row->valido_hasta === null ? null : (string) $row->valido_hasta,
                     'es_activo' => (int) $row->es_activo,
                     'motivo' => $row->motivo === null ? null : (string) $row->motivo,
+                    'id_cobertura_version' => $row->id_cobertura_version === null ? null : (int) $row->id_cobertura_version,
                 ];
                 $assignmentsByWorker[$assignment['id_personal']][] = $assignment;
                 if ($assignment['id_plantilla'] !== null) $templateIds[$assignment['id_plantilla']] = true;
@@ -272,6 +318,12 @@ final class ChecadorWeeklyScheduleSqlReadService
     public function timezoneForDate(int $workplaceId, string $date): ?string
     {
         if ($workplaceId < 1 || !preg_match('/\A\d{4}-\d{2}-\d{2}\z/', $date)) return null;
+        $sessionUser = $this->cacheVerifiedAuthorization ? Auth::user() : null;
+        $actorId = $this->cacheVerifiedAuthorization ? (int) (Auth::id() ?? 0) : 0;
+        $positionId = (int) ($sessionUser->id_puesto ?? 0);
+        $canReuseTimezone = $this->cacheVerifiedAuthorization && $actorId > 0 && $positionId > 0;
+        $cacheKey = implode(':', [$actorId, $positionId, $workplaceId, 'schedule_read', $date]);
+        if ($canReuseTimezone && isset($this->verifiedTimezones[$cacheKey])) return $this->verifiedTimezones[$cacheKey];
         $probe = new DateTimeImmutable($date . 'T12:00:00Z');
         $previous = null;
         for ($i = 0; $i < 4; $i++) {
@@ -294,7 +346,10 @@ final class ChecadorWeeklyScheduleSqlReadService
             if ($rows->count() !== 1) return null;
             $timezone = (string) $rows[0]->timezone_iana;
             if (!WorkplaceTimezoneVersionService::isValidIanaTimezone($timezone)) return null;
-            if ($timezone === $previous) return $timezone;
+            if ($timezone === $previous) {
+                if ($canReuseTimezone) $this->verifiedTimezones[$cacheKey] = $timezone;
+                return $timezone;
+            }
             $previous = $timezone;
             $probe = new DateTimeImmutable($date . ' 12:00:00', new DateTimeZone($timezone));
             $probe = $probe->setTimezone(new DateTimeZone('UTC'));

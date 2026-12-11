@@ -215,7 +215,7 @@ final class ChecadorWeeklyScheduleService
         $verifiedDates = is_array($worker['verified_dates'] ?? null)
             ? array_fill_keys(array_filter($worker['verified_dates'], 'is_string'), true)
             : null;
-        $unknown = $total !== 7
+        $unknown = $total === 0
             || $verifiedDates === null
             || ($worker['schedule_read_status'] ?? 'unknown') !== 'available';
 

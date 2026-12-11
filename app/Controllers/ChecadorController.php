@@ -114,14 +114,33 @@ final class ChecadorController extends BaseController
                 }
             }
             $query = self::scheduleWeekQueryParameters($input);
+            if (array_key_exists('period_year', $query) && ($query['period_year'] === '0' || $query['period_number'] === '0')) {
+                if (Request::isAjax()) JsonResponse::send(['success' => false, 'message' => 'El periodo solicitado no es válido.'], 422, ['Cache-Control' => 'private, no-store']);
+                self::renderAccessDenied('invalid_period_selection', $bodyWorkplaceId);
+                return;
+            }
+            if ($bodyWorkplaceId !== null) $query['workplace_id'] = (string) $bodyWorkplaceId;
+            if (Request::isAjax()) {
+                $this->renderDashboardWorkspace('schedule-week', false, $query, true);
+                return;
+            }
+            $token = $this->storeChecadorNavigationState(Request::uri(), $query);
+            self::redirect(Request::uri() . '?nav_state=' . rawurlencode($token));
         } else {
             $query = Request::query();
+            if (array_key_exists('nav_state', $query)) {
+                $token = is_string($query['nav_state']) ? $query['nav_state'] : '';
+                $restored = count($query) === 1 ? $this->loadChecadorNavigationState(Request::uri(), $token) : null;
+                if ($restored === null) {
+                    http_response_code(400);
+                    self::renderAccessDenied('navigation_state_expired', null);
+                    return;
+                }
+                $query = $restored;
+                $navigationStateRestored = true;
+            }
         }
-        if (Request::method() === 'GET' && array_key_exists('week_start', $query)) {
-            $this->storeLegacyNavigation('checador_schedule_week_navigation', self::scheduleWeekQueryParameters($query));
-            self::redirect('/departamento-operativo/recursos-humanos/checador/programacion-semanal');
-        }
-        if (Request::method() === 'GET') {
+        if (Request::method() === 'GET' && !$navigationStateRestored && $query === []) {
             $legacy = Session::get('checador_schedule_week_navigation');
             if (is_array($legacy)) {
                 Session::remove('checador_schedule_week_navigation');
@@ -2421,7 +2440,7 @@ final class ChecadorController extends BaseController
         return array_values(array_filter($entries, static fn(array $entry): bool => ($entry['available'] ?? false) === true));
     }
 
-    private function renderDashboardWorkspace(?string $workspace, bool $dedicatedScheduleHistory = false, ?array $navigationInput = null): void
+    private function renderDashboardWorkspace(?string $workspace, bool $dedicatedScheduleHistory = false, ?array $navigationInput = null, bool $partialResponse = false): void
     {
         $query = $navigationInput ?? ($workspace === 'daily-attendance' && Request::method() === 'POST'
             ? Request::json()
@@ -2433,7 +2452,7 @@ final class ChecadorController extends BaseController
         Breadcrumb::add('Recursos Humanos', '/departamento-operativo/recursos-humanos');
         $workspaceTitles = [
             'daily-attendance' => 'Asistencia del día',
-            'schedule-week' => 'Programación semanal',
+            'schedule-week' => 'Programación de horarios',
             'journeys' => 'Jornadas laborales',
             'incidences' => 'Incidencias',
             'adjustments' => 'Ajustes administrativos',
@@ -2450,7 +2469,7 @@ final class ChecadorController extends BaseController
         } elseif ($scheduleHistoryMode) {
             Breadcrumb::add('Vigencias de horarios', '');
         } elseif ($scheduleWeekMode) {
-            Breadcrumb::add('Programación semanal', '');
+            Breadcrumb::add('Programación de horarios', '');
         }
 
         $hasExplicitWorkplace = array_key_exists('workplace_id', $query);
@@ -2694,10 +2713,36 @@ final class ChecadorController extends BaseController
             return;
         }
         if ($scheduleWeekMode) {
-            $weekStart = isset($query['week_start']) && is_string($query['week_start'])
-                ? trim($query['week_start'])
-                : (\App\Services\ChecadorWeeklyScheduleService::monday($date) ?? '');
-            $this->renderScheduleWeek($requestedWorkplace, $workplaces, $weekStart, $demoMode, $demoScenario);
+            $period = null;
+            if ($requestedWorkplace !== null) {
+                $periodYear = self::positiveInteger($query['period_year'] ?? null);
+                $periodNumber = self::positiveInteger($query['period_number'] ?? null);
+                if (array_key_exists('period_year', $query) || array_key_exists('period_number', $query)) {
+                    if ($periodYear !== null && $periodNumber !== null) {
+                        $period = \App\Services\ChecadorPayrollPeriodService::byNumber(
+                            $requestedWorkplace, $periodYear, $periodNumber
+                        );
+                    }
+                } elseif (isset($query['week_start']) && is_string($query['week_start'])) {
+                    // Legacy Monday URLs remain valid and resolve to the institutional
+                    // payroll period containing that date.
+                    $period = \App\Services\ChecadorPayrollPeriodService::currentForDate(
+                        $requestedWorkplace, trim($query['week_start'])
+                    );
+                } else {
+                    $period = \App\Services\ChecadorPayrollPeriodService::currentForDate(
+                        $requestedWorkplace, $date
+                    );
+                }
+            }
+            $requestedDateBlock = self::positiveInteger($query['date_block'] ?? null);
+            $calendar = self::scheduleCalendarParameters($query);
+            $explicitPeriodRequested = array_key_exists('period_year', $query)
+                || array_key_exists('period_number', $query)
+                || array_key_exists('week_start', $query)
+                || array_key_exists('date_block', $query)
+                || (($calendar['calendar_view'] ?? $calendar['view'] ?? '') === 'month');
+            $this->renderScheduleWeek($requestedWorkplace, $workplaces, $period, $demoMode, $demoScenario, $requestedDateBlock, $partialResponse, $calendar, $explicitPeriodRequested);
             return;
         }
 
@@ -4820,10 +4865,12 @@ final class ChecadorController extends BaseController
         );
     }
 
-    private function renderScheduleWeek(?int $workplaceId, array $workplaces, string $weekStart, bool $demoMode, ?string $demoScenario): void
+    private function renderScheduleWeek(?int $workplaceId, array $workplaces, ?array $period, bool $demoMode, ?string $demoScenario, ?int $requestedDateBlock = null, bool $partialResponse = false, array $calendar = [], bool $explicitPeriodRequested = false): void
     {
+        $currentUser = Auth::user();
+        $reader = new \App\Services\ChecadorWeeklyScheduleSqlReadService();
         if ($workplaceId !== null) {
-            $access = ChecadorAccessService::authorizeScheduling($workplaceId, 'leer');
+            $access = $reader->authorizeReadContext($currentUser, $workplaceId);
             if (!($access['allowed'] ?? false)) {
                 self::renderAccessDenied((string) ($access['reason'] ?? 'scheduling_permission_denied'), $workplaceId);
                 return;
@@ -4833,110 +4880,517 @@ final class ChecadorController extends BaseController
         foreach ($workplaces as $workplace) {
             if ((int) ($workplace['id'] ?? 0) === (int) ($workplaceId ?? 0)) $workplaceName = (string) ($workplace['nombre'] ?? '');
         }
-        $dates = \App\Services\ChecadorWeeklyScheduleService::dates($weekStart);
-        $effectiveDateMin = $weekStart;
-        $effectiveDateMax = (string) ($dates[6]['date'] ?? $weekStart);
-        $validWeek = $dates !== [] && \App\Services\ChecadorWeeklyScheduleService::monday($weekStart) === $weekStart;
+        $calendarView = ($calendar['calendar_view'] ?? $calendar['view'] ?? 'period') === 'month' ? 'month' : 'period';
+        $calendarYear = (int) ($calendar['calendar_year'] ?? $calendar['year'] ?? 0);
+        $calendarMonth = (int) ($calendar['calendar_month'] ?? $calendar['month'] ?? 0);
+        $calendarPageSize = in_array((int) ($calendar['calendar_page_size'] ?? $calendar['page_size'] ?? 7), [5, 7], true)
+            ? (int) ($calendar['calendar_page_size'] ?? $calendar['page_size'] ?? 7)
+            : 7;
+        $calendarPage = max(1, (int) ($calendar['calendar_page'] ?? $calendar['page'] ?? 1));
+        $calendarAllDates = [];
+        $calendarPageCount = 1;
+        $calendarLabel = '';
+        $dates = is_array($period['dates'] ?? null) ? $period['dates'] : [];
+        if ($calendarView === 'month' && $workplaceId !== null && $calendarYear >= 1 && $calendarYear <= 9998
+            && $calendarMonth >= 1 && $calendarMonth <= 12) {
+            $monthStart = new \DateTimeImmutable(sprintf('%04d-%02d-01', $calendarYear, $calendarMonth), new \DateTimeZone('UTC'));
+            $monthEnd = $monthStart->modify('last day of this month');
+            for ($date = $monthStart; $date <= $monthEnd; $date = $date->modify('+1 day')) {
+                $calendarAllDates[] = [
+                    'date' => $date->format('Y-m-d'),
+                    'weekday' => ['LUNES', 'MARTES', 'MIERCOLES', 'JUEVES', 'VIERNES', 'SABADO', 'DOMINGO'][(int) $date->format('N') - 1],
+                    'label' => ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'][(int) $date->format('N') - 1],
+                    'short_label' => ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'][(int) $date->format('N') - 1],
+                ];
+            }
+            $calendarChunks = array_chunk($calendarAllDates, $calendarPageSize);
+            $calendarPageCount = count($calendarChunks);
+            $calendarPage = min($calendarPage, max(1, $calendarPageCount));
+            $dates = $calendarChunks[$calendarPage - 1] ?? [];
+            $calendarMonths = [1 => 'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+            $calendarLabel = $calendarMonths[$calendarMonth] . ' de ' . $calendarYear;
+            $pageAnchor = (string) ($dates[0]['date'] ?? $monthStart->format('Y-m-d'));
+            $period = \App\Services\ChecadorPayrollPeriodService::currentForDate($workplaceId, $pageAnchor);
+            if ($period === null) $dates = [];
+        } else {
+            $calendarView = 'period';
+            $calendarYear = (int) ($period['year'] ?? 0);
+            $calendarPage = 1;
+            $calendarPageSize = 7;
+            $calendarPageCount = 1;
+        }
+        $periodStart = (string) ($period['start_date'] ?? '');
+        $periodEnd = (string) ($period['end_date'] ?? '');
+        $weekStart = $periodStart !== '' ? (\App\Services\ChecadorWeeklyScheduleService::monday($periodStart) ?? '') : '';
+        $effectiveDateMin = $periodStart;
+        $effectiveDateMax = $periodEnd;
+        $validPeriod = $dates !== [] && $workplaceId !== null && $periodStart !== '' && $periodEnd >= $periodStart;
         $errorMessage = '';
         $workers = [];
-        $matrix = ['dates' => [], 'workers' => []];
+        $workerRows = [];
+        $habitualRows = [];
+        $matrix = ['dates' => $dates, 'workers' => [], 'habitual_workers' => []];
         $templates = [];
+        $habitualDisplayDates = [];
+        $habitualDisplayRows = [];
         $coverage = 'not_loaded';
         $rosterMessage = '';
         $timezone = '';
-        $currentUser = Auth::user();
-        if (!$validWeek) {
-            $errorMessage = 'Selecciona una semana actual o futura cuyo inicio sea lunes.';
-        } elseif ($workplaceId === null) {
-            $errorMessage = 'Selecciona un centro autorizado en el selector institucional.';
+        $today = '';
+        $currentPayrollPeriod = null;
+        if ($workplaceId !== null) {
+            $authorizedIds = array_values(array_filter(array_map('intval', array_column($workplaces, 'id'))));
+            $localDay = (new ChecadorDailyAttendanceSqlReadService())->resolveCurrentLocalDay($workplaceId, $authorizedIds);
+            $today = ($localDay['ok'] ?? false) === true
+                ? (string) ($localDay['data']['local_date'] ?? '') : '';
+            if (self::isCivilDate($today)) {
+                $currentPayrollPeriod = \App\Services\ChecadorPayrollPeriodService::currentForDate($workplaceId, $today);
+            } else {
+                $today = '';
+            }
+        }
+        $configurationDate = $periodStart !== '' ? $periodStart : ($today !== '' ? $today : gmdate('Y-m-d'));
+        $periodConfiguration = $workplaceId !== null
+            ? \App\Services\ChecadorPayrollPeriodConfigurationService::resolveForDate($workplaceId, $configurationDate)
+            : ['status' => 'unconfigured', 'source' => 'none', 'cadence' => null, 'message' => 'Selecciona una localidad.'];
+        if (!$validPeriod) {
+            $errorMessage = ($periodConfiguration['status'] ?? '') === 'unconfigured'
+                ? 'La localidad aún no tiene periodicidad institucional configurada.'
+                : 'Selecciona una estación autorizada y un periodo institucional válido.';
         } elseif ($currentUser === null) {
             $errorMessage = 'La sesión ya no es válida. Inicia sesión nuevamente.';
         } else {
             try {
-                $reader = new \App\Services\ChecadorWeeklyScheduleSqlReadService();
-                $timezone = $reader->timezoneForDate($workplaceId, $weekStart) ?? '';
+                $timezone = $reader->timezoneForDate($workplaceId, $periodStart) ?? '';
                 if (!\App\Services\ChecadorOperationalPeriod::isIanaTimezone($timezone)) {
-                    $errorMessage = 'No se pudo confirmar la zona horaria laboral del centro; no se cargó la programación semanal.';
-                }
-                if ($errorMessage === '' && !\App\Services\ChecadorWeeklyScheduleService::isCurrentOrFutureWeek($weekStart, $timezone)) {
-                    $errorMessage = 'Sólo se pueden consultar semanas actuales o futuras según la zona horaria laboral del centro.';
+                    $errorMessage = 'No se pudo confirmar la zona horaria laboral del centro; no se cargó la programación.';
                 }
                 if ($errorMessage === '') {
-                    $today = \App\Services\ChecadorOperationalPeriod::currentLocalDate(
-                        $timezone, new \DateTimeImmutable('now', new \DateTimeZone('UTC'))
-                    );
-                    if ($today !== null) {
-                        $effectiveDateMin = max($weekStart, $today);
+                    if ($today !== '') $effectiveDateMin = max($periodStart, $today);
+
+                    $weekDates = [];
+                    foreach ($dates as $day) {
+                        $date = (string) ($day['date'] ?? '');
+                        $monday = \App\Services\ChecadorWeeklyScheduleService::monday($date);
+                        if ($monday === null) throw new \RuntimeException('invalid_period_date');
+                        $weekDates[$monday][] = $day;
                     }
-                    $roster = (new \App\Services\ChecadorAttendanceRosterService())
-                        ->workersForScheduleWeek($workplaceId, $weekStart, $timezone, $demoMode);
-                    $workers = $roster['workers'] ?? [];
-                    $coverage = (string) ($roster['status'] ?? 'unknown');
-                    $rosterMessage = (string) ($roster['message'] ?? '');
-                    if (!in_array($coverage, ['ready', 'demo_fixture'], true)
-                        && !($coverage === 'partial' && $workers !== [])) {
-                        $errorMessage = $rosterMessage !== '' ? $rosterMessage : 'El padrón no está disponible.';
-                    }
-                    if ($errorMessage === '') {
-                        $scheduleRead = $reader->readWeek($currentUser, $workplaceId, $weekStart, $workers);
+
+                    $attendanceRoster = new \App\Services\ChecadorAttendanceRosterService();
+                    $coverageStates = [];
+                    $roleReviewWeeks = [];
+                    foreach ($weekDates as $monday => $selectedDates) {
+                        $weekTimezone = $reader->timezoneForDate($workplaceId, (string) $selectedDates[0]['date']) ?? '';
+                        if (!\App\Services\ChecadorOperationalPeriod::isIanaTimezone($weekTimezone)) {
+                            throw new \RuntimeException('timezone_unresolved');
+                        }
+                        $roster = $attendanceRoster->workersForScheduleWeek($workplaceId, (string) $monday, $weekTimezone, $demoMode);
+                        $weekWorkers = is_array($roster['workers'] ?? null) ? $roster['workers'] : [];
+                        $coverageStates[] = (string) ($roster['status'] ?? 'unknown');
+                        if (!in_array((string) ($roster['status'] ?? ''), ['ready', 'demo_fixture'], true)
+                            && !((string) ($roster['status'] ?? '') === 'partial' && $weekWorkers !== [])) {
+                            $errorMessage = (string) ($roster['message'] ?? '') ?: 'El padrón no está disponible para todas las semanas internas.';
+                            break;
+                        }
+                        $rosterMessage = $rosterMessage !== '' ? $rosterMessage : (string) ($roster['message'] ?? '');
+                        $scheduleRead = $reader->readWeek($currentUser, $workplaceId, (string) $monday, $weekWorkers);
                         if (($scheduleRead['ok'] ?? false) !== true) {
                             $errorMessage = match ((string) ($scheduleRead['error']['kind'] ?? '')) {
                                 'permission_denied' => 'No tienes autorización para consultar esta programación.',
                                 'database_unavailable' => 'No fue posible leer la programación persistida en Checador V2.',
                                 'assignment_template_incomplete', 'template_scope_conflict' => 'La programación contiene referencias incompletas o fuera de alcance; se bloqueó su presentación.',
-                                default => 'La programación semanal no está disponible.',
+                                default => 'La programación del periodo no está disponible.',
                             };
-                        } else {
-                            $data = $scheduleRead['data'];
-                            $templates = $data['templates'];
-                            foreach ($workers as &$worker) $worker['schedule_read_status'] = 'available';
-                            unset($worker);
-                            $matrix = \App\Services\ChecadorWeeklyScheduleService::matrix(
-                                $workers, $data['assignments_by_worker'], $data['templates_by_id'], $weekStart
-                            );
+                            break;
                         }
+                        $data = $scheduleRead['data'];
+                        foreach ($data['templates'] ?? [] as $template) $templates[(int) ($template['id'] ?? 0)] = $template;
+                        foreach ($weekWorkers as &$worker) $worker['schedule_read_status'] = 'available';
+                        unset($worker);
+                        $weeklyMatrix = \App\Services\ChecadorWeeklyScheduleService::matrix(
+                            $weekWorkers, $data['assignments_by_worker'] ?? [], $data['templates_by_id'] ?? [], (string) $monday
+                        );
+                        $roleReviewWeeks[(string) $monday] = [
+                            'monday' => (string) $monday,
+                            'roster_status' => (string) ($roster['status'] ?? 'unknown'),
+                            'workers' => $weeklyMatrix['habitual_workers'] ?? [],
+                        ];
+                        if ($habitualDisplayDates === []) {
+                            $habitualDisplayDates = \App\Services\ChecadorWeeklyScheduleService::dates((string) $monday);
+                            foreach ($weeklyMatrix['habitual_workers'] ?? [] as $habitualDisplayRow) {
+                                $displayWorkerId = (int) ($habitualDisplayRow['worker_id'] ?? 0);
+                                if ($displayWorkerId > 0) $habitualDisplayRows[$displayWorkerId] = $habitualDisplayRow;
+                            }
+                        }
+                        $mergeSelectedMatrixRows = static function (array $sourceRows, array &$targetRows) use ($selectedDates): void {
+                            foreach ($sourceRows as $sourceRow) {
+                                $workerId = (int) ($sourceRow['worker_id'] ?? 0);
+                                if ($workerId < 1) continue;
+                                if (!isset($targetRows[$workerId])) {
+                                    $targetRows[$workerId] = $sourceRow;
+                                    $targetRows[$workerId]['cells'] = [];
+                                    $targetRows[$workerId]['verified_dates'] = [];
+                                    $targetRows[$workerId]['versioned_verified_dates'] = [];
+                                }
+                                foreach ($selectedDates as $selectedDay) {
+                                    $date = (string) $selectedDay['date'];
+                                    if (isset($sourceRow['cells'][$date])) $targetRows[$workerId]['cells'][$date] = $sourceRow['cells'][$date];
+                                }
+                                foreach (['verified_dates', 'versioned_verified_dates'] as $dateKey) {
+                                    foreach (is_array($sourceRow[$dateKey] ?? null) ? $sourceRow[$dateKey] : [] as $verifiedDate) {
+                                        if (in_array($verifiedDate, array_column($selectedDates, 'date'), true)) {
+                                            $targetRows[$workerId][$dateKey][$verifiedDate] = $verifiedDate;
+                                        }
+                                    }
+                                }
+                            }
+                        };
+                        $mergeSelectedMatrixRows($weeklyMatrix['workers'] ?? [], $workerRows);
+                        $mergeSelectedMatrixRows($weeklyMatrix['habitual_workers'] ?? [], $habitualRows);
+                        foreach ($weekWorkers as $worker) {
+                            $workerId = (int) ($worker['worker_id'] ?? 0);
+                            if ($workerId < 1) continue;
+                            if (!isset($workers[$workerId])) $workers[$workerId] = $worker;
+                            foreach (['verified_dates', 'versioned_verified_dates'] as $dateKey) {
+                                $existing = is_array($workers[$workerId][$dateKey] ?? null) ? $workers[$workerId][$dateKey] : [];
+                                $incoming = is_array($worker[$dateKey] ?? null) ? $worker[$dateKey] : [];
+                                $workers[$workerId][$dateKey] = array_values(array_unique(array_merge($existing, array_intersect($incoming, array_column($selectedDates, 'date')))));
+                            }
+                        }
+                    }
+                    $coverage = $coverageStates !== [] && count(array_filter($coverageStates, static fn(string $state): bool => in_array($state, ['ready', 'demo_fixture'], true))) === count($coverageStates)
+                        ? (in_array('demo_fixture', $coverageStates, true) ? 'demo_fixture' : 'ready')
+                        : ($coverageStates !== [] ? 'partial' : 'unavailable');
+                    if ($errorMessage === '') {
+                        $habitualDisplayRows = array_intersect_key($habitualDisplayRows, $workers);
+                        foreach ($habitualRows as $displayWorkerId => $habitualReferenceRow) {
+                            if (isset($habitualDisplayRows[$displayWorkerId])) continue;
+                            $habitualReferenceRow['cells'] = is_array($habitualReferenceRow['cells'] ?? null)
+                                ? $habitualReferenceRow['cells'] : [];
+                            foreach ($habitualDisplayDates as $displayDate) {
+                                $date = (string) ($displayDate['date'] ?? '');
+                                if ($date !== '' && !isset($habitualReferenceRow['cells'][$date])) {
+                                    $habitualReferenceRow['cells'][$date] = [
+                                        'status' => 'membership_unverified', 'label' => 'Pertenencia no confirmada',
+                                        'assignment' => null, 'template' => null,
+                                    ];
+                                }
+                            }
+                            $habitualDisplayRows[$displayWorkerId] = $habitualReferenceRow;
+                        }
+                        foreach ([$workerRows, $habitualRows] as &$rowsByWorker) {
+                            foreach ($rowsByWorker as &$row) {
+                                $row['verified_dates'] = array_values($row['verified_dates'] ?? []);
+                                $row['versioned_verified_dates'] = array_values($row['versioned_verified_dates'] ?? []);
+                                $row['schedule_read_status'] = 'available';
+                            }
+                            unset($row);
+                        }
+                        unset($rowsByWorker);
+                        foreach ($habitualDisplayRows as &$row) {
+                            $roleWorkerContext = $workers[(int) ($row['worker_id'] ?? 0)] ?? [];
+                            if (is_array($roleWorkerContext)) {
+                                $row['verified_dates'] = array_values(array_unique(array_merge(
+                                    is_array($row['verified_dates'] ?? null) ? $row['verified_dates'] : [],
+                                    is_array($roleWorkerContext['verified_dates'] ?? null) ? $roleWorkerContext['verified_dates'] : []
+                                )));
+                                $row['versioned_verified_dates'] = array_values(array_unique(array_merge(
+                                    is_array($row['versioned_verified_dates'] ?? null) ? $row['versioned_verified_dates'] : [],
+                                    is_array($roleWorkerContext['versioned_verified_dates'] ?? null) ? $roleWorkerContext['versioned_verified_dates'] : []
+                                )));
+                                $row['has_versioned_membership'] = ($roleWorkerContext['has_versioned_membership'] ?? false) === true;
+                            }
+                            $row['verified_dates'] = array_values($row['verified_dates'] ?? []);
+                            $row['versioned_verified_dates'] = array_values($row['versioned_verified_dates'] ?? []);
+                            $row['schedule_read_status'] = 'available';
+                            $row['habitual_coverage'] = \App\Services\ChecadorWeeklyScheduleService::habitualCoverage($row, $habitualDisplayDates);
+                        }
+                        unset($row);
+                        $matrix = [
+                            'dates' => $dates,
+                            'workers' => array_values($workerRows),
+                            'habitual_workers' => array_values($habitualDisplayRows),
+                            'habitual_reference_workers' => array_values($habitualRows),
+                            'habitual_dates' => $habitualDisplayDates,
+                        ];
                     }
                 }
             } catch (\Throwable) {
-                $errorMessage = 'La programación semanal no está disponible. No se consultó ninguna fuente legacy como sustituto.';
+                $errorMessage = 'La programación del periodo no está disponible. No se consultó ninguna fuente legacy como sustituto.';
             }
         }
 
+        $roleReviewSummary = null;
+        $roleReviewIdempotencyKey = '';
+        if ($currentUser !== null && in_array((int) ($currentUser->id_puesto ?? 0), [6, 13], true)
+            && !$demoMode && $workplaceId !== null && $validPeriod && $errorMessage === '' && $calendarView !== 'month') {
+            $roleReviewSummary = (new ChecadorPeriodRoleReviewSqlService())->summaryFromWeeks(
+                $currentUser, $workplaceId, $period, $roleReviewWeeks ?? [], $timezone
+            );
+            if (($roleReviewSummary['can_confirm'] ?? false) === true) {
+                try { $roleReviewIdempotencyKey = bin2hex(random_bytes(16)); }
+                catch (\Throwable) { $roleReviewSummary['can_confirm'] = false; }
+            }
+        }
         $feedback = Session::pull('checador_schedule_feedback', null);
-        if (!is_array($feedback) || (int) ($feedback['workplace_id'] ?? 0) !== (int) ($workplaceId ?? 0)
-            || (string) ($feedback['week_start'] ?? '') !== $weekStart) $feedback = null;
+        if (!is_array($feedback) || (int) ($feedback['workplace_id'] ?? 0) !== (int) ($workplaceId ?? 0)) $feedback = null;
+        $workers = array_values($workers);
         $assignableWorkers = \App\Services\ChecadorWeeklyScheduleService::workersWithAnyVerifiedMembership(
             $workers, array_column($dates, 'date')
         );
-        // The active M03 write path is Portal3 SQL; demo mode remains read-only.
+        $habitualDisplayDates = is_array($matrix['habitual_dates'] ?? null) ? $matrix['habitual_dates'] : [];
+        $assignableHabitualWorkers = \App\Services\ChecadorWeeklyScheduleService::workersWithAnyVerifiedMembership(
+            $matrix['habitual_workers'] ?? [], array_column($habitualDisplayDates, 'date')
+        );
+        $assignableDates = array_values(array_filter(array_column($dates, 'date'), static fn(string $date): bool => $today !== '' && $date >= $today));
         $canEditSchedules = $workplaceId !== null && !$demoMode
             && \App\Services\ChecadorWeeklyScheduleSqlWriteService::enabled()
             && (ChecadorAccessService::authorizeScheduling($workplaceId, 'editar')['allowed'] ?? false);
-        $canAssign = $canEditSchedules && $assignableWorkers !== [];
-        $legalReference = \App\Services\ChecadorLaborPolicy::referenceForDate($weekStart);
-        View::render(
-            'departamento-operativo/2-recursos-humanos/checador/schedule-week',
-            [
-                'title' => 'Programación semanal de turnos', 'workplaces' => $workplaces,
+        $habitualWeekStart = (string) ($habitualDisplayDates[0]['date'] ?? '');
+        $habitualWeekEnd = (string) ($habitualDisplayDates[6]['date'] ?? '');
+        $habitualEffectiveDateMin = $habitualWeekStart !== '' && $today !== '' ? max($habitualWeekStart, $today) : $habitualWeekStart;
+        $habitualEffectiveDateMax = $habitualWeekEnd;
+        $canEditHabitual = $canEditSchedules && count($habitualDisplayDates) === 7
+            && $habitualEffectiveDateMin !== '' && $habitualEffectiveDateMin <= $habitualEffectiveDateMax
+            && $assignableHabitualWorkers !== [];
+        $canAssign = $canEditSchedules && $assignableWorkers !== [] && $assignableDates !== [];
+        $schedulePeriodBlocks = $period === null
+            ? [] : \App\Services\ChecadorPayrollPeriodService::schedulePresentationBlocks($period);
+        $selectedDateBlock = $period === null || $schedulePeriodBlocks === []
+            ? 1
+            : ($requestedDateBlock !== null
+                ? min($requestedDateBlock, count($schedulePeriodBlocks))
+                : (\App\Services\ChecadorPayrollPeriodService::blockIndexForDate($schedulePeriodBlocks, $today) ?? 1));
+        if ($period !== null && $selectedDateBlock === null) {
+            self::renderAccessDenied('invalid_period_selection', $workplaceId);
+            return;
+        }
+        $legalReference = \App\Services\ChecadorLaborPolicy::referenceForDate($periodStart);
+        $calendarPeriodsByDate = [];
+        $resolvedCalendarPeriods = [];
+        if ($workplaceId !== null && $calendarView === 'month') {
+            foreach ($dates as $calendarDay) {
+                $calendarDate = (string) ($calendarDay['date'] ?? '');
+                if (!self::isCivilDate($calendarDate)) continue;
+                $resolved = null;
+                foreach ($resolvedCalendarPeriods as $knownPeriod) {
+                    if ($calendarDate >= (string) ($knownPeriod['start_date'] ?? '')
+                        && $calendarDate <= (string) ($knownPeriod['end_date'] ?? '')) {
+                        $resolved = $knownPeriod;
+                        break;
+                    }
+                }
+                if ($resolved === null) {
+                    $resolved = \App\Services\ChecadorPayrollPeriodService::currentForDate($workplaceId, $calendarDate);
+                    if (is_array($resolved)) $resolvedCalendarPeriods[] = $resolved;
+                }
+                if (is_array($resolved)) {
+                    $calendarPeriodsByDate[$calendarDate] = [
+                        'year' => (int) ($resolved['year'] ?? 0), 'number' => (int) ($resolved['number'] ?? 0),
+                        'type' => (string) ($resolved['type'] ?? ''), 'start_date' => (string) ($resolved['start_date'] ?? ''),
+                        'end_date' => (string) ($resolved['end_date'] ?? ''),
+                    ];
+                }
+            }
+        }
+        $viewData = [
+                'title' => 'Programación de horarios', 'workplaces' => $workplaces,
                 'selectedWorkplaceId' => $workplaceId, 'selectedWorkplaceName' => $workplaceName,
-                'weekStart' => $weekStart, 'effectiveDateMin' => $effectiveDateMin,
-                'effectiveDateMax' => $effectiveDateMax, 'weekDates' => $matrix['dates'],
-                'scheduleRows' => $matrix['workers'], 'habitualScheduleRows' => $matrix['habitual_workers'] ?? [],
-                'templates' => $templates, 'templateCatalogAvailable' => $templates !== [],
-                'assignableWorkers' => $assignableWorkers, 'timezone' => $timezone, 'coverage' => $coverage,
+                'weekStart' => $weekStart, 'period' => $period, 'periodStart' => $periodStart,
+                'periodEnd' => $periodEnd, 'periodType' => (string) ($period['type'] ?? ''),
+                'calendarView' => $calendarView, 'calendarYear' => $calendarYear, 'calendarMonth' => $calendarMonth,
+                'calendarPage' => $calendarPage, 'calendarPageSize' => $calendarPageSize,
+                'calendarPageCount' => $calendarPageCount, 'calendarLabel' => $calendarLabel,
+                'calendarPeriodsByDate' => $calendarPeriodsByDate,
+                'roleReviewSummary' => $roleReviewSummary, 'roleReviewIdempotencyKey' => $roleReviewIdempotencyKey,
+                'currentPayrollPeriod' => $currentPayrollPeriod, 'todayLocal' => $today,
+                'periodConfiguration' => $periodConfiguration,
+                'selectedDateBlock' => $selectedDateBlock ?? 1,
+                'effectiveDateMin' => $effectiveDateMin, 'effectiveDateMax' => $effectiveDateMax,
+                'weekDates' => $matrix['dates'], 'scheduleRows' => $matrix['workers'],
+                'habitualScheduleRows' => $matrix['habitual_workers'] ?? [],
+                'habitualRoleWorkers' => array_values(array_filter($workers, static fn(array $worker): bool =>
+                    ($worker['has_versioned_membership'] ?? false) === true
+                    && is_array($worker['versioned_verified_dates'] ?? null)
+                    && $worker['versioned_verified_dates'] !== []
+                )),
+                'habitualReferenceRows' => $matrix['habitual_reference_workers'] ?? [],
+                'habitualWeekDates' => $habitualDisplayDates,
+                'assignableHabitualWorkers' => $assignableHabitualWorkers,
+                'habitualEffectiveDateMin' => $habitualEffectiveDateMin,
+                'habitualEffectiveDateMax' => $habitualEffectiveDateMax,
+                'templates' => array_values($templates), 'templateCatalogAvailable' => $templates !== [],
+                'assignableWorkers' => $assignableWorkers, 'assignableDates' => $assignableDates,
+                'timezone' => $timezone, 'coverage' => $coverage,
                 'rosterCoverage' => in_array($coverage, ['ready', 'demo_fixture'], true) ? 'ready' : $coverage,
                 'matrixCoverage' => $errorMessage !== '' ? 'unavailable'
                     : (in_array($coverage, ['ready', 'demo_fixture'], true) ? 'ready' : 'partial'),
                 'rosterMessage' => $rosterMessage, 'errorMessage' => $errorMessage, 'feedback' => $feedback,
-                'canAssign' => $canAssign, 'canEditSchedules' => $canEditSchedules, 'demoMode' => $demoMode,
+                'canAssign' => $canAssign, 'canEditSchedules' => $canEditSchedules,
+                'canEditHabitual' => $canEditHabitual, 'demoMode' => $demoMode,
+                'explicitPeriodRequested' => $explicitPeriodRequested,
                 'legalReference' => $legalReference,
                 'dailyLimits' => \App\Services\ChecadorLaborPolicy::generalDailyReferences(),
-                'links' => [],
-                'scripts' => ['/assets/js/core/module-station-selector.js', '/assets/js/departamento-operativo/2-recursos-humanos/checador.module-station.init.js?v=20261021-1', '/assets/js/departamento-operativo/2-recursos-humanos/checador.schedule-template.init.js', '/assets/js/departamento-operativo/2-recursos-humanos/checador.habitual-schedule.init.js?v=20261201-9', '/assets/js/departamento-operativo/2-recursos-humanos/checador.schedule-week-ui.init.js'],
+                'links' => ['/assets/css/departamento-operativo/2-recursos-humanos/checador-schedule-calendar.css?v=20261211-1'],
+                'scripts' => ['/assets/js/core/module-station-selector.js', '/assets/js/departamento-operativo/2-recursos-humanos/checador.module-station.init.js?v=20261021-1', '/assets/js/departamento-operativo/2-recursos-humanos/checador.habitual-role-batch.init.js?v=20261211-1', '/assets/js/departamento-operativo/2-recursos-humanos/checador.schedule-change.init.js?v=20261211-1', '/assets/js/departamento-operativo/2-recursos-humanos/checador.schedule-week-ui.init.js?v=20261210-7', '/assets/js/departamento-operativo/2-recursos-humanos/checador.schedule-rotation-preview.init.js?v=20261210-2', '/assets/js/departamento-operativo/2-recursos-humanos/checador.role-period-review.init.js?v=20261210-1'],
                 'help' => false, 'moduleStationKey' => ChecadorAccessService::MODULE_KEY,
-            ],
-            'departamento-operativo'
-        );
+            ];
+        if ($partialResponse) {
+            ob_start();
+            View::renderPartial('departamento-operativo/2-recursos-humanos/checador/schedule-week', $viewData);
+            $html = (string) ob_get_clean();
+            JsonResponse::send([
+                'success' => true,
+                'html' => $html,
+                'context' => [
+                    'workplace_id' => $workplaceId,
+                    'period_year' => (int) ($period['year'] ?? 0),
+                    'period_number' => (int) ($period['number'] ?? 0),
+                    'date_block' => $selectedDateBlock ?? 1,
+                    'calendar_view' => $calendarView, 'calendar_year' => $calendarYear,
+                    'calendar_month' => $calendarMonth, 'calendar_page' => $calendarPage,
+                    'calendar_page_size' => $calendarPageSize,
+                ],
+            ], 200, ['Cache-Control' => 'private, no-store']);
+        }
+        View::render('departamento-operativo/2-recursos-humanos/checador/schedule-week', $viewData, 'departamento-operativo');
+    }
+
+    /** Read a whole station role in Monday-grouped batches before the operator edits it. */
+    public function habitualRoleBatchReadback(): void
+    {
+        $input = Request::all();
+        $deny = static function (string $code, string $message, int $status): never {
+            JsonResponse::send(['ok' => false, 'code' => $code, 'message' => $message], $status, ['Cache-Control' => 'private, no-store']);
+        };
+        if (!CsrfToken::validate(is_string($input['_csrf_token'] ?? null) ? trim($input['_csrf_token']) : '')) {
+            $deny('csrf_invalid', 'Actualiza la página antes de consultar el rol vigente.', 419);
+        }
+        $allowedKeys = ['_csrf_token', 'workplace_id', 'period_year', 'period_number', 'period_start', 'period_end', 'workers'];
+        if (array_diff(array_keys($input), $allowedKeys) !== []) $deny('invalid_request', 'La consulta contiene datos no admitidos.', 422);
+        $user = Auth::user();
+        $rawWorkplaceId = self::positiveInteger($input['workplace_id'] ?? null);
+        $workplaceId = $this->requestWorkplaceId($input);
+        if ($user === null) $deny('unauthenticated', 'La sesión ya no es válida.', 401);
+        if ($workplaceId === null || $rawWorkplaceId !== $workplaceId
+            || !(ChecadorAccessService::authorizeScheduling($workplaceId, 'editar')['allowed'] ?? false)) {
+            $deny('permission_denied', 'No tienes autorización para consultar el rol de esta localidad.', 403);
+        }
+        $year = self::positiveInteger($input['period_year'] ?? null);
+        $number = self::positiveInteger($input['period_number'] ?? null);
+        $periodStart = is_string($input['period_start'] ?? null) ? trim($input['period_start']) : '';
+        $periodEnd = is_string($input['period_end'] ?? null) ? trim($input['period_end']) : '';
+        $workerInput = $input['workers'] ?? null;
+        $period = $year !== null && $number !== null
+            ? \App\Services\ChecadorPayrollPeriodService::byNumber($workplaceId, $year, $number) : null;
+        if (!is_array($period) || (string) ($period['start_date'] ?? '') !== $periodStart
+            || (string) ($period['end_date'] ?? '') !== $periodEnd || !is_array($workerInput)
+            || $workerInput === [] || count($workerInput) > \App\Services\ChecadorAttendanceRosterService::MAX_ROSTER_ROWS) {
+            $deny('invalid_request', 'El periodo o la lista de trabajadores no es válida.', 422);
+        }
+        $weekdays = ['LUNES', 'MARTES', 'MIERCOLES', 'JUEVES', 'VIERNES', 'SABADO', 'DOMINGO'];
+        $workerStarts = [];
+        $groups = [];
+        foreach ($workerInput as $entry) {
+            if (!is_array($entry)) $deny('invalid_request', 'Revisa la lista de trabajadores.', 422);
+            $workerId = self::positiveInteger($entry['worker_id'] ?? null);
+            $start = is_string($entry['effective_start_date'] ?? null) ? trim($entry['effective_start_date']) : '';
+            if ($workerId === null || isset($workerStarts[$workerId]) || !self::isCivilDate($start)
+                || $start < $periodStart || $start > $periodEnd) {
+                $deny('invalid_request', 'Cada trabajador debe tener una fecha de inicio única dentro del periodo.', 422);
+            }
+            $workerStarts[$workerId] = $start;
+            foreach ($weekdays as $weekday) {
+                $date = \App\Services\ChecadorWeeklyScheduleService::firstWeekdayOnOrAfter($weekday, $start);
+                $monday = $date === null ? null : \App\Services\ChecadorWeeklyScheduleService::monday($date);
+                if ($date === null || $monday === null) $deny('invalid_request', 'No se pudieron resolver las fechas semanales.', 422);
+                $groups[$monday]['dates'][$date] = true;
+                $groups[$monday]['worker_ids'][$workerId] = true;
+            }
+        }
+        if (ChecadorDailyReadService::demoModeEnabled()) {
+            $deny('demo_mode', 'La demostración no consulta roles operativos.', 403);
+        }
+
+        try {
+            $reader = new \App\Services\ChecadorWeeklyScheduleSqlReadService();
+            $rosterService = new \App\Services\ChecadorAttendanceRosterService();
+            $rosterByWeek = [];
+            $assignmentsByWeek = [];
+            foreach ($groups as $monday => $group) {
+                $firstDate = (string) array_key_first($group['dates']);
+                $timezone = $reader->timezoneForDate($workplaceId, $firstDate) ?? '';
+                if (!\App\Services\ChecadorOperationalPeriod::isIanaTimezone($timezone)) {
+                    $deny('timezone_unresolved', 'No se confirmó la zona horaria efectiva del periodo.', 502);
+                }
+                $roster = $rosterService->workersForScheduleWeek($workplaceId, (string) $monday, $timezone, false);
+                if (!in_array((string) ($roster['status'] ?? ''), ['ready', 'partial', 'demo_fixture'], true)) {
+                    $deny('roster_unavailable', 'No se pudo confirmar el padrón autorizado para precargar los roles.', 502);
+                }
+                $requestedIds = array_fill_keys(array_map('intval', array_keys($group['worker_ids'])), true);
+                $matchingWorkers = [];
+                foreach ($roster['workers'] ?? [] as $rosterWorker) {
+                    $id = (int) ($rosterWorker['worker_id'] ?? 0);
+                    if ($id > 0 && isset($requestedIds[$id])) $matchingWorkers[$id] = $rosterWorker;
+                }
+                $rosterByWeek[$monday] = $matchingWorkers;
+                $read = $reader->readWeek($user, $workplaceId, (string) $monday, array_values($matchingWorkers));
+                if (($read['ok'] ?? false) !== true) {
+                    $deny('assignment_read_unavailable', 'No fue posible leer las asignaciones persistidas para precargar el rol.', 502);
+                }
+                $assignmentsByWeek[$monday] = $read['data']['assignments_by_worker'] ?? [];
+            }
+
+            $workers = [];
+            foreach ($workerStarts as $workerId => $start) {
+                $dates = [];
+                $verified = [];
+                $assignments = [];
+                foreach ($weekdays as $weekday) {
+                    $date = \App\Services\ChecadorWeeklyScheduleService::firstWeekdayOnOrAfter($weekday, $start);
+                    $monday = $date === null ? '' : (\App\Services\ChecadorWeeklyScheduleService::monday($date) ?? '');
+                    $dates[$weekday] = $date;
+                    $rosterWorker = $rosterByWeek[$monday][$workerId] ?? null;
+                    $versionedDates = is_array($rosterWorker['versioned_verified_dates'] ?? null)
+                        ? $rosterWorker['versioned_verified_dates'] : [];
+                    if ($date === null || !in_array($date, $versionedDates, true)) {
+                        $assignments[$weekday] = ['verified' => false, 'assignment_id' => 0, 'template_id' => null];
+                        continue;
+                    }
+                    $verified[] = $date;
+                    $matches = array_values(array_filter($assignmentsByWeek[$monday][$workerId] ?? [], static function (array $assignment) use ($weekday, $date): bool {
+                        if (($assignment['tipo_asignacion'] ?? '') !== 'HABITUAL'
+                            || ($assignment['dia_semana'] ?? '') !== $weekday
+                            || (string) ($assignment['valido_desde'] ?? '') > $date
+                            || (($assignment['valido_hasta'] ?? null) !== null && $date >= (string) $assignment['valido_hasta'])) return false;
+                        return (int) ($assignment['es_activo'] ?? 0) === 1
+                            || (is_string($assignment['valido_hasta'] ?? null)
+                                && (string) $assignment['valido_hasta'] > (string) ($assignment['valido_desde'] ?? ''));
+                    }));
+                    if (count($matches) > 1) {
+                        $deny('assignment_conflict', 'El historial tiene varias asignaciones habituales para una fecha; no se precargó el formulario.', 409);
+                    }
+                    $assignment = $matches[0] ?? null;
+                    $assignments[$weekday] = [
+                        'verified' => true,
+                        'assignment_id' => is_array($assignment) ? (int) ($assignment['id'] ?? 0) : 0,
+                        'template_id' => is_array($assignment) && ($assignment['id_plantilla'] ?? null) !== null
+                            ? (int) $assignment['id_plantilla'] : (is_array($assignment) ? 'REST' : null),
+                    ];
+                }
+                $workers[(int) $workerId] = [
+                    'worker_id' => (int) $workerId, 'effective_start_date' => $start,
+                    'target_dates' => $dates, 'verified_dates' => $verified, 'assignments' => $assignments,
+                    'complete' => count($verified) === 7,
+                ];
+            }
+            JsonResponse::send(['ok' => true, 'context' => [
+                'workplace_id' => $workplaceId, 'period_year' => $year, 'period_number' => $number,
+                'period_start' => $periodStart, 'period_end' => $periodEnd,
+            ], 'workers' => $workers], 200, ['Cache-Control' => 'private, no-store']);
+        } catch (\Throwable) {
+            $deny('assignment_read_unavailable', 'No se pudo completar la lectura de roles; no se habilitó el formulario.', 502);
+        }
     }
 
     /** Read the seven effective weekday occurrences from canonical SQL memberships. */
@@ -5074,11 +5528,17 @@ final class ChecadorController extends BaseController
         $rawWorkplaceId = self::positiveInteger($input['workplace_id'] ?? null);
         $weekStart = is_string($input['week_start'] ?? null) ? trim($input['week_start']) : '';
         $user = Auth::user();
+        $invalidPeriod = false;
+        if ($operation === 'create' && strtoupper((string) ($input['tipo_asignacion'] ?? '')) === 'TEMPORAL') {
+            $invalidPeriod = !self::temporaryAssignmentMatchesPeriod($workplaceId, $input);
+        }
         $result = ['ok' => false, 'error' => 'database_write_failed', 'status' => 500];
         if ($user === null) {
             $result = ['ok' => false, 'error' => 'unauthenticated', 'status' => 401];
         } elseif ($workplaceId === null || $rawWorkplaceId !== $workplaceId) {
             $result = ['ok' => false, 'error' => 'permission_denied', 'status' => 403];
+        } elseif ($invalidPeriod) {
+            $result = ['ok' => false, 'error' => 'invalid_period', 'status' => 422];
         } elseif (!in_array((string) ($input['confirm_action'] ?? ''), ['1', 'on'], true)) {
             $result = ['ok' => false, 'error' => 'confirmation_required', 'status' => 422];
         } elseif (!ChecadorDailyReadService::demoModeEnabled()) {
@@ -5108,6 +5568,7 @@ final class ChecadorController extends BaseController
             'invalid_close_date' => 'La fecha de cierre no coincide con la vigencia de la asignación.',
             'invalid_validity' => 'La vigencia solicitada no es válida.',
             'invalid_effective_date' => 'La fecha de inicio no puede ser anterior a hoy y las ocurrencias deben quedar dentro del rango consultado.',
+            'same_day_not_safe' => 'No se permiten cambios para hoy o fechas anteriores porque las jornadas o marcaciones pueden estar en proceso.',
             'timezone_unresolved' => 'No se pudo confirmar la zona horaria efectiva para la fecha solicitada.',
             'idempotency_conflict' => 'La clave de solicitud ya se usó con otros datos; vuelve a cargar el formulario.',
             'concurrent_write_busy' => 'Hay otro cambio de programación en curso. Actualiza la página antes de reintentar.',
@@ -5115,6 +5576,7 @@ final class ChecadorController extends BaseController
             'database_write_failed' => 'No fue posible guardar la programación en MariaDB; no se declara guardada.',
             'demo_mode' => 'La demostración es de consulta; no guarda asignaciones.',
             'confirmation_required' => 'Confirma la operación antes de guardar.',
+            'invalid_period' => 'La fecha seleccionada no pertenece al periodo de nómina y estación consultados. Actualiza el periodo antes de guardar.',
         ];
         $error = (string) ($result['error'] ?? 'database_write_failed');
         $message = ($result['ok'] ?? false)
@@ -5132,9 +5594,159 @@ final class ChecadorController extends BaseController
             'type' => ($result['ok'] ?? false) ? 'success' : 'warning', 'message' => $message,
             'workplace_id' => (int) ($workplaceId ?? 0), 'week_start' => $weekStart,
         ]);
-        $this->storeLegacyNavigation('checador_schedule_week_navigation',
-            $weekStart !== '' ? ['week_start' => $weekStart] : []);
+        $this->storeLegacyNavigation('checador_schedule_week_navigation', self::scheduleWeekQueryParameters($input));
         self::redirect(self::scheduleWeekHref([]));
+    }
+
+    /** A temporary write must be bound to its selected institutional period and internal Monday. */
+    private static function temporaryAssignmentMatchesPeriod(?int $workplaceId, array $input): bool
+    {
+        $year = self::positiveInteger($input['period_year'] ?? null);
+        $number = self::positiveInteger($input['period_number'] ?? null);
+        $date = is_string($input['target_date'] ?? null) ? trim($input['target_date']) : '';
+        $weekStart = is_string($input['week_start'] ?? null) ? trim($input['week_start']) : '';
+        if ($workplaceId === null || $year === null || $number === null || !self::isCivilDate($date)) return false;
+        $period = \App\Services\ChecadorPayrollPeriodService::byNumber($workplaceId, $year, $number);
+        return is_array($period)
+            && $date >= (string) ($period['start_date'] ?? '')
+            && $date <= (string) ($period['end_date'] ?? '')
+            && \App\Services\ChecadorWeeklyScheduleService::monday($date) === $weekStart;
+    }
+
+    /** Persist an initial or updated recurring role for one station in one M03 transaction. */
+    public function saveHabitualRoleBatch(): void
+    {
+        $input = Request::all();
+        $deny = static function (string $code, string $message, int $status): never {
+            JsonResponse::send(['ok' => false, 'code' => $code, 'message' => $message], $status, ['Cache-Control' => 'private, no-store']);
+        };
+        $csrf = is_string($input['_csrf_token'] ?? null) ? trim($input['_csrf_token']) : '';
+        if (!CsrfToken::validate($csrf)) $deny('csrf_invalid', 'Actualiza la página antes de guardar el rol.', 419);
+        $allowedKeys = ['_csrf_token', 'workplace_id', 'period_year', 'period_number', 'period_start', 'period_end', 'mode', 'workers', 'idempotency_key', 'confirm_action'];
+        if (array_diff(array_keys($input), $allowedKeys) !== []) $deny('invalid_request', 'La solicitud de programación contiene datos no admitidos.', 422);
+        if (!in_array((string) ($input['confirm_action'] ?? ''), ['1', 'on'], true)) {
+            $deny('confirmation_required', 'Confirma el rol antes de guardar.', 422);
+        }
+        $user = Auth::user();
+        $rawWorkplaceId = self::positiveInteger($input['workplace_id'] ?? null);
+        $workplaceId = $this->requestWorkplaceId($input);
+        $year = self::positiveInteger($input['period_year'] ?? null);
+        $number = self::positiveInteger($input['period_number'] ?? null);
+        $periodStart = is_string($input['period_start'] ?? null) ? trim($input['period_start']) : '';
+        $periodEnd = is_string($input['period_end'] ?? null) ? trim($input['period_end']) : '';
+        if ($user === null) $deny('unauthenticated', 'La sesión ya no es válida.', 401);
+        if ($workplaceId === null || $rawWorkplaceId !== $workplaceId || !is_array($input['workers'] ?? null)) {
+            $deny('permission_denied', 'No tienes permiso para programar esta localidad.', 403);
+        }
+        $period = $year !== null && $number !== null
+            ? \App\Services\ChecadorPayrollPeriodService::byNumber($workplaceId, $year, $number) : null;
+        if (!is_array($period) || (string) ($period['start_date'] ?? '') !== $periodStart
+            || (string) ($period['end_date'] ?? '') !== $periodEnd) {
+            $deny('invalid_period', 'El periodo seleccionado ya no coincide con la localidad. Actualiza la programación.', 422);
+        }
+        if (ChecadorDailyReadService::demoModeEnabled()) {
+            $deny('demo_mode', 'La demostración es de consulta; no guarda roles.', 403);
+        }
+        $result = (new \App\Services\ChecadorWeeklyScheduleSqlWriteService())->saveHabitualRoleBatch($user, $input);
+        $error = (string) ($result['error'] ?? 'database_write_failed');
+        $labels = [
+            'permission_denied' => 'No tienes permiso para modificar la programación de esta localidad.',
+            'workplace_unavailable' => 'La localidad ya no está disponible para programación.',
+            'worker_unavailable' => 'Uno de los trabajadores ya no está disponible para programación.',
+            'membership_unverified' => 'No se confirmó la adscripción para todas las fechas del rol.',
+            'membership_conflict' => 'La adscripción es ambigua para una de las fechas del rol.',
+            'assignment_conflict' => 'Hay asignaciones habituales incompatibles; no se guardó el conjunto.',
+            'template_not_allowed' => 'Uno de los horarios no pertenece al catálogo autorizado de la localidad.',
+            'invalid_template_segments' => 'Uno de los horarios no tiene segmentos laborales válidos.',
+            'invalid_validity' => 'La vigencia de una asignación no es válida.',
+            'invalid_effective_date' => 'La fecha inicial debe ser hoy o posterior y pertenecer al periodo seleccionado.',
+            'same_day_not_safe' => 'No se permiten cambios para hoy o fechas anteriores porque las jornadas o marcaciones pueden estar en proceso.',
+            'journey_already_materialized' => 'Ya existe una jornada persistida para una de las fechas; no se modificó el horario.',
+            'timezone_unresolved' => 'No se confirmó la zona horaria efectiva de la localidad.',
+            'stale_assignment' => 'La programación cambió desde que abriste el formulario. Actualiza la página e inténtalo de nuevo.',
+            'idempotency_conflict' => 'La solicitud ya se usó con otros datos. Actualiza la página antes de reintentar.',
+            'concurrent_write_busy' => 'Hay otro cambio de programación en curso. Espera y vuelve a cargar.',
+            'readback_mismatch', 'idempotency_readback_failed' => 'La lectura posterior no confirmó el conjunto; no se declara guardado.',
+            'audit_readback_failed' => 'El historial no confirmó el conjunto; no se declara guardado.',
+            'database_write_failed' => 'No fue posible guardar el rol completo en MariaDB; no se declara modificado.',
+            'invalid_request' => 'Revisa los trabajadores, fechas y horarios seleccionados.',
+        ];
+        if (($result['ok'] ?? false) !== true) {
+            $status = (int) ($result['status'] ?? 422);
+            JsonResponse::send(['ok' => false, 'code' => $error, 'message' => $labels[$error] ?? 'No fue posible guardar el rol.'], $status,
+                ['Cache-Control' => 'private, no-store']);
+        }
+        $changed = ($result['changed'] ?? false) === true;
+        JsonResponse::send([
+            'ok' => true, 'changed' => $changed, 'replayed' => ($result['replayed'] ?? false) === true,
+            'assignments' => $result['assignments'] ?? [],
+            'message' => $changed
+                ? 'El rol habitual quedó guardado y confirmado mediante lectura posterior.'
+                : 'La programación ya coincidía; no se crearon asignaciones repetidas.',
+        ], 200, ['Cache-Control' => 'private, no-store']);
+    }
+
+    /** Confirm the server-read habitual role without changing assignments. */
+    public function confirmRolePeriodReview(): void
+    {
+        $input = Request::all();
+        $deny = static function (string $code, string $message, int $status): never {
+            JsonResponse::send(['ok' => false, 'code' => $code, 'message' => $message], $status, ['Cache-Control' => 'private, no-store']);
+        };
+        if (!CsrfToken::validate(is_string($input['_csrf_token'] ?? null) ? trim($input['_csrf_token']) : '')) {
+            $deny('csrf_invalid', 'Actualiza la página antes de confirmar la revisión.', 419);
+        }
+        $allowedKeys = ['_csrf_token', 'workplace_id', 'period_year', 'period_number', 'period_start', 'period_end', 'cadence', 'idempotency_key', 'confirm_action'];
+        if (array_diff(array_keys($input), $allowedKeys) !== []) {
+            $deny('invalid_request', 'La confirmación no admite snapshots ni datos de programación del navegador.', 422);
+        }
+        if (!in_array((string) ($input['confirm_action'] ?? ''), ['1', 'on'], true)) {
+            $deny('confirmation_required', 'Confirma que revisaste la programación mostrada.', 422);
+        }
+        $user = Auth::user();
+        $rawWorkplaceId = self::positiveInteger($input['workplace_id'] ?? null);
+        $workplaceId = $this->requestWorkplaceId($input);
+        if ($user === null) $deny('unauthenticated', 'La sesión ya no es válida.', 401);
+        if ($rawWorkplaceId === null || $workplaceId === null || $rawWorkplaceId !== $workplaceId) {
+            $deny('permission_denied', 'No tienes autorización para revisar esta localidad.', 403);
+        }
+
+        $result = (new ChecadorPeriodRoleReviewSqlService())->confirmPeriodReview($user, [
+            'workplace_id' => $workplaceId,
+            'period_year' => $input['period_year'] ?? null,
+            'period_number' => $input['period_number'] ?? null,
+            'period_start' => $input['period_start'] ?? null,
+            'period_end' => $input['period_end'] ?? null,
+            'cadence' => $input['cadence'] ?? null,
+            'idempotency_key' => $input['idempotency_key'] ?? null,
+        ]);
+        if (($result['ok'] ?? false) !== true) {
+            $error = (string) ($result['error'] ?? 'database_write_failed');
+            $messages = [
+                'permission_denied' => 'La revisión sólo está disponible para un Encargado activo con acceso a esta localidad.',
+                'invalid_request' => 'El periodo o la solicitud no son válidos. Actualiza la programación.',
+                'invalid_period' => 'El periodo ya no coincide con la configuración vigente. Actualiza la programación.',
+                'membership_unverified' => 'No se pudo verificar el padrón y sus adscripciones para todo el periodo; no se registró la revisión.',
+                'schedule_unavailable' => 'No se pudo leer una programación completa y vigente; no se registró la revisión.',
+                'snapshot_unavailable' => 'No se pudo preparar una lectura verificable del rol; no se registró la revisión.',
+                'concurrent_write_busy' => 'Hay un cambio de programación en curso. Espera y vuelve a intentar.',
+                'idempotency_conflict' => 'Esta solicitud ya se utilizó con otro periodo. Actualiza la página antes de reintentar.',
+                'readback_mismatch' => 'La lectura posterior no confirmó la revisión; no se declara registrada.',
+                'database_write_failed' => 'No se pudo registrar la revisión en el almacenamiento local.',
+            ];
+            $status = (int) ($result['status'] ?? 422);
+            $deny($error, $messages[$error] ?? 'No fue posible confirmar la revisión.', $status);
+        }
+        $message = ($result['already_current'] ?? false) === true
+            ? 'La programación actual ya cuenta con una confirmación vigente.'
+            : (($result['replayed'] ?? false) === true
+                ? 'La revisión ya estaba registrada.'
+                : 'La revisión del rol quedó confirmada. No se modificaron horarios.');
+        JsonResponse::send([
+            'ok' => true,
+            'revision' => (int) ($result['revision'] ?? 0),
+            'message' => $message,
+        ], 200, ['Cache-Control' => 'private, no-store']);
     }
 
     public function createScheduleAssignment(): void
@@ -5155,6 +5767,69 @@ final class ChecadorController extends BaseController
     {
         $input = Request::all();
         $this->handleM03SqlWrite('replace', $input);
+    }
+
+    /** Save a date-range temporary assignment through the existing gated M03 writer. */
+    public function createTemporaryScheduleRange(): void
+    {
+        $input = Request::all();
+        $deny = static function (string $code, string $message, int $status): never {
+            JsonResponse::send(['ok' => false, 'code' => $code, 'message' => $message], $status,
+                ['Cache-Control' => 'private, no-store']);
+        };
+        if (!CsrfToken::validate(is_string($input['_csrf_token'] ?? null) ? trim($input['_csrf_token']) : '')) {
+            $deny('csrf_invalid', 'La sesión venció. Actualiza la página antes de guardar.', 419);
+        }
+        $allowed = ['_csrf_token', 'workplace_id', 'worker_id', 'start_date', 'end_date', 'template_id',
+            'preserve_habitual_rests', 'temporary_rest_weekdays', 'motivo', 'idempotency_key', 'confirm_action'];
+        if (array_diff(array_keys($input), $allowed) !== []) {
+            $deny('invalid_request', 'La solicitud de cambio temporal no es válida.', 422);
+        }
+        if (!in_array((string) ($input['confirm_action'] ?? ''), ['1', 'on'], true)) {
+            $deny('confirmation_required', 'Confirma el cambio temporal antes de guardar.', 422);
+        }
+        $user = Auth::user();
+        $requested = self::positiveInteger($input['workplace_id'] ?? null);
+        $workplaceId = $this->requestWorkplaceId($input);
+        if ($user === null) $deny('unauthenticated', 'La sesión ya no es válida.', 401);
+        if ($requested === null || $workplaceId === null || $requested !== $workplaceId) {
+            $deny('permission_denied', 'No tienes autorización para modificar esta localidad.', 403);
+        }
+        if (ChecadorDailyReadService::demoModeEnabled()) {
+            $deny('demo_mode', 'La demostración no guarda cambios de programación.', 403);
+        }
+        $result = (new \App\Services\ChecadorWeeklyScheduleSqlWriteService())->createTemporaryRange($user, $input);
+        if (($result['ok'] ?? false) !== true) {
+            $error = (string) ($result['error'] ?? 'database_write_failed');
+            $messages = [
+                'permission_denied' => 'No tienes permiso para modificar la programación de esta localidad.',
+                'worker_unavailable' => 'El colaborador no está disponible para programación.',
+                'membership_unverified' => 'No se confirmó la adscripción del colaborador para todas las fechas.',
+                'membership_conflict' => 'La adscripción es ambigua en una o más fechas.',
+                'assignment_conflict' => 'El intervalo coincide con otro cambio o con asignaciones incompatibles; no se guardó parcialmente.',
+                'template_not_allowed' => 'El horario no pertenece al catálogo autorizado de esta localidad.',
+                'invalid_template_segments' => 'El horario seleccionado no tiene segmentos laborales válidos.',
+                'range_limit_exceeded' => 'El intervalo máximo es de 31 días.',
+                'same_day_not_safe' => 'No se permiten cambios para hoy o fechas anteriores porque las jornadas o marcaciones pueden estar en proceso.',
+                'journey_already_materialized' => 'Ya existe una jornada dentro del intervalo o junto a sus límites; no se modificó la programación.',
+                'timezone_unresolved' => 'No se confirmó la zona horaria de la localidad para todas las fechas.',
+                'concurrent_write_busy' => 'Hay otro cambio de programación en curso. Espera y vuelve a intentar.',
+                'idempotency_conflict' => 'La solicitud ya se utilizó con otros datos. Actualiza la página antes de reintentar.',
+                'readback_mismatch', 'idempotency_readback_failed' => 'La lectura posterior no confirmó todas las fechas; no se declara guardado.',
+                'audit_readback_failed' => 'El historial no confirmó el cambio temporal completo.',
+                'database_write_failed' => 'No se pudo guardar el intervalo completo; no se declara modificado.',
+                'invalid_request' => 'Revisa el colaborador, el horario y las fechas seleccionadas.',
+            ];
+            $deny($error, $messages[$error] ?? 'No fue posible guardar el cambio temporal.', (int) ($result['status'] ?? 422));
+        }
+        $changed = ($result['changed'] ?? false) === true;
+        JsonResponse::send([
+            'ok' => true, 'changed' => $changed, 'replayed' => ($result['replayed'] ?? false) === true,
+            'assignments' => $result['assignments'] ?? [],
+            'message' => $changed
+                ? 'El cambio temporal quedó guardado para todo el intervalo y se confirmó mediante lectura posterior.'
+                : 'El horario habitual ya incluye esos descansos; no se duplicaron asignaciones.',
+        ], 200, ['Cache-Control' => 'private, no-store']);
     }
 
     /** Create one immutable version-1 template through the authorized V2 contract. */
@@ -7353,16 +8028,66 @@ final class ChecadorController extends BaseController
         return 'portal3-' . bin2hex(random_bytes(24));
     }
 
-    /** Return only a valid Monday filter; workplace context stays session-authoritative. */
+    /** Return canonical payroll-period navigation, a bounded month view, or a legacy Monday filter. */
     private static function scheduleWeekQueryParameters(array $query): array
     {
+        $dateBlock = null;
+        if (array_key_exists('date_block', $query)) {
+            $dateBlock = self::positiveInteger($query['date_block']);
+            if ($dateBlock === null || $dateBlock > 3) return ['period_year' => '0', 'period_number' => '0'];
+        }
+        if (array_key_exists('period_year', $query) || array_key_exists('period_number', $query)) {
+            $year = self::positiveInteger($query['period_year'] ?? null);
+            $number = self::positiveInteger($query['period_number'] ?? null);
+            if ($year === null || $number === null || $year > 9998 || $number > 53) {
+                return ['period_year' => '0', 'period_number' => '0'];
+            }
+            $safe = ['period_year' => (string) $year, 'period_number' => (string) $number];
+            if ($dateBlock !== null) $safe['date_block'] = (string) $dateBlock;
+            return array_merge($safe, self::scheduleCalendarParameters($query));
+        }
         $weekStart = $query['week_start'] ?? null;
+        if ($dateBlock !== null && !is_string($weekStart)) {
+            return ['period_year' => '0', 'period_number' => '0'];
+        }
         if (!is_string($weekStart)
             || !self::isCivilDate($weekStart)
             || \App\Services\ChecadorWeeklyScheduleService::monday($weekStart) !== $weekStart) {
-            return [];
+            $calendar = self::scheduleCalendarParameters($query);
+            return ($calendar['calendar_view'] ?? '') === 'month' ? $calendar : [];
         }
-        return ['week_start' => $weekStart];
+        $safe = ['week_start' => $weekStart];
+        if ($dateBlock !== null) $safe['date_block'] = (string) $dateBlock;
+        return array_merge($safe, self::scheduleCalendarParameters($query));
+    }
+
+    /** Validate bounded calendar navigation; a monthly view never changes payroll cadence. */
+    private static function scheduleCalendarParameters(array $query): array
+    {
+        if (($query['calendar_view'] ?? '') !== 'month') return [];
+        $year = self::positiveInteger($query['calendar_year'] ?? null);
+        $month = self::positiveInteger($query['calendar_month'] ?? null);
+        $page = self::positiveInteger($query['calendar_page'] ?? 1);
+        $pageSize = self::positiveInteger($query['calendar_page_size'] ?? 7);
+        if ($year === null || $year > 9998 || $month === null || $month > 12 || $page === null || $page > 7
+            || !in_array($pageSize, [5, 7], true)) return [];
+        return [
+            'calendar_view' => 'month', 'calendar_year' => (string) $year, 'calendar_month' => (string) $month,
+            'calendar_page' => (string) $page, 'calendar_page_size' => (string) $pageSize,
+        ];
+    }
+
+    private static function selectedPayrollPresentationBlock(?array $period, ?int $requested, string $todayLocal): ?int
+    {
+        if ($period === null) return 1;
+        $blocks = ($period['type'] ?? '') === 'fortnight'
+            ? \App\Services\ChecadorPayrollPeriodService::presentationBlocks($period)
+            : [['index' => 1, 'dates' => $period['dates'] ?? []]];
+        if ($blocks === []) return null;
+        if ($requested !== null) {
+            return $requested >= 1 && $requested <= count($blocks) ? $requested : null;
+        }
+        return \App\Services\ChecadorPayrollPeriodService::blockIndexForDate($blocks, $todayLocal) ?? 1;
     }
 
     /** Return the station-scoped roster only when V2 resolves its local date and timezone. */

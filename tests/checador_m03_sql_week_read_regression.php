@@ -35,6 +35,7 @@ Capsule::schema()->create('op_rh_v2_turnos_asignaciones', static function (Bluep
     $table->unsignedInteger('id_plantilla')->nullable(); $table->string('tipo_asignacion');
     $table->string('dia_semana'); $table->date('valido_desde'); $table->date('valido_hasta')->nullable();
     $table->integer('es_activo'); $table->dateTime('registrado_at_utc')->nullable(); $table->string('motivo')->nullable();
+    $table->integer('id_cobertura_version')->nullable();
 });
 Capsule::schema()->create('op_rh_v2_shift_template_station_lineage', static function (Blueprint $table): void {
     $table->increments('id'); $table->integer('id_estacion');
@@ -80,6 +81,8 @@ $assert(($data['ok'] ?? false) && count($templates) === 1 && ($templates[0]['id'
     'Autolavado catalog is station-scoped and selects the latest active version, without global templates');
 $assert(count($assignments) === 1 && ($assignments[0]['id_estacion'] ?? 0) === 9,
     'M03 assignment rows are filtered by the selected canonical locality; Palo Solo row is excluded');
+$assert(array_key_exists('id_cobertura_version', $assignments[0] ?? []) && $assignments[0]['id_cobertura_version'] === null,
+    'weekly schedule facts retain the existing coverage-revision link for exact M03 snapshots');
 $assert(($data['data']['templates_by_id'][3]['segmentos'][0]['dia_offset_fin'] ?? null) === 1,
     'historical referenced template keeps its persisted overnight version and segments');
 $assert($reader->timezoneForDate(9, '2026-11-16') === 'America/Mexico_City',

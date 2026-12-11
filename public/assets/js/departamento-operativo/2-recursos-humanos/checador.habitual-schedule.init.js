@@ -15,6 +15,7 @@ document.addEventListener('alpine:init', () => {
     };
     const assignmentErrorMessage = (code) => assignmentErrorMessages[String(code || '')] || '';
     const scheduleModalSelectors = [
+        '#habitual-role-batch-modal',
         '#habitual-schedule-assignment-modal',
         '#habitual-schedule-replacement-modal',
         '#temporary-schedule-assignment-modal',
@@ -277,6 +278,11 @@ document.addEventListener('alpine:init', () => {
                 const seed = String(payload.get('idempotency_seed') || '');
                 const workerId = String(payload.get('worker_id') || '');
                 const targetDate = String(payload.get('target_date') || '');
+                const selectedCivilDate = new Date(`${targetDate}T00:00:00Z`);
+                if (Number.isNaN(selectedCivilDate.getTime())) throw new Error('Selecciona una fecha laboral válida.');
+                const daysFromMonday = (selectedCivilDate.getUTCDay() + 6) % 7;
+                selectedCivilDate.setUTCDate(selectedCivilDate.getUTCDate() - daysFromMonday);
+                payload.set('week_start', selectedCivilDate.toISOString().slice(0, 10));
                 payload.set('idempotency_key', `${seed}:${workerId}:${targetDate}`);
                 const response = await axios.post(form.action, payload, {
                     headers: { Accept: 'application/json' },

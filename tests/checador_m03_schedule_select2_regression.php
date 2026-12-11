@@ -11,9 +11,11 @@ $routes = (string) file_get_contents($root . '/routes/web.php');
 $stationNavigation = (string) file_get_contents($root . '/public/assets/js/departamento-operativo/2-recursos-humanos/checador.module-station.init.js');
 $historyView = (string) file_get_contents($root . '/app/Views/departamento-operativo/2-recursos-humanos/checador/schedule-history.php');
 $assertions = [
-    'seven habitual day selects keep their original weekday names and values' =>
-        str_contains($view, 'name="schedule[<?= htmlspecialchars($weekdayCode')
-        && str_contains($view, 'value="REST"'),
+    'approved ROL06 weekly editor renders all seven weekday selectors and an explicit rest value' =>
+        str_contains($view, 'data-change-weekday="<?= $weekday ?>"')
+        && str_contains($view, 'option value="REST"')
+        && str_contains((string) file_get_contents($root . '/public/assets/js/departamento-operativo/2-recursos-humanos/checador.schedule-change.init.js'), 'data-change-weekday')
+        && str_contains((string) file_get_contents($root . '/public/assets/js/departamento-operativo/2-recursos-humanos/checador.habitual-role-batch.init.js'), 'payload.set(`workers[${index}][schedule][${weekday}]`'),
     'habitual, replacement and temporary template selects are scoped to their own Bootstrap modals' =>
         str_contains($script, "['#habitual-schedule-assignment-modal', 'select[name^=\"schedule[\"]']")
         && str_contains($script, "'#habitual-schedule-replacement-modal', '#habitual-replacement-source, #habitual-replacement-template'")
@@ -67,8 +69,9 @@ $assertions = [
     'clean schedule routes accept protected navigation POSTs and validate the CSRF token server-side' =>
         str_contains($routes, "addRoute('POST', '/recursos-humanos/checador/programacion-semanal'")
         && str_contains($routes, "addRoute('POST', '/recursos-humanos/checador/horarios-turnos'")
-        && str_contains($controller, 'private function scheduleNavigationPost(array $allowedFields)')
-        && str_contains($controller, 'CsrfToken::validate($token)'),
+        && str_contains($controller, 'public function scheduleWeek(): void')
+        && str_contains($controller, 'CsrfToken::validate($csrf)')
+        && str_contains($controller, 'storeChecadorNavigationState(Request::uri(), $query)'),
     'history view keeps its selected worker/date in a protected POST and emits only clean navigation hrefs' =>
         str_contains($historyView, '$returnHref = \'/departamento-operativo/recursos-humanos/checador/asistencia\'')
         && str_contains($historyView, '$historyHref = \'/departamento-operativo/recursos-humanos/checador/horarios-turnos\'')

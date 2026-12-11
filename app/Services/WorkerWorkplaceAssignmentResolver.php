@@ -24,17 +24,38 @@ final class WorkerWorkplaceAssignmentResolver
     /** @return array{status:string,worker_id:int,effective_at_utc:string,recorded_as_of_utc:string,assignments:list<array<string,mixed>>} */
     public function resolveAssignments(int $workerId, string $effectiveInstant, ?string $recordedAt = null): array
     {
+        $resolved = $this->resolveAssignmentsForInstants($workerId, [$effectiveInstant], $recordedAt);
+        return $resolved[0] ?? $this->result('DATA_INVALID', $workerId, '', '', []);
+    }
+
+    /**
+     * Resolve several effective dates against one immutable read of the
+     * worker's version history. This keeps the same per-instant semantics while
+     * avoiding repeated worker/version SQL reads inside a single request.
+     *
+     * @param list<string> $effectiveInstants
+     * @return list<array{status:string,worker_id:int,effective_at_utc:string,recorded_as_of_utc:string,assignments:list<array<string,mixed>>}>
+     */
+    public function resolveAssignmentsForInstants(int $workerId, array $effectiveInstants, ?string $recordedAt = null): array
+    {
+        if ($effectiveInstants === []) return [];
         try {
-            $effectiveAtUtc = WorkplaceTimezoneTimestamp::normalize($effectiveInstant);
+            $effectiveAtUtcList = array_map(
+                static fn(mixed $instant): string => WorkplaceTimezoneTimestamp::normalize(is_string($instant) ? $instant : ''),
+                $effectiveInstants
+            );
             $recordedAsOfUtc = $recordedAt === null
                 ? ($this->clock)()->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s.u')
                 : WorkplaceTimezoneTimestamp::normalize($recordedAt);
         } catch (Throwable) {
-            return $this->result('DATA_INVALID', $workerId, '', '', []);
+            return array_map(static fn(): array => [
+                'status' => 'DATA_INVALID', 'worker_id' => $workerId, 'effective_at_utc' => '',
+                'recorded_as_of_utc' => '', 'assignments' => [],
+            ], $effectiveInstants);
         }
 
         if ($workerId <= 0 || !RhPersonal::query()->whereKey($workerId)->exists()) {
-            return $this->result('DATA_INVALID', $workerId, $effectiveAtUtc, $recordedAsOfUtc, []);
+            return array_map(fn(string $instant): array => $this->result('DATA_INVALID', $workerId, $instant, $recordedAsOfUtc, []), $effectiveAtUtcList);
         }
 
         $rows = RhPersonalLocalidadVersion::query()
@@ -53,14 +74,14 @@ final class WorkerWorkplaceAssignmentResolver
                 if (!isset($supersededIds[$targetId])) {
                     $supersededIds[$targetId] = $id;
                 } else {
-                    return $this->result('DATA_INVALID', $workerId, $effectiveAtUtc, $recordedAsOfUtc, []);
+                    return array_map(fn(string $instant): array => $this->result('DATA_INVALID', $workerId, $instant, $recordedAsOfUtc, []), $effectiveAtUtcList);
                 }
             }
         }
 
         foreach ($supersededIds as $targetId => $_successorId) {
             if (!isset($byId[$targetId])) {
-                return $this->result('DATA_INVALID', $workerId, $effectiveAtUtc, $recordedAsOfUtc, []);
+                return array_map(fn(string $instant): array => $this->result('DATA_INVALID', $workerId, $instant, $recordedAsOfUtc, []), $effectiveAtUtcList);
             }
         }
 
@@ -71,7 +92,7 @@ final class WorkerWorkplaceAssignmentResolver
             }
             $workplaceId = (int)$row->workplace_id;
             if ($workplaceId <= 0) {
-                return $this->result('DATA_INVALID', $workerId, $effectiveAtUtc, $recordedAsOfUtc, []);
+                return array_map(fn(string $instant): array => $this->result('DATA_INVALID', $workerId, $instant, $recordedAsOfUtc, []), $effectiveAtUtcList);
             }
 
             try {
@@ -80,16 +101,16 @@ final class WorkerWorkplaceAssignmentResolver
                     ? null
                     : WorkplaceTimezoneTimestamp::normalize(self::databaseTimestamp((string)$row->valid_to_utc));
             } catch (Throwable) {
-                return $this->result('DATA_INVALID', $workerId, $effectiveAtUtc, $recordedAsOfUtc, []);
+                return array_map(fn(string $instant): array => $this->result('DATA_INVALID', $workerId, $instant, $recordedAsOfUtc, []), $effectiveAtUtcList);
             }
             if ($to !== null && $to <= $from) {
-                return $this->result('DATA_INVALID', $workerId, $effectiveAtUtc, $recordedAsOfUtc, []);
+                return array_map(fn(string $instant): array => $this->result('DATA_INVALID', $workerId, $instant, $recordedAsOfUtc, []), $effectiveAtUtcList);
             }
 
             try {
                 $recordedAt = self::databaseTimestamp((string)$row->recorded_at_utc);
             } catch (Throwable) {
-                return $this->result('DATA_INVALID', $workerId, $effectiveAtUtc, $recordedAsOfUtc, []);
+                return array_map(fn(string $instant): array => $this->result('DATA_INVALID', $workerId, $instant, $recordedAsOfUtc, []), $effectiveAtUtcList);
             }
 
             $active[] = [
@@ -114,27 +135,29 @@ final class WorkerWorkplaceAssignmentResolver
                         $active[$j]['valid_from_utc'],
                         $active[$j]['valid_to_utc']
                     )) {
-                    return $this->result('DATA_INVALID', $workerId, $effectiveAtUtc, $recordedAsOfUtc, []);
+                    return array_map(fn(string $instant): array => $this->result('DATA_INVALID', $workerId, $instant, $recordedAsOfUtc, []), $effectiveAtUtcList);
                 }
             }
         }
 
-        $assignments = array_values(array_filter(
-            $active,
-            static fn(array $row): bool => $row['valid_from_utc'] <= $effectiveAtUtc
-                && ($row['valid_to_utc'] === null || $effectiveAtUtc < $row['valid_to_utc'])
-        ));
-        usort($assignments, static fn(array $a, array $b): int =>
-            [$a['workplace_id'], $a['valid_from_utc'], $a['id']] <=> [$b['workplace_id'], $b['valid_from_utc'], $b['id']]
-        );
-
-        $status = match (count($assignments)) {
-            0 => 'RESOLVED_NONE',
-            1 => 'RESOLVED_SINGLE',
-            default => 'RESOLVED_MULTIPLE',
-        };
-
-        return $this->result($status, $workerId, $effectiveAtUtc, $recordedAsOfUtc, $assignments);
+        $results = [];
+        foreach ($effectiveAtUtcList as $effectiveAtUtc) {
+            $assignments = array_values(array_filter(
+                $active,
+                static fn(array $row): bool => $row['valid_from_utc'] <= $effectiveAtUtc
+                    && ($row['valid_to_utc'] === null || $effectiveAtUtc < $row['valid_to_utc'])
+            ));
+            usort($assignments, static fn(array $a, array $b): int =>
+                [$a['workplace_id'], $a['valid_from_utc'], $a['id']] <=> [$b['workplace_id'], $b['valid_from_utc'], $b['id']]
+            );
+            $status = match (count($assignments)) {
+                0 => 'RESOLVED_NONE',
+                1 => 'RESOLVED_SINGLE',
+                default => 'RESOLVED_MULTIPLE',
+            };
+            $results[] = $this->result($status, $workerId, $effectiveAtUtc, $recordedAsOfUtc, $assignments);
+        }
+        return $results;
     }
 
     /** @return array{status:string,worker_id:int,effective_at_utc:string,recorded_as_of_utc:string,assignments:list<array<string,mixed>>} */

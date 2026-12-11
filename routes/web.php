@@ -654,6 +654,8 @@ $r->addRoute('POST', '/recursos-humanos/checador/rol-comodines/coberturas/{cover
 $r->addRoute('POST', '/recursos-humanos/checador/rol-comodines/coberturas/{coverageUuid:[A-Za-z0-9-]{1,64}}/cancelar', Route::auth(['ChecadorComodinesController', 'cancelCoverage']));
 $r->addRoute('GET', '/recursos-humanos/checador/programacion-semanal', Route::auth(['ChecadorController', 'scheduleWeek']));
 $r->addRoute('POST', '/recursos-humanos/checador/programacion-semanal', Route::auth(['ChecadorController', 'scheduleWeek']));
+$r->addRoute('POST', '/recursos-humanos/checador/programacion-semanal/rotacion/preview', Route::auth(['ChecadorController', 'scheduleRotationPreview']));
+$r->addRoute('POST', '/recursos-humanos/checador/programacion-semanal/rotacion/confirmar', Route::auth(['ChecadorController', 'scheduleRotationConfirm']));
 $r->addRoute('POST', '/recursos-humanos/checador/horarios-turnos', Route::auth(['ChecadorController', 'scheduleHistory']));
 $r->addRoute('GET', '/recursos-humanos/checador/asistencia', Route::auth(['ChecadorController', 'dailyAttendance']));
 $r->addRoute('GET', '/recursos-humanos/checador/asistencia-semanal', Route::auth(['ChecadorController', 'weeklyAttendance']));
@@ -689,7 +691,11 @@ $r->addRoute('POST', '/recursos-humanos/checador/configuracion/vinculacion-lecto
 $r->addRoute('POST', '/recursos-humanos/checador/configuracion/politica-asistencia', Route::auth(['ChecadorController', 'saveAttendancePolicy']));
 $r->addRoute('GET', '/recursos-humanos/checador/asignaciones/readback', Route::auth(['ChecadorController', 'habitualAssignmentReadback']));
 $r->addRoute('GET', '/recursos-humanos/checador/programacion-semanal/asignaciones/readback', Route::auth(['ChecadorController', 'habitualAssignmentReadback']));
+$r->addRoute('POST', '/recursos-humanos/checador/programacion-semanal/roles/readback', Route::auth(['ChecadorController', 'habitualRoleBatchReadback']));
 $r->addRoute('POST', '/recursos-humanos/checador/programacion-semanal/asignar', Route::auth(['ChecadorController', 'createScheduleAssignment']));
+$r->addRoute('POST', '/recursos-humanos/checador/programacion-semanal/asignaciones/temporal-rango', Route::auth(['ChecadorController', 'createTemporaryScheduleRange']));
+$r->addRoute('POST', '/recursos-humanos/checador/programacion-semanal/roles/guardar', Route::auth(['ChecadorController', 'saveHabitualRoleBatch']));
+$r->addRoute('POST', '/recursos-humanos/checador/programacion-semanal/roles/confirmar', Route::auth(['ChecadorController', 'confirmRolePeriodReview']));
 $r->addRoute('POST', '/recursos-humanos/checador/asignaciones/cerrar', Route::auth(['ChecadorController', 'closeScheduleAssignment']));
 $r->addRoute('POST', '/recursos-humanos/checador/asignaciones/reemplazar', Route::auth(['ChecadorController', 'replaceScheduleAssignment']));
 $r->addRoute('POST', '/recursos-humanos/checador/programacion-semanal/asignaciones/cerrar', Route::auth(['ChecadorController', 'closeScheduleAssignment']));

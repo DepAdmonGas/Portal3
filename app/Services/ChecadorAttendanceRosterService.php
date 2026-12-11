@@ -511,10 +511,14 @@ final class ChecadorAttendanceRosterService
                         }
                     }
                 } else {
-                    $currentMembership = $resolver->resolveAssignments(
-                        $workerId,
-                        $nowUtc->format('Y-m-d\TH:i:s.u\Z')
-                    );
+                    $membershipInstants = [$nowUtc->format('Y-m-d\TH:i:s.u\Z')];
+                    foreach ($weekDates as $day) {
+                        $membershipInstants[] = (new \DateTimeImmutable($day['date'] . ' 12:00:00', new \DateTimeZone($timezone)))
+                            ->setTimezone(new \DateTimeZone('UTC'))
+                            ->format('Y-m-d\TH:i:s.u\Z');
+                    }
+                    $membershipResults = $resolver->resolveAssignmentsForInstants($workerId, $membershipInstants);
+                    $currentMembership = $membershipResults[0] ?? ['status' => 'DATA_INVALID', 'assignments' => []];
                     if (($currentMembership['status'] ?? '') === 'DATA_INVALID') {
                         $invalidCurrentMembership = true;
                     } else {
@@ -524,11 +528,8 @@ final class ChecadorAttendanceRosterService
                             && (int) ($currentAssignments[0]['workplace_id'] ?? 0) === $workplaceId;
                     }
 
-                    foreach ($weekDates as $day) {
-                        $effectiveAt = (new \DateTimeImmutable($day['date'] . ' 12:00:00', new \DateTimeZone($timezone)))
-                            ->setTimezone(new \DateTimeZone('UTC'))
-                            ->format('Y-m-d\TH:i:s.u\Z');
-                        $membership = $resolver->resolveAssignments($workerId, $effectiveAt);
+                    foreach ($weekDates as $dayIndex => $day) {
+                        $membership = $membershipResults[$dayIndex + 1] ?? ['status' => 'DATA_INVALID', 'assignments' => []];
                         if (($membership['status'] ?? '') === 'DATA_INVALID') {
                             $invalidMembership = true;
                             $membershipGaps = true;
