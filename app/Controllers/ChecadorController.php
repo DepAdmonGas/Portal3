@@ -27,6 +27,7 @@ use App\Services\ChecadorConfigurationReadService;
 use App\Services\ChecadorOperationalPeriod;
 use App\Services\ChecadorPresentationFormatter;
 use App\Services\ChecadorPayrollComparisonReadService;
+use App\Services\ChecadorPeriodRoleReviewSqlService;
 use App\Services\ChecadorJourneySqlReadService;
 use App\Services\ChecadorAdjustmentSqlReadService;
 use App\Services\ChecadorWeeklyScheduleSqlReadService;
@@ -93,6 +94,7 @@ final class ChecadorController extends BaseController
     /** Canonical M03 route; only a valid Monday filter is retained in the URL. */
     public function scheduleWeek(): void
     {
+        $navigationStateRestored = false;
         if (Request::method() === 'POST') {
             $input = Request::all();
             $csrf = is_string($input['_csrf_token'] ?? null) ? trim($input['_csrf_token']) : '';
