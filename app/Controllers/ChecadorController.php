@@ -31,6 +31,8 @@ use App\Services\ChecadorPeriodRoleReviewSqlService;
 use App\Services\ChecadorJourneySqlReadService;
 use App\Services\ChecadorAdjustmentSqlReadService;
 use App\Services\ChecadorWeeklyScheduleSqlReadService;
+use App\Services\ChecadorScheduleRotationPreviewService;
+use App\Services\ChecadorWeeklyScheduleSqlWriteService;
 use App\Services\ChecadorWeeklyScheduleService;
 use App\Services\ChecadorWeeklyAttendanceProjection;
 use App\Services\ChecadorRawPunchReadService;
@@ -154,6 +156,124 @@ final class ChecadorController extends BaseController
             self::redirect(self::scheduleWeekHref($query));
         }
         $this->renderDashboardWorkspace('schedule-week', false, Request::method() === 'POST' ? $query : null);
+    }
+
+    /** Create a session-bound, finite M03 rotation proposal. */
+    public function scheduleRotationPreview(): void
+    {
+        $input = Request::all();
+        $csrf = is_string($input['_csrf_token'] ?? null) ? trim($input['_csrf_token'])
+            : trim((string) ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? ''));
+        if (!CsrfToken::validate($csrf)) {
+            JsonResponse::send(['ok' => false, 'code' => 'csrf_invalid', 'message' => 'Actualiza la página antes de generar la vista previa.'], 419, ['Cache-Control' => 'private, no-store']);
+        }
+        $allowed = ['_csrf_token', 'workplace_id', 'start_date', 'mode', 'horizon', 'worker_ids', 'sequence', 'group_offset', 'worker_offsets', 'reason'];
+        if (array_diff(array_keys($input), $allowed) !== []) {
+            JsonResponse::send(['ok' => false, 'code' => 'invalid_request', 'message' => 'Los datos de la rotación no son válidos.'], 422, ['Cache-Control' => 'private, no-store']);
+        }
+        $user = Auth::user();
+        $workplaceId = self::positiveInteger($input['workplace_id'] ?? null);
+        if ($user === null) {
+            JsonResponse::send(['ok' => false, 'code' => 'unauthenticated', 'message' => 'La sesión ya no es válida.'], 401, ['Cache-Control' => 'private, no-store']);
+        }
+        if ($workplaceId === null || !(ChecadorAccessService::authorizeScheduling($workplaceId, 'editar')['allowed'] ?? false)) {
+            JsonResponse::send(['ok' => false, 'code' => 'permission_denied', 'message' => 'No tienes permiso para preparar una rotación en esta localidad.'], 403, ['Cache-Control' => 'private, no-store']);
+        }
+        $result = (new ChecadorScheduleRotationPreviewService())->preview($user, $workplaceId, $input);
+        $status = (int) ($result['status'] ?? (($result['ok'] ?? false) ? 200 : 422));
+        unset($result['status']);
+        if (($result['ok'] ?? false) === true && is_array($result['preview'] ?? null)) {
+            $preview = &$result['preview'];
+            $fingerprint = strtolower((string) ($preview['_confirmation_fingerprint'] ?? ''));
+            if (($preview['can_confirm'] ?? false) === true && preg_match('/\A[a-f0-9]{64}\z/', $fingerprint) === 1) {
+                $token = bin2hex(random_bytes(24));
+                $now = time();
+                $stored = Session::get('checador_schedule_rotation_previews', []);
+                $stored = is_array($stored) ? $stored : [];
+                foreach ($stored as $existingToken => $state) {
+                    if (!is_array($state) || (int) ($state['expires_at'] ?? 0) <= $now) unset($stored[$existingToken]);
+                }
+                $stored[$token] = [
+                    'actor_id' => (int) $user->id,
+                    'workplace_id' => $workplaceId,
+                    'input' => array_diff_key($input, ['_csrf_token' => true]),
+                    'confirmation_fingerprint' => $fingerprint,
+                    'created_at' => $now,
+                    'expires_at' => $now + 1800,
+                ];
+                if (count($stored) > 8) $stored = array_slice($stored, -8, null, true);
+                Session::set('checador_schedule_rotation_previews', $stored);
+                $preview['confirmation_token'] = $token;
+            }
+            unset($preview['_confirmation_fingerprint'], $preview['_template_versions'], $preview['_before_assignments']);
+            unset($preview);
+        }
+        JsonResponse::send($result, $status, ['Cache-Control' => 'private, no-store']);
+    }
+
+    /** Confirm exactly one unexpired session-bound preview and commit it atomically. */
+    public function scheduleRotationConfirm(): void
+    {
+        $input = Request::all();
+        $csrf = is_string($input['_csrf_token'] ?? null) ? trim($input['_csrf_token'])
+            : trim((string) ($_SERVER['HTTP_X_CSRF_TOKEN'] ?? ''));
+        if (!CsrfToken::validate($csrf)) {
+            JsonResponse::send(['ok' => false, 'code' => 'csrf_invalid', 'message' => 'Actualiza la página antes de confirmar la programación.'], 419, ['Cache-Control' => 'private, no-store']);
+        }
+        if (array_diff(array_keys($input), ['_csrf_token', 'confirmation_token']) !== []) {
+            JsonResponse::send(['ok' => false, 'code' => 'invalid_request', 'message' => 'La confirmación no admite asignaciones ni datos adicionales del navegador.'], 422, ['Cache-Control' => 'private, no-store']);
+        }
+        $token = is_string($input['confirmation_token'] ?? null) ? strtolower(trim($input['confirmation_token'])) : '';
+        if (preg_match('/\A[a-f0-9]{48}\z/', $token) !== 1) {
+            JsonResponse::send(['ok' => false, 'code' => 'preview_token_invalid', 'message' => 'Genera una vista previa nueva antes de confirmar.'], 409, ['Cache-Control' => 'private, no-store']);
+        }
+        $user = Auth::user();
+        if ($user === null) {
+            JsonResponse::send(['ok' => false, 'code' => 'unauthenticated', 'message' => 'La sesión ya no es válida.'], 401, ['Cache-Control' => 'private, no-store']);
+        }
+        $previews = Session::get('checador_schedule_rotation_previews', []);
+        $state = is_array($previews) ? ($previews[$token] ?? null) : null;
+        if (!is_array($state) || (int) ($state['actor_id'] ?? 0) !== (int) $user->id
+            || (int) ($state['expires_at'] ?? 0) <= time() || !is_array($state['input'] ?? null)) {
+            JsonResponse::send(['ok' => false, 'code' => 'preview_token_expired', 'message' => 'La vista previa venció. Genera una nueva propuesta.'], 409, ['Cache-Control' => 'private, no-store']);
+        }
+        $workplaceId = self::positiveInteger($state['workplace_id'] ?? null);
+        if ($workplaceId === null || !(ChecadorAccessService::authorizeScheduling($workplaceId, 'editar')['allowed'] ?? false)) {
+            JsonResponse::send(['ok' => false, 'code' => 'permission_denied', 'message' => 'Tu permiso o localidad autorizada cambió; no se guardó ninguna asignación.'], 403, ['Cache-Control' => 'private, no-store']);
+        }
+        $writeInput = $state['input'];
+        $writeInput['workplace_id'] = $workplaceId;
+        $writeInput['idempotency_key'] = $token;
+        $writeInput['confirmation_fingerprint'] = (string) ($state['confirmation_fingerprint'] ?? '');
+        $result = (new ChecadorWeeklyScheduleSqlWriteService())->createRotationBatch($user, $writeInput);
+        if (($result['ok'] ?? false) !== true) {
+            $error = (string) ($result['error'] ?? 'database_write_failed');
+            $message = match ($error) {
+                'permission_denied' => 'Tu permiso efectivo ya no autoriza esta programación.',
+                'membership_unverified', 'membership_conflict', 'invalid_membership_date' => 'Cambió o no se pudo verificar la adscripción de un colaborador. Genera una vista previa nueva.',
+                'template_not_allowed', 'invalid_template_segments' => 'Cambió una plantilla M04 o dejó de estar autorizada. Genera una vista previa nueva.',
+                'preview_stale' => 'La programación, adscripción o catálogo cambió desde la vista previa. Revisa una propuesta nueva.',
+                'preview_conflict', 'assignment_conflict' => 'Hay un cambio temporal que se cruza con la rotación. No se guardó ninguna asignación.',
+                'coverage_overlap_conflict' => 'Hay una solicitud o cobertura activa en el periodo. Resuélvela antes de confirmar.',
+                'same_day_not_safe' => 'No se permiten cambios para hoy o fechas anteriores porque las jornadas o marcaciones pueden estar en proceso.',
+                'journey_already_materialized' => 'Una jornada ya fue materializada en el periodo. No se modificó.',
+                'idempotency_conflict' => 'Esta confirmación ya corresponde a otra propuesta. Genera una vista previa nueva.',
+                'idempotency_readback_failed', 'readback_mismatch', 'audit_readback_failed' => 'No se pudo verificar la lectura completa del lote. Reintenta la misma confirmación para comprobar su resultado.',
+                'concurrent_write_busy' => 'Otra operación de programación está en curso. Reintenta la misma confirmación.',
+                'm03_demo_mode_read_only' => 'La escritura de programación no está disponible en el modo de demostración.',
+                default => 'No se confirmó el lote completo. No se muestra éxito; reintenta la misma confirmación para comprobar el resultado.',
+            };
+            JsonResponse::send(['ok' => false, 'code' => $error, 'message' => $message], (int) ($result['status'] ?? 503), ['Cache-Control' => 'private, no-store']);
+        }
+        JsonResponse::send([
+            'ok' => true,
+            'message' => 'Programación guardada correctamente.',
+            'data' => [
+                'assignment_count' => count($result['assignments'] ?? []),
+                'replayed' => (bool) ($result['replayed'] ?? false),
+                'post_horizon' => $result['post_horizon'] ?? [],
+            ],
+        ], 200, ['Cache-Control' => 'private, no-store']);
     }
 
     public function weeklyAttendance(): void
