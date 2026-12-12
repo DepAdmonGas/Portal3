@@ -17,11 +17,16 @@ final class ChecadorV2PermissionService
     public const JOURNEY_READ = 'checador.jornadas.leer';
     public const ATTENDANCE_POLICY_READ = 'checador.configuracion.leer';
     public const ATTENDANCE_POLICY_EDIT = 'checador.configuracion.retardo_incidencias.editar';
+    public const INCIDENCE_AUTHORIZATION_EDIT = 'checador.configuracion.incidencias_autorizacion.editar';
     public const READER_PROFILE_READ = 'checador.configuracion.lectores.leer';
     public const READER_PROFILE_EDIT = 'checador.configuracion.lectores.editar';
     public const POSITION_CATALOG_READ = 'checador.configuracion.puestos.leer';
     public const POSITION_CATALOG_EDIT = 'checador.configuracion.puestos.editar';
     public const DEVICE_READ = 'checador-v2-dispositivos.leer';
+    public const DEVICE_LINK = 'checador.dispositivos.vincular';
+    public const DEVICE_BIOMETRIC_ADMIN = 'checador.dispositivos.biometria.administrar';
+    public const ADMIN_PIN_ISSUE = 'checador.admin_pin.emitir';
+    public const ADMIN_PIN_REVOKE = 'checador.admin_pin.revocar';
     public const COMODINES_READ = 'checador.comodines.leer';
     public const COMODINES_REQUEST = 'checador.comodines.solicitar';
     public const COMODINES_APPROVE = 'checador.comodines.aprobar';
@@ -29,10 +34,11 @@ final class ChecadorV2PermissionService
 
     private const PERMISSIONS = [
         self::SCHEDULE_READ, self::SCHEDULE_EDIT, self::TEMPLATE_ADMIN, self::STATION_TEMPLATE_ADMIN, self::JOURNEY_READ,
-        self::ATTENDANCE_POLICY_READ, self::ATTENDANCE_POLICY_EDIT,
+        self::ATTENDANCE_POLICY_READ, self::ATTENDANCE_POLICY_EDIT, self::INCIDENCE_AUTHORIZATION_EDIT,
         self::READER_PROFILE_READ, self::READER_PROFILE_EDIT,
         self::POSITION_CATALOG_READ, self::POSITION_CATALOG_EDIT,
-        self::DEVICE_READ,
+        self::DEVICE_READ, self::DEVICE_LINK, self::DEVICE_BIOMETRIC_ADMIN,
+        self::ADMIN_PIN_ISSUE, self::ADMIN_PIN_REVOKE,
         self::COMODINES_READ, self::COMODINES_REQUEST, self::COMODINES_APPROVE, self::COMODINES_CANCEL,
     ];
 
@@ -69,7 +75,7 @@ final class ChecadorV2PermissionService
         }
     }
 
-    /** Comodines is direction-only; the separate API authorization remains authoritative. */
+    /** Comodines is Dirección-only and uses Portal3's institutional grants. */
     public static function allowsComodines(int $userId, int $positionId, string $permission): bool
     {
         if ($positionId !== 13 || !in_array($permission, [

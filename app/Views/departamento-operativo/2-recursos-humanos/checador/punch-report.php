@@ -12,11 +12,42 @@ if (($sourceWorkplaceId ?? null) !== null && ($sourceWorkDate ?? '') !== '') {
 }
 $periodYear = (int) ($periodYear ?? gmdate('Y'));
 $periodMonth = (int) ($periodMonth ?? gmdate('n'));
-$periodSummaryLabel = (string) ($periodLabel ?? 'Rango personalizado (UTC)');
+$periodSummaryLabel = 'Rango seleccionado';
 if ($periodUiPreset === 'year') {
     $monthNames = [1 => 'Enero', 2 => 'Febrero', 3 => 'Marzo', 4 => 'Abril', 5 => 'Mayo', 6 => 'Junio', 7 => 'Julio', 8 => 'Agosto', 9 => 'Septiembre', 10 => 'Octubre', 11 => 'Noviembre', 12 => 'Diciembre'];
-    $periodSummaryLabel = ($monthNames[$periodMonth] ?? 'Mes') . ' ' . $periodYear . ' (UTC)';
+    $periodSummaryLabel = ($monthNames[$periodMonth] ?? 'Mes') . ' de ' . $periodYear;
+} elseif (preg_match('/\A(Semana|Quincena)\s+(\d+)\s+de\s+(\d+)/u', (string) ($periodLabel ?? ''), $periodParts) === 1) {
+    $periodSummaryLabel = $periodParts[1] . ' ' . $periodParts[2] . ' de ' . $periodParts[3];
+} else {
+    $periodSummaryLabel = match ((string) ($periodPreset ?? '')) {
+        'today' => 'Hoy',
+        'last7' => 'Últimos 7 días',
+        'month' => 'Mes actual',
+        default => $periodSummaryLabel,
+    };
 }
+$naturalCaptureRange = static function (string $start, string $end): string {
+    $parse = static function (string $date): ?array {
+        if (preg_match('/\A(\d{4})-(\d{2})-(\d{2})\z/', $date, $parts) !== 1
+            || !checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1])) return null;
+        return ['year' => (int) $parts[1], 'month' => (int) $parts[2], 'day' => (int) $parts[3]];
+    };
+    $from = $parse($start);
+    $to = $parse($end);
+    if ($from === null || $to === null || $end < $start) return '';
+    $months = [1 => 'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+    if ($from['year'] === $to['year'] && $from['month'] === $to['month']) {
+        return 'Del ' . $from['day'] . ' al ' . $to['day'] . ' de ' . $months[$to['month']] . '.';
+    }
+    $fromLabel = $from['day'] . ' de ' . $months[$from['month']];
+    $toLabel = $to['day'] . ' de ' . $months[$to['month']];
+    if ($from['year'] !== $to['year']) {
+        $fromLabel .= ' de ' . $from['year'];
+        $toLabel .= ' de ' . $to['year'];
+    }
+    return 'Del ' . $fromLabel . ' al ' . $toLabel . '.';
+};
+$captureRangeLabel = $naturalCaptureRange((string) ($fromDate ?? ''), (string) ($toDate ?? ''));
 $previousPeriodHref = null;
 try {
     $periodStartDate = \DateTimeImmutable::createFromFormat('!Y-m-d', (string) ($fromDate ?? ''), new \DateTimeZone('UTC'));
@@ -44,76 +75,291 @@ try {
 } catch (\Throwable) {
     $previousPeriodHref = null;
 }
+$startOnPunchesTab = $sourceDailyContext !== []
+    || isset($_GET['state'])
+    || ($captureMethod ?? '') !== ''
+    || ($processingStatus ?? '') !== ''
+    || ($deviceId ?? null) !== null
+    || $state === 'error'
+    || $state === 'unavailable';
 ?>
 <div class="container-fluid mt-4 mb-5">
-    <form id="punch-report-period-form" method="get" action="/departamento-operativo/recursos-humanos/checador/reporte" class="row g-2 align-items-end mb-2" data-checador-period-form>
-        <div class="col-12 col-sm-6 col-lg-3">
-            <label class="form-label mb-1" for="punch-report-period">Periodo</label>
-            <select class="form-select" id="punch-report-period" name="period">
-                <?php foreach (['today' => 'Hoy', 'last7' => 'Últimos 7 días', 'month' => 'Mes actual', 'specific' => 'Mes y año específicos', 'custom' => 'Rango personalizado'] as $value => $label): ?>
-                    <option value="<?= htmlspecialchars($value, ENT_QUOTES, 'UTF-8') ?>" <?= (($periodUiPreset ?? '') === $value || ($value === 'specific' && ($periodUiPreset ?? '') === 'year')) ? 'selected' : '' ?>><?= htmlspecialchars($label, ENT_QUOTES, 'UTF-8') ?></option>
-                <?php endforeach; ?>
-            </select>
+    <section class="card mb-3" id="checador-integral-report-section"
+        data-integral-endpoint="/departamento-operativo/recursos-humanos/checador/reporte/integral/datos"
+        data-xlsx-endpoint="/departamento-operativo/recursos-humanos/checador/reporte/exportar-xlsx"
+        data-workers-endpoint="/departamento-operativo/recursos-humanos/checador/reporte/colaboradores"
+        data-csrf-token="<?= htmlspecialchars(\App\Core\CsrfToken::token(), ENT_QUOTES, 'UTF-8') ?>"
+        data-can-download="<?= !empty($canDownload) ? '1' : '0' ?>"
+        data-auto-load="<?= ($selectedWorkplaceId ?? null) !== null ? '1' : '0' ?>"
+        aria-labelledby="punch-report-title">
+        <div class="card-header bg-primary text-white d-flex flex-wrap align-items-center gap-2 gap-md-3">
+            <span class="rounded-circle bg-white text-primary d-inline-flex align-items-center justify-content-center p-2" aria-hidden="true"><i class="ti ti-file-report fs-5"></i></span>
+            <div class="me-auto">
+                <h1 class="h5 mb-0 text-white" id="punch-report-title">Reportes de asistencia</h1>
+                <span class="small text-white-50"><?= htmlspecialchars((string) (($selectedWorkplaceName ?? '') !== '' ? $selectedWorkplaceName : 'Selecciona una estación autorizada'), ENT_QUOTES, 'UTF-8') ?></span>
+            </div>
+            <?php if (!empty($canDownload) && ($selectedWorkplaceId ?? null) !== null): ?>
+                <div class="btn-group">
+                    <button type="button" class="btn bg-white text-primary d-inline-flex align-items-center" id="integral-xlsx-corporate-btn">
+                        <i class="ti ti-file-spreadsheet me-1" aria-hidden="true"></i>Exportar Excel
+                    </button>
+                    <button type="button" class="btn bg-white text-primary dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Más opciones de exportación Excel"></button>
+                    <ul class="dropdown-menu dropdown-menu-end">
+                        <li><button type="button" class="dropdown-item" id="integral-xlsx-corporate-item"><i class="ti ti-file-spreadsheet me-1 text-primary" aria-hidden="true"></i>Excel corporativo (5 hojas)</button></li>
+                        <li><button type="button" class="dropdown-item" id="integral-xlsx-technical-item"><i class="ti ti-report-analytics me-1 text-secondary" aria-hidden="true"></i>Excel técnico detallado (7 hojas)</button></li>
+                    </ul>
+                </div>
+                <form id="integral-report-xlsx-form" method="post" action="/departamento-operativo/recursos-humanos/checador/reporte/exportar-xlsx" class="d-none">
+                    <input type="hidden" name="_csrf_token" value="<?= htmlspecialchars(\App\Core\CsrfToken::token(), ENT_QUOTES, 'UTF-8') ?>">
+                    <input type="hidden" name="format" id="integral-xlsx-format" value="corporate">
+                    <input type="hidden" name="mode" id="integral-xlsx-mode" value="weekly">
+                    <input type="hidden" name="direction" value="current">
+                    <input type="hidden" name="anchor_date" id="integral-xlsx-anchor" value="">
+                    <input type="hidden" name="from_date" id="integral-xlsx-from" value="">
+                    <input type="hidden" name="to_date" id="integral-xlsx-to" value="">
+                    <input type="hidden" name="year" id="integral-xlsx-year" value="<?= (int) date('Y') ?>">
+                    <input type="hidden" name="month" id="integral-xlsx-month" value="<?= (int) date('n') ?>">
+                    <input type="hidden" name="worker_id" id="integral-xlsx-worker" value="">
+                </form>
+            <?php endif; ?>
+            <div class="dropdown d-inline-block">
+                <button type="button" class="btn btn-light dropdown-toggle text-dark" id="punch-report-options" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Opciones del reporte"><i class="ti ti-dots-vertical fs-4" aria-hidden="true"></i></button>
+                <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="punch-report-options">
+                    <li><button type="button" class="dropdown-item pointer" data-bs-toggle="modal" data-bs-target="#punch-report-filter-modal"><i class="ti ti-search me-1" aria-hidden="true"></i>Buscar marcaciones</button></li>
+                    <?php if ($sourceDailyContext !== []): ?><li><a class="dropdown-item pointer" href="/departamento-operativo/recursos-humanos/checador/asistencia"><i class="ti ti-arrow-left me-1" aria-hidden="true"></i>Volver a Asistencia</a></li><?php endif; ?>
+                </ul>
+            </div>
         </div>
-        <div class="col-6 col-sm-3 col-lg-2 <?= ($periodUiPreset ?? '') === 'year' ? '' : 'd-none' ?>" data-period-month>
-            <label class="form-label mb-1" for="punch-report-month">Mes</label>
-            <select class="form-select" id="punch-report-month" name="month">
-                <?php foreach ([1 => 'Enero', 2 => 'Febrero', 3 => 'Marzo', 4 => 'Abril', 5 => 'Mayo', 6 => 'Junio', 7 => 'Julio', 8 => 'Agosto', 9 => 'Septiembre', 10 => 'Octubre', 11 => 'Noviembre', 12 => 'Diciembre'] as $monthValue => $monthName): ?>
-                    <option value="<?= $monthValue ?>" <?= $periodMonth === $monthValue ? 'selected' : '' ?>><?= htmlspecialchars($monthName, ENT_QUOTES, 'UTF-8') ?></option>
-                <?php endforeach; ?>
-            </select>
-        </div>
-        <div class="col-6 col-sm-3 col-lg-2 <?= ($periodUiPreset ?? '') === 'year' ? '' : 'd-none' ?>" data-period-year>
-            <label class="form-label mb-1" for="punch-report-year">Año</label>
-            <input class="form-control" type="number" id="punch-report-year" name="year" min="2000" max="<?= (int) gmdate('Y') ?>" value="<?= $periodYear ?>" inputmode="numeric">
-        </div>
-        <div class="col-12 col-sm-6 col-lg-3 punch-report-worker-field">
-            <label class="form-label mb-1" for="punch-report-worker">Colaborador</label>
-            <select class="form-select" id="punch-report-worker" name="worker_id"
-                data-search-url="/departamento-operativo/recursos-humanos/checador/reporte/colaboradores"
-                aria-describedby="punch-report-worker-help">
-                <option value="">Todos los colaboradores</option>
-                <?php if (is_array($selectedWorkerOption ?? null)): ?>
-                    <option value="<?= (int) $selectedWorkerOption['id'] ?>" selected><?= htmlspecialchars((string) $selectedWorkerOption['text'], ENT_QUOTES, 'UTF-8') ?></option>
-                <?php endif; ?>
-            </select>
-            <span class="visually-hidden" id="punch-report-worker-help">Busca por nombre o apellido; el identificador se conserva de forma interna.</span>
-        </div>
-        <div class="col-12 col-lg-auto d-flex flex-wrap gap-2">
-            <button type="button" class="btn btn-outline-primary" data-bs-toggle="modal" data-bs-target="#punch-report-filter-modal">
-                <i class="ti ti-filter me-1" aria-hidden="true"></i>Más filtros
-            </button>
-            <button type="submit" class="btn btn-primary"><i class="ti ti-search me-1" aria-hidden="true"></i>Consultar</button>
-            <?php if ($previousPeriodHref !== null): ?><a class="btn btn-outline-secondary" href="<?= htmlspecialchars($previousPeriodHref, ENT_QUOTES, 'UTF-8') ?>">Periodo anterior</a><?php endif; ?>
-        </div>
-        <input type="hidden" name="capture_method" value="<?= htmlspecialchars((string) ($captureMethod ?? ''), ENT_QUOTES, 'UTF-8') ?>">
-        <input type="hidden" name="processing_status" value="<?= htmlspecialchars((string) ($processingStatus ?? ''), ENT_QUOTES, 'UTF-8') ?>">
-        <?php if ($sourceDailyContext !== []): ?>
-            <input type="hidden" name="source_work_date" value="<?= htmlspecialchars((string) $sourceWorkDate, ENT_QUOTES, 'UTF-8') ?>">
-            <?php if (($sourceWorkerId ?? null) !== null): ?><input type="hidden" name="source_worker_id" value="<?= (int) $sourceWorkerId ?>"><?php endif; ?>
-        <?php endif; ?>
-    </form>
-    <div class="d-flex flex-wrap align-items-center gap-2 mb-3" aria-live="polite">
-        <span class="small text-muted"><?= htmlspecialchars($periodSummaryLabel, ENT_QUOTES, 'UTF-8') ?></span>
-        <?php if (($fromDate ?? '') !== '' && ($toDate ?? '') !== ''): ?><span class="badge text-bg-light border">UTC <?= htmlspecialchars((string) $fromDate, ENT_QUOTES, 'UTF-8') ?> – <?= htmlspecialchars((string) $toDate, ENT_QUOTES, 'UTF-8') ?></span><?php endif; ?>
-        <?php if (($captureMethod ?? '') !== ''): ?><span class="badge text-bg-light border"><?= htmlspecialchars((string) ($captureMethodOptions[$captureMethod] ?? 'Método filtrado'), ENT_QUOTES, 'UTF-8') ?></span><?php endif; ?>
-        <?php if (($processingStatus ?? '') !== ''): ?><span class="badge text-bg-light border"><?= htmlspecialchars((string) ($processingStatusOptions[$processingStatus] ?? 'Estado filtrado'), ENT_QUOTES, 'UTF-8') ?></span><?php endif; ?>
-    </div>
 
+        <div class="card-body">
+            <?php if (($selectedWorkplaceId ?? null) === null): ?>
+                <div class="alert alert-info mb-0" role="status">Selecciona una estación autorizada en el selector superior para consultar reportes de asistencia.</div>
+            <?php else: ?>
+                <!-- Área principal unificada de filtros -->
+                <div class="row g-2 align-items-end mb-3 pb-3 border-bottom">
+                    <div class="col-12 col-sm-6 col-lg-3">
+                        <label class="form-label mb-1 small fw-semibold" for="integral-mode">Periodo</label>
+                        <select class="form-select form-select-sm" id="integral-mode">
+                            <option value="weekly" selected>Semanal</option>
+                            <option value="fortnightly">Quincenal</option>
+                            <option value="monthly">Mensual</option>
+                            <option value="custom">Personalizado</option>
+                        </select>
+                    </div>
+                    <div class="col-6 col-lg-2 d-none" id="integral-month-wrap">
+                        <label class="form-label mb-1 small fw-semibold" for="integral-month">Mes</label>
+                        <select class="form-select form-select-sm" id="integral-month">
+                            <?php foreach ([1 => 'Enero', 2 => 'Febrero', 3 => 'Marzo', 4 => 'Abril', 5 => 'Mayo', 6 => 'Junio', 7 => 'Julio', 8 => 'Agosto', 9 => 'Septiembre', 10 => 'Octubre', 11 => 'Noviembre', 12 => 'Diciembre'] as $mNum => $mLabel): ?>
+                                <option value="<?= $mNum ?>" <?= (int) date('n') === $mNum ? 'selected' : '' ?>><?= htmlspecialchars($mLabel, ENT_QUOTES, 'UTF-8') ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                    <div class="col-6 col-lg-1 d-none" id="integral-year-wrap">
+                        <label class="form-label mb-1 small fw-semibold" for="integral-year">Año</label>
+                        <input type="number" class="form-control form-control-sm" id="integral-year" min="2024" max="2035" value="<?= (int) date('Y') ?>">
+                    </div>
+                    <div class="col-6 col-lg-2 d-none" id="integral-from-wrap">
+                        <label class="form-label mb-1 small fw-semibold" for="integral-from-date">Inicio</label>
+                        <input type="date" class="form-control form-control-sm" id="integral-from-date" value="<?= htmlspecialchars((string) ($fromDate ?? date('Y-m-d')), ENT_QUOTES, 'UTF-8') ?>">
+                    </div>
+                    <div class="col-6 col-lg-2 d-none" id="integral-to-wrap">
+                        <label class="form-label mb-1 small fw-semibold" for="integral-to-date">Fin</label>
+                        <input type="date" class="form-control form-control-sm" id="integral-to-date" value="<?= htmlspecialchars((string) ($toDate ?? date('Y-m-d')), ENT_QUOTES, 'UTF-8') ?>">
+                    </div>
+                    <div class="col-12 col-sm-6 col-lg-3">
+                        <label class="form-label mb-1 small fw-semibold" for="integral-worker">Personal</label>
+                        <select class="form-select form-select-sm" id="integral-worker">
+                            <option value="">Todo el personal autorizado</option>
+                        </select>
+                    </div>
+                    <div class="col-12 col-lg-auto d-flex flex-wrap gap-2 ms-lg-auto">
+                        <div class="btn-group btn-group-sm" role="group" aria-label="Navegación de periodo">
+                            <button type="button" class="btn btn-outline-secondary" id="integral-prev-btn"><i class="ti ti-chevron-left" aria-hidden="true"></i> Anterior</button>
+                            <button type="button" class="btn btn-outline-secondary" id="integral-current-btn">Actual</button>
+                            <button type="button" class="btn btn-outline-secondary" id="integral-next-btn">Siguiente <i class="ti ti-chevron-right" aria-hidden="true"></i></button>
+                        </div>
+                        <button type="button" class="btn btn-sm btn-primary" id="integral-load-btn"><i class="ti ti-search me-1" aria-hidden="true"></i>Consultar</button>
+                    </div>
+                </div>
+
+                <div id="integral-period-meta" class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3 small">
+                    <div class="d-flex flex-wrap align-items-center gap-2">
+                        <div class="d-flex flex-column">
+                            <span class="badge text-bg-primary" id="integral-period-badge">Cargando periodo actual…</span>
+                            <span class="text-muted" id="integral-period-range"></span>
+                        </div>
+                        <span class="text-muted" id="integral-period-state"></span>
+                    </div>
+                    <span class="text-muted">N/D = No determinado · Duraciones en formato HH:mm</span>
+                </div>
+
+                <!-- Tres pestañas corporativas -->
+                <ul class="nav nav-tabs mb-3" id="checador-reports-tabs" role="tablist">
+                    <li class="nav-item" role="presentation">
+                        <button class="nav-link <?= $startOnPunchesTab ? '' : 'active' ?>" id="tab-btn-summary" data-bs-toggle="tab" data-bs-target="#report-tab-summary" type="button" role="tab" aria-selected="<?= $startOnPunchesTab ? 'false' : 'true' ?>">
+                            <i class="ti ti-chart-bar me-1" aria-hidden="true"></i>Resumen de asistencia
+                        </button>
+                    </li>
+                    <li class="nav-item" role="presentation">
+                        <button class="nav-link <?= $startOnPunchesTab ? 'active' : '' ?>" id="tab-btn-punches" data-bs-toggle="tab" data-bs-target="#report-tab-punches" type="button" role="tab" aria-selected="<?= $startOnPunchesTab ? 'true' : 'false' ?>">
+                            <i class="ti ti-fingerprint me-1" aria-hidden="true"></i>Marcaciones
+                        </button>
+                    </li>
+                    <li class="nav-item" role="presentation">
+                        <button class="nav-link" id="tab-btn-incidences" data-bs-toggle="tab" data-bs-target="#report-tab-incidences" type="button" role="tab" aria-selected="false">
+                            <i class="ti ti-clipboard-list me-1" aria-hidden="true"></i>Incidencias
+                        </button>
+                    </li>
+                </ul>
+
+                <div class="tab-content">
+                    <!-- Pestaña 1: Resumen de asistencia -->
+                    <div class="tab-pane fade <?= $startOnPunchesTab ? '' : 'show active' ?>" id="report-tab-summary" role="tabpanel" aria-labelledby="tab-btn-summary">
+                        <div id="integral-error" class="alert alert-danger d-none" role="alert"></div>
+                        <div id="integral-loading" class="alert alert-info d-none" role="status">Consultando resumen de asistencia en horas…</div>
+                        <div id="integral-results" class="d-none">
+                            <div class="row g-2 mb-3" id="integral-kpis"></div>
+                            <div id="integral-attention-banner" class="alert alert-warning py-2 small d-none" role="status"></div>
+                            <div class="table-responsive" id="integral-summary-table-wrap"></div>
+                        </div>
+                    </div>
+
+                    <!-- Pestaña 2: Marcaciones (conserva NAV-01, filtros avanzados y CSV original) -->
+                    <div class="tab-pane fade <?= $startOnPunchesTab ? 'show active' : '' ?>" id="report-tab-punches" role="tabpanel" aria-labelledby="tab-btn-punches">
+                        <div class="d-flex flex-wrap align-items-end justify-content-between gap-2 mb-3 p-2 bg-light rounded border">
+                            <form id="punch-report-period-form" method="post" action="/departamento-operativo/recursos-humanos/checador/reporte" class="row g-2 align-items-end flex-grow-1" data-checador-period-form>
+                                <input type="hidden" name="_csrf_token" value="<?= htmlspecialchars(\App\Core\CsrfToken::token(), ENT_QUOTES, 'UTF-8') ?>">
+                                <div class="col-12 col-sm-5 col-lg-3">
+                                    <label class="form-label mb-1 small" for="punch-report-period">Rango de captura (fecha local)</label>
+                                    <select class="form-select form-select-sm" id="punch-report-period" name="period">
+                                        <?php foreach (['today' => 'Hoy', 'last7' => 'Últimos 7 días', 'month' => 'Mes actual', 'specific' => 'Mes y año específicos', 'custom' => 'Rango personalizado (fecha local)'] as $value => $label): ?>
+                                            <option value="<?= htmlspecialchars($value, ENT_QUOTES, 'UTF-8') ?>" <?= (($periodUiPreset ?? '') === $value || ($value === 'specific' && ($periodUiPreset ?? '') === 'year')) ? 'selected' : '' ?>><?= htmlspecialchars($label, ENT_QUOTES, 'UTF-8') ?></option>
+                                        <?php endforeach; ?>
+                                    </select>
+                                </div>
+                                <div class="col-6 col-sm-3 col-lg-2 <?= ($periodUiPreset ?? '') === 'year' ? '' : 'd-none' ?>" data-period-month>
+                                    <label class="form-label mb-1 small" for="punch-report-month">Mes</label>
+                                    <select class="form-select form-select-sm" id="punch-report-month" name="month">
+                                        <?php foreach ([1 => 'Enero', 2 => 'Febrero', 3 => 'Marzo', 4 => 'Abril', 5 => 'Mayo', 6 => 'Junio', 7 => 'Julio', 8 => 'Agosto', 9 => 'Septiembre', 10 => 'Octubre', 11 => 'Noviembre', 12 => 'Diciembre'] as $monthValue => $monthName): ?>
+                                            <option value="<?= $monthValue ?>" <?= $periodMonth === $monthValue ? 'selected' : '' ?>><?= htmlspecialchars($monthName, ENT_QUOTES, 'UTF-8') ?></option>
+                                        <?php endforeach; ?>
+                                    </select>
+                                </div>
+                                <div class="col-6 col-sm-3 col-lg-2 <?= ($periodUiPreset ?? '') === 'year' ? '' : 'd-none' ?>" data-period-year>
+                                    <label class="form-label mb-1 small" for="punch-report-year">Año</label>
+                                    <input class="form-control form-control-sm" type="number" id="punch-report-year" name="year" min="2000" max="9999" value="<?= $periodYear ?>" inputmode="numeric">
+                                </div>
+                                <div class="col-12 col-lg-auto d-flex flex-wrap gap-2">
+                                    <button type="submit" class="btn btn-sm btn-primary"><i class="ti ti-search me-1" aria-hidden="true"></i>Consultar</button>
+                                    <?php if ($previousPeriodHref !== null): ?><button type="submit" class="btn btn-sm btn-outline-secondary" form="punch-report-previous-period-form">Periodo anterior</button><?php endif; ?>
+                                    <button type="button" class="btn btn-sm btn-outline-primary" data-bs-toggle="modal" data-bs-target="#punch-report-filter-modal"><i class="ti ti-adjustments me-1" aria-hidden="true"></i>Filtros avanzados</button>
+                                </div>
+                                <input type="hidden" name="capture_method" value="<?= htmlspecialchars((string) ($captureMethod ?? ''), ENT_QUOTES, 'UTF-8') ?>">
+                                <input type="hidden" name="processing_status" value="<?= htmlspecialchars((string) ($processingStatus ?? ''), ENT_QUOTES, 'UTF-8') ?>">
+                                <input type="hidden" name="device_id" value="<?= htmlspecialchars((string) ($deviceId ?? ''), ENT_QUOTES, 'UTF-8') ?>">
+                                <input type="hidden" id="punch-report-worker-value" name="worker_id" value="<?= htmlspecialchars((string) ($workerId ?? ''), ENT_QUOTES, 'UTF-8') ?>">
+                                <?php if ($sourceDailyContext !== []): ?>
+                                    <input type="hidden" name="source_work_date" value="<?= htmlspecialchars((string) $sourceWorkDate, ENT_QUOTES, 'UTF-8') ?>">
+                                    <?php if (($sourceWorkerId ?? null) !== null): ?><input type="hidden" name="source_worker_id" value="<?= (int) $sourceWorkerId ?>"><?php endif; ?>
+                                <?php endif; ?>
+                            </form>
+                            <?php if ($state === 'success'): ?>
+                                <?php if (!empty($canDownload)): ?>
+                                    <form id="punch-report-csv-form" method="post" action="/departamento-operativo/recursos-humanos/checador/reporte" data-checador-csv-form>
+                                        <input type="hidden" name="_csrf_token" value="<?= htmlspecialchars(\App\Core\CsrfToken::token(), ENT_QUOTES, 'UTF-8') ?>">
+                                        <input type="hidden" name="from_date" value="<?= htmlspecialchars((string) ($fromDate ?? ''), ENT_QUOTES, 'UTF-8') ?>">
+                                        <input type="hidden" name="to_date" value="<?= htmlspecialchars((string) ($toDate ?? ''), ENT_QUOTES, 'UTF-8') ?>">
+                                        <input type="hidden" name="worker_id" value="<?= htmlspecialchars((string) ($workerId ?? ''), ENT_QUOTES, 'UTF-8') ?>">
+                                        <input type="hidden" name="capture_method" value="<?= htmlspecialchars((string) ($captureMethod ?? ''), ENT_QUOTES, 'UTF-8') ?>">
+                                        <input type="hidden" name="processing_status" value="<?= htmlspecialchars((string) ($processingStatus ?? ''), ENT_QUOTES, 'UTF-8') ?>">
+                                        <input type="hidden" name="device_id" value="<?= htmlspecialchars((string) ($deviceId ?? ''), ENT_QUOTES, 'UTF-8') ?>">
+                                        <input type="hidden" name="dt_search" value="<?= htmlspecialchars((string) ($tableSearch ?? ''), ENT_QUOTES, 'UTF-8') ?>">
+                                        <input type="hidden" name="dt_order_column" value="<?= (int) ($tableOrderColumn ?? 1) ?>">
+                                        <input type="hidden" name="dt_order_direction" value="<?= ($sort ?? 'asc') === 'desc' ? 'desc' : 'asc' ?>">
+                                        <?php if ($sourceDailyContext !== []): ?><input type="hidden" name="source_work_date" value="<?= htmlspecialchars((string) $sourceWorkDate, ENT_QUOTES, 'UTF-8') ?>"><?php if (($sourceWorkerId ?? null) !== null): ?><input type="hidden" name="source_worker_id" value="<?= (int) $sourceWorkerId ?>"><?php endif; ?><?php endif; ?>
+                                        <button class="btn btn-sm btn-outline-success d-inline-flex align-items-center" type="submit" name="export" value="csv"><i class="ti ti-download me-1" aria-hidden="true"></i>Exportar CSV</button>
+                                    </form>
+                                <?php endif; ?>
+                            <?php endif; ?>
+                        </div>
+                        <?php if ($previousPeriodHref !== null): ?><form id="punch-report-previous-period-form" method="post" action="/departamento-operativo/recursos-humanos/checador/reporte"><input type="hidden" name="_csrf_token" value="<?= htmlspecialchars(\App\Core\CsrfToken::token(), ENT_QUOTES, 'UTF-8') ?>"><input type="hidden" name="from_date" value="<?= htmlspecialchars($previousQuery['from_date'], ENT_QUOTES, 'UTF-8') ?>"><input type="hidden" name="to_date" value="<?= htmlspecialchars($previousQuery['to_date'], ENT_QUOTES, 'UTF-8') ?>"><?php if (!empty($previousQuery['worker_id'])): ?><input type="hidden" name="worker_id" value="<?= (int) $previousQuery['worker_id'] ?>"><?php endif; ?><input type="hidden" name="period" value="custom"></form><?php endif; ?>
+
+                        <div id="punch-report-navigation-error" class="alert alert-danger d-none" role="alert" aria-live="assertive"></div>
+                        <div class="d-flex flex-wrap align-items-center gap-2 mb-2 small" aria-live="polite">
+                            <span class="text-muted"><?= htmlspecialchars($periodSummaryLabel, ENT_QUOTES, 'UTF-8') ?></span>
+                            <span class="badge rounded-pill text-bg-light border">Fecha local · detalle UTC</span>
+                            <?php if ($captureRangeLabel !== ''): ?><span class="text-body-secondary"><?= htmlspecialchars($captureRangeLabel, ENT_QUOTES, 'UTF-8') ?></span><?php endif; ?>
+                            <?php if (($captureMethod ?? '') !== ''): ?><span class="badge text-bg-light border"><?= htmlspecialchars((string) ($captureMethodOptions[$captureMethod] ?? 'Método filtrado'), ENT_QUOTES, 'UTF-8') ?></span><?php endif; ?>
+                            <?php if (($processingStatus ?? '') !== ''): ?><span class="badge text-bg-light border"><?= htmlspecialchars((string) ($processingStatusOptions[$processingStatus] ?? 'Estado filtrado'), ENT_QUOTES, 'UTF-8') ?></span><?php endif; ?>
+                        </div>
+
+                        <?php if ($state === 'idle'): ?>
+                            <p class="small text-muted mb-0" role="note">Consulta de registros originales. La integridad no está verificada por Portal3; el reporte no evalúa jornadas.</p>
+                        <?php elseif ($state === 'error' || $state === 'unavailable'): ?>
+                            <div class="alert alert-danger mb-0" role="alert">
+                                <i class="ti ti-alert-circle me-1" aria-hidden="true"></i>
+                                <?= htmlspecialchars((string) ($stateMessage ?? 'La consulta no está disponible.'), ENT_QUOTES, 'UTF-8') ?>
+                            </div>
+                        <?php elseif ($state === 'success'): ?>
+                            <p class="small text-muted mb-2">Consulta registros originales por fecha local de captura (independiente de la fecha laboral acreditada). Los eventos sin instante de captura confirmado no se incluyen en este filtro. La integridad no está verificada por Portal3 y un periodo sin resultados no confirma ausencia laboral.</p>
+                            <div id="punch-report-ajax-error" class="alert alert-danger d-none" role="alert" aria-live="assertive">
+                                La consulta no está disponible; no se interpreta como ausencia de marcaciones. Vuelve a consultar o inicia sesión nuevamente.
+                            </div>
+                            <div class="text-center py-4 d-none" id="punch-report-empty-state" role="status" aria-live="polite">
+                                <i class="ti ti-clipboard-off fs-7 text-muted" aria-hidden="true"></i>
+                                <p class="fw-semibold mb-1 mt-2" data-empty-title>Sin marcaciones en el periodo consultado</p>
+                                <p class="small text-muted mb-0" data-empty-description>Prueba con otro periodo o ajusta los filtros.</p>
+                            </div>
+                            <div class="datatables" id="punch-report-table-wrap">
+                                <div class="table-responsive overflow-x-auto pb-4">
+                                    <table id="checador-punch-table" class="table table-striped table-bordered mb-0 text-nowrap align-middle w-100 portal-table" style="font-size: .82rem;" data-endpoint="/departamento-operativo/recursos-humanos/checador/reporte/data">
+                                        <caption class="visually-hidden">Listado paginado de marcaciones por estación, fecha y hora UTC, colaborador, método de captura, origen y estado.</caption>
+                                        <tbody></tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        <?php endif; ?>
+                    </div>
+
+                    <!-- Pestaña 3: Incidencias -->
+                    <div class="tab-pane fade" id="report-tab-incidences" role="tabpanel" aria-labelledby="tab-btn-incidences">
+                        <div class="table-responsive" id="integral-incidences-table-wrap">
+                            <p class="small text-muted mb-0">Consultando incidencias del periodo…</p>
+                        </div>
+                    </div>
+                </div>
+            <?php endif; ?>
+        </div>
+    </section>
+
+    <!-- Modal de filtros avanzados de Marcaciones (preserva NAV-01 y Select2) -->
     <div class="modal fade" id="punch-report-filter-modal" tabindex="-1" aria-labelledby="punch-report-filter-modal-title" aria-hidden="true" data-checador-filter-modal>
         <div class="modal-dialog modal-dialog-centered">
             <div class="modal-content">
-                <form id="punch-report-filter-form" method="get" action="/departamento-operativo/recursos-humanos/checador/reporte" data-checador-filter-form>
+                <form id="punch-report-filter-form" method="post" action="/departamento-operativo/recursos-humanos/checador/reporte" data-checador-filter-form>
+                    <input type="hidden" name="_csrf_token" value="<?= htmlspecialchars(\App\Core\CsrfToken::token(), ENT_QUOTES, 'UTF-8') ?>">
                     <div class="modal-header modal-colored-header bg-primary text-white">
-                        <h2 class="modal-title h5 text-white mb-0" id="punch-report-filter-modal-title">Filtros de consulta</h2>
+                        <h2 class="modal-title h5 text-white mb-0" id="punch-report-filter-modal-title"><i class="ti ti-search me-1" aria-hidden="true"></i>Buscar marcaciones</h2>
                         <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Cerrar filtros"></button>
                     </div>
                     <div class="modal-body">
-                        <input type="hidden" id="worker_id" name="worker_id" value="<?= htmlspecialchars((string) ($workerId ?? ''), ENT_QUOTES, 'UTF-8') ?>">
-                        <div class="row g-3 mb-3">
-                            <div class="col-12 col-md-6"><label class="form-label" for="from_date">Fecha inicial (UTC)</label><input class="form-control" id="from_date" name="from_date" type="date" value="<?= htmlspecialchars((string) ($fromDate ?? ''), ENT_QUOTES, 'UTF-8') ?>" required></div>
-                            <div class="col-12 col-md-6"><label class="form-label" for="to_date">Fecha final (UTC)</label><input class="form-control" id="to_date" name="to_date" type="date" value="<?= htmlspecialchars((string) ($toDate ?? ''), ENT_QUOTES, 'UTF-8') ?>" required></div>
+                        <div class="mb-3 punch-report-worker-field">
+                            <label class="form-label" for="punch-report-worker">Colaborador</label>
+                            <select class="form-select w-100" id="punch-report-worker" name="worker_id"
+                                data-search-url="/departamento-operativo/recursos-humanos/checador/reporte/colaboradores"
+                                aria-describedby="punch-report-worker-help">
+                                <option value="">Todos los colaboradores</option>
+                                <?php if (is_array($selectedWorkerOption ?? null)): ?>
+                                    <option value="<?= (int) $selectedWorkerOption['id'] ?>" selected><?= htmlspecialchars((string) $selectedWorkerOption['text'], ENT_QUOTES, 'UTF-8') ?></option>
+                                <?php endif; ?>
+                            </select>
+                            <span class="visually-hidden" id="punch-report-worker-help">Busca por nombre o apellido; el identificador se conserva de forma interna.</span>
                         </div>
+                        <div class="row g-3 mb-3">
+                            <div class="col-12 col-md-6"><label class="form-label" for="from_date">Fecha inicial local</label><input class="form-control" id="from_date" name="from_date" type="date" value="<?= htmlspecialchars((string) ($fromDate ?? ''), ENT_QUOTES, 'UTF-8') ?>" required></div>
+                            <div class="col-12 col-md-6"><label class="form-label" for="to_date">Fecha final local</label><input class="form-control" id="to_date" name="to_date" type="date" value="<?= htmlspecialchars((string) ($toDate ?? ''), ENT_QUOTES, 'UTF-8') ?>" required></div>
+                        </div>
+                        <div class="mt-3"><label class="form-label" for="device_id">Dispositivo</label><select class="form-select" id="device_id" name="device_id" aria-describedby="device_id_help"><option value="">Todos los dispositivos</option><?php foreach (($deviceOptions ?? []) as $device): ?><option value="<?= (int)$device['id'] ?>" <?= (int)($deviceId ?? 0) === (int)$device['id'] ? 'selected' : '' ?>><?= htmlspecialchars((string)$device['nombre'], ENT_QUOTES, 'UTF-8') ?></option><?php endforeach; ?></select><div id="device_id_help" class="form-text">Dispositivos con marcaciones observadas en la estación y periodo consultado.</div></div>
                         <div class="mt-3">
                             <label class="form-label" for="capture_method">Método de captura</label>
                             <select class="form-select" id="capture_method" name="capture_method">
@@ -150,71 +396,19 @@ try {
                         <button class="btn btn-primary" type="submit">
                             <i class="ti ti-search me-1" aria-hidden="true"></i>Aplicar filtros
                         </button>
-                        <button class="btn btn-light" type="button" data-bs-dismiss="modal">Cancelar</button>
                     </div>
                 </form>
             </div>
         </div>
     </div>
 
-    <?php if ($state === 'idle'): ?>
-        <section class="card mb-4" aria-labelledby="punch-report-results-title"><div class="card-header bg-primary text-white d-flex align-items-center gap-2"><span class="rounded-circle bg-white text-primary d-inline-flex align-items-center justify-content-center p-2" aria-hidden="true"><i class="ti ti-fingerprint fs-5"></i></span><h2 class="h5 mb-0 text-white" id="punch-report-results-title">Marcaciones registradas</h2><span class="badge rounded-pill bg-white text-primary ms-auto">Horas en UTC</span></div><div class="card-body"><div class="text-muted small" role="note">Consulta de registros originales. La integridad no está verificada por Portal3; el reporte no evalúa jornadas.</div><p class="mb-0 mt-3">Selecciona una localidad autorizada y consulta el periodo.</p></div></section>
-    <?php elseif ($state === 'error' || $state === 'unavailable'): ?>
-        <div class="alert alert-danger" role="alert">
-            <i class="ti ti-alert-circle me-1" aria-hidden="true"></i>
-            <?= htmlspecialchars((string) ($stateMessage ?? 'La consulta no está disponible.'), ENT_QUOTES, 'UTF-8') ?>
-        </div>
-    <?php elseif ($state === 'success'): ?>
-        <section class="card" aria-labelledby="punch-report-results-title">
-            <div class="card-header bg-primary text-white d-flex flex-wrap align-items-center gap-2 gap-md-3">
-                <span class="rounded-circle bg-white text-primary d-inline-flex align-items-center justify-content-center p-2" aria-hidden="true"><i class="ti ti-fingerprint fs-5"></i></span>
-                <div>
-                    <h2 class="h5 mb-0 text-white" id="punch-report-results-title">Marcaciones registradas</h2>
-                    <span class="small text-white-50"><?= htmlspecialchars((string) ($selectedWorkplaceName ?: 'Localidad no disponible'), ENT_QUOTES, 'UTF-8') ?></span>
-                </div>
-                <span class="badge rounded-pill bg-white text-primary ms-auto">Horas en UTC</span>
-                <?php if (!empty($canDownload)): ?>
-                    <form id="punch-report-csv-form" method="get" action="/departamento-operativo/recursos-humanos/checador/reporte" class="ms-md-2" data-checador-csv-form>
-                        <input type="hidden" name="from_date" value="<?= htmlspecialchars((string) ($fromDate ?? ''), ENT_QUOTES, 'UTF-8') ?>">
-                        <input type="hidden" name="to_date" value="<?= htmlspecialchars((string) ($toDate ?? ''), ENT_QUOTES, 'UTF-8') ?>">
-                        <input type="hidden" name="worker_id" value="<?= htmlspecialchars((string) ($workerId ?? ''), ENT_QUOTES, 'UTF-8') ?>">
-                        <input type="hidden" name="capture_method" value="<?= htmlspecialchars((string) ($captureMethod ?? ''), ENT_QUOTES, 'UTF-8') ?>">
-                        <input type="hidden" name="processing_status" value="<?= htmlspecialchars((string) ($processingStatus ?? ''), ENT_QUOTES, 'UTF-8') ?>">
-                        <input type="hidden" name="dt_search" value="<?= htmlspecialchars((string) ($tableSearch ?? ''), ENT_QUOTES, 'UTF-8') ?>">
-                        <input type="hidden" name="dt_order_column" value="<?= (int) ($tableOrderColumn ?? 1) ?>">
-                        <input type="hidden" name="dt_order_direction" value="<?= ($sort ?? 'asc') === 'desc' ? 'desc' : 'asc' ?>">
-                        <?php if ($sourceDailyContext !== []): ?><input type="hidden" name="source_work_date" value="<?= htmlspecialchars((string) $sourceWorkDate, ENT_QUOTES, 'UTF-8') ?>"><?php if (($sourceWorkerId ?? null) !== null): ?><input type="hidden" name="source_worker_id" value="<?= (int) $sourceWorkerId ?>"><?php endif; ?><?php endif; ?>
-                        <button class="btn bg-white text-primary d-inline-flex align-items-center" type="submit" name="export" value="csv"><i class="ti ti-download me-1" aria-hidden="true"></i>Exportar CSV</button>
-                    </form>
-                <?php endif; ?>
-            </div>
-            <div class="card-body">
-                <p class="small text-muted mb-3">Consulta registros originales en UTC; no convierte la hora del dispositivo ni evalúa jornadas. La integridad no está verificada por Portal3 y un periodo sin resultados no confirma ausencia laboral.</p>
-                <div id="punch-report-ajax-error" class="alert alert-danger d-none" role="alert" aria-live="assertive">
-                    La consulta no está disponible; no se interpreta como ausencia de marcaciones. Vuelve a consultar o inicia sesión nuevamente.
-                </div>
-                <div class="text-center py-4 d-none" id="punch-report-empty-state" role="status" aria-live="polite">
-                    <i class="ti ti-clipboard-off fs-7 text-muted" aria-hidden="true"></i>
-                    <p class="fw-semibold mb-1 mt-2" data-empty-title>Sin marcaciones en el periodo consultado</p>
-                    <p class="small text-muted mb-0" data-empty-description>Prueba con otro periodo o ajusta los filtros.</p>
-                </div>
-                <div class="datatables" id="punch-report-table-wrap">
-                    <div class="table-responsive overflow-x-auto pb-4">
-                        <table id="checador-punch-table" class="table table-striped table-bordered mb-0 text-nowrap align-middle" width="100%" data-endpoint="/departamento-operativo/recursos-humanos/checador/reporte/data">
-                            <caption class="visually-hidden">Listado paginado de marcaciones por localidad, fecha y hora UTC, colaborador, método de captura, origen y estado.</caption>
-                            <tbody></tbody>
-                        </table>
-                    </div>
-                </div>
-            </div>
-        </section>
-
+    <?php if ($state === 'success'): ?>
         <div class="modal fade" id="checador-punch-detail-modal" tabindex="-1" aria-labelledby="checador-punch-detail-title" aria-hidden="true">
             <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
                 <div class="modal-content">
-                    <div class="modal-header bg-primary">
+                    <div class="modal-header modal-colored-header bg-primary text-white">
                         <div>
-                            <h2 class="modal-title h5 text-white mb-1" id="checador-punch-detail-title">Detalle de marcación</h2>
+                            <h2 class="modal-title h5 text-white mb-1" id="checador-punch-detail-title"><i class="ti ti-fingerprint me-1" aria-hidden="true"></i>Detalle de marcación</h2>
                             <span class="small text-white-50">Información del registro recibido</span>
                         </div>
                         <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Cerrar detalle"></button>
@@ -235,7 +429,7 @@ try {
                         </dl>
                     </div>
                     <div class="modal-footer">
-                        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cerrar</button>
+                        <button type="button" class="btn bg-danger-subtle text-danger" data-bs-dismiss="modal"><i class="ti ti-x me-1" aria-hidden="true"></i>Cerrar</button>
                     </div>
                 </div>
             </div>

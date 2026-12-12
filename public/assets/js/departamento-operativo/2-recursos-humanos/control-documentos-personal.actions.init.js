@@ -361,7 +361,7 @@ if (!this.form.fecha_ingreso) {
 this.errors.fecha_ingreso = true;
 hasError = true;
 }
-if (!this.form.no_colaborador || parseInt(this.form.no_colaborador, 10) < 1) {
+if (this.form.no_colaborador && this.form.no_colaborador !== '0' && parseInt(this.form.no_colaborador, 10) < 1) {
 this.errors.no_colaborador = true;
 hasError = true;
 }

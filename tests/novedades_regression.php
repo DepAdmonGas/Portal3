@@ -10,13 +10,22 @@ use Illuminate\Database\Capsule\Manager as Capsule;
 require dirname(__DIR__) . '/vendor/autoload.php';
 Dotenv\Dotenv::createImmutable(dirname(__DIR__))->safeLoad();
 Database::initialize();
-if (!Database::isLocalDevelopmentDatabaseConnection()) {
+$origen = Capsule::connection()->getConfig();
+$entorno = strtolower(trim((string) ($_ENV['APP_ENV'] ?? getenv('APP_ENV') ?: '')));
+$host = strtolower(trim((string) ($origen['host'] ?? '')));
+if (!in_array($entorno, ['dev', 'development', 'local'], true)
+    || ($origen['driver'] ?? '') !== 'mysql'
+    || ($origen['database'] ?? '') !== 'bd_admongas'
+    || !in_array($host, ['localhost', '127.0.0.1', '::1'], true)) {
     fwrite(STDERR, "Se requiere una conexión local a bd_admongas para crear el esquema descartable.\n");
     exit(2);
 }
 
-$origen = Capsule::connection()->getConfig();
 $principal = Capsule::connection()->getPdo();
+if ($principal->query('SELECT DATABASE()')->fetchColumn() !== 'bd_admongas') {
+    fwrite(STDERR, "La base conectada no coincide con bd_admongas.\n");
+    exit(2);
+}
 $esquema = 'portal3_novedades_prueba_' . bin2hex(random_bytes(6));
 $principal->exec("CREATE DATABASE `{$esquema}` CHARACTER SET utf8mb4");
 $pruebas = 0;

@@ -1,0 +1,451 @@
+/*
+ * ROL07-UI-01B — Estilos mínimos y localizados para el calendario matricial.
+ * Reutiliza tarjetas, botones, badges, tooltips, round-32 y table-responsive de Modernize.
+ * Sólo define lo que Bootstrap/Modernize no incluye nativamente: matriz sticky horizontal
+ * sin doble scroll vertical, filas compactas de 41 px, estados de turno y neutralización
+ * de selección azul saturada de portal-tables.css.
+ */
+
+.rol07-calendar-shell {
+  --rol07-surface: var(--bs-card-bg, var(--bs-body-bg));
+  --rol07-head-bg: #f6f8fb;
+  --rol07-weekend-bg: rgba(15, 23, 42, 0.028);
+  --rol07-hover-bg: #f4f7fc;
+  --rol07-checked-bg: rgba(var(--bs-primary-rgb), 0.075);
+  --rol07-sticky-shadow: 4px 0 8px -4px rgba(15, 23, 42, 0.14);
+  --rol07-habitual-bg: #edf3ff;
+  --rol07-habitual-color: #24478f;
+  --rol07-habitual-border: rgba(93, 135, 255, 0.28);
+  --rol07-night-bg: #26344d;
+  --rol07-night-color: #f1f5f9;
+  --rol07-night-border: #1e293b;
+  --rol07-temp-bg: #fff6df;
+  --rol07-temp-color: #8a5300;
+  --rol07-temp-border: rgba(245, 158, 11, 0.42);
+  --rol07-rest-bg: #f1f5f9;
+  --rol07-rest-color: #475569;
+  --rol07-rest-border: rgba(100, 116, 139, 0.24);
+  --rol07-empty-color: #94a3b8;
+  --rol07-unknown-bg: rgba(245, 158, 11, 0.09);
+  --rol07-unknown-color: #925800;
+  --rol07-unknown-border: rgba(245, 158, 11, 0.35);
+}
+
+html[data-bs-theme="dark"] .rol07-calendar-shell {
+  --rol07-surface: #202936;
+  --rol07-head-bg: #263244;
+  --rol07-weekend-bg: rgba(255, 255, 255, 0.032);
+  --rol07-hover-bg: #263347;
+  --rol07-checked-bg: rgba(var(--bs-primary-rgb), 0.16);
+  --rol07-sticky-shadow: 4px 0 10px -4px rgba(0, 0, 0, 0.48);
+  --rol07-habitual-bg: rgba(93, 135, 255, 0.18);
+  --rol07-habitual-color: #adc5ff;
+  --rol07-habitual-border: rgba(93, 135, 255, 0.34);
+  --rol07-night-bg: #324363;
+  --rol07-night-color: #e8effa;
+  --rol07-night-border: rgba(148, 163, 184, 0.28);
+  --rol07-temp-bg: rgba(245, 158, 11, 0.18);
+  --rol07-temp-color: #fcd34d;
+  --rol07-temp-border: rgba(251, 191, 36, 0.36);
+  --rol07-rest-bg: rgba(148, 163, 184, 0.14);
+  --rol07-rest-color: #cbd5e1;
+  --rol07-rest-border: rgba(148, 163, 184, 0.24);
+  --rol07-empty-color: #64748b;
+  --rol07-unknown-bg: rgba(245, 158, 11, 0.14);
+  --rol07-unknown-color: #fbbf24;
+  --rol07-unknown-border: rgba(251, 191, 36, 0.34);
+}
+
+/* Unión visual de formularios CSRF dentro de la barra de navegación de periodo */
+.rol07-nav-group {
+  display: inline-flex;
+  align-items: stretch;
+}
+
+.rol07-nav-group form {
+  display: inline-flex;
+  margin: 0;
+}
+
+.rol07-nav-group form:not(:first-child) .btn {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  margin-left: -1px;
+}
+
+.rol07-nav-group form:not(:last-child) .btn {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.rol07-year-input {
+  width: 82px;
+}
+
+.rol07-kpi-value {
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+}
+
+.rol07-search-wrap {
+  position: relative;
+  min-width: 210px;
+}
+
+.rol07-search-wrap .ti-search {
+  position: absolute;
+  left: 0.6rem;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--bs-secondary-color);
+  pointer-events: none;
+  font-size: 0.9rem;
+}
+
+.rol07-search-wrap .form-control {
+  padding-left: 1.9rem;
+}
+
+/* Contenedor responsivo sin doble scroll vertical (único scroll vertical = página) */
+.rol07-matrix-scroll {
+  overflow-x: auto;
+  overflow-y: visible;
+  background-color: var(--rol07-surface);
+}
+
+.rol07-matrix-table {
+  width: 100%;
+  min-width: 760px;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  margin-bottom: 0;
+  background-color: var(--rol07-surface);
+}
+
+.rol07-matrix-table col.rol07-col-worker {
+  width: 245px;
+}
+
+.rol07-matrix-table col.rol07-col-day {
+  width: 104px;
+}
+
+.rol07-matrix-table > thead > tr > th {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background-color: var(--rol07-head-bg) !important;
+  color: var(--bs-heading-color, var(--bs-body-color)) !important;
+  border-bottom: 1px solid var(--bs-border-color);
+  border-right: 1px solid var(--bs-border-color);
+  padding: 0.42rem 0.35rem;
+  font-weight: 600;
+  font-size: 0.78rem;
+  line-height: 1.15;
+  vertical-align: middle;
+  box-shadow: none;
+}
+
+.rol07-matrix-table > thead > tr > th:last-child,
+.rol07-matrix-table > tbody > tr > td:last-child {
+  border-right: 0;
+}
+
+.rol07-matrix-table > thead > tr > th.rol07-sticky-corner {
+  left: 0;
+  z-index: 20;
+  text-align: left;
+  padding-left: 0.75rem;
+  box-shadow: var(--rol07-sticky-shadow);
+}
+
+.rol07-matrix-table > thead > tr > th.rol07-day-today {
+  box-shadow: inset 0 -3px 0 var(--bs-primary);
+  color: var(--bs-primary) !important;
+}
+
+.rol07-matrix-table > tbody > tr {
+  height: 41px;
+}
+
+.rol07-matrix-table > tbody > tr > th,
+.rol07-matrix-table > tbody > tr > td {
+  border-bottom: 1px solid var(--bs-border-color);
+  border-right: 1px solid var(--bs-border-color);
+  vertical-align: middle;
+  background-color: var(--rol07-surface);
+  box-shadow: none !important;
+}
+
+html[data-bs-theme="dark"] .rol07-matrix-table > tbody > tr > th,
+html[data-bs-theme="dark"] .rol07-matrix-table > tbody > tr > td {
+  color: #dce4f0 !important;
+}
+
+.rol07-matrix-table > tbody > tr > td {
+  padding: 0.22rem 0.28rem;
+  position: static;
+  z-index: 0;
+}
+
+.rol07-matrix-table > tbody > tr > td.rol07-day-weekend {
+  background-color: var(--rol07-weekend-bg);
+}
+
+/* Columna fija de colaborador: opaca y apilada sobre celdas desplazadas */
+.rol07-matrix-table > tbody > tr > th.rol07-sticky-col {
+  position: sticky;
+  left: 0;
+  z-index: 5;
+  padding: 0.25rem 0.65rem 0.25rem 0.75rem;
+  background-color: var(--rol07-surface) !important;
+  box-shadow: var(--rol07-sticky-shadow) !important;
+  text-align: left;
+  font-weight: 500;
+}
+
+.rol07-worker-cell {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.rol07-worker-meta {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.rol07-worker-name {
+  display: block;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.15;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--bs-heading-color, var(--bs-body-color));
+}
+
+.rol07-worker-num {
+  display: block;
+  font-size: 0.69rem;
+  line-height: 1.1;
+  color: var(--bs-secondary-color);
+  white-space: nowrap;
+}
+
+/* Hover y selección discretos; neutraliza tr.selected saturado y bug $body-bg-dark */
+.rol07-matrix-table > tbody > tr:hover > td,
+.rol07-matrix-table > tbody > tr:hover > th.rol07-sticky-col {
+  background-color: var(--rol07-hover-bg) !important;
+}
+
+.rol07-matrix-table > tbody > tr.rol07-row-checked > td {
+  background-color: var(--rol07-checked-bg) !important;
+}
+
+.rol07-matrix-table > tbody > tr.rol07-row-checked > th.rol07-sticky-col {
+  background-color: var(--rol07-surface) !important;
+  background-image: linear-gradient(var(--rol07-checked-bg), var(--rol07-checked-bg));
+  box-shadow: inset 3px 0 0 var(--bs-primary), var(--rol07-sticky-shadow) !important;
+}
+
+body table.rol07-matrix-table > tbody > tr.selected > *,
+html[data-bs-theme] body table.rol07-matrix-table > tbody > tr.selected > *,
+html[data-bs-theme] body table.rol07-matrix-table > tbody > tr.selected > * * {
+  box-shadow: none !important;
+  color: inherit !important;
+  -webkit-text-fill-color: currentColor !important;
+}
+
+body table.rol07-matrix-table > tbody > tr.selected > th.rol07-sticky-col {
+  background-color: var(--rol07-surface) !important;
+  box-shadow: var(--rol07-sticky-shadow) !important;
+}
+
+/* Botones compactos de estado de horario (30 px -> fila 41 px) */
+.rol07-cell-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  width: 100%;
+  height: 30px;
+  padding: 0 0.35rem;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  font-size: 0.76rem;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: border-color 120ms ease, box-shadow 120ms ease, background-color 120ms ease;
+  cursor: pointer;
+}
+
+.rol07-cell-btn:hover,
+.rol07-cell-btn:focus-visible {
+  outline: 0;
+  box-shadow: 0 0 0 2px rgba(var(--bs-primary-rgb), 0.32);
+}
+
+.rol07-cell-btn .rol07-cell-code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rol07-cell-btn .ti {
+  font-size: 0.82rem;
+  flex-shrink: 0;
+}
+
+.rol07-shift-habitual {
+  background-color: var(--rol07-habitual-bg);
+  color: var(--rol07-habitual-color);
+  border-color: var(--rol07-habitual-border);
+}
+
+.rol07-shift-night {
+  background-color: var(--rol07-night-bg);
+  color: var(--rol07-night-color);
+  border-color: var(--rol07-night-border);
+}
+
+.rol07-shift-temporary {
+  background-color: var(--rol07-temp-bg);
+  color: var(--rol07-temp-color);
+  border-color: var(--rol07-temp-border);
+}
+
+.rol07-shift-rest {
+  background-color: var(--rol07-rest-bg);
+  color: var(--rol07-rest-color);
+  border-color: var(--rol07-rest-border);
+  font-weight: 500;
+}
+
+.rol07-shift-empty {
+  background-color: transparent;
+  color: var(--rol07-empty-color);
+  border-color: transparent;
+  font-weight: 400;
+}
+
+.rol07-shift-empty:hover,
+.rol07-shift-empty:focus-visible {
+  background-color: var(--bs-tertiary-bg);
+  border-color: var(--bs-border-color);
+  color: var(--bs-body-color);
+}
+
+.rol07-shift-unknown {
+  background-color: var(--rol07-unknown-bg);
+  color: var(--rol07-unknown-color);
+  border: 1px dashed var(--rol07-unknown-border);
+  font-weight: 500;
+}
+
+.rol07-legend-swatch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  font-size: 0.68rem;
+}
+
+/* ROL07-UI-02A — Tabla de Crear rol / Revisar rol sin filas azul saturado */
+.rol07-batch-table {
+  width: 100%;
+  min-width: 820px;
+}
+
+.rol07-batch-table col.rol07-batch-col-person { width: 22%; }
+.rol07-batch-table col.rol07-batch-col-current { width: 20%; }
+.rol07-batch-table col.rol07-batch-col-new { width: 36%; }
+.rol07-batch-table col.rol07-batch-col-rest { width: 22%; }
+
+.rol07-batch-table > thead > tr > th {
+  background-color: var(--rol07-head-bg);
+  color: var(--bs-heading-color, var(--bs-body-color));
+  font-size: 0.78rem;
+  font-weight: 600;
+  border-bottom: 1px solid var(--bs-border-color);
+  padding: 0.45rem 0.65rem;
+}
+
+.rol07-batch-table > tbody > tr > th,
+.rol07-batch-table > tbody > tr > td {
+  background-color: var(--rol07-surface);
+  padding: 0.45rem 0.65rem;
+  box-shadow: none !important;
+}
+
+html[data-bs-theme="dark"] .rol07-batch-table > tbody > tr > th,
+html[data-bs-theme="dark"] .rol07-batch-table > tbody > tr > td {
+  color: #dce4f0 !important;
+}
+
+.rol07-batch-table > tbody > tr:hover > * {
+  background-color: var(--rol07-hover-bg) !important;
+}
+
+.rol07-batch-table > tbody > tr.rol07-row-expanded > * {
+  background-color: var(--bs-tertiary-bg) !important;
+}
+
+.rol07-batch-table > tbody > tr.rol07-row-checked > * {
+  background-color: var(--rol07-checked-bg) !important;
+}
+
+.rol07-batch-table > tbody > tr.rol07-row-checked > th:first-child {
+  box-shadow: inset 3px 0 0 var(--bs-primary) !important;
+}
+
+body table.rol07-batch-table > tbody > tr.selected > *,
+html[data-bs-theme] body table.rol07-batch-table > tbody > tr.selected > *,
+html[data-bs-theme] body table.rol07-batch-table > tbody > tr.selected > * * {
+  background-color: transparent !important;
+  box-shadow: none !important;
+  color: inherit !important;
+  -webkit-text-fill-color: currentColor !important;
+}
+
+.rol07-batch-table .form-select,
+.rol07-batch-table .form-control {
+  background-color: var(--bs-body-bg);
+  color: var(--bs-body-color);
+}
+
+.rol07-rest-btn {
+  min-width: 28px;
+  padding: 0.2rem 0.35rem;
+  font-size: 0.74rem;
+  line-height: 1.2;
+}
+
+/* Modal Cambiar horario: refuerzo flex min-height:0 para scroll nativo .modal-dialog-scrollable en Firefox/Chrome */
+#schedule-change-modal .modal-dialog-scrollable .modal-body {
+  min-height: 0;
+}
+
+@media (max-width: 991.98px) {
+  .rol07-rest-days {
+    flex-wrap: wrap !important;
+  }
+}
+
+@media (max-width: 767.98px) {
+  .rol07-matrix-table col.rol07-col-worker {
+    width: 185px;
+  }
+
+  .rol07-search-wrap {
+    min-width: 100%;
+  }
+}
