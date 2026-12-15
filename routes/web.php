@@ -1543,6 +1543,8 @@ $r->addRoute('GET', '/identificacion-peligros-aspectos-ambientales-analisis-ries
 $r->addRoute('GET', '/identificacion-peligros-aspectos-ambientales-analisis-riesgo-evaluacion-impactos-ambientales/aspectos-ambientales-pdf', Route::auth(['SasisopaController', 'pdfAspectosAmbientales']));
 $r->addRoute('GET', '/identificacion-peligros-aspectos-ambientales-analisis-riesgo-evaluacion-impactos-ambientales/riesgos-peligros-pdf', Route::auth(['SasisopaController', 'pdfRiesgosPeligros']));
 $r->addRoute('GET', '/datatable-lista-analisis-riesgo', Route::auth(['SasisopaController', 'datatableListaAnalisisRiesgo']));
+$r->addRoute('POST', '/analisis-riesgo/guardar', Route::auth(['SasisopaAnalisisRiesgoController', 'guardar']));
+$r->addRoute('POST', '/analisis-riesgo/eliminar', Route::auth(['SasisopaAnalisisRiesgoController', 'eliminar']));
 $r->addRoute('GET', '/identificacion-peligros-aspectos-ambientales-analisis-riesgo-evaluacion-impactos-ambientales/analisis-riesgo-anexos/{id:\d+}', Route::auth(['SasisopaController', 'anexosAnalisisRiesgo']));
 
 
@@ -2439,6 +2441,9 @@ $r->addRoute('POST', '/calendario/{id:\d+}/comentarios/create', Route::auth(['Sa
 // ---------------- DEPARTAMENTO DE SISTEMAS ----------------
 $r->addGroup('/sistemas', function (RouteCollector $r) {
 $r->addRoute('GET', '', Route::auth(['SistemasController', 'index']));
+$r->addRoute('GET', '/aguinaldo', Route::auth(['SistemasController', 'aguinaldo']));
+$r->addRoute('POST', '/aguinaldo/consultar', Route::auth(['SistemasController', 'consultarAguinaldo']));
+$r->addRoute('POST', '/aguinaldo', Route::auth(['SistemasController', 'guardarAguinaldo']));
 $r->addRoute('GET', '/novedades', Route::auth(['NovedadesController', 'sistemas']));
 $r->addRoute('GET', '/novedades/datos', Route::auth(['NovedadesController', 'borradores']));
 $r->addRoute('GET', '/novedades/{id:\d+}', Route::auth(['NovedadesController', 'publicacion']));

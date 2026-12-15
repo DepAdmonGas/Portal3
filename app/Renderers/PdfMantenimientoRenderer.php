@@ -2,25 +2,37 @@
 
 namespace App\Renderers;
 
-use App\Helpers\ImageHelper;
 use App\Models\Estacion;
 use App\Renderers\EquipoRenderers\EquipoRendererFactory;
-use Carbon\Carbon;
+use App\Services\MantenimientoPreventivoPdfArchivos;
 
 class PdfMantenimientoRenderer
 {
     private const EQUIPO_EXTINTORES = 20;
 
     private EquipoRendererFactory $rendererFactory;
+    private array $imagenesLocales = [];
 
-    public function __construct()
+    public function __construct(private readonly MantenimientoPreventivoPdfArchivos $archivos)
     {
         $this->rendererFactory = new EquipoRendererFactory();
     }
 
-    public function htmlInicial(Estacion $estacion): string
+    public function htmlInicial(Estacion $estacion, bool $incluirEncabezado = true): string
     {
-        $logo = ImageHelper::base64(ImageHelper::logoUrl());
+        $encabezado = '';
+        if ($incluirEncabezado) {
+            $logo = $this->imagenLocal(PUBLIC_PATH . '/assets/images/logos', 'Logo.png');
+            $logoHtml = $logo ? '<img src="' . $logo . '" style="width:300px;">' : '';
+            $encabezado = <<<HTML
+                <div class="text-center">{$logoHtml}</div>
+                <div class="text-center"><strong>Mantenimiento Preventivo</strong></div>
+                <div class="text-center"><strong>{$estacion->permisocre}</strong></div>
+                <div class="text-center">{$estacion->razonsocial}</div>
+                <div class="text-center">{$estacion->direccioncompleta}</div>
+                <div class="text-center">Código: DLES/SA/002</div>
+            HTML;
+        }
 
         return <<<HTML
         <!DOCTYPE html>
@@ -43,12 +55,7 @@ class PdfMantenimientoRenderer
             </style>
         </head>
         <body>
-            <div class="text-center"><img src="{$logo}" style="width:300px;"></div>
-            <div class="text-center"><strong>Mantenimiento Preventivo</strong></div>
-            <div class="text-center"><strong>{$estacion->permisocre}</strong></div>
-            <div class="text-center">{$estacion->razonsocial}</div>
-            <div class="text-center">{$estacion->direccioncompleta}</div>
-            <div class="text-center">Código: DLES/SA/002</div>
+            {$encabezado}
         HTML;
     }
 
@@ -168,14 +175,7 @@ class PdfMantenimientoRenderer
             return '';
         }
 
-        $imagenes = '';
-
-        foreach ($registro->evidencias as $evidencia) {
-            $src = ImageHelper::base64($evidencia->url);
-            if ($src) {
-                $imagenes .= '<img class="evidencia" src="' . $src . '">';
-            }
-        }
+        $imagenes = $this->imagenesEvidencias($registro);
 
         if (empty($imagenes)) {
             return '';
@@ -190,25 +190,12 @@ class PdfMantenimientoRenderer
             return '';
         }
 
-        $imagen = '';
+        $directorio = PUBLIC_PATH . '/uploads/firma-personal';
+        $src = $this->imagenLocal($directorio, (string)($firma->usuario?->firma ?? ''))
+            ?: $this->imagenLocal($directorio, (string)($firma->imagen_firma ?? ''));
+        $imagen = $src ? '<img class="firma" src="' . $src . '">' : '<div>Firma no disponible</div>';
 
-        if (!empty($firma->usuario?->firma)) {
-            $src = ImageHelper::base64(
-                ImageHelper::firmaUrl($firma->usuario->firma)
-            );
-            if ($src) {
-                $imagen = '<img class="firma" src="' . $src . '">';
-            }
-        } elseif (!empty($firma->imagen_firma)) {
-            $src = ImageHelper::base64(
-                ImageHelper::firmaUrl($firma->imagen_firma)
-            );
-            if ($src) {
-                $imagen = '<img class="firma" src="' . $src . '">';
-            }
-        }
-
-        return $imagen . '<div style="font-size:11px;">' . $firma->nombre . '</div>';
+        return $imagen . '<div style="font-size:11px;">' . $this->escapar((string)$firma->nombre) . '</div>';
     }
 
     private function renderEvidencias(object $registro): string
@@ -217,14 +204,7 @@ class PdfMantenimientoRenderer
             return '';
         }
 
-        $imagenes = '';
-
-        foreach ($registro->evidencias as $evidencia) {
-            $src = ImageHelper::base64($evidencia->url);
-            if ($src) {
-                $imagenes .= '<img class="evidencia" src="' . $src . '">';
-            }
-        }
+        $imagenes = $this->imagenesEvidencias($registro);
 
         if (empty($imagenes)) {
             return '';
@@ -238,5 +218,49 @@ class PdfMantenimientoRenderer
             </td>
         </tr>
         HTML;
+    }
+
+    private function imagenesEvidencias(object $registro): string
+    {
+        $imagenes = '';
+        foreach ($registro->evidencias as $evidencia) {
+            $archivo = $this->archivos->evidencia($evidencia);
+            if ($archivo !== '') {
+                $src = $this->escapar('file://' . str_replace('\\', '/', $archivo));
+                $imagenes .= '<img class="evidencia" src="' . $src . '">';
+                continue;
+            }
+
+            $url = base_url() . '/sasisopa/control-actividades-procesos/mantenimiento-preventivo/evidencias/descargar/'
+                . (int)$evidencia->id;
+            $imagenes .= '<div><a href="' . $this->escapar($url) . '">Evidencia no disponible al generar el PDF</a></div>';
+        }
+        return $imagenes;
+    }
+
+    private function imagenLocal(string $directorio, string $nombre): string
+    {
+        if ($nombre === '' || $nombre !== basename(str_replace('\\', '/', $nombre))) {
+            return '';
+        }
+
+        $clave = $directorio . '/' . $nombre;
+        if (isset($this->imagenesLocales[$clave])) {
+            return $this->imagenesLocales[$clave];
+        }
+
+        $base = realpath($directorio);
+        $archivo = $base === false ? false : realpath($base . DIRECTORY_SEPARATOR . $nombre);
+        if ($archivo === false || !str_starts_with($archivo, $base . DIRECTORY_SEPARATOR) || !is_file($archivo)
+            || !is_readable($archivo) || !in_array(strtolower(pathinfo($archivo, PATHINFO_EXTENSION)), ['png', 'jpg', 'jpeg', 'gif', 'webp'], true)) {
+            return $this->imagenesLocales[$clave] = '';
+        }
+
+        return $this->imagenesLocales[$clave] = $this->escapar('file://' . str_replace('\\', '/', $archivo));
+    }
+
+    private function escapar(string $texto): string
+    {
+        return htmlspecialchars($texto, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
     }
 }

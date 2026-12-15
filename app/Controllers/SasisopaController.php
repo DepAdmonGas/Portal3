@@ -1305,7 +1305,9 @@ class SasisopaController extends BaseController
         echo json_encode([
             "data" => $data,
             "permisos" => [
-                "descargar" => $permisoDescargar
+                "descargar" => $permisoDescargar,
+                "editar" => ModuloService::validaPermiso($this->modulo, 'editar'),
+                "eliminar" => ModuloService::validaPermiso($this->modulo, 'eliminar'),
             ]
         ]);
 

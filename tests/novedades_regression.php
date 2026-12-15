@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 use App\Core\Database;
 use App\Models\Usuario;
+use App\Services\EmailService;
+use App\Services\NovedadesAvisosService;
 use App\Services\NovedadesService;
+use App\Services\TelegramService;
 use Illuminate\Database\Capsule\Manager as Capsule;
 
 require dirname(__DIR__) . '/vendor/autoload.php';
@@ -300,6 +303,94 @@ try {
     comprobar($antes === $db->table('portal3_novedad_accesos')->orderBy('usuario_id')->orderBy('modulo_id')->get()->toJson()
         && $service->publicacionesAdmin(1, id: $operativa)['total'] === 1,
         'Reaplicar la migración conserva las publicaciones y la vigencia de acceso.');
+
+    $db->unprepared('ALTER TABLE tb_usuarios ADD email VARCHAR(254), ADD recovery_email_binding VARCHAR(96)');
+    $db->unprepared('CREATE TABLE op_token_telegram (id INT PRIMARY KEY, id_usuario INT, chat_id BIGINT, estatus TINYINT)');
+    $db->unprepared('INSERT INTO op_token_telegram VALUES (1,2,202,1),(2,3,303,1),(3,4,404,0),(4,5,505,1)');
+    $db->table('roles_modulos')->where(['puesto_id' => 6, 'modulo_id' => 1])->update(['leer' => 1]);
+    $db->table('usuarios_modulos')->insert(['usuario_id' => 2, 'modulo_id' => 2, 'leer' => 0]);
+    $db->table('tb_usuarios')->where('id', 3)->update(['id_puesto' => 7]);
+    foreach ([2, 3, 4, 5] as $uid) {
+        $email = "usuario{$uid}@example.test";
+        $nonce = str_repeat('a', 32);
+        $db->table('tb_usuarios')->where('id', $uid)->update([
+            'email' => $email,
+            'recovery_email_binding' => $uid === 4 ? null : $nonce . hash('sha256', $nonce . ':' . $email),
+        ]);
+    }
+
+    $aviso = $service->guardar(1, 0, 0, 'deadbeef-1234-1234-4321-deadbeefcb01', [
+        ['detalle' => "Corrección <validada>\nSe actualizó el listado."] + $parte(1, 'Soporte'),
+        ['detalle' => 'Cambio reservado para SGM'] + $parte(2, 'SGM'),
+        ['detalle' => 'Cambio de Procedimientos'] + $parte($submodulo, 'Procedimientos'),
+    ]);
+    $publicadas = [];
+    $alPublicar = static function (int $id) use ($service, &$publicadas): void {
+        comprobar($service->fechaPublicacion($id) !== null && Capsule::connection()->transactionLevel() === 0,
+            'El envío se programa después de confirmar la publicación.');
+        $publicadas[] = $id;
+    };
+    $service->publicar(1, $aviso, 1, alPublicar: $alPublicar);
+    $service->publicar(1, $aviso, 1, alPublicar: $alPublicar);
+    comprobar($publicadas === [$aviso], 'Reintentar la publicación no vuelve a programar avisos.');
+
+    $db->table('usuarios_modulos')->insert(['usuario_id' => 5, 'modulo_id' => 2, 'leer' => 1]);
+    $db->table('portal3_novedad_accesos')->where(['usuario_id' => 5, 'modulo_id' => 2])
+        ->update(['vigente_desde' => $db->raw('CURRENT_TIMESTAMP(6) + INTERVAL 1 SECOND')]);
+    $telegram = new class extends TelegramService {
+        public array $mensajes = [];
+        public function __construct() {}
+        public function sendMessage(int $chatId, string $mensaje, string $parseMode = 'HTML'): bool
+        {
+            $this->mensajes[$chatId][] = $mensaje;
+            return $chatId !== 303;
+        }
+    };
+    $correo = new class extends EmailService {
+        public array $mensajes = [];
+        public function __construct() {}
+        public function sendHtml(string $to, string $subject, string $bodyHtml, string $altBody = '', bool $verifyTls = false): bool
+        {
+            $this->mensajes[$to][] = [$bodyHtml, $altBody, $verifyTls];
+            return true;
+        }
+    };
+
+    $directorio = sys_get_temp_dir() . '/portal3-novedades-prueba-' . bin2hex(random_bytes(8));
+    $_ENV['APP_URL'] = 'https://portal.example.test';
+    try {
+        $envios = new NovedadesAvisosService($service, $telegram, $correo, $directorio);
+        $envios->enviar($aviso);
+        $envios->enviar($aviso);
+
+        comprobar(array_keys($telegram->mensajes) === [202, 303]
+            && array_keys($correo->mensajes) === ['usuario2@example.test', 'usuario3@example.test'],
+            'Sólo se avisa a contactos verificados con acceso vigente al publicarse.');
+        $mensaje = $telegram->mensajes[202][0];
+        [$html, $texto, $tls] = $correo->mensajes['usuario2@example.test'][0];
+        comprobar(str_contains($mensaje, 'Corrección &lt;validada&gt;') && str_contains($mensaje, 'Cambio de Procedimientos')
+            && str_contains($html, 'Corrección &lt;validada&gt;') && str_contains($html, 'Cambio de Procedimientos')
+            && !str_contains($mensaje . $html, 'Cambio reservado para SGM')
+            && str_contains($texto, '/novedades?aviso=' . $aviso) && $tls,
+            'Ambos canales incluyen sólo las secciones autorizadas y un enlace al detalle.');
+        comprobar(str_contains($telegram->mensajes[303][0], 'Cambio reservado para SGM')
+            && !str_contains($telegram->mensajes[303][0], 'Cambio de Procedimientos')
+            && array_map('count', $telegram->mensajes) === [202 => 1, 303 => 1]
+            && array_map('count', $correo->mensajes) === ['usuario2@example.test' => 1, 'usuario3@example.test' => 1],
+            'Una publicación con varios módulos genera un aviso por canal y destinatario.');
+        comprobar(trim((string)file_get_contents($directorio . '/' . $aviso . '/3-telegram.estado')) === 'fallido'
+            && trim((string)file_get_contents($directorio . '/' . $aviso . '/3-correo.estado')) === 'aceptado',
+            'Un canal fallido queda registrado y no impide entregar por el otro.');
+    } finally {
+        foreach (glob($directorio . '/' . $aviso . '/*.estado') ?: [] as $archivo) {
+            unlink($archivo);
+        }
+        if (is_dir($directorio . '/' . $aviso)) {
+            rmdir($directorio . '/' . $aviso);
+            rmdir($directorio);
+        }
+    }
+
     echo "OK {$pruebas} comprobaciones en un esquema MariaDB descartable.\n";
 } finally {
     $principal->exec("DROP DATABASE `{$esquema}`");

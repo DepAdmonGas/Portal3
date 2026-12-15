@@ -160,6 +160,41 @@ final class NovedadesService
         ];
     }
 
+    public function destinatariosAviso(int $id): iterable
+    {
+        $accesos = $this->accesosAlPublicar($id);
+
+        return Usuario::query()->select('id')->where('estatus', 0)
+            ->whereIn('id', $accesos->select('a.usuario_id'))
+            ->lazyById(100);
+    }
+
+    public function fechaPublicacion(int $id): ?string
+    {
+        return DB::table(self::PUBLICACIONES)->where('id', $id)->value('publicado_en');
+    }
+
+    public function cambiosParaAviso(Usuario $usuario, int $id, array $catalogo): array
+    {
+        $modulos = $this->accesosAlPublicar($id)->where('a.usuario_id', $usuario->id)->pluck('a.modulo_id')->all();
+        $visibles = array_intersect($this->visibles($usuario), $modulos);
+        if ($visibles === []) {
+            return [];
+        }
+
+        return $this->secciones([$id], $visibles)->get()
+            ->map(fn ($parte): array => $this->presentarSeccion($parte, $catalogo))->all();
+    }
+
+    private function accesosAlPublicar(int $id): Builder
+    {
+        return DB::table(self::ACCESOS . ' as a')
+            ->join(self::SECCIONES . ' as s', 's.modulo_id', '=', 'a.modulo_id')
+            ->join(self::PUBLICACIONES . ' as n', 'n.id', '=', 's.novedad_id')
+            ->where('n.id', $id)->whereNotNull('n.publicado_en')->whereNull('s.eliminado_en')
+            ->where('a.habilitado', 1)->whereColumn('a.vigente_desde', '<=', 'n.publicado_en');
+    }
+
     public function conRutas(array $secciones, array $modulosVisibles): array
     {
         $generales = $operativos = $submodulos = [];
@@ -393,7 +428,7 @@ final class NovedadesService
         }, 3);
     }
 
-    public function publicar(int $autor, int $id, int $revision, mixed $seleccion = null): array
+    public function publicar(int $autor, int $id, int $revision, mixed $seleccion = null, ?callable $alPublicar = null): array
     {
         $modulosElegidos = $this->validarSeleccion($seleccion);
         $conexion = DB::connection();
@@ -404,7 +439,7 @@ final class NovedadesService
         }
 
         try {
-            return $conexion->transaction(function () use ($autor, $id, $revision, $modulosElegidos): array {
+            $publicacion = $conexion->transaction(function () use ($autor, $id, $revision, $modulosElegidos): array {
                 $fila = DB::table(self::PUBLICACIONES)->where('id', $id)->lockForUpdate()->first();
                 if (!$fila) {
                     throw new DomainException('El borrador no está disponible.', 404);
@@ -451,11 +486,20 @@ final class NovedadesService
                     'publicado_en' => DB::raw('CURRENT_TIMESTAMP(6)'),
                     'publicado_por' => $autor,
                 ]);
-                return ['publicada_id' => $publicadaId, 'borrador_id' => $borradorId];
+                return ['publicada_id' => $publicadaId, 'borrador_id' => $borradorId, 'publicada_ahora' => true];
             }, 3);
         } finally {
             $conexion->selectOne('SELECT RELEASE_LOCK(?)', [$bloqueo], false);
         }
+
+        if (!empty($publicacion['publicada_ahora'])) {
+            if ($alPublicar !== null) {
+                $alPublicar($publicacion['publicada_id']);
+            }
+            unset($publicacion['publicada_ahora']);
+        }
+
+        return $publicacion;
     }
 
     private function idsSecciones(int $id): array

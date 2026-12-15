@@ -6,17 +6,17 @@ use App\Models\Estacion;
 use App\Models\Sasisopa\MantenimientoVerificar;
 use App\Models\Sasisopa\MantenimientoLista;
 use App\Renderers\PdfMantenimientoRenderer;
+use Dompdf\Canvas;
 use Dompdf\Dompdf;
 use Dompdf\Options;
 
 class MantenimientoPreventivoService
 {
-    private PdfMantenimientoRenderer $renderer;
+    private const REGISTROS_POR_LOTE = 40;
 
     public function __construct(
         private readonly int $idestacion
     ) {
-        $this->renderer = new PdfMantenimientoRenderer();
     }
 
     public function generarPdf(): void
@@ -29,41 +29,67 @@ class MantenimientoPreventivoService
             throw new \RuntimeException('Estación no encontrada: ' . $this->idestacion);
         }
 
-        $equipos = $this->obtenerEquipos($id, $year, $mes, $equipo);
+        $archivos = new MantenimientoPreventivoPdfArchivos();
+        $renderer = new PdfMantenimientoRenderer($archivos);
+        $incluirPendientes = !$id && !$year && !$mes && !$equipo;
+        $pdf = null;
 
-        $html = $this->renderer->htmlInicial($estacion);
+        try {
+            $options = new Options();
+            $options->set('isRemoteEnabled', false);
+            $options->setChroot([PUBLIC_PATH, ROOT_PATH . '/uploads/archivos/mantenimiento', $archivos->directorio()]);
+            $options->set('defaultFont', 'Arial');
 
-        foreach ($equipos as $index => $itemEquipo) {
-            
-
-            $registros = $this->queryRegistros($id, $year, $mes, $itemEquipo->id)->get();
-
-            if ($registros->isEmpty()) {
-                continue;
+            foreach ($this->obtenerEquipos($id, $year, $mes, $equipo) as $itemEquipo) {
+                $lotes = $this->queryRegistros($id, $year, $mes, $itemEquipo->id, $incluirPendientes)
+                    ->lazy(self::REGISTROS_POR_LOTE)->chunk(self::REGISTROS_POR_LOTE);
+                foreach ($lotes as $lote) {
+                    $registros = $lote->collect();
+                    $archivos->prepararEvidencias($registros->flatMap(fn ($registro) => $registro->evidencias)->all());
+                    $html = $renderer->htmlInicial($estacion, $pdf === null) . $renderer->renderEquipo($itemEquipo, $registros);
+                    $pdf = $this->renderizarLote($html, $options, $pdf);
+                }
             }
 
-            $html .= $this->renderer->renderEquipo($itemEquipo, $registros);
-
-            if ($index + 1 < count($equipos)) {
-                $html .= '<div class="page-break"></div>';
+            if ($pdf === null) {
+                $html = $renderer->htmlInicial($estacion) . '<p>No hay registros para los filtros seleccionados.</p>';
+                $pdf = $this->renderizarLote($html, $options);
             }
+            $pdf->add_info('Title', 'Mantenimiento Preventivo');
+            $contenido = $pdf->output();
+        } finally {
+            $archivos->limpiar();
         }
 
-        $html .= '</body></html>';
-
-        $options = new Options();
-        $options->set('isRemoteEnabled', true);
-        $options->set('defaultFont', 'Arial');
-        $options->set('isHtml5ParserEnabled', true);
-
-        $dompdf = new Dompdf($options);
-        $dompdf->loadHtml($html);
-        $dompdf->setPaper('LEGAL', 'landscape');
-        $dompdf->render();
-        $dompdf->stream('Reporte_Mantenimiento_Preventivo.pdf', ['Attachment' => true]);
+        header('Content-Type: application/pdf');
+        header('Content-Length: ' . strlen($contenido));
+        header('Content-Disposition: attachment; filename="Reporte_Mantenimiento_Preventivo.pdf"');
+        header('Cache-Control: private, no-store');
+        header('X-Content-Type-Options: nosniff');
+        echo $contenido;
     }
 
-    private function queryRegistros(?int $id, ?int $year, ?int $mes, int $equipoId): \Illuminate\Database\Eloquent\Builder|\Illuminate\Database\Query\Builder
+    private function renderizarLote(string $html, Options $options, ?Canvas $pdf = null): Canvas
+    {
+        $dompdf = new Dompdf($options);
+        $dompdf->setPaper('LEGAL', 'landscape');
+        if ($pdf !== null) {
+            // El lote dibuja sus páginas en el mismo PDF con su propio árbol HTML.
+            $pdf->new_page();
+            $dompdf->setCanvas($pdf);
+            $dompdf->getFontMetrics()->setCanvas($pdf);
+        }
+
+        $dompdf->loadHtml($html . '</body></html>', 'UTF-8');
+        $dompdf->render();
+        $pdf = $dompdf->getCanvas();
+        unset($dompdf);
+        gc_collect_cycles();
+
+        return $pdf;
+    }
+
+    private function queryRegistros(?int $id, ?int $year, ?int $mes, int $equipoId, bool $incluirPendientes): \Illuminate\Database\Eloquent\Builder
     {
         return MantenimientoVerificar::query()
             ->with([
@@ -81,8 +107,9 @@ class MantenimientoPreventivoService
             ->when($id,fn ($q) => $q->where('id', $id))
             ->when($year, fn($q) => $q->whereYear('fechacreacion', $year))
             ->when($mes, fn($q) => $q->whereMonth('fechacreacion', $mes))
-            ->where('estado', '>=', 1)
-            ->orderBy('folio');
+            ->when(!$incluirPendientes, fn($q) => $q->where('estado', '>=', 1))
+            ->orderBy('folio')
+            ->orderBy('id');
     }
 
     private function obtenerEquipos(?int $id, ?int $year, ?int $mes, mixed $equipo): \Illuminate\Support\Collection
