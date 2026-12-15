@@ -14,19 +14,20 @@ document.addEventListener('DOMContentLoaded', () => {
     const puedeEliminar = c.dataset.puedeEliminar === 'true';
     let puedeEditarFila = false;
     let selectedReciboId = null;
+    let contextoSolicitado;
 
     // column().visible() provoca un redibujado completo de la tabla. Si se
     // llama en cada respuesta AJAX, la tabla se repinta tres veces extra en cada
     // recarga y el usuario ve un parpadeo. Aqui se guarda la ultima visibilidad
     // aplicada y solo se redibuja cuando el valor cambia de verdad.
-    const visibilidadColumnas = { 5: esDirector, 8: true, 9: esMexdesa };
+    const visibilidadColumnas = { 5: esDirector, 8: false, 9: esMexdesa };
 
-    function aplicarVisibilidadColumnas(esDirector, esUltimo, esMexdesa) {
+    function aplicarVisibilidadColumnas(esDirector, mostrarAguinaldo, esMexdesa) {
         if (!window.tablaRecibosNomina) return;
 
         const cambios = [
             [5, esDirector],
-            [8, esUltimo],
+            [8, mostrarAguinaldo],
             [9, esMexdesa]
         ];
 
@@ -52,7 +53,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function descargarArchivo(file, disponible, tipo, icono, color, size) {
-        if (!file || !disponible) return `<i class="ti ti-file-off text-muted ${size}" title="Archivo no disponible"></i>`;
+        if (!file || !disponible) return '<i class="ti ti-file-off text-muted fs-7" title="Archivo no disponible"></i>';
         if (!puedeDescargar) {
             return `<i class="${icono} ${color} ${size} opacity-50 pointer" title="Sin permiso de descarga"></i>`;
         }
@@ -98,6 +99,15 @@ document.addEventListener('DOMContentLoaded', () => {
                     ? (rn.estacionResuelta ? rn.idEstacionActual : 0)
                     : getEstacionId();
                 d.periodo = rn && rn.periodoActual ? rn.periodoActual : 0;
+
+                const contexto = `${d.id_estacion}:${d.periodo}`;
+                if (contexto !== contextoSolicitado) {
+                    contextoSolicitado = contexto;
+                    if (rn?.resumenInfo?.mostrar_aguinaldo) {
+                        rn.resumenInfo.mostrar_aguinaldo = false;
+                    }
+                    aplicarVisibilidadColumnas(esDirector, false, esMexdesa);
+                }
             },
             dataSrc: function (json) {
                 if (!json || !json.success) return [];
@@ -106,11 +116,9 @@ document.addEventListener('DOMContentLoaded', () => {
                     rn.resumenInfo = json.resumen;
                     rn.actualizarTotalFooter(json.resumen ? json.resumen.total_general : 0);
 
-                    const esUltimo = json.resumen ? json.resumen.es_ultimo_periodo : false;
                     puedeEditarFila = json.resumen ? !!json.resumen.finalizado_mexdesa : false;
-
-                    aplicarVisibilidadColumnas(esDirector, esUltimo, esMexdesa);
                 }
+                aplicarVisibilidadColumnas(esDirector, json.resumen?.mostrar_aguinaldo === true, esMexdesa);
                 return json.data || [];
             },
             error: function (xhr, textStatus, errorThrown) {
@@ -203,6 +211,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 data: null,
                 className: 'align-middle text-center',
                 orderable: false,
+                visible: false,
                 render: (row) => descargarArchivo(row.doc_nomina_aguinaldo, row.doc_nomina_aguinaldo_disponible, 'recibos-aguinaldo', 'ti ti-gift', 'text-warning', 'fs-7')
             },
             {

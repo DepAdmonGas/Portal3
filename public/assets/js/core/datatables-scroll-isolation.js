@@ -5,21 +5,23 @@
         }
 
         const scrollContainer = wrapper.parentElement;
-        if (!scrollContainer?.classList.contains('table-responsive')) {
+        const wrapperHost = scrollContainer?.parentElement;
+        if (!wrapperHost || !scrollContainer.classList.contains('table-responsive')) {
             return;
         }
 
-        const table = wrapper.querySelector('table.dataTable');
-        if (!table) {
+        // With scrollX, DataTables adds separate tables for the header and footer.
+        const table = wrapper.querySelector('.dataTables_scrollBody > table.dataTable')
+            || wrapper.querySelector('table.dataTable');
+        let scrollContent = table;
+        while (scrollContent && scrollContent.parentElement !== wrapper) {
+            scrollContent = scrollContent.parentElement;
+        }
+        if (!scrollContent) {
             return;
         }
 
-        const bootstrapTableRow = table.closest('.dt-row');
-        const scrollContent = bootstrapTableRow && wrapper.contains(bootstrapTableRow)
-            ? bootstrapTableRow
-            : table;
-
-        scrollContainer.parentElement.insertBefore(wrapper, scrollContainer);
+        wrapperHost.insertBefore(wrapper, scrollContainer);
         wrapper.insertBefore(scrollContainer, scrollContent);
         scrollContainer.appendChild(scrollContent);
         wrapper.dataset.scrollIsolated = 'true';

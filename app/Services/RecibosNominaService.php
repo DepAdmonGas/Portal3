@@ -442,9 +442,8 @@ class RecibosNominaService
      * OJO: esta funcion NO es el total de semanas del dropdown. El legacy usa
      * dos calculos distintos y solo coinciden de 2026 en adelante. Para 2025
      * el dropdown ofrece 53 semanas (la 53 arranca el 25 dic 2025) pero aqui
-     * el "ultimo periodo" sigue siendo la 52. Ese valor es el que decide si se
-     * habilitan los extras de la ultima semana, entre ellos los aguinaldos,
-     * asi que se conserva tal cual para no cambiar cuando aparece el aguinaldo.
+     * el "ultimo periodo" sigue siendo la 52. Se conserva como referencia
+     * para la regla habitual del aguinaldo semanal.
  *
      * @see self::getTotalSemanasPeriodo() para el total del selector.
  */
@@ -455,6 +454,15 @@ public static function getUltimaSemanaYear(int $year): int
             $ultimoDia->modify('-1 week');
         }
         return (int)$ultimoDia->format('W');
+    }
+
+    public static function esPeriodoAguinaldo(int $year, int $periodo, bool $esSemanal): bool
+    {
+        if (!$esSemanal) {
+            return $periodo === 24;
+        }
+
+        return $periodo === PeriodoAguinaldoService::semanaVigente($year, PeriodoAguinaldoService::configuracion($year));
     }
 
 /**
@@ -701,6 +709,7 @@ $periodos = [];
             ->get();
 
         $esUltimoPeriodo = $esSemanal ? ($periodo === self::getUltimaSemanaYear($year)) : ($periodo === 24);
+        $mostrarAguinaldo = self::esPeriodoAguinaldo($year, $periodo, $esSemanal);
 
         $data = [];
         $totalGeneral = 0;
@@ -724,7 +733,7 @@ $periodos = [];
             $docAgui = self::existeArchivoNomina('aguinaldo', (string)($r->doc_nomina_aguinaldo ?? ''));
 
             $estatus = 'Pendiente';
-            if ($esUltimoPeriodo) {
+            if ($mostrarAguinaldo) {
                 if ($docNom && $docFir && $docAgui && $importe > 0) {
                     $estatus = 'Finalizado';
                 } elseif ($docNom || $docFir || $docAgui || $importe > 0) {
@@ -826,7 +835,7 @@ $periodos = [];
         // Para los usuarios que NO son multiestacion no hay una etapa Mexdesa
         // que esperar: el boton se habilita en cuanto todos los registros del
         // periodo estan completos (importe, recibo y recibo firmado, mas
-        // aguinaldo en el ultimo periodo). Si falta algo se muestra el mensaje
+        // aguinaldo en el periodo que corresponda). Si falta algo se muestra el mensaje
         // de "no es posible finalizar".
         $puedeFinalizarEstacion = !$finalizadoEstacion
             && $totalRegistros > 0
@@ -838,6 +847,7 @@ $periodos = [];
             'total_general'            => $totalGeneral,
             'rango_fechas'             => formatearFecha($rango['inicio']) . ' al ' . formatearFecha($rango['fin']),
             'es_ultimo_periodo'        => $esUltimoPeriodo,
+            'mostrar_aguinaldo'        => $mostrarAguinaldo,
             'doc_nomina_acuse'         => $acuseMexdesa?->doc_nomina_acuse ?? '',
             'doc_nomina_acuse_disponible' => self::existeArchivoNomina('recibos-mexdesa', (string)($acuseMexdesa?->doc_nomina_acuse ?? '')),
             'id_acuse_mexdesa'         => (int)($acuseMexdesa?->id ?? 0),
@@ -1416,7 +1426,7 @@ $periodos = [];
             'url'             => $tieneDocumento
                 ? '/download?tipo=' . $tipo . '&file=' . urlencode($archivo)
                 : '',
-            'icono'           => $tieneDocumento ? $claseIcono : 'ti ti-file-off text-muted fs-6',
+            'icono'           => $tieneDocumento ? $claseIcono : 'ti ti-file-off text-muted fs-7',
         ];
     }
 

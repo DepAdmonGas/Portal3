@@ -124,7 +124,7 @@ Selecciona una estación o departamento del menú superior.
 <i class="ti ti-upload me-1"></i> Subir Recibos de Nómina
 </a>
 </li>
-<li x-show="esMexdesa && resumenInfo && resumenInfo.es_ultimo_periodo">
+<li x-show="esMexdesa && resumenInfo && resumenInfo.mostrar_aguinaldo">
 <a class="dropdown-item pointer" href="javascript:void(0)" @click="abrirModalAguinaldo()">
 <i class="ti ti-gift me-1"></i> Subir Recibos de Nómina (Aguinaldos)
 </a>
@@ -208,8 +208,8 @@ Selecciona una estación o departamento del menú superior.
 <!-- RECIBOS DE NÓMINA (Lado Derecho) -->
 <div class="d-flex align-items-center gap-2 flex-wrap mt-2 mt-md-0">
 
-<!-- Último período: dropdown con recibos de nómina y de aguinaldo (paridad legacy) -->
-<div class="dropdown" d-md-inline-block w-100 style="display: none;" x-show="resumenInfo && resumenInfo.es_ultimo_periodo && puedeDescargar">
+<!-- Período de aguinaldo: menú con ambos tipos de recibos -->
+<div class="dropdown" d-md-inline-block w-100 style="display: none;" x-show="resumenInfo && resumenInfo.mostrar_aguinaldo && puedeDescargar">
 <button class="btn btn-success dropdown-toggle" type="button" id="dropdownDescargasNomina" data-bs-toggle="dropdown" aria-expanded="false">
 <i class="ti ti-download me-1"></i> Descargar información
 </button>
@@ -227,8 +227,8 @@ Selecciona una estación o departamento del menú superior.
 </ul>
 </div>
 
-<!-- Períodos que no son el último: botón directo de recibos de nómina -->
-<template x-if="resumenInfo && !resumenInfo.es_ultimo_periodo && resumenInfo.doc_nomina_acuse_disponible && puedeDescargar">
+<!-- Períodos sin aguinaldo: botón directo de recibos de nómina -->
+<template x-if="resumenInfo && !resumenInfo.mostrar_aguinaldo && resumenInfo.doc_nomina_acuse_disponible && puedeDescargar">
 <a :href="'/download?tipo=recibos-mexdesa&file=' + encodeURIComponent(resumenInfo.doc_nomina_acuse)" class="btn btn-success" download>
 <i class="ti ti-download me-1"></i> Descargar Recibos de Nómina
 </a>
@@ -236,7 +236,7 @@ Selecciona una estación o departamento del menú superior.
 <template x-if="resumenInfo && resumenInfo.doc_nomina_acuse_disponible && !puedeDescargar">
 <span class="badge rounded-pill bg-warning py-2 px-3">Recibos de Nómina disponibles</span>
 </template>
-<template x-if="resumenInfo && !resumenInfo.doc_nomina_acuse_disponible && !resumenInfo.es_ultimo_periodo">
+<template x-if="resumenInfo && !resumenInfo.doc_nomina_acuse_disponible && !resumenInfo.mostrar_aguinaldo">
 <span class="badge rounded-pill bg-danger py-2 px-3">Recibos de Nómina No Disponibles</span>
 </template>
 </div>
@@ -313,7 +313,7 @@ Selecciona una estación o departamento del menú superior.
 <input type="file" class="form-control" x-ref="docNominaFirmaFile" accept=".pdf,.jpg,.jpeg,.png">
 </div>
 
-<template x-if="resumenInfo && resumenInfo.es_ultimo_periodo">
+<template x-if="resumenInfo && resumenInfo.mostrar_aguinaldo">
 <div class="mb-3">
 <label class="form-label mb-1">* Recibo de Nomina (Aguinaldo):</label>
 <input type="file" class="form-control" x-ref="docAguinaldoFile" accept=".pdf,.jpg,.jpeg,.png">
@@ -676,7 +676,7 @@ No se encontro información
 <a x-show="a.disponible" :href="'/download?tipo=recibos-nomina-acuse&file=' + encodeURIComponent(a.archivo)" target="_blank" title="Descargar">
 <i class="ti ti-download text-primary fs-6"></i>
 </a>
-<i x-show="!a.disponible" class="ti ti-file-off text-muted fs-6" title="Archivo no disponible"></i>
+<i x-show="!a.disponible" class="ti ti-file-off text-muted fs-7" title="Archivo no disponible"></i>
 </td>
 
 <!-- Botón Eliminar -->
@@ -735,7 +735,7 @@ No se encontro información
 
     <!-- Textos -->
     <div class="d-flex align-items-center gap-3">
-        <i :class="resumenInfo.doc_nomina_acuse_disponible ? 'ti ti-file-check fs-7 text-success' : 'ti ti-file-off fs-6 text-muted'" class="flex-shrink-0"></i>
+        <i :class="resumenInfo.doc_nomina_acuse_disponible ? 'ti ti-file-check fs-7 text-success' : 'ti ti-file-off fs-7 text-muted'" class="flex-shrink-0"></i>
 
         <div>
             <span class="fw-semibold d-block text-success">
@@ -823,7 +823,7 @@ No se encontro información
 <template x-if="resumenInfo && resumenInfo.aguinaldo && resumenInfo.aguinaldo.doc">
 <div class="alert alert-success border-0 bg-success bg-opacity-10 d-flex flex-column flex-md-row justify-content-between align-items-md-center p-3 rounded-3 gap-3 shadow-sm mb-3">
 <div class="d-flex align-items-center gap-3">
-<i :class="resumenInfo.aguinaldo.disponible ? 'ti ti-file-check fs-7 text-success' : 'ti ti-file-off fs-6 text-muted'" class="flex-shrink-0"></i>
+<i :class="resumenInfo.aguinaldo.disponible ? 'ti ti-file-check fs-7 text-success' : 'ti ti-file-off fs-7 text-muted'" class="flex-shrink-0"></i>
 <div>
 <span class="fw-semibold d-block" :class="resumenInfo.aguinaldo.disponible ? 'text-success' : 'text-muted'" x-text="resumenInfo.aguinaldo.disponible ? 'Recibos de aguinaldo subidos' : 'Archivo no disponible'"></span>
 <span class="small text-muted" x-text="resumenInfo.aguinaldo.disponible ? 'El archivo está listo para su descarga.' : 'El registro está guardado, pero el archivo no se encuentra en la carpeta esperada.'"></span>

@@ -8,6 +8,7 @@ use App\Core\Request;
 use App\Core\JsonResponse;
 use App\Core\Session;
 use App\Services\RecibosNominaService;
+use App\Services\PeriodoAguinaldoService;
 use App\Services\KpiRecibosNominaService;
 use App\Services\DropdownYearMesService;
 use App\Services\ModuleStationService;
@@ -356,6 +357,21 @@ class RecibosNominaController extends BaseController
             $registro->prima_vacacional = (int)Request::input('prima_vacacional', 0);
         }
 
+        $subeAguinaldo = ($_FILES['doc_nomina_aguinaldo']['error'] ?? null) === UPLOAD_ERR_OK;
+        if ($subeAguinaldo && $registro->descripcion === 'Semana') {
+            $this->guardarAguinaldoSemanal(
+                (int)$registro->year,
+                (int)$registro->no_semana_quincena,
+                static fn() => self::guardarDocumentosEdicion($registro)
+            );
+        } else {
+            self::guardarDocumentosEdicion($registro);
+        }
+        JsonResponse::success('Registro editado exitosamente');
+    }
+
+    private static function guardarDocumentosEdicion(OpReciboNominaV2 $registro): void
+    {
         $uploadDir = __DIR__ . '/../../public/uploads/archivos/recibos-nomina-v2/';
 
         if (!empty($_FILES['doc_nomina']) && $_FILES['doc_nomina']['error'] === UPLOAD_ERR_OK) {
@@ -377,7 +393,6 @@ class RecibosNominaController extends BaseController
         }
 
         $registro->save();
-        JsonResponse::success('Registro editado exitosamente');
     }
 
     public function eliminarUsuario(): void
@@ -677,14 +692,49 @@ class RecibosNominaController extends BaseController
             JsonResponse::error('Selecciona un archivo para subir');
         }
 
-        $uploadDir = __DIR__ . '/../../public/uploads/archivos/recibos-nomina-v2/';
-        $name = self::guardarArchivo($_FILES['doc_aguinaldo'], $uploadDir, 'recibos-mexdesa', 'Acuses-Aguinaldo');
-        if ($name === null) {
+        $subir = static function () use ($idEstacion, $year, $periodo, $descripcion, $idAguinaldo): bool {
+            if ($idAguinaldo > 0 && !OpReciboNominaAguinaldo::query()->whereKey($idAguinaldo)
+                ->where('id_estacion', $idEstacion)->where('year', $year)->where('descripcion', $descripcion)
+                ->where('no_semana_quincena', $periodo)->exists()) {
+                throw new \DomainException('El recibo de aguinaldo no corresponde al periodo y localidad seleccionados.');
+            }
+
+            $uploadDir = __DIR__ . '/../../public/uploads/archivos/recibos-nomina-v2/';
+            $name = self::guardarArchivo($_FILES['doc_aguinaldo'], $uploadDir, 'recibos-mexdesa', 'Acuses-Aguinaldo');
+            if ($name === null) {
+                return false;
+            }
+
+            RecibosNominaService::subirAguinaldo($idEstacion, $year, $periodo, $descripcion, $name, $idAguinaldo);
+            return true;
+        };
+
+        try {
+            $guardado = $descripcion === 'Semana' ? $this->guardarAguinaldoSemanal($year, $periodo, $subir) : $subir();
+        } catch (\DomainException $e) {
+            JsonResponse::validation($e->getMessage());
+        }
+        if (!$guardado) {
             JsonResponse::error('Error al subir el archivo');
         }
-
-        RecibosNominaService::subirAguinaldo($idEstacion, $year, $periodo, $descripcion, $name, $idAguinaldo);
         JsonResponse::success('Recibos de aguinaldo subidos exitosamente');
+    }
+
+    private function guardarAguinaldoSemanal(int $year, int $semana, callable $guardar): mixed
+    {
+        try {
+            return PeriodoAguinaldoService::conBloqueoAnual($year, static function () use ($year, $semana, $guardar) {
+                if (!RecibosNominaService::esPeriodoAguinaldo($year, $semana, true)) {
+                    throw new \DomainException('Selecciona la semana de aguinaldo vigente antes de subir el recibo.');
+                }
+                return $guardar();
+            });
+        } catch (\DomainException $e) {
+            JsonResponse::validation($e->getMessage());
+        } catch (\RuntimeException $e) {
+            error_log('Carga de aguinaldo semanal: ' . $e->getMessage());
+            JsonResponse::error('No se pudo guardar el recibo de aguinaldo. Intenta nuevamente.', 503);
+        }
     }
 
     public function finalizarAguinaldo(): void
