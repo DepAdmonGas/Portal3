@@ -369,7 +369,7 @@
     <script src="<?= asset('js/core/csrf-jquery.js') ?>"></script>
 
     <script src="<?= asset('js/core/highlight-init.js') ?>"></script>
-    <script src="<?= asset('js/core/datatables-scroll-isolation.js') ?>?v=<?= @filemtime(PUBLIC_PATH . '/assets/js/core/datatables-scroll-isolation.js') ?: 1 ?>"></script>
+    <script src="<?= asset('js/core/datatables-scroll-isolation.js') ?>"></script>
     <script src="<?= asset('js/core/table-dropdown-overflow.js') ?>?v=<?= @filemtime(PUBLIC_PATH . '/assets/js/core/table-dropdown-overflow.js') ?: 1 ?>"></script>
     <script src="<?= asset('js/core/portal-table-selection.js') ?>?v=<?= @filemtime(PUBLIC_PATH . '/assets/js/core/portal-table-selection.js') ?: 1 ?>"></script>
 

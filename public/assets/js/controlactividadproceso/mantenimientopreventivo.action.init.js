@@ -3,6 +3,8 @@ document.addEventListener('alpine:init', () => {
     Alpine.data('mantenimientoPreventivo', () => ({
 
         pdfUrl: '',
+        descargaPdf: null,
+        tiemposPreparacionPdf: {},
 
         modalBuscar: null,
 
@@ -188,7 +190,7 @@ document.addEventListener('alpine:init', () => {
                 .load(() => {
                     this.filtrosAplicados = filtrosNuevos;
                     this.actualizarPeriodo();
-                    this.updatePdfUrl(false);
+                    this.updatePdfUrl();
                 });
 
             this.modalBuscar.hide();
@@ -198,28 +200,104 @@ document.addEventListener('alpine:init', () => {
         // PDF
         // =====================================================
 
-        updatePdfUrl(usarAnioActual = true) {
-            const currentYear = new Date().getFullYear();
+        updatePdfUrl() {
             const baseUrl = '/sasisopa/control-actividades-procesos/mantenimiento-preventivo/pdf';
-
             const params = new URLSearchParams();
+            const { equipo, year, mes } = this.filtrosAplicados;
 
-            if (this.filtro.equipo) {
-                params.set('equipo', this.filtro.equipo);
-            }
-
-            if (this.filtro.year) {
-                params.set('year', this.filtro.year);
-            } else if (usarAnioActual) {
-                params.set('year', currentYear);
-            }
-
-            if (this.filtro.mes) {
-                params.set('mes', this.filtro.mes);
-            }
+            if (equipo) params.set('equipo', equipo);
+            if (year) params.set('year', year);
+            if (mes) params.set('mes', mes);
 
             const query = params.toString();
             this.pdfUrl = baseUrl + (query ? `?${query}` : '');
+        },
+
+        formatoTiempoPdf(segundos) {
+            const minutos = Math.floor(segundos / 60);
+            return `${minutos}:${String(segundos % 60).padStart(2, '0')}`;
+        },
+
+        detalleDescargaPdf() {
+            const { recibiendo, porcentaje, estimado, segundos } = this.descargaPdf;
+            if (recibiendo) {
+                return porcentaje === null ? '' : ` · Recibido: ${porcentaje}%`;
+            }
+            if (estimado === null) return '';
+
+            const restante = estimado - segundos;
+            return restante > 0
+                ? ` · Tiempo restante aproximado: ${this.formatoTiempoPdf(restante)}`
+                : ' · El servidor sigue preparando el reporte.';
+        },
+
+        async descargarReporte() {
+            if (this.descargaPdf || !this.pdfUrl) return;
+
+            const url = this.pdfUrl;
+            const filas = typeof table1 !== 'undefined' ? table1?.ajax?.json()?.data : null;
+            const filtrado = Boolean(new URL(url, window.location.href).search);
+            const cantidad = Array.isArray(filas)
+                ? (filtrado ? filas.filter(fila => Number(fila.estado) >= 1).length : filas.length)
+                : null;
+            const clave = `${url}|${cantidad}`;
+            // Referencia local de preparación: 40 s para 2,284 registros de prueba.
+            const estimado = this.tiemposPreparacionPdf[clave]
+                ?? (cantidad === null ? null : Math.max(5, Math.ceil(cantidad * 40 / 2284 / 5) * 5));
+            const inicio = performance.now();
+            let preparacion = null;
+            this.descargaPdf = { estimado, segundos: 0, recibiendo: false, porcentaje: null };
+            const reloj = window.setInterval(() => {
+                this.descargaPdf.segundos = Math.floor((performance.now() - inicio) / 1000);
+            }, 1000);
+
+            try {
+                const archivo = await new Promise((resolve, reject) => {
+                    const solicitud = new XMLHttpRequest();
+                    solicitud.open('GET', url);
+                    solicitud.responseType = 'blob';
+                    solicitud.setRequestHeader('X-Portal3-Skip-Action-Loader', '1');
+                    solicitud.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
+                    solicitud.addEventListener('readystatechange', () => {
+                        const tipo = solicitud.readyState === XMLHttpRequest.HEADERS_RECEIVED
+                            ? solicitud.getResponseHeader('Content-Type') : null;
+                        if (solicitud.status === 200 && tipo?.startsWith('application/pdf')) {
+                            preparacion = Math.max(1, Math.ceil((performance.now() - inicio) / 1000));
+                            this.descargaPdf.recibiendo = true;
+                        }
+                    });
+                    solicitud.addEventListener('progress', evento => {
+                        if (!this.descargaPdf.recibiendo) return;
+                        if (evento.lengthComputable && evento.total > 0) {
+                            this.descargaPdf.porcentaje = Math.min(100, Math.floor(evento.loaded / evento.total * 100));
+                        }
+                    });
+                    solicitud.addEventListener('load', () => resolve(solicitud));
+                    solicitud.addEventListener('error', () => reject(new Error('Se interrumpió la conexión al descargar el PDF.')));
+                    solicitud.addEventListener('abort', () => reject(new Error('Se interrumpió la descarga del PDF.')));
+                    solicitud.send();
+                });
+                if (archivo.status !== 200 || archivo.response?.type !== 'application/pdf' || !archivo.response.size) {
+                    const error = await archivo.response?.text().then(JSON.parse).catch(() => null);
+                    throw new Error(error?.message || 'No se pudo descargar el PDF de mantenimiento preventivo.');
+                }
+
+                this.tiemposPreparacionPdf[clave] = preparacion ?? Math.max(1, Math.ceil((performance.now() - inicio) / 1000));
+                const objectUrl = URL.createObjectURL(archivo.response);
+                const enlace = document.createElement('a');
+                enlace.href = objectUrl;
+                enlace.download = 'Reporte_Mantenimiento_Preventivo.pdf';
+                enlace.hidden = true;
+                document.body.appendChild(enlace);
+                enlace.click();
+                enlace.remove();
+                window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+            } catch (error) {
+                this.notify('error', error.message);
+            } finally {
+                window.clearInterval(reloj);
+                this.descargaPdf = null;
+            }
         },
 
         async openModalDetalle(row){

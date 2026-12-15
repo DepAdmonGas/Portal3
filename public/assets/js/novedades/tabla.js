@@ -145,6 +145,10 @@ function novedadesHistorial() {
                 },
                 abrir: fila => this.$dispatch('abrir-novedad', { id: fila.id }),
             });
+            const aviso = new URLSearchParams(window.location.search).get('aviso');
+            if (aviso && /^[1-9]\d{0,19}$/.test(aviso)) {
+                this.$nextTick(() => this.$dispatch('abrir-novedad', { id: aviso }));
+            }
         },
         cargar(reiniciar = false) {
             recargar?.(reiniciar);

@@ -12,6 +12,7 @@ use App\Core\Request;
 use App\Core\Session;
 use App\Core\View;
 use App\Models\Usuario;
+use App\Services\NovedadesAvisosService;
 use App\Services\NovedadesService;
 use DomainException;
 use Throwable;
@@ -177,7 +178,8 @@ final class NovedadesController
     {
         $this->responder(function (Usuario $usuario) use ($id): array {
             $resultado = $this->novedades->publicar(
-                (int) $usuario->id, (int) $id, (int) Request::jsonInput('revision')
+                (int) $usuario->id, (int) $id, (int) Request::jsonInput('revision'),
+                alPublicar: (new NovedadesAvisosService($this->novedades))->programar(...)
             );
             Session::set('novedad_admin_aviso', ['id' => 0, 'mensaje' => 'Novedad publicada.']);
             return $resultado + ['borrador' => null];

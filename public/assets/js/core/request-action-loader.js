@@ -13,6 +13,7 @@
     let pendingHideTimer = 0;
     let pendingIntent = null;
     let pendingIntentTimer = 0;
+    let navigationTimer = 0;
 
     const getLoaderElement = () => document.querySelector('.loader-admongas');
     const isLoaderVisible = () => {
@@ -47,12 +48,12 @@
         }
         activeRequests += 1;
     };
-    const finish = () => {
+    const finish = (immediate = false) => {
         if (activeRequests === 0) return;
         activeRequests -= 1;
         if (activeRequests === 0) {
             if (!loaderWasVisible) {
-                const espera = Math.max(0, 300 - (performance.now() - loaderShownAt));
+                const espera = immediate === true ? 0 : Math.max(0, 300 - (performance.now() - loaderShownAt));
                 pendingHideTimer = window.setTimeout(() => {
                     if (activeRequests === 0) hideLoader();
                     loaderWasVisible = false;
@@ -218,14 +219,25 @@
         const parsed = isSameOriginUrl(element.href);
         return Boolean(parsed && parsed.href !== window.location.href);
     };
+    const finishNavigationLoader = (immediate = false) => {
+        if (!navigationTimer) return;
+        window.clearTimeout(navigationTimer);
+        navigationTimer = 0;
+        finish(immediate);
+    };
+    window.addEventListener('pageshow', event => {
+        if (event.persisted) finishNavigationLoader(true);
+    });
+
     const startNavigationLoader = () => {
         const currentUrl = window.location.href;
         let started = false;
         const onBeforeUnload = () => {
             started = true;
+            if (navigationTimer) return;
             begin();
-            window.setTimeout(() => {
-                if (window.location.href === currentUrl) finish();
+            navigationTimer = window.setTimeout(() => {
+                if (window.location.href === currentUrl) finishNavigationLoader();
             }, 30000);
         };
         window.addEventListener('beforeunload', onBeforeUnload, { once: true });

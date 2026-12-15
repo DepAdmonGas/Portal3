@@ -14,14 +14,16 @@
 
         <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3 mt-3">
             <h5 class="mb-0 me-auto" x-show="periodoTexto" x-text="periodoTexto"></h5>
-            <div class="btn-group">
-                <button type="button" class="btn btn-light dropdown-toggle text-dark" data-bs-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
+            <div class="btn-group ms-auto">
+                <button type="button" class="btn btn-light dropdown-toggle text-dark" data-bs-toggle="dropdown" aria-label="Opciones" aria-haspopup="true" aria-expanded="false">
                     <i class="ti ti-dots-vertical fs-4"></i>
                 </button>
-                <ul class="dropdown-menu animated rubberBand">
+                <ul class="dropdown-menu dropdown-menu-end animated rubberBand">
                     <li><a class="dropdown-item pointer" @click="openBuscarModal()"><i class="ti ti-search"></i> Buscar </a></li>
                     <li>
-                        <a class="dropdown-item pointer" :href="pdfUrl" aria-label="Descargar PDF" title="Descargar PDF"><i class="ti ti-download"></i> Descargar</a>
+                        <button type="button" class="dropdown-item" @click="descargarReporte()" :disabled="Boolean(descargaPdf)" aria-label="Descargar reporte en PDF">
+                            <i class="ti ti-download"></i> Descargar
+                        </button>
                     </li>
 
                     <li>
@@ -41,6 +43,19 @@
                 </ul>
             </div>
         </div>
+
+        <template x-if="descargaPdf">
+            <div class="alert alert-info d-flex align-items-start gap-3">
+                <span class="spinner-border spinner-border-sm mt-1 flex-shrink-0" aria-hidden="true"></span>
+                <div>
+                    <div class="fw-semibold" role="status" x-text="descargaPdf.recibiendo ? 'Descargando el PDF…' : 'Preparando el PDF de mantenimiento preventivo…'"></div>
+                    <div class="small">
+                        <span x-text="'Tiempo transcurrido: ' + formatoTiempoPdf(descargaPdf.segundos)"></span>
+                        <span x-text="detalleDescargaPdf()"></span>
+                    </div>
+                </div>
+            </div>
+        </template>
 
         <div class="datatables">
             <div class="table-responsive pb-4 overflow-x-auto overflow-y-hidden">
