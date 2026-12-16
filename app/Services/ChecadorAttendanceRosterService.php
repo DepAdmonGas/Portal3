@@ -118,6 +118,13 @@ final class ChecadorAttendanceRosterService
                     ->all()), true);
 
             $resolver = new WorkerWorkplaceAssignmentResolver();
+            $nowInstant = $nowUtc->format('Y-m-d\TH:i:s.u\Z');
+            $bulkMemberships = $versionedWorkerIds === []
+                ? []
+                : $resolver->resolveAssignmentsForWorkersAndInstants(
+                    array_keys($versionedWorkerIds),
+                    [$nowInstant, $effectiveAt]
+                );
             $workers = [];
             $currentWorkers = [];
             $invalidMembership = false;
@@ -127,10 +134,8 @@ final class ChecadorAttendanceRosterService
                 $workerId = (int) $person->id;
                 $currentBelongs = false;
                 if (isset($versionedWorkerIds[$workerId])) {
-                    $currentMembership = $resolver->resolveAssignments(
-                        $workerId,
-                        $nowUtc->format('Y-m-d\TH:i:s.u\Z')
-                    );
+                    $currentMembership = $bulkMemberships[$workerId][0]
+                        ?? $resolver->resolveAssignments($workerId, $nowInstant);
                     if (($currentMembership['status'] ?? '') === 'DATA_INVALID') {
                         $invalidCurrentMembership = true;
                     } else {
@@ -157,7 +162,8 @@ final class ChecadorAttendanceRosterService
                 }
 
                 if (isset($versionedWorkerIds[$workerId])) {
-                    $membership = $resolver->resolveAssignments($workerId, $effectiveAt);
+                    $membership = $bulkMemberships[$workerId][1]
+                        ?? $resolver->resolveAssignments($workerId, $effectiveAt);
                     $assignments = $membership['assignments'] ?? [];
                     if (($membership['status'] ?? '') === 'DATA_INVALID') {
                         $invalidMembership = true;

@@ -166,19 +166,81 @@ $userWithoutOverride = $service->userPanel(100, 203);
 $inheritedEmit = array_values(array_filter($userWithoutOverride['items'], static fn(array $item): bool => $item['key'] === 'checador.admin_pin.emitir'))[0] ?? null;
 $assert($inheritedEmit !== null && $inheritedEmit['effective_state'] === 'Permitido' && $inheritedEmit['effective_source'] === 'Puesto', 'effective permission is inherited from the position when no individual row exists');
 $position13 = $service->positionPanel(100, 13);
-$assert(!$position13['visible'], 'global administrator cannot edit their own position through indirect grants');
+$assert($position13['visible'] && !$position13['can_write'] && $position13['read_only_reason'] === 'own_position',
+    'administrator may inspect their own position in read-only mode');
+$position13Configure = array_values(array_filter($position13['items'], static fn(array $item): bool => $item['key'] === 'checador.incidencias.configurar'))[0] ?? null;
+$assert($position13Configure !== null && !$position13Configure['auth_can_write'],
+    'the own-position panel disables all AUTH writes while retaining effective-state consultation');
 $user13Panel = $service->userPanel(100, 202);
 $adminPinAt13 = array_values(array_filter($user13Panel['items'], static fn(array $item): bool => $item['key'] === 'checador.admin_pin.emitir'))[0] ?? null;
 $deviceReadAt13 = array_values(array_filter($user13Panel['items'], static fn(array $item): bool => $item['key'] === 'checador-v2-dispositivos.leer'))[0] ?? null;
+$incidenceAuthorizationAt13 = array_values(array_filter($user13Panel['items'], static fn(array $item): bool => $item['key'] === 'checador.configuracion.incidencias_autorizacion.editar'))[0] ?? null;
+$incidenceAuthorizationAt6 = array_values(array_filter($userPanel['items'], static fn(array $item): bool => $item['key'] === 'checador.configuracion.incidencias_autorizacion.editar'))[0] ?? null;
 $assert($adminPinAt13 !== null && !$adminPinAt13['applicable'] && $deviceReadAt13 !== null && $deviceReadAt13['applicable'], 'Dirección user target can receive device read only, never administrative PIN capabilities');
+$assert($incidenceAuthorizationAt13 !== null && $incidenceAuthorizationAt13['applicable']
+    && $incidenceAuthorizationAt13['auth_capability']
+    && $incidenceAuthorizationAt13['label'] === 'Configurar autorización de incidencias'
+    && $incidenceAuthorizationAt13['direct_exists'] === false
+    && $incidenceAuthorizationAt13['effective_state'] === 'Sin concesión'
+    && $incidenceAuthorizationAt6 !== null && !$incidenceAuthorizationAt6['applicable'],
+    'M11 authorization-rule capability appears only for Dirección and reports absence without granting it');
+$grantStateMethod = new ReflectionMethod(ChecadorPermissionGrantAdminService::class, 'authResolverDisplayState');
+$resolverStateCases = [
+    'grant_allowed' => 'Permitido vigente',
+    'grant_missing' => 'Sin concesión',
+    'grant_inactive' => 'Inactiva',
+    'grant_denied' => 'Denegada',
+    'grant_not_yet_valid' => 'Vigencia futura',
+    'grant_expired' => 'Vencida',
+    'grant_schema_unavailable' => 'No verificable',
+    'grant_validity_unavailable' => 'No verificable',
+    'grant_unavailable' => 'No verificable',
+];
+$resolverStatesMatch = true;
+foreach ($resolverStateCases as $reason => $expectedLabel) {
+    $resolverStatesMatch = $resolverStatesMatch && $grantStateMethod->invoke(null, $reason) === $expectedLabel;
+}
+$assert($resolverStatesMatch, 'canonical resolver outcomes distinguish missing, inactive, denied, future, expired, allowed, and verification errors');
+$grantRowStateMethod = new ReflectionMethod(ChecadorPermissionGrantAdminService::class, 'authGrantDisplayState');
+$evaluationTime = new DateTimeImmutable('2026-12-15 12:00:00', new DateTimeZone('UTC'));
+$temporalCases = [
+    [(object) ['active' => 1, 'granted' => 1, 'valid_from_utc' => '2026-12-15 12:00:00.000001', 'valid_until_utc' => '2026-12-16 12:00:00.000000'], 'Vigencia futura'],
+    [(object) ['active' => 1, 'granted' => 1, 'valid_from_utc' => '2026-12-14 12:00:00.000000', 'valid_until_utc' => '2026-12-15 12:00:00.000000'], 'Vencida'],
+    [(object) ['active' => 1, 'granted' => 1, 'valid_from_utc' => '2026-12-14 12:00:00.000000', 'valid_until_utc' => '2026-12-16 12:00:00.000000'], 'Permitido vigente'],
+    [(object) ['active' => 0, 'granted' => 1, 'valid_from_utc' => '2026-12-14 12:00:00.000000', 'valid_until_utc' => '2026-12-16 12:00:00.000000'], 'Inactiva'],
+    [(object) ['active' => 1, 'granted' => 0, 'valid_from_utc' => '2026-12-14 12:00:00.000000', 'valid_until_utc' => '2026-12-16 12:00:00.000000'], 'Denegada'],
+    [(object) ['active' => 1, 'granted' => 1, 'valid_from_utc' => 'bad-date', 'valid_until_utc' => null], 'No verificable'],
+];
+$temporalStatesMatch = $grantRowStateMethod->invoke(null, null, true, $evaluationTime) === 'Sin concesión'
+    && $grantRowStateMethod->invoke(null, (object) ['active' => 1, 'granted' => 1], false, $evaluationTime) === 'No verificable';
+foreach ($temporalCases as [$row, $expectedLabel]) {
+    $temporalStatesMatch = $temporalStatesMatch && $grantRowStateMethod->invoke(null, $row, true, $evaluationTime) === $expectedLabel;
+}
+$assert($temporalStatesMatch, 'AUTH validity presentation respects future start, exclusive end, inactive, denied, malformed, and unavailable schema states');
 $selfUserPanel = $service->userPanel(100, 100);
 $selfPositionPanel = $service->positionPanel(100, 13);
-$assert(!$selfUserPanel['visible'] && !$selfPositionPanel['visible'], 'administrator cannot assign capabilities to their own user or position');
+$assert(!$selfUserPanel['visible'] && $selfPositionPanel['visible'] && !$selfPositionPanel['can_write'],
+    'administrator cannot open their own user grant and can only inspect their own position');
 $assert($service->update(100, 'USER', 100, 'checador.admin_pin.emitir', 'allow', 'Cambio aprobado por RH', str_repeat('a', 64))['code'] === 'principal_out_of_scope'
     && $service->update(100, 'POSITION', 13, 'checador-v2-dispositivos.leer', 'allow', 'Cambio aprobado por RH', str_repeat('a', 64))['code'] === 'principal_out_of_scope', 'direct and position-mediated self-grants are rejected server-side');
+$assert($service->update(100, 'USER', 202, 'checador.configuracion.incidencias_autorizacion.editar', 'allow', 'Habilitar política M11', str_repeat('a', 64))['code'] === 'invalid_validity'
+    && $service->update(100, 'USER', 200, 'checador.configuracion.incidencias_autorizacion.editar', 'allow', 'Habilitar política M11', str_repeat('a', 64), '2026-12-15T00:00:00Z', '2027-01-01T00:00:00Z')['code'] === 'capability_not_applicable',
+    'M11 authorization-rule capability requires an explicit UTC window and cannot be granted to Encargado');
 $loginAs(101);
 $readOnlyPanel = $service->userPanel(101, 201);
 $assert($readOnlyPanel['visible'] && !$readOnlyPanel['can_write'], 'read-only administrator can inspect grants but cannot manage them');
+$readOnlyDirectory = $service->targetDirectory(101);
+$readOnlyPosition6 = $service->positionPanel(101, 6);
+$readOnlyPosition13 = $service->positionPanel(101, 13);
+$readOnlyPositionIds = array_column($readOnlyDirectory['positions'], 'id');
+sort($readOnlyPositionIds);
+$assert($readOnlyDirectory['ok']
+    && $readOnlyPositionIds === [6, 13]
+    && count(array_filter($readOnlyDirectory['positions'], static fn(array $position): bool => empty($position['can_manage']))) === 2
+    && $readOnlyPosition6['visible'] && !$readOnlyPosition6['can_write']
+    && $readOnlyPosition13['visible'] && !$readOnlyPosition13['can_write']
+    && $readOnlyPosition13['read_only_reason'] === 'own_position',
+    'read-only Direccion can consult both eligible positions while every administration action remains disabled');
 $loginAs(102);
 $assert(!$service->actorAccess(102)['can_read'] && !$service->userPanel(102, 201)['visible'], 'explicit individual denial blocks the capability administration UI');
 $loginAs(105);
@@ -190,11 +252,14 @@ $assert(!$localAdminAccess['can_read'] && $localAdminAccess['show_entry'] === tr
     && $localAdminAccess['reason'] === 'global_scope_required', 'station-scoped Encargado cannot open global grants');
 $loginAs(100);
 $targetDirectory = $service->targetDirectory(100);
-$assert($targetDirectory['ok'] && in_array(6, array_column($targetDirectory['positions'], 'id'), true)
-    && !in_array(13, array_column($targetDirectory['positions'], 'id'), true)
+$position6DirectoryEntry = array_values(array_filter($targetDirectory['positions'], static fn(array $position): bool => $position['id'] === 6))[0] ?? null;
+$position13DirectoryEntry = array_values(array_filter($targetDirectory['positions'], static fn(array $position): bool => $position['id'] === 13))[0] ?? null;
+$assert($targetDirectory['ok'] && $position6DirectoryEntry !== null && !empty($position6DirectoryEntry['can_manage'])
+    && $position13DirectoryEntry !== null && empty($position13DirectoryEntry['can_manage'])
+    && ($position13DirectoryEntry['read_only_reason'] ?? null) === 'own_position'
     && !in_array(100, array_column($targetDirectory['users'], 'id'), true)
     && in_array(202, array_column($targetDirectory['users'], 'id'), true)
-    && !in_array(99, array_column($targetDirectory['positions'], 'id'), true), 'directory excludes self-grants and out-of-catalog positions while allowing eligible user grants');
+    && !in_array(99, array_column($targetDirectory['positions'], 'id'), true), 'directory distinguishes consultable positions from administrable positions and still excludes user self-grants');
 $assert($service->userPanel(100, 300)['visible'] === false, 'inactive target users cannot be administered');
 
 $schema->table('op_rh_v2_m11_configuration_audit', static function ($table): void {
@@ -234,12 +299,23 @@ $assert($secretReason['code'] === 'invalid_input' && $unknownKey['code'] === 'in
 $assert((int) $db->table('op_rh_v2_permission_grants')->where('principal_type', 'USER')->where('principal_id', 200)->count() === 0, 'rejected inputs do not create or alter permission grants');
 
 $source = file_get_contents(__DIR__ . '/../app/Views/sistemas/partials/checador-capability-grants-panel.php');
+$grantServiceSource = file_get_contents(__DIR__ . '/../app/Services/ChecadorPermissionGrantAdminService.php');
 $routes = file_get_contents(__DIR__ . '/../routes/web.php');
 $puestoMenuView = file_get_contents(__DIR__ . '/../app/Views/configuracion/modulos-puestos-configuracion.php');
 $usuarioMenuView = file_get_contents(__DIR__ . '/../app/Views/configuracion/modulos-usuarios-configuracion.php');
 $configController = file_get_contents(__DIR__ . '/../app/Controllers/ConfiguracionController.php');
 $checadorConfigurationView = file_get_contents(__DIR__ . '/../app/Views/departamento-operativo/2-recursos-humanos/checador/configuration.php');
+$capabilityCardStart = strpos($checadorConfigurationView, 'id="checador-capability-grants"');
+$capabilityCardEnd = $capabilityCardStart === false
+    ? false
+    : strpos($checadorConfigurationView, '</article>', $capabilityCardStart);
+$capabilityCardMarkup = $capabilityCardStart === false || $capabilityCardEnd === false
+    ? ''
+    : substr($checadorConfigurationView, $capabilityCardStart, $capabilityCardEnd - $capabilityCardStart);
 $assert(!str_contains($puestoMenuView, 'checador-capability-grants-panel.php') && !str_contains($usuarioMenuView, 'checador-capability-grants-panel.php'), 'capability management is removed from General Configuration position and user screens');
+$assert(str_contains($grantServiceSource, 'ChecadorV2PermissionService::resolveEffectiveGrantAt')
+    && str_contains($source, 'effective_scope') && str_contains($source, 'effective_window')
+    && !str_contains($grantServiceSource, "'No verificado'"), 'AUTH effective status uses the canonical resolver and the panel exposes its source, validity, and scope');
 $assert(str_contains($source, 'expected_state') && str_contains($source, '_csrf_token') && str_contains($source, 'disabled') && str_contains($source, 'Heredar del puesto'), 'panel includes CSRF, optimistic state, disabled gate, and explicit inheritance UI');
 $assert(!str_contains($routes, 'updatePuestoChecadorCapabilities') && !str_contains($routes, 'updateUsuarioChecadorCapabilities'), 'legacy General Configuration capability POST routes are removed');
 $dispatcher = FastRoute\simpleDispatcher(require __DIR__ . '/../routes/web.php');
@@ -254,11 +330,14 @@ $assert($positionRoute[0] === FastRoute\Dispatcher::FOUND && $userRoute[0] === F
 $assert($checadorConfigurationRoute[0] === FastRoute\Dispatcher::FOUND
     && str_contains($checadorConfigurationView, 'id="checador-capability-grants"')
     && str_contains($checadorConfigurationView, 'Permisos y capacidades')
-    && str_contains($checadorConfigurationView, "if (!empty(\$capabilityGrantAccess['can_write']))")
+    && str_contains($checadorConfigurationView, 'if ($canAccessCapabilities):')
+    && str_contains($capabilityCardMarkup, 'capabilityGrantAccess[\'can_write\']')
     && str_contains($checadorConfigurationView, 'card bg-body border rounded-3 shadow-sm card-hover h-100 mb-0')
     && str_contains($checadorConfigurationView, 'card-body d-flex align-items-center gap-3 p-3 p-lg-4')
-    && !str_contains($checadorConfigurationView, 'aria-disabled="true"'),
-    'the enabled capability card uses existing Checador classes and is hidden entirely when the actor cannot edit');
+    && $capabilityCardMarkup !== ''
+    && !str_contains($capabilityCardMarkup, 'aria-disabled="true"')
+    && str_contains($checadorConfigurationView, 'aria-disabled="true"'),
+    'the capability card uses existing Checador classes and keeps disabled ARIA states on the controls that need them');
 $assert(!str_contains($configController, 'updatePuestoChecadorCapabilities') && !str_contains($configController, 'updateUsuarioChecadorCapabilities'), 'General Configuration controller no longer exposes Checador capability mutation handlers');
 
 $assert(!$service->userPanel(100, 100)['visible'], 'self administration stays unavailable in the rendered capability panel');

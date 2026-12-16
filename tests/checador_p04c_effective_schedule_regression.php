@@ -155,8 +155,9 @@ $assert(str_contains($p04aSource, 'createDailyPunchSnapshot')
     && !str_contains($syntheticMethod, 'createDailyPunchSnapshot(')
     && str_contains($syntheticMethod, '$workplaceId !== 14')
     && str_contains($syntheticMethod, 'demoReferenceDate()')
-    && str_contains($controllerSource, "if (\$workspace === 'daily-attendance' && \$m01DemoMode)")
-    && str_contains($controllerSource, 'self::readDailySqlAttendance('), 'P4C27 synthetic M01 fixtures stay context-limited and daily attendance does not create API snapshots');
+    && str_contains($controllerSource, '$m01DemoMode = false;')
+    && str_contains($controllerSource, '$demoMode = $workspace === \'daily-attendance\' ? $m01DemoMode : $advancedDemoMode;')
+    && str_contains($controllerSource, 'self::readDailySqlAttendance('), 'P4C27 synthetic M01 fixtures stay context-limited while operational attendance remains SQL-only');
 $assert(str_contains($p03Source, 'readObservedPunches'), 'P4C28 P03 raw-read behavior remains intact');
 $assert(($make([new Response(500, [], json_encode(['status' => 'SERVER_ERROR'], JSON_THROW_ON_ERROR))])->getEffectiveSchedule($user, 105, 12, '2026-11-02')['error']['kind'] ?? '') === 'api_unavailable'
     && ($make([$schedulePayload('UNKNOWN')])->getEffectiveSchedule($user, 105, 12, '2026-11-02')['data']['estado_jornada'] ?? '') === 'UNKNOWN', 'P4C29 transport failure remains distinct from schedule UNKNOWN');

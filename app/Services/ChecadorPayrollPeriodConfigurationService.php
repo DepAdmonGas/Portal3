@@ -238,10 +238,27 @@ final class ChecadorPayrollPeriodConfigurationService
             if (!$schema->hasTable(self::TABLE)) return ['ok' => true, 'status' => 'migration_required', 'items' => [], 'message' => 'La migración de configuración aún no está instalada.'];
             $rows = Capsule::connection()->table(self::TABLE)->where('localidad_id', $localityId)
                 ->orderBy('revision_no')->get()->all();
+            $responsibleNames = [];
+            $responsibleIds = array_values(array_unique(array_filter(array_map(
+                static fn(object $row): int => (int) ($row->responsable_usuario_id ?? 0),
+                $rows
+            ), static fn(int $id): bool => $id > 0)));
+            if ($responsibleIds !== [] && $schema->hasTable('tb_usuarios') && $schema->hasColumns('tb_usuarios', ['id', 'nombre'])) {
+                try {
+                    foreach (Capsule::connection()->table('tb_usuarios')->whereIn('id', $responsibleIds)->get(['id', 'nombre']) as $user) {
+                        $name = trim((string) ($user->nombre ?? ''));
+                        if ($name !== '') $responsibleNames[(int) $user->id] = $name;
+                    }
+                } catch (Throwable) {
+                    // Keep the historical revision readable when the optional directory lookup is unavailable.
+                }
+            }
             $items = [];
             foreach ($rows as $index => $row) {
                 $next = $rows[$index + 1]->vigencia_desde ?? null;
-                $items[] = self::rowToConfiguration($row, is_string($next) ? $next : null);
+                $item = self::rowToConfiguration($row, is_string($next) ? $next : null);
+                $item['responsable_nombre'] = $responsibleNames[(int) ($row->responsable_usuario_id ?? 0)] ?? null;
+                $items[] = $item;
             }
             $history = array_map(static fn(array $row): array => [
                 'id' => (int) $row['id'], 'revision_no' => (int) $row['revision_no'],

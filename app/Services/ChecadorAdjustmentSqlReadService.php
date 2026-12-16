@@ -121,6 +121,18 @@ final class ChecadorAdjustmentSqlReadService
             }, 1);
         } catch (Throwable $exception) {
             $sqlState = (string) $exception->getCode();
+            try {
+                \App\Core\Logger::error('Checador adjustment SQL list failed', [
+                    'operation' => 'adjustment_list',
+                    'workplace_id' => $workplaceId,
+                    'exception_class' => $exception::class,
+                    'sql_state' => substr($sqlState, 0, 16),
+                    'exception_file' => basename($exception->getFile()),
+                    'exception_line' => $exception->getLine(),
+                ]);
+            } catch (Throwable) {
+                // A logging failure must not replace the controlled read error.
+            }
             return self::failure(in_array($sqlState, ['42S02', '42S22'], true) ? 'schema_unavailable' : 'sql_read_failed');
         }
     }

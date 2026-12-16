@@ -258,18 +258,18 @@ $assert(($resolveVac['ok'] ?? false) === true && ($resolveVac['data']['incidence
 
 // Autorizar por Dirección (revision 4 -> ACTIVE)
 $direccion = $bindUser(202, 13, 1);
-$authVac = $service->transition($direccion, 1, $vacUuid, 'authorize', 3, 'Autorizado por Dirección de Operaciones', null);
+$authVac = $service->transition($direccion, 1, $vacUuid, 'authorize', 3, null, null);
 $assert(($authVac['ok'] ?? false) === true && ($authVac['data']['incidence']['current_status'] ?? '') === 'ACTIVE',
     'Direction authorizes RESOLVED_PENDING_AUTHORIZATION VACATION');
 $vacAuthorized = ($service->detail($direccion, 1, $vacUuid))['data'] ?? [];
 $assert(($vacAuthorized['original_reason'] ?? '') === 'Solicitud de vacaciones anuales programadas'
     && ($vacAuthorized['latest_content_reason'] ?? '') === 'Ajuste de periodo por cobertura de turno'
-    && ($vacAuthorized['decision_reason'] ?? '') === 'Autorizado por Dirección de Operaciones'
+    && ($vacAuthorized['decision_reason'] ?? '') === 'Ajuste de periodo por cobertura de turno'
     && ($vacAuthorized['authorized_by_user_name'] ?? '') === 'Carlos Méndez Ruiz'
     && ($vacAuthorized['authorized_by_position'] ?? '') === 'Dirección de Operaciones'
     && ($vacAuthorized['effective_engine_applied'] ?? true) === false
     && ($vacAuthorized['administrative_situation_code'] ?? '') === 'active_authorized_pending_engine',
-    'Authorized VACATION preserves original reason separate from correction and authorization notes, and distinguishes authorization from engine application');
+    'Legacy VACATION authorization keeps its correction reason when no separate note schema exists, and distinguishes authorization from engine application');
 
 // Revocar autorización por Dirección (revision 5 -> CANCELLED with had_prior_active = true)
 $revokeVac = $service->transition($direccion, 1, $vacUuid, 'revoke', 4, 'Cancelación solicitada por ajuste operativo urgente', null);

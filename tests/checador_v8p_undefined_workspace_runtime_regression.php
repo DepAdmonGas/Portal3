@@ -9,6 +9,22 @@ namespace App\Controllers {
         {
         }
     }
+
+    final class ChecadorCoveragePlanningController
+    {
+        public static function evaluateAccess(?callable $userResolver = null, ?callable $accessResolver = null): array
+        {
+            return ['allowed' => false];
+        }
+    }
+
+    final class ChecadorAuditController
+    {
+        public static function evaluateAccess(?callable $userResolver = null, ?callable $accessResolver = null): array
+        {
+            return ['allowed' => false];
+        }
+    }
 }
 
 namespace App\Core {
@@ -62,6 +78,14 @@ namespace App\Core {
 }
 
 namespace App\Services {
+    final class ChecadorPayrollPeriodConfigurationService
+    {
+        public static function authorizeConfiguration(?int $localityId = null): array
+        {
+            return ['allowed' => false, 'reason' => 'configuration_denied'];
+        }
+    }
+
     final class ChecadorAccessService
     {
         public const MODULE_KEY = 'checador';
@@ -88,9 +112,19 @@ namespace App\Services {
             return ['allowed' => false, 'reason' => 'scheduling_permission_denied'];
         }
 
+        public static function authorizeShiftTemplateCatalogRead(?int $workplaceId): array
+        {
+            return ['allowed' => false, 'reason' => 'catalog_read_denied', 'workplaces' => []];
+        }
+
         public static function authorizeTemporaryAccess(int $workplaceId, string $action): array
         {
             return ['allowed' => false, 'reason' => 'temporary_access_permission_denied'];
+        }
+
+        public static function authorizeIncidenceRead(int $workplaceId): array
+        {
+            return ['allowed' => false, 'reason' => 'incidence_read_denied'];
         }
     }
 
@@ -156,12 +190,28 @@ namespace {
         && \App\Core\View::$lastLayout === 'departamento-operativo'
         && ($data['isModuleDirectory'] ?? false) === true
         && !array_key_exists('workspace', $data), 'main route renders only the dedicated module directory without injecting workspace data');
-    $assert(substr_count($html, 'data-checador-featured-card') === 1
-        && substr_count($html, 'data-checador-module-card') === 9
-        && substr_count($html, '<article') === 10, 'controller-rendered directory contains one featured and nine secondary module cards');
-    $assert(substr_count($html, '<a href=') === 6
-        && count(array_filter($data['moduleNavigation'] ?? [], static fn(array $card): bool => ($card['available'] ?? false) === false)) === 4,
-        'restricted modules remain non-interactive and server-provided read gates are preserved');
+    $visibleNavigation = array_values(array_filter(
+        $data['moduleNavigation'] ?? [],
+        static fn(array $card): bool => ($card['available'] ?? false) === true
+            && is_string($card['href'] ?? null)
+            && !str_ends_with((string) $card['href'], '/configuracion-periodos')
+    ));
+    $featuredCount = str_contains($html, 'data-checador-featured-card') ? 1 : 0;
+    $assert($featuredCount === 1
+        && substr_count($html, 'data-checador-module-card') === max(0, count($visibleNavigation) - 1)
+        && substr_count($html, '<article') === count($visibleNavigation),
+        'controller-rendered directory includes every currently authorized visible card without fixing a legacy card count');
+    $restrictedRoutes = [
+        '/programacion-semanal', '/horarios-turnos', '/incidencias', '/acceso-temporal',
+        '/comparacion-nomina', '/planeacion-cobertura', '/auditoria',
+    ];
+    $restrictedRoutesAbsent = array_reduce($restrictedRoutes, static fn(bool $absent, string $route): bool =>
+        $absent && !str_contains($html, $route), true);
+    $allEntriesAreAuthorized = array_reduce($data['moduleNavigation'] ?? [], static fn(bool $authorized, array $card): bool =>
+        $authorized && ($card['available'] ?? false) === true, true);
+    $assert(substr_count($html, '<a href=') === count($visibleNavigation)
+        && $restrictedRoutesAbsent && $allEntriesAreAuthorized,
+        'restricted routes remain absent from the directory when the runtime authorization fixture denies their read gates');
     $assert(($data['selectedWorkplaceId'] ?? null) === 1
         && ($data['moduleStationKey'] ?? null) === 'checador'
         && \App\Services\ModuleStationService::$selectedWorkplaceId === 1
@@ -174,7 +224,7 @@ namespace {
     $controllerSource = file_get_contents($root . '/app/Controllers/ChecadorController.php') ?: '';
     $routes = file_get_contents($root . '/routes/web.php') ?: '';
     $dailyMethodStart = strpos($controllerSource, 'public function dailyAttendance(): void');
-    $dailyMethodEnd = $dailyMethodStart === false ? false : strpos($controllerSource, 'public function journeys(): void', $dailyMethodStart);
+    $dailyMethodEnd = $dailyMethodStart === false ? false : strpos($controllerSource, 'public function journeys(', $dailyMethodStart);
     $dailyMethod = $dailyMethodStart !== false && $dailyMethodEnd !== false
         ? substr($controllerSource, $dailyMethodStart, $dailyMethodEnd - $dailyMethodStart)
         : '';

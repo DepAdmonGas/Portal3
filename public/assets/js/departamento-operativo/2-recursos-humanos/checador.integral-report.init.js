@@ -8,6 +8,11 @@
     var workersEndpoint = section.dataset.workersEndpoint || '';
     var csrfToken = section.dataset.csrfToken || '';
     var autoLoad = section.dataset.autoLoad === '1';
+    var initialMode = section.dataset.initialMode || section.dataset.stationPeriodicity || 'weekly';
+    var initialFromDate = section.dataset.initialFromDate || '';
+    var initialToDate = section.dataset.initialToDate || '';
+    var initialWorkerId = section.dataset.initialWorkerId || '';
+    var initialWorkerLabel = section.dataset.initialWorkerLabel || '';
 
     var modeEl = document.getElementById('integral-mode');
     var monthWrap = document.getElementById('integral-month-wrap');
@@ -19,6 +24,10 @@
     var fromEl = document.getElementById('integral-from-date');
     var toEl = document.getElementById('integral-to-date');
     var workerEl = document.getElementById('integral-worker');
+
+    var activeWorkerBanner = document.getElementById('integral-active-worker-banner');
+    var activeWorkerName = document.getElementById('integral-active-worker-name');
+    var clearWorkerBtn = document.getElementById('integral-clear-worker-btn');
 
     var prevBtn = document.getElementById('integral-prev-btn');
     var currentBtn = document.getElementById('integral-current-btn');
@@ -51,7 +60,7 @@
     var techItem = document.getElementById('integral-xlsx-technical-item');
 
     var state = {
-        anchorDate: '',
+        anchorDate: initialFromDate || '',
         prevAnchor: '',
         nextAnchor: '',
         requestSeq: 0,
@@ -62,6 +71,75 @@
     var captureToEl = document.getElementById('to_date');
     if (captureFromEl) captureFromEl.addEventListener('change', function () { state.captureCustomized = true; });
     if (captureToEl) captureToEl.addEventListener('change', function () { state.captureCustomized = true; });
+
+    function selectedWorkerInfo() {
+        if (!workerEl) return { id: '', label: '' };
+        var val = String(workerEl.value || '').trim();
+        if (!val) return { id: '', label: '' };
+        var opt = workerEl.options && workerEl.selectedIndex >= 0 ? workerEl.options[workerEl.selectedIndex] : null;
+        var label = opt ? String(opt.textContent || '').trim() : '';
+        if (!label && val === initialWorkerId) label = initialWorkerLabel;
+        return { id: val, label: label || 'Colaborador seleccionado' };
+    }
+
+    function syncActiveWorkerBanner() {
+        var info = selectedWorkerInfo();
+        if (activeWorkerBanner) {
+            activeWorkerBanner.classList.toggle('d-none', !info.id);
+        }
+        if (activeWorkerName && info.id) {
+            activeWorkerName.textContent = info.label;
+        }
+    }
+
+    function syncPunchesTabWorker(reloadTable) {
+        var info = selectedWorkerInfo();
+        var periodWorkerVal = document.getElementById('punch-report-worker-value');
+        if (periodWorkerVal) periodWorkerVal.value = info.id;
+
+        var csvWorker = document.querySelector('#punch-report-csv-form input[name="worker_id"]');
+        if (csvWorker) csvWorker.value = info.id;
+
+        var prevForm = document.getElementById('punch-report-previous-period-form');
+        if (prevForm) {
+            var prevWorker = prevForm.querySelector('input[name="worker_id"]');
+            if (info.id) {
+                if (!prevWorker) {
+                    prevWorker = document.createElement('input');
+                    prevWorker.type = 'hidden';
+                    prevWorker.name = 'worker_id';
+                    prevForm.appendChild(prevWorker);
+                }
+                prevWorker.value = info.id;
+            } else if (prevWorker) {
+                prevWorker.remove();
+            }
+        }
+
+        var modalWorker = document.getElementById('punch-report-worker');
+        if (modalWorker) {
+            if (info.id) {
+                var existing = modalWorker.querySelector('option[value="' + info.id.replace(/"/g, '\\"') + '"]');
+                if (!existing) {
+                    var newOpt = new Option(info.label, info.id, true, true);
+                    modalWorker.appendChild(newOpt);
+                }
+                modalWorker.value = info.id;
+            } else {
+                modalWorker.value = '';
+            }
+            if (window.jQuery && jQuery(modalWorker).hasClass('select2-hidden-accessible')) {
+                jQuery(modalWorker).trigger('change.select2');
+            }
+        }
+
+        if (reloadTable && window.jQuery && jQuery.fn && jQuery.fn.DataTable) {
+            var punchTable = document.getElementById('checador-punch-table');
+            if (punchTable && jQuery.fn.DataTable.isDataTable(punchTable)) {
+                jQuery(punchTable).DataTable().ajax.reload(null, true);
+            }
+        }
+    }
 
     function perMetricSummaryText(gt) {
         var mc = gt.metric_completeness || {};
@@ -99,14 +177,21 @@
         var to = parse(end);
         if (!from || !to || String(end) < String(start)) return '';
         var months = ['', 'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
-        if (from.year === to.year && from.month === to.month) return 'Del ' + from.day + ' al ' + to.day + ' de ' + months[to.month] + '.';
+        if (String(start) === String(end)) {
+            return from.day + ' de ' + months[from.month] + ' de ' + from.year;
+        }
+        if (from.year === to.year && from.month === to.month) {
+            return 'Del ' + from.day + ' al ' + to.day + ' de ' + months[to.month] + ' de ' + to.year;
+        }
         var fromLabel = from.day + ' de ' + months[from.month];
         var toLabel = to.day + ' de ' + months[to.month];
         if (from.year !== to.year) {
             fromLabel += ' de ' + from.year;
             toLabel += ' de ' + to.year;
+        } else {
+            toLabel += ' de ' + to.year;
         }
-        return 'Del ' + fromLabel + ' al ' + toLabel + '.';
+        return 'Del ' + fromLabel + ' al ' + toLabel;
     }
 
     function naturalPeriodTitle(period, mode) {
@@ -132,10 +217,10 @@
     }
 
     function statusBadge(code, label) {
-        var cls = 'bg-secondary-subtle text-secondary';
-        if (code === 'complete') cls = 'bg-success-subtle text-success';
-        else if (code === 'partial' || code === 'provisional' || code === 'incomplete') cls = 'bg-warning-subtle text-warning-emphasis';
-        else if (code === 'scheduled_only') cls = 'bg-info-subtle text-info-emphasis';
+        var cls = 'bg-secondary text-white';
+        if (code === 'complete') cls = 'bg-success text-white';
+        else if (code === 'partial' || code === 'provisional' || code === 'incomplete') cls = 'bg-warning text-white';
+        else if (code === 'scheduled_only') cls = 'bg-info text-white';
         return '<span class="badge rounded-pill ' + cls + '">' + esc(label) + '</span>';
     }
 
@@ -165,14 +250,23 @@
         xlsxForm.submit();
     }
 
+    function handleWorkerChanged() {
+        syncActiveWorkerBanner();
+        syncXlsxHidden(null);
+        syncPunchesTabWorker(true);
+        loadIntegral('current');
+    }
+
     function initWorkerSelect2() {
         if (!workerEl || !window.jQuery || !jQuery.fn || !jQuery.fn.select2) return;
         if (jQuery(workerEl).hasClass('select2-hidden-accessible')) return;
-        jQuery(workerEl).select2({
+        var $worker = jQuery(workerEl);
+        $worker.select2({
             width: '100%',
             placeholder: 'Todo el personal autorizado',
             allowClear: true,
             minimumInputLength: 0,
+            dropdownCssClass: 'checador-report-worker-dropdown',
             language: {
                 noResults: function () { return 'Sin colaboradores encontrados.'; },
                 searching: function () { return 'Buscando…'; }
@@ -193,13 +287,17 @@
                 }
             }
         });
+
+        $worker.on('select2:select select2:clear', function () {
+            handleWorkerChanged();
+        });
     }
 
     function buildTable(headers, bodyHtml, footHtml) {
-        return '<table class="table table-sm table-hover table-bordered align-middle mb-0">' +
-            '<thead class="table-light"><tr>' + headers.map(function (h) { return '<th class="text-nowrap">' + esc(h) + '</th>'; }).join('') + '</tr></thead>' +
+        return '<table class="table table-striped table-bordered align-middle mb-0 w-100 portal-table" data-portal-table-selection="false" style="font-size: .82rem;">' +
+            '<thead><tr>' + headers.map(function (h) { return '<th class="text-nowrap">' + esc(h) + '</th>'; }).join('') + '</tr></thead>' +
             '<tbody>' + bodyHtml + '</tbody>' +
-            (footHtml ? '<tfoot class="table-light fw-semibold">' + footHtml + '</tfoot>' : '') +
+            (footHtml ? '<tfoot>' + footHtml + '</tfoot>' : '') +
             '</table>';
     }
 
@@ -230,7 +328,7 @@
         if (!kpisBox) return;
         kpisBox.innerHTML = cards.map(function (c) {
             return '<div class="col-6 col-md-4 col-xl">' +
-                '<div class="border rounded p-2 h-100 bg-light-subtle">' +
+                '<div class="border rounded p-2 h-100 bg-body">' +
                 '<div class="small text-muted">' + esc(c.label) + '</div>' +
                 '<div class="fs-5 fw-bold font-monospace">' + esc(c.value) + '</div>' +
                 (c.sub ? '<div class="small text-muted">' + esc(c.sub) + '</div>' : '') +
@@ -273,7 +371,7 @@
 
         if (summaryWrap) {
             var sBody = rows.length === 0
-                ? '<tr><td colspan="12" class="text-center text-muted py-3">Sin colaboradores en el periodo consultado.</td></tr>'
+                ? '<tr><td colspan="12" class="text-center text-muted py-4">Sin colaboradores en el periodo consultado.</td></tr>'
                 : rows.map(function (r) {
                     var f = r.formatted || {};
                     var rowCls = (r.incomplete_journeys > 0 || r.pending_incidences > 0) ? ' class="table-warning"' : '';
@@ -292,7 +390,7 @@
                         '<td class="text-end">' + compactDuration(f.tardiness_hours) + '</td>' +
                         '<td class="text-end">' + compactDuration(f.outside_schedule_hours) + '</td>' +
                         '<td class="text-end">' + esc(r.pending_incidences) + '</td>' +
-                        '<td>' + statusBadge(r.completeness_code, r.completeness_status) + '</td>' +
+                        '<td class="text-nowrap">' + statusBadge(r.completeness_code, r.completeness_status) + '</td>' +
                         '</tr>';
                 }).join('');
             var sFoot = '<tr>' +
@@ -318,18 +416,19 @@
         var incs = Array.isArray(data.incidences_rows) ? data.incidences_rows : [];
         if (incidencesWrap) {
             var iBody = incs.length === 0
-                ? '<tr><td colspan="7" class="text-center text-muted py-3">Sin incidencias registradas en este periodo.</td></tr>'
+                ? '<tr><td colspan="7" class="text-center text-muted py-4">Sin incidencias registradas en este periodo.</td></tr>'
                 : incs.map(function (i) {
                     var cls = i.is_pending ? ' class="table-warning"' : '';
                     var origRange = i.original_date_range || i.date_range || '';
                     var overlapRange = i.overlap_date_range || i.date_range || '';
-                    var overlapHtml = esc(overlapRange) + (i.crosses_period_boundary ? ' <span class="badge bg-info-subtle text-info-emphasis">Parcial en periodo</span>' : '');
+                    var overlapHtml = esc(overlapRange) + (i.crosses_period_boundary ? ' <span class="badge rounded-pill bg-info text-white">Parcial en periodo</span>' : '');
+                    var stBadgeCls = i.is_pending ? 'bg-warning text-white' : 'bg-secondary text-white';
                     return '<tr' + cls + '>' +
                         '<td class="fw-semibold">' + esc(i.worker_name) + '</td>' +
                         '<td class="text-nowrap">' + esc(origRange) + '</td>' +
                         '<td class="text-nowrap">' + overlapHtml + '</td>' +
                         '<td>' + esc(i.type_label) + '</td>' +
-                        '<td>' + esc(i.status_label) + '</td>' +
+                        '<td class="text-nowrap"><span class="badge rounded-pill ' + stBadgeCls + '">' + esc(i.status_label) + '</span></td>' +
                         '<td>' + esc(i.responsible_name) + '</td>' +
                         '<td>' + esc(i.journey_effect) + '</td>' +
                         '</tr>';
@@ -436,8 +535,16 @@
         });
     }
 
+    if (modeEl && initialMode && ['weekly', 'fortnightly', 'monthly', 'custom'].indexOf(initialMode) !== -1) {
+        modeEl.value = initialMode;
+    }
+    if (fromEl && initialFromDate) fromEl.value = initialFromDate;
+    if (toEl && initialToDate) toEl.value = initialToDate;
+
     syncControlVisibility();
     initWorkerSelect2();
+    syncActiveWorkerBanner();
+    syncXlsxHidden(null);
 
     if (modeEl) {
         modeEl.addEventListener('change', function () {
@@ -452,7 +559,21 @@
     if (currentBtn) currentBtn.addEventListener('click', function () { state.anchorDate = ''; loadIntegral('current'); });
     if (nextBtn) nextBtn.addEventListener('click', function () { loadIntegral('next'); });
     if (loadBtn) loadBtn.addEventListener('click', function () { loadIntegral('current'); });
-    if (workerEl) workerEl.addEventListener('change', function () { syncXlsxHidden(null); });
+    if (workerEl) {
+        workerEl.addEventListener('change', function () {
+            handleWorkerChanged();
+        });
+    }
+    if (clearWorkerBtn && workerEl) {
+        clearWorkerBtn.addEventListener('click', function () {
+            if (window.jQuery && jQuery(workerEl).hasClass('select2-hidden-accessible')) {
+                jQuery(workerEl).val('').trigger('change');
+            } else {
+                workerEl.value = '';
+            }
+            handleWorkerChanged();
+        });
+    }
     if (corpBtn) corpBtn.addEventListener('click', function () { triggerXlsx('corporate'); });
     if (corpItem) corpItem.addEventListener('click', function () { triggerXlsx('corporate'); });
     if (techItem) techItem.addEventListener('click', function () { triggerXlsx('technical'); });

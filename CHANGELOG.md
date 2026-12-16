@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-09 — PER-01 (Periodos de nómina en Programación y Asistencia)
+
+- Reutilizada la resolución y numeración de periodos vigente en `RecibosNominaService`: semana institucional jueves–miércoles y quincena día 1–15 / 16–fin de mes.
+- Programación de turnos y Asistencia por periodo conservan sus rutas; sus consultas presentan el rango semanal o quincenal de la estación. La programación por fechas combina semanas internas existentes sin alterar sus días ISO.
+- Los cambios temporales siguen siendo operaciones individuales mediante el escritor M03 existente; el servidor valida localidad, periodo, fecha seleccionada y lunes interno, y mantiene transacción, idempotencia, auditoría y lectura posterior.
+- Las jornadas de asistencia se proyectan a partir de resultados persistidos por fecha; no se recalculan marcaciones ni se sustituye el límite laboral semanal por el periodo de nómina.
+- Pruebas locales de periodos, localidad y límites del controlador: 23 PASS; proyección por periodo: 3 PASS; vista de asistencia: 26 PASS; escritor M03 sobre SQLite aislado: 29 PASS; escritor M03 en MariaDB aislada: 11 PASS, incluido rollback ante fallo de auditoría. Lint PHP 8.2, 8.3 y 8.4: PASS; aceptación visual manual pendiente en `portal3.test`.
+
 ## 2026-12-09 — AUD01.5 (Conciliación de indicadores y cierre PREPROD)
 
 - Conciliados los conteos de métodos de marcación en **Auditoría del Checador**: `TEMPORARY_CODE` se agrupa con PIN / código temporal (incluyendo filtro en Registro de asistencia) y cualquier método no reconocido se contabiliza explícitamente sin reclasificación arbitraria, garantizando conciliación exacta con el total.

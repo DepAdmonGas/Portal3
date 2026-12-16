@@ -110,16 +110,29 @@
     function setListState(message, kind, preserveRows) {
         const state = document.querySelector('[data-m06-list-state]');
         const wrapper = document.querySelector('[data-m06-table-wrapper]');
+        const dtContainer = document.querySelector('[data-m06-datatables-container]') || (wrapper ? wrapper.closest('.datatables') : null);
         if (!state) return;
         state.textContent = message || '';
         state.hidden = !message;
+        state.classList.toggle('d-none', !message);
         state.classList.toggle('alert', kind === 'error');
         state.classList.toggle('alert-danger', kind === 'error');
         state.classList.toggle('text-body-secondary', kind !== 'error');
         state.classList.toggle('text-center', kind !== 'error');
         state.setAttribute('role', kind === 'error' ? 'alert' : 'status');
-        if (wrapper) wrapper.hidden = (kind === 'error' && !preserveRows)
-            || (kind !== 'error' && message === 'No hay incidencias registradas para los filtros seleccionados');
+        const isEmptyOrLoading = kind !== 'error' && (
+            message === 'No hay incidencias registradas para los filtros seleccionados'
+            || message === 'Cargando incidencias…'
+        );
+        const hideTable = (kind === 'error' && !preserveRows) || isEmptyOrLoading;
+        if (wrapper) {
+            wrapper.hidden = hideTable;
+            wrapper.classList.toggle('d-none', hideTable);
+        }
+        if (dtContainer) {
+            dtContainer.hidden = hideTable;
+            dtContainer.classList.toggle('d-none', hideTable);
+        }
     }
 
     function categoryLabel(code) {
@@ -134,28 +147,28 @@
         if (code === 'CANCELLED' && hadPriorActive) return 'Revocada';
         return ({
             PENDING_APPROVAL: 'Pendiente de autorización',
-            RESOLVED_PENDING_AUTHORIZATION: 'En revisión · pendiente de autorización',
+            RESOLVED_PENDING_AUTHORIZATION: 'Resuelta · pendiente de autorización',
             ACTIVE: 'Activa', CANCELLED: 'Cancelada', SUPERSEDED: 'Sustituida',
             REVIEW_REQUIRED: 'Requiere revisión', REJECTED: 'Rechazada', REVOKED: 'Revocada'
         })[code] || 'Estado no disponible';
     }
 
     function statusBadgeClass(code) {
-        if (code === 'ACTIVE') return 'bg-success-subtle border-success-subtle';
+        if (code === 'ACTIVE') return 'bg-success text-white';
         if (code === 'PENDING_APPROVAL' || code === 'RESOLVED_PENDING_AUTHORIZATION' || code === 'REVIEW_REQUIRED') {
-            return 'bg-warning-subtle border-warning-subtle';
+            return 'bg-warning text-white';
         }
         if (code === 'REJECTED' || code === 'CANCELLED' || code === 'REVOKED') {
-            return 'bg-danger-subtle border-danger-subtle';
+            return 'bg-danger text-white';
         }
-        return 'bg-body-secondary';
+        return 'bg-secondary text-white';
     }
 
     function renderStatusBadgeHtml(code, hadPriorActive) {
         const icon = code === 'ACTIVE'
             ? 'ti-circle-check'
             : (code === 'REJECTED' || code === 'CANCELLED' || code === 'REVOKED' ? 'ti-ban' : 'ti-clock');
-        return '<span class="badge checador-status-badge rounded-pill fw-semibold d-inline-flex align-items-center gap-1 text-body-emphasis border '
+        return '<span class="badge checador-status-badge rounded-pill fw-semibold d-inline-flex align-items-center gap-1 '
             + statusBadgeClass(code)
             + '"><i class="ti ' + icon + '" aria-hidden="true"></i>'
             + escapeHtml(statusLabel(code, hadPriorActive))
@@ -199,7 +212,7 @@
         const status = String(row.current_status || '');
         const perms = resolveAllowedActions(row, table);
         const base = '/departamento-operativo/recursos-humanos/checador/incidencias/' + encodeURIComponent(uuid);
-        let html = '<div class="dropdown"><button class="btn p-0 border-0 bg-transparent text-body" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Acciones para ' + escapeHtml(row.worker_name || 'trabajador') + '"><i class="ti ti-dots-vertical fs-5" aria-hidden="true"></i></button><ul class="dropdown-menu dropdown-menu-end shadow-sm">';
+        let html = '<div class="dropdown dropstart"><button class="btn p-0 border-0 bg-transparent text-body" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Acciones para ' + escapeHtml(row.worker_name || 'trabajador') + '"><i class="ti ti-dots-vertical fs-5" aria-hidden="true"></i></button><ul class="dropdown-menu shadow-sm">';
         html += '<li><button type="button" class="dropdown-item" data-m06-incidence-view="detail"><i class="ti ti-eye me-1" aria-hidden="true"></i>Ver detalle</button></li>';
         html += '<li><button type="button" class="dropdown-item" data-m06-incidence-view="history"><i class="ti ti-history me-1" aria-hidden="true"></i>Ver historial</button></li>';
         if (perms.revise || perms.resolve || perms.authorize || perms.reject || perms.revoke) {
@@ -310,7 +323,7 @@
             created.className = 'small text-body-secondary';
             created.textContent = ev.timestampLocal;
             const badge = document.createElement('span');
-            badge.className = 'badge rounded-pill border text-body-emphasis ' + statusBadgeClass(ev.statusCode);
+            badge.className = 'badge rounded-pill ' + statusBadgeClass(ev.statusCode);
             badge.textContent = ev.statusLabel;
             meta.append(created, badge);
             heading.append(title, meta);
@@ -487,6 +500,7 @@
                 $select.select2({
                     width: '100%', language: 'es', minimumResultsForSearch: 0,
                     dropdownParent: $(modal), placeholder: isFilter ? 'Todos' : 'Selecciona un trabajador',
+                    dropdownCssClass: 'm06-incidence-worker-dropdown',
                     allowClear: isFilter
                 });
             }
@@ -609,8 +623,8 @@
                             recordsFiltered: Number(result.recordsFiltered) || 0,
                             data: result.data.slice()
                         };
-                        setListState(Number(result.recordsFiltered) === 0 ? 'No hay incidencias registradas para los filtros seleccionados' : '', '');
                         callback(result);
+                        setListState(Number(result.recordsFiltered) === 0 ? 'No hay incidencias registradas para los filtros seleccionados' : '', '');
                         window.dispatchEvent(new CustomEvent('m06-incidences:loading', { detail: { loading: false } }));
                         if (closeSearchAfterDraw && filterModal && window.bootstrap) {
                             window.bootstrap.Modal.getOrCreateInstance(filterModal).hide();
@@ -638,6 +652,11 @@
                 }
             });
 
+            $(table).on('draw.dt', function () {
+                if (hasSuccessfulResponse && lastSuccessfulResponse && Number(lastSuccessfulResponse.recordsFiltered) === 0) {
+                    setListState('No hay incidencias registradas para los filtros seleccionados', '');
+                }
+            });
             window.addEventListener('m06-incidences:search', function (event) {
                 activeFilters = Object.assign({ worker_id: '', category: '', status: '', start_date: '', end_date: '' }, event.detail || {});
                 closeSearchAfterDraw = true;

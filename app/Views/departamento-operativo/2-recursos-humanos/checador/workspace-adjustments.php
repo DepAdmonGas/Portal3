@@ -27,11 +27,16 @@ $statusLabel = static fn(string $status): string => $statuses[$status] ?? 'Estad
 $actorLabel = static fn(mixed $actor): string => (int) $actor > 0 ? (string) (int) $actor : 'No disponible';
 $writeFeedback = is_array($adjustmentWriteFeedback ?? null) ? $adjustmentWriteFeedback : null;
 ?>
+<div id="m07-adjustments-workspace" data-m07-adjustments-workspace aria-busy="false">
+<div class="alert alert-warning d-none" role="alert" data-m07-ajax-error><span data-m07-ajax-error-message></span> <button type="button" class="btn btn-sm btn-outline-warning ms-2" data-m07-ajax-retry>Reintentar</button></div>
 <div id="container" class="mt-4 mb-5">
     <section class="card" aria-labelledby="adjustments-workspace-heading">
         <div class="card-header bg-primary text-white d-flex align-items-center gap-2">
             <span class="rounded-circle bg-white text-primary d-inline-flex align-items-center justify-content-center p-2" aria-hidden="true"><i class="ti ti-adjustments fs-5"></i></span>
-            <div><h2 class="h5 mb-0 text-white" id="adjustments-workspace-heading">Ajustes administrativos</h2><?php if (trim((string) ($selectedWorkplaceName ?? '')) !== ''): ?><span class="small text-white-50"><?= $esc($selectedWorkplaceName) ?></span><?php endif; ?></div>
+            <div>
+                <h2 class="h5 mb-0 text-white" id="adjustments-workspace-heading">Ajustes administrativos</h2>
+                <?php if (trim((string) ($selectedWorkplaceName ?? '')) !== ''): ?><span class="small text-white-50"><?= $esc($selectedWorkplaceName) ?></span><?php endif; ?>
+            </div>
             <div class="dropdown ms-auto">
                 <button type="button" class="btn btn-light dropdown-toggle text-dark" id="m07-adjustments-options" data-bs-toggle="dropdown" aria-haspopup="true" aria-expanded="false" aria-label="Opciones de ajustes"><i class="ti ti-dots-vertical fs-4" aria-hidden="true"></i></button>
                 <ul class="dropdown-menu dropdown-menu-end shadow-sm" aria-labelledby="m07-adjustments-options">
@@ -139,3 +144,4 @@ $writeFeedback = is_array($adjustmentWriteFeedback ?? null) ? $adjustmentWriteFe
     </div></div>
 </div>
 <?php endforeach; ?>
+</div>

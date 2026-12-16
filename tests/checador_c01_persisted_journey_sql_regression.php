@@ -15,11 +15,21 @@ $assert = static function (bool $condition, string $message) use (&$passes, &$fa
 };
 
 $base = dirname(__DIR__);
+$c01SessionPath = sys_get_temp_dir();
+$c01SessionStarted = false;
+$c01SessionId = null;
+if (session_status() !== PHP_SESSION_ACTIVE) {
+    session_save_path($c01SessionPath);
+    \App\Core\Session::init();
+    $c01SessionStarted = true;
+    $c01SessionId = session_id();
+}
 $serviceSource = file_get_contents($base . '/app/Services/ChecadorJourneySqlReadService.php') ?: '';
 $controllerSource = file_get_contents($base . '/app/Controllers/ChecadorController.php') ?: '';
 $accessSource = file_get_contents($base . '/app/Services/ChecadorAccessService.php') ?: '';
 $viewCoreSource = file_get_contents($base . '/app/Core/View.php') ?: '';
 $moduleStationServiceSource = file_get_contents($base . '/app/Services/ModuleStationService.php') ?: '';
+$coreModuleStationJsSource = file_get_contents($base . '/public/assets/js/core/module-station-selector.js') ?: '';
 $moduleStationJsSource = file_get_contents($base . '/public/assets/js/departamento-operativo/2-recursos-humanos/checador.module-station.init.js') ?: '';
 $portalTablesCssSource = file_get_contents($base . '/public/assets/css/portal-tables.css') ?: '';
 $viewSource = file_get_contents($base . '/app/Views/departamento-operativo/2-recursos-humanos/checador/workspace-journeys.php') ?: '';
@@ -66,9 +76,10 @@ $assert(str_contains($accessSource, "'position_id' => (int) (\$user->id_puesto ?
     'Director is not silently assigned the first locality and no roster/journey query runs before selection');
 $assert(str_contains($moduleStationJsSource, "var journeysPath = checadorPath + '/jornadas'")
     && str_contains($moduleStationJsSource, 'currentPath !== journeysPath')
-    && str_contains($moduleStationJsSource, "url.searchParams.set('workplace_id', nextStationId)")
-    && str_contains($moduleStationJsSource, "['start_date', 'end_date', 'worker_id', 'page']"),
-    'shared Checador selector navigation persists the selected journey scope and clears dependent filters');
+    && str_contains($coreModuleStationJsSource, "axios.post('/api/module-context/set', payload)")
+    && str_contains($moduleStationJsSource, "url.searchParams.delete('workplace_id')")
+    && str_contains($moduleStationJsSource, "['date', 'worker_id', 'snapshot_ref', 'page', 'per_page']"),
+    'shared selector persists authorized scope server-side before navigation and clears untrusted URL scope');
 $assert(str_contains($serviceSource, "where('j.id_estacion', \$workplaceId)")
     && str_contains($serviceSource, 'WorkerWorkplaceAssignmentResolver')
     && str_contains($serviceSource, 'sourceAssignmentMatches'), 'SQL scope and historical membership/source assignment checks are present');
@@ -142,6 +153,8 @@ $viewVars = [
     'workerSelectOptions' => [['worker_id' => 558, 'full_name' => 'Trabajadora C01', 'employee_number' => 'C01-558']],
 ];
 $rendered = $render($viewVars);
+$assert(session_status() === PHP_SESSION_ACTIVE && is_string($c01SessionId) && $c01SessionId !== '',
+    'C01 view fixture initializes the application session before rendering its CSRF token');
 $tableEnd = strpos($rendered, '</table>');
 $detailModal = strpos($rendered, 'id="journey-detail-701"');
 $assert(str_contains($rendered, 'Trabajadora C01') && str_contains($rendered, 'Evaluación disponible')
@@ -492,7 +505,12 @@ if (!getenv('CHECADOR_C01_ISOLATED_DB')) {
 } else {
     require_once __DIR__ . '/support/checador_c01_isolated_database.php';
     $isolated = checadorC01InitializeIsolatedDatabase();
-    if (($isolated['ok'] ?? false) !== true) echo 'C01_ISOLATION_ERROR: ' . preg_replace('/[^a-z0-9_]/i', '', (string) ($isolated['error'] ?? 'unknown')) . "\n";
+    if (($isolated['ok'] ?? false) !== true) echo 'C01_ISOLATION_ERROR: ' . preg_replace('/[^a-z0-9_]/i', '', (string) ($isolated['error'] ?? 'unknown'))
+        . ';exception=' . preg_replace('/[^a-z0-9_\\\\]/i', '', (string) ($isolated['exception_class'] ?? 'unknown'))
+        . ';code=' . preg_replace('/[^a-z0-9_]/i', '', (string) ($isolated['exception_code'] ?? 'unknown'))
+        . ';socket_exists=' . (!empty($isolated['socket_exists']) ? 'yes' : 'no')
+        . ';socket_type=' . preg_replace('/[^a-z0-9_]/i', '', (string) ($isolated['socket_file_type'] ?? 'unknown'))
+        . ';detail=' . preg_replace('/[^a-z0-9_ .:;\[\]\/\-]/i', '', (string) ($isolated['exception_message'] ?? '')) . "\n";
     if (($isolated['ok'] ?? false) !== true && isset($isolated['data_dir_ok'])) echo 'C01_ISOLATION_CHECKS: ' . implode(',', array_map(static fn(string $key): string => $key . '=' . ((bool) $isolated[$key] ? '1' : '0'), ['data_dir_ok', 'socket_ok', 'network_ok', 'port_ok', 'database_ok'])) . "\n";
     $assert(($isolated['ok'] ?? false) === true, 'isolated MariaDB is verified before C01 SQL reads');
     if (($isolated['ok'] ?? false) === true) {
@@ -506,6 +524,12 @@ if (!getenv('CHECADOR_C01_ISOLATED_DB')) {
         $assert(($realRead['ok'] ?? false) === true, 'isolated MariaDB C01 read completes without mutation');
         $assert(isset($realRead['data']['pagination']) && is_array($realRead['data']['journeys'] ?? null), 'isolated MariaDB result has stable rows and pagination shape');
     }
+}
+
+if ($c01SessionStarted && session_status() === PHP_SESSION_ACTIVE) {
+    session_write_close();
+    $c01SessionFile = rtrim($c01SessionPath, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . 'sess_' . $c01SessionId;
+    if (is_file($c01SessionFile)) @unlink($c01SessionFile);
 }
 
 printf("CHECADOR_C01_SQL_READ_RESULT: %d PASS / %d FAIL\n", $passes, $fails);

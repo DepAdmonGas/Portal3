@@ -152,11 +152,11 @@ try {
 }
 
 $assert($renderError === null && str_contains($html, 'id="attendance-policy-v2"'), 'configuration view renders from an authorized synthetic projection');
-$sectionIds = ['attendance-policy-v2', 'people-positions', 'reader-access', 'm11-devices', 'm11-station-readers', 'm11-effective-permissions', 'm11-change-history'];
+$sectionIds = ['attendance-policy-v2', 'people-positions', 'reader-access', 'm11-reader-link', 'm11-devices', 'm11-effective-permissions', 'm11-change-history'];
 $sectionOrder = array_map(static fn(string $id): int|false => strpos($html, 'id="' . $id . '"'), $sectionIds);
 $sortedSectionOrder = $sectionOrder;
 sort($sortedSectionOrder);
-$assert(!in_array(false, $sectionOrder, true) && $sectionOrder === $sortedSectionOrder, 'configuration restores original section order and keeps the catalog after the original sections');
+$assert(!in_array(false, $sectionOrder, true) && $sectionOrder === $sortedSectionOrder, 'configuration renders the current policy, people, consolidated reader, permission, and history sections in order');
 $assert(str_contains($html, '/departamento-operativo/recursos-humanos/checador/horarios-turnos')
     && !str_contains($html, 'schedule_week=1') && !str_contains($html, 'id="configuration-navigation"'), 'configuration keeps a clean schedule route and omits horizontal section navigation');
 $assert(str_contains($html, 'href="/departamento-operativo/recursos-humanos/checador/horarios-turnos"')
@@ -246,11 +246,12 @@ $noPositionAccess = $fixture;
 $noPositionAccess['permissions']['positions_read'] = false;
 $noPositionAccess['positions'] = ['status' => 'permission_denied', 'items' => []];
 $assert(!str_contains($render($noPositionAccess), 'id="people-positions"'), 'position section is absent without the Dirección-only catalog grant');
-$assert(str_contains($html, 'Perfil del lector') && str_contains($html, 'Administración de dispositivos')
-    && str_contains($html, 'Estaciones y lectores asignados') && str_contains($html, 'Permisos efectivos')
+$assert(str_contains($html, 'Perfil del lector') && str_contains($html, 'Lectores biométricos de la estación')
+    && str_contains($html, 'Inventario detallado de lectores (solo consulta)') && str_contains($html, 'Estación física')
+    && str_contains($html, 'Tus permisos en esta estación')
     && str_contains($html, 'Historial de cambios'), 'reader, device, scope, permission and history sections render');
 $assert(str_contains($html, '2026-11-18 12:00:00') && str_contains($html, 'Usuario #42')
-    && str_contains($html, '<th scope="col">Módulo</th>') && str_contains($html, 'Puestos')
+    && str_contains($html, '<th scope="col">Sección</th>') && str_contains($html, 'Puestos')
     && str_contains($html, 'Creación') && str_contains($html, 'Cambio de usuario')
     && !str_contains($html, 'no integrado'), 'history table renders only supplied audit event fields and known action labels');
 $pagedHistory = $fixture;
@@ -264,7 +265,7 @@ $assert(str_contains($pagedHistoryHtml, 'Paginación del historial de cambios')
     && str_contains($pagedHistoryHtml, 'name="_csrf_token"'), 'history uses CSRF-protected POST pagination and preserves selected locality');
 $emptyHistory = $fixture;
 $emptyHistory['audit_history'] = ['status' => 'ready', 'items' => [], 'pagination' => []];
-$assert(str_contains($render($emptyHistory), 'No hay cambios auditados disponibles para esta localidad.'), 'authorized empty history has an explicit empty state');
+$assert(str_contains($render($emptyHistory), 'Aún no hay modificaciones registradas para esta localidad.'), 'authorized empty history has an explicit empty state');
 $deniedHistory = $fixture;
 $deniedHistory['audit_history'] = ['status' => 'permission_denied', 'items' => [], 'pagination' => []];
 $deniedHistoryHtml = $render($deniedHistory);
@@ -273,11 +274,11 @@ $assert(str_contains($deniedHistoryHtml, 'No tienes autorización para consultar
 $demoHistory = $fixture;
 $demoHistory['audit_history'] = ['status' => 'not_read_in_demo', 'items' => [], 'pagination' => []];
 $assert(str_contains($render($demoHistory), 'no se consulta en modo demostración'), 'demo view does not expose persisted audit events');
-$assert(str_contains($html, 'Acceso temporal autorizado'), 'temporary access link is rendered only for the authorized fixture');
+$assert(str_contains($html, 'Acceso temporal (operación diaria)') && str_contains($html, 'Abrir PIN temporal'), 'temporary access link is rendered only for the authorized fixture');
 $assert(!str_contains($html, 'Turno &lt;script&gt;alert(1)&lt;/script&gt;') && !str_contains($html, '<script>alert(1)</script>'), 'M11 no longer renders the schedule catalog or its duplicate administration surface');
 
 $noTemporaryAccessHtml = $render($fixture, false);
-$assert(!str_contains($noTemporaryAccessHtml, 'Acceso temporal autorizado'), 'temporary-access section is omitted when its independent ACL is absent');
+$assert(!str_contains($noTemporaryAccessHtml, 'Acceso temporal (operación diaria)') && !str_contains($noTemporaryAccessHtml, 'Abrir PIN temporal'), 'temporary-access section is omitted when its independent ACL is absent');
 $noSchedulingReadHtml = $render($fixture, true, false, false);
 $assert(!str_contains($noSchedulingReadHtml, 'schedule_week=1')
     && !str_contains($noSchedulingReadHtml, '/checador/horarios-turnos'), 'weekly and historical schedule links are omitted without the independent read permission');
@@ -297,8 +298,8 @@ $demoFixture['legacy_rules'] = ['status' => 'not_read_in_demo', 'configured' => 
 $demoFixture['legacy_profiles'] = ['status' => 'not_read_in_demo', 'active_count' => null];
 $demoFixture['positions'] = ['status' => 'not_read_in_demo', 'items' => []];
 $demoHtml = $render($demoFixture, false, true);
-$assert(str_contains($demoHtml, 'Los datos mostrados no son operativos')
-    && str_contains($demoHtml, 'Demostración local. No consulta datos operativos'), 'demo is labelled and keeps real operational sources out of its presentation');
+$assert(str_contains($demoHtml, '>Demo</span>')
+    && str_contains($demoHtml, 'Modo demostración (solo consulta). Los datos mostrados son de prueba y la edición está deshabilitada.'), 'demo is labelled and keeps real operational sources out of its presentation');
 
 $readService = file_get_contents(dirname(__DIR__) . '/app/Services/ChecadorConfigurationReadService.php') ?: '';
 $dailyReadService = file_get_contents(dirname(__DIR__) . '/app/Services/ChecadorDailyReadService.php') ?: '';

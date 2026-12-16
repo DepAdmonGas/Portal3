@@ -1,4 +1,4 @@
-<div id="container" class="mt-4 mb-5">
+<div id="container" class="mt-4 mb-5" data-portal-table-selection="false">
     <?php
     $returnHref = '/departamento-operativo/recursos-humanos/checador/asistencia';
     $historyHref = '/departamento-operativo/recursos-humanos/checador/horarios-turnos';
@@ -14,44 +14,30 @@
     }
     ?>
 
-    <div class="d-flex justify-content-end mb-3">
-        <div class="dropdown">
-            <button
-                type="button"
-                class="btn btn-light dropdown-toggle text-dark"
-                data-bs-toggle="dropdown"
-                aria-haspopup="true"
-                aria-expanded="false"
-                aria-label="Opciones del Checador">
-                <i class="ti ti-dots-vertical fs-4" aria-hidden="true"></i>
-            </button>
-
-            <ul class="dropdown-menu dropdown-menu-end shadow-sm">
-                <li>
-                    <a class="dropdown-item pointer" href="<?= htmlspecialchars($configurationHref, ENT_QUOTES, 'UTF-8') ?>">
-                        <i class="ti ti-settings me-1" aria-hidden="true"></i>
-                        Configuración
-                    </a>
-                </li>
-                <li>
-                    <a class="dropdown-item pointer" href="<?= htmlspecialchars($returnHref, ENT_QUOTES, 'UTF-8') ?>">
-                        <i class="ti ti-calendar-check me-1" aria-hidden="true"></i>
-                        Asistencia del día
-                    </a>
-                </li>
+    <section class="card border shadow-sm mb-3" aria-label="Navegación de horarios y turnos">
+        <div class="card-body py-3 px-3 px-lg-4 d-flex flex-wrap align-items-center justify-content-between gap-3">
+            <div>
+                <p class="fw-semibold mb-1">Catálogo permanente de horarios y turnos</p>
+                <p class="small text-body-secondary mb-0">Consulta y administra plantillas globales, turnos por localidad, segmentos y vigencias.</p>
+            </div>
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <a class="btn btn-sm btn-light border text-body fw-semibold" href="<?= htmlspecialchars($configurationHref, ENT_QUOTES, 'UTF-8') ?>">
+                    <i class="ti ti-arrow-left me-1" aria-hidden="true"></i>Volver a Configuración
+                </a>
+                <a class="btn btn-sm btn-outline-primary fw-semibold" href="<?= htmlspecialchars($returnHref, ENT_QUOTES, 'UTF-8') ?>">
+                    <i class="ti ti-calendar-check me-1" aria-hidden="true"></i>Asistencia del día
+                </a>
                 <?php if (($selectedWorkerId ?? null) !== null && ($selectedDate ?? '') !== ''): ?>
-                    <li>
-                        <form method="post" action="<?= htmlspecialchars($historyHref, ENT_QUOTES, 'UTF-8') ?>">
-                            <input type="hidden" name="_csrf_token" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
-                            <input type="hidden" name="worker_id" value="<?= (int) $selectedWorkerId ?>">
-                            <input type="hidden" name="date" value="<?= htmlspecialchars((string) $selectedDate, ENT_QUOTES, 'UTF-8') ?>">
-                            <button class="dropdown-item pointer" type="submit"><i class="ti ti-history me-1" aria-hidden="true"></i>Consultar historial</button>
-                        </form>
-                    </li>
+                    <form method="post" action="<?= htmlspecialchars($historyHref, ENT_QUOTES, 'UTF-8') ?>" class="m-0">
+                        <input type="hidden" name="_csrf_token" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
+                        <input type="hidden" name="worker_id" value="<?= (int) $selectedWorkerId ?>">
+                        <input type="hidden" name="date" value="<?= htmlspecialchars((string) $selectedDate, ENT_QUOTES, 'UTF-8') ?>">
+                        <button class="btn btn-sm btn-outline-primary fw-semibold" type="submit"><i class="ti ti-history me-1" aria-hidden="true"></i>Consultar historial</button>
+                    </form>
                 <?php endif; ?>
-            </ul>
+            </div>
         </div>
-    </div>
+    </section>
 
     <?php if (($demoMode ?? false) === true): ?>
         <div class="alert alert-warning" role="status">
@@ -79,7 +65,7 @@
                 <span class="small text-white-50">Horarios configurados para el centro seleccionado</span>
             </div>
             <?php if (!empty($canManageStationTemplates)): ?>
-                <button type="button" class="btn bg-white text-primary ms-auto" @click="openCreate()" id="m04-btn-new-template">
+                <button type="button" class="btn btn-sm btn-light text-primary fw-semibold ms-auto" @click="openCreate()" id="m04-btn-new-template">
                     <i class="ti ti-plus me-1" aria-hidden="true"></i>Nuevo
                 </button>
             <?php endif; ?>
@@ -116,7 +102,7 @@
                     <p class="small text-warning-emphasis" role="alert"><?= htmlspecialchars((string) ($templateCatalogMessage ?? 'No se pudieron consultar todos los horarios. Actualiza la página; si el problema continúa, contacta a soporte.'), ENT_QUOTES, 'UTF-8') ?></p>
                 <?php endif; ?>
                 <div class="datatables"><div class="table-responsive">
-                    <table class="table table-striped table-bordered align-middle mb-0 w-100 portal-table" style="font-size: .82rem;" id="m04-template-table">
+                    <table class="table table-striped table-bordered align-middle mb-0 w-100 portal-table" style="font-size: .82rem;" id="m04-template-table" data-portal-table-selection="false">
                         <caption class="visually-hidden">Horarios disponibles para el centro de trabajo seleccionado</caption>
                         <thead><tr>
                             <th scope="col">Turno</th>
@@ -144,11 +130,20 @@
                                     return '<span data-m04-time24="' . htmlspecialchars($time, ENT_QUOTES, 'UTF-8') . '" data-m04-day-offset="' . $offset . '">' . htmlspecialchars($time, ENT_QUOTES, 'UTF-8') . '</span>';
                                 };
                                 $rawName = trim((string) ($template['nombre'] ?? ''));
-                                $displayTemplateName = preg_replace('/\ALegacy\s+[^—–-]+[—–-]\s*/iu', '', $rawName) ?? $rawName;
+                                $stationPrefix = trim((string) ($selectedWorkplaceName ?? ''));
+                                $displayTemplateName = $rawName;
+                                if ($stationPrefix !== '') {
+                                    $quotedStation = preg_quote($stationPrefix, '/');
+                                    $displayTemplateName = preg_replace('/\ALegacy\s+' . $quotedStation . '(?:\s*[—–\-:·]\s*|\s+)/iu', '', $displayTemplateName) ?? $displayTemplateName;
+                                    $displayTemplateName = preg_replace('/\A' . $quotedStation . '\s*[—–\-:·]\s*/iu', '', $displayTemplateName) ?? $displayTemplateName;
+                                }
+                                $displayTemplateName = preg_replace('/\ALegacy\s+[^—–\-:·]+[—–\-:·]\s*/iu', '', $displayTemplateName) ?? $displayTemplateName;
+                                $displayTemplateName = preg_replace('/\ALegacy(?:\s*[—–\-:·]\s*|\s+)/iu', '', $displayTemplateName) ?? $displayTemplateName;
                                 $displayTemplateName = preg_replace('/\s*(?:[—–-]\s*)?\b\d{1,2}:\d{2}(?::\d{2})?\s*[—–-]\s*\d{1,2}:\d{2}(?::\d{2})?(?:\s*\(\+?\d+\s*d[ií]a\))?\s*\z/u', '', $displayTemplateName) ?? $displayTemplateName;
-                                $displayTemplateName = trim(preg_replace('/[—–-]\s*\z/u', '', $displayTemplateName));
-                                if ($displayTemplateName === '' || strcasecmp($displayTemplateName, (string) ($template['clave'] ?? '')) === 0) {
-                                    $displayTemplateName = $rawName !== '' ? $rawName : 'Turno';
+                                $displayTemplateName = trim(preg_replace('/[—–\-:·]\s*\z/u', '', $displayTemplateName) ?? $displayTemplateName);
+                                if ($displayTemplateName === '' || strcasecmp($displayTemplateName, (string) ($template['clave'] ?? '')) === 0 || preg_match('/\ALegacy(?:\s+.*)?\z/iu', $displayTemplateName) === 1) {
+                                    $fallbackName = trim(preg_replace('/\ALegacy\s*/iu', '', $rawName) ?? $rawName);
+                                    $displayTemplateName = $fallbackName !== '' ? $fallbackName : 'Turno';
                                 }
                             ?>
                             <tr data-template-key="<?= htmlspecialchars((string) ($template['clave'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" data-template-version="<?= (int) ($template['version'] ?? 0) ?>">
@@ -195,7 +190,7 @@
                 <h3 class="h6">Horarios globales</h3>
                 <?php if (!empty($globalTemplateError)): ?><p class="text-warning-emphasis" role="alert"><?= htmlspecialchars((string) $globalTemplateError, ENT_QUOTES, 'UTF-8') ?></p><?php endif; ?>
                 <?php if (!empty($globalScheduleTemplates)): ?>
-                    <div class="datatables"><div class="table-responsive"><table id="m04-global-template-table" class="table table-striped table-bordered align-middle mb-0 w-100 portal-table" style="font-size: .82rem;">
+                    <div class="datatables"><div class="table-responsive"><table id="m04-global-template-table" class="table table-striped table-bordered align-middle mb-0 w-100 portal-table" style="font-size: .82rem;" data-portal-table-selection="false">
                         <thead><tr><th>Horario</th><th>Disponibilidad</th><?php if (!empty($canManageStationTemplates)): ?><th data-m04-actions-header>Acciones</th><?php endif; ?></tr></thead>
                         <tbody><?php foreach ($globalScheduleTemplates as $global): ?>
                             <?php
@@ -212,8 +207,14 @@
                                     $action = 'customize';
                                 }
                                 $json = $payload === null ? '' : json_encode($payload, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE);
+                                $globalRawName = trim((string) ($global['nombre'] ?? ''));
+                                $globalDisplayName = preg_replace('/\ALegacy\s+[^—–\-:·]+[—–\-:·]\s*/iu', '', $globalRawName) ?? $globalRawName;
+                                $globalDisplayName = trim(preg_replace('/\ALegacy(?:\s*[—–\-:·]\s*|\s+)/iu', '', $globalDisplayName) ?? $globalDisplayName);
+                                if ($globalDisplayName === '') {
+                                    $globalDisplayName = $globalRawName !== '' ? $globalRawName : 'Horario';
+                                }
                             ?>
-                            <tr><td><?= htmlspecialchars((string) ($global['nombre'] ?? ''), ENT_QUOTES, 'UTF-8') ?></td><td><?= !empty($global['station_customization']) ? 'Personalizada para este centro' : 'Disponible para personalizar' ?></td>
+                            <tr><td><?= htmlspecialchars($globalDisplayName, ENT_QUOTES, 'UTF-8') ?></td><td><?= !empty($global['station_customization']) ? 'Personalizada para este centro' : 'Disponible para personalizar' ?></td>
                                 <?php if (!empty($canManageStationTemplates)): ?><td>
                                     <?php if ($action === 'customize'): ?><a class="dropdown-item pointer" href="#" data-m04-customize-template="<?= htmlspecialchars((string) $json, ENT_QUOTES, 'UTF-8') ?>">Personalizar</a>
                                     <?php elseif ($action === 'edit'): ?><a class="dropdown-item pointer" href="#" data-m04-edit-template="<?= htmlspecialchars((string) $json, ENT_QUOTES, 'UTF-8') ?>">Editar personalización</a><?php endif; ?>
@@ -228,7 +229,7 @@
         <?php if (!empty($canManageStationTemplates)): ?>
             <div class="modal fade" id="m04-create-template-modal" tabindex="-1" aria-labelledby="m04-create-template-modal-title" aria-hidden="true"
                 data-bs-backdrop="static" data-bs-keyboard="false">
-                <div class="modal-dialog modal-md modal-dialog-centered">
+                <div class="modal-dialog modal-md modal-dialog-centered modal-dialog-scrollable">
                     <div class="modal-content">
                         <div class="modal-header bg-primary">
                             <h4 class="modal-title text-white" id="m04-create-template-modal-title">
@@ -270,20 +271,20 @@
                                     </div>
                                 </div>
 
-                                <div class="border rounded p-3 mb-3 bg-light">
-                                    <span class="form-label d-block text-dark fw-semibold mb-2">
-                                        Descanso intermedio <span class="text-muted fw-normal small">(opcional)</span>
+                                <div class="border rounded p-3 mb-3 bg-body-tertiary">
+                                    <span class="form-label d-block text-body fw-semibold mb-2">
+                                        Descanso intermedio <span class="text-body-secondary fw-normal small">(opcional)</span>
                                     </span>
                                     <div class="row g-3">
                                         <div class="col-6">
-                                            <label class="form-label small text-muted" for="m04-turn-break-start">Inicio de descanso</label>
+                                            <label class="form-label small text-body-secondary" for="m04-turn-break-start">Inicio de descanso</label>
                                             <input class="form-control form-control-sm" id="m04-turn-break-start" type="time" lang="en-US" step="60"
                                                 x-model="breakStart" @input="fieldErrors.break = ''; error = ''"
                                                 :class="fieldErrors.break ? 'is-invalid' : ''"
                                                 :disabled="loading">
                                         </div>
                                         <div class="col-6">
-                                            <label class="form-label small text-muted" for="m04-turn-break-end">Fin de descanso</label>
+                                            <label class="form-label small text-body-secondary" for="m04-turn-break-end">Fin de descanso</label>
                                             <input class="form-control form-control-sm" id="m04-turn-break-end" type="time" lang="en-US" step="60"
                                                 x-model="breakEnd" @input="fieldErrors.break = ''; error = ''"
                                                 :class="fieldErrors.break ? 'is-invalid' : ''"
@@ -296,10 +297,10 @@
                                 <div class="text-danger small mt-2" role="alert" x-show="error" x-text="error"></div>
                             </div>
                             <div class="modal-footer">
-                                <button type="button" class="btn bg-danger-subtle text-danger" data-bs-dismiss="modal" :disabled="loading">
+                                <button type="button" class="btn btn-light border text-body fw-semibold" data-bs-dismiss="modal" :disabled="loading">
                                     <i class="ti ti-x me-1" aria-hidden="true"></i>Cancelar
                                 </button>
-                                <button type="submit" class="btn btn-primary" :disabled="loading || !writeEnabled">
+                                <button type="submit" class="btn btn-primary fw-semibold" :disabled="loading || !writeEnabled">
                                     <i class="ti ti-check me-1" aria-hidden="true"></i><span x-text="loading ? 'Guardando…' : 'Guardar turno'"></span>
                                 </button>
                             </div>
@@ -311,7 +312,7 @@
 
         <?php if (!empty($canManageStationTemplates)): ?>
             <div class="modal fade" id="m04-edit-template-modal" tabindex="-1" aria-labelledby="m04-edit-template-modal-title" aria-hidden="true" data-bs-backdrop="static" data-bs-keyboard="false">
-                <div class="modal-dialog modal-md modal-dialog-centered">
+                <div class="modal-dialog modal-md modal-dialog-centered modal-dialog-scrollable">
                     <div class="modal-content">
                         <div class="modal-header bg-primary">
                             <h4 class="modal-title text-white" id="m04-edit-template-modal-title"><i class="ti ti-edit me-2" aria-hidden="true"></i>Editar turno</h4>
@@ -328,20 +329,20 @@
                                     <div class="col-6"><label class="form-label" for="m04-edit-turn-start">Hora de entrada <span class="text-danger">*</span></label><input class="form-control" id="m04-edit-turn-start" type="time" lang="en-US" step="60" required x-model="editStartTime" @input="editFieldErrors.startTime = ''; editError = ''" :class="editFieldErrors.startTime ? 'is-invalid' : ''" :disabled="editLoading"><div class="invalid-feedback" x-show="editFieldErrors.startTime" x-text="editFieldErrors.startTime"></div></div>
                                     <div class="col-6"><label class="form-label" for="m04-edit-turn-end">Hora de salida final <span class="text-danger">*</span></label><input class="form-control" id="m04-edit-turn-end" type="time" lang="en-US" step="60" required x-model="editEndTime" @input="editFieldErrors.endTime = ''; editError = ''" :class="editFieldErrors.endTime ? 'is-invalid' : ''" :disabled="editLoading"><div class="invalid-feedback" x-show="editFieldErrors.endTime" x-text="editFieldErrors.endTime"></div></div>
                                 </div>
-                                <div class="border rounded p-3 mb-3 bg-light">
-                                    <span class="form-label d-block text-dark fw-semibold mb-2">Descanso intermedio <span class="text-muted fw-normal small">(opcional)</span></span>
+                                <div class="border rounded p-3 mb-3 bg-body-tertiary">
+                                    <span class="form-label d-block text-body fw-semibold mb-2">Descanso intermedio <span class="text-body-secondary fw-normal small">(opcional)</span></span>
                                     <div class="row g-3">
-                                        <div class="col-6"><label class="form-label small text-muted" for="m04-edit-turn-break-start">Inicio de descanso</label><input class="form-control form-control-sm" id="m04-edit-turn-break-start" type="time" lang="en-US" step="60" x-model="editBreakStart" @input="editFieldErrors.break = ''; editError = ''" :class="editFieldErrors.break ? 'is-invalid' : ''" :disabled="editLoading"></div>
-                                        <div class="col-6"><label class="form-label small text-muted" for="m04-edit-turn-break-end">Fin de descanso</label><input class="form-control form-control-sm" id="m04-edit-turn-break-end" type="time" lang="en-US" step="60" x-model="editBreakEnd" @input="editFieldErrors.break = ''; editError = ''" :class="editFieldErrors.break ? 'is-invalid' : ''" :disabled="editLoading"></div>
+                                        <div class="col-6"><label class="form-label small text-body-secondary" for="m04-edit-turn-break-start">Inicio de descanso</label><input class="form-control form-control-sm" id="m04-edit-turn-break-start" type="time" lang="en-US" step="60" x-model="editBreakStart" @input="editFieldErrors.break = ''; editError = ''" :class="editFieldErrors.break ? 'is-invalid' : ''" :disabled="editLoading"></div>
+                                        <div class="col-6"><label class="form-label small text-body-secondary" for="m04-edit-turn-break-end">Fin de descanso</label><input class="form-control form-control-sm" id="m04-edit-turn-break-end" type="time" lang="en-US" step="60" x-model="editBreakEnd" @input="editFieldErrors.break = ''; editError = ''" :class="editFieldErrors.break ? 'is-invalid' : ''" :disabled="editLoading"></div>
                                     </div>
                                     <div class="invalid-feedback d-block" x-show="editFieldErrors.break" x-text="editFieldErrors.break"></div>
                                 </div>
-                                <div class="small text-muted mb-2" x-show="editVersion">Se creará una versión nueva; el historial y las asignaciones anteriores se conservan.</div>
+                                <div class="small text-body-secondary mb-2" x-show="editVersion">Se creará una versión nueva; el historial y las asignaciones anteriores se conservan.</div>
                                 <div class="text-danger small mt-2" role="alert" x-show="editError" x-text="editError"></div>
                             </div>
                             <div class="modal-footer">
-                                <button type="button" class="btn bg-danger-subtle text-danger" data-bs-dismiss="modal" :disabled="editLoading"><i class="ti ti-x me-1" aria-hidden="true"></i>Cancelar</button>
-                                <button type="submit" class="btn btn-primary" :disabled="editLoading || !writeEnabled"><i class="ti ti-check me-1" aria-hidden="true"></i><span x-text="editLoading ? 'Guardando…' : 'Guardar cambios'"></span></button>
+                                <button type="button" class="btn btn-light border text-body fw-semibold" data-bs-dismiss="modal" :disabled="editLoading"><i class="ti ti-x me-1" aria-hidden="true"></i>Cancelar</button>
+                                <button type="submit" class="btn btn-primary fw-semibold" :disabled="editLoading || !writeEnabled"><i class="ti ti-check me-1" aria-hidden="true"></i><span x-text="editLoading ? 'Guardando…' : 'Guardar cambios'"></span></button>
                             </div>
                         </form>
                     </div>

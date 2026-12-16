@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../vendor/autoload.php';
 require_once __DIR__ . '/support/portal3_autoload.php';
+App\Core\Session::init();
 
 use App\Models\Usuario;
 use App\Services\ChecadorDailyReadService;

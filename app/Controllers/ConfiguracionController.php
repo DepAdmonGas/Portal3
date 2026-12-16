@@ -15,6 +15,7 @@ use App\Models\ModuloSubUsuarioConfigDptoOperativo;
 use App\Core\Breadcrumb;
 use App\Models\Usuario;
 use App\Services\ModuloService;
+use App\Services\ChecadorAclSerializationService;
 use App\Core\Session;
 use App\Core\Auth;
 use Illuminate\Database\Capsule\Manager as Capsule;
@@ -1270,7 +1271,7 @@ return;
 
 try {
 
-Capsule::beginTransaction();
+$this->beginChecadorAclMutation();
 
 try {
 // GUARDAR EN BD
@@ -1290,6 +1291,8 @@ echo json_encode([
 ]);
 
 } catch (\Throwable $e) {
+
+if (Capsule::connection()->transactionLevel() > 0) Capsule::rollBack();
 
 echo json_encode([
 'success' => false,
@@ -1338,9 +1341,12 @@ echo json_encode([
 return;
 }
 
+try {
+$this->beginChecadorAclMutation();
 $registro = ModuloDptoOperativo::find($idModulo);
 
 if (!$registro) {
+Capsule::rollBack();
 echo json_encode([
 'success' => false,
 'message' => 'Registro no encontrado'
@@ -1353,11 +1359,18 @@ $registro->clave = $clave;
 $registro->ruta = $ruta;
 $registro->icono = $icono;
 $registro->save();
+Capsule::commit();
 
 echo json_encode([
 'success' => true,
 'message' => 'Registro actualizado correctamente'
 ]);
+
+} catch (\Throwable $e) {
+if (Capsule::connection()->transactionLevel() > 0) Capsule::rollBack();
+http_response_code(500);
+echo json_encode(['success' => false, 'message' => $e->getMessage()]);
+}
 
 }
 
@@ -1384,10 +1397,13 @@ echo json_encode([
 exit;
 }
 
+try {
+$this->beginChecadorAclMutation();
 /*---------- 1) Buscar módulo ----------*/
 $registro = ModuloDptoOperativo::find($idModulo);
 
 if (!$registro) {
+Capsule::rollBack();
 echo json_encode([
 'success' => false,
 'message' => 'Registro no encontrado'
@@ -1410,11 +1426,17 @@ ModuloSubDptoOperativo::where('id_modulo',$idModulo)
 ]);
 
 }
+Capsule::commit();
 
 echo json_encode([
 'success' => true,
 'message' => 'Registro eliminado correctamente'
 ]);
+} catch (\Throwable $e) {
+if (Capsule::connection()->transactionLevel() > 0) Capsule::rollBack();
+http_response_code(500);
+echo json_encode(['success' => false, 'message' => $e->getMessage()]);
+}
 }
 
 //---------------------------------------------------------//
@@ -1574,7 +1596,7 @@ return;
 
 try {
 
-Capsule::beginTransaction();
+            $this->beginChecadorAclMutation();
 
 try {
 // GUARDAR EN BD
@@ -1595,6 +1617,8 @@ echo json_encode([
 ]);
 
 } catch (\Throwable $e) {
+
+if (Capsule::connection()->transactionLevel() > 0) Capsule::rollBack();
 
 echo json_encode([
 'success' => false,
@@ -1643,9 +1667,12 @@ echo json_encode([
 return;
 }
 
+try {
+$this->beginChecadorAclMutation();
 $registro = ModuloSubDptoOperativo::find($idSubmodulo);
 
 if (!$registro) {
+Capsule::rollBack();
 echo json_encode([
 'success' => false,
 'message' => 'Registro no encontrado'
@@ -1658,11 +1685,18 @@ $registro->clave = $clave;
 $registro->ruta = $ruta;
 $registro->icono = $icono;
 $registro->save();
+Capsule::commit();
 
 echo json_encode([
 'success' => true,
 'message' => 'Registro actualizado correctamente'
 ]);
+
+} catch (\Throwable $e) {
+if (Capsule::connection()->transactionLevel() > 0) Capsule::rollBack();
+http_response_code(500);
+echo json_encode(['success' => false, 'message' => $e->getMessage()]);
+}
 
 }
 
@@ -1686,9 +1720,12 @@ echo json_encode(['success' => false,'message' => 'ID requerido']);
 exit;
 }
 
+try {
+$this->beginChecadorAclMutation();
 $registro = ModuloSubDptoOperativo::find($idSubmodulo);
 
 if (!$registro) {
+Capsule::rollBack();
 echo json_encode([
 'success' => false,
 'message' => 'Registro no encontrado'
@@ -1698,11 +1735,17 @@ return;
 
 $registro->activo = $estatus;
 $registro->save();
+Capsule::commit();
 
 echo json_encode([
 'success' => true,
 'message' => 'Registro eliminado correctamente'
 ]);
+} catch (\Throwable $e) {
+if (Capsule::connection()->transactionLevel() > 0) Capsule::rollBack();
+http_response_code(500);
+echo json_encode(['success' => false, 'message' => $e->getMessage()]);
+}
 
 }
 
@@ -1975,20 +2018,19 @@ exit;
 
 try {
 
+$this->beginChecadorAclMutation();
 $exists = ModuloPuestoDptoOperativo::where('id_puesto', $idPuesto)
 ->where('id_modulo', $modulo_id)
 ->exists();
 
 if ($exists) {
+Capsule::rollBack();
 echo json_encode([
 'success' => false,
 'message' => 'Este módulo ya se encuentra registrado'
 ]);
 exit;
 }
-
-Capsule::beginTransaction();
-
 
 /* ---------- 1) Crear módulo por puesto ----------*/
 ModuloPuestoDptoOperativo::create([
@@ -2076,7 +2118,7 @@ exit;
 
 try {
 
-Capsule::beginTransaction();
+$this->beginChecadorAclMutation();
 
 /*---------- 1) Actualizar módulo ----------*/
 ModuloPuestoDptoOperativo::where('id', $id)
@@ -2166,10 +2208,13 @@ exit;
 
 try {
 
+$this->beginChecadorAclMutation();
+
 /*---------- 1) Buscar registro ----------*/
 $registro = ModuloPuestoDptoOperativo::find($idModuloPuesto);
 
 if (!$registro) {
+Capsule::rollBack();
 echo json_encode([
 'success' => false,
 'message' => 'Registro no encontrado'
@@ -2185,6 +2230,7 @@ ModuloPuestoSubDptoOperativo::where('id_puesto', $idPuesto)
 
 /*---------- 3) Eliminar módulo ----------*/
 $registro->delete();
+Capsule::commit();
 
 echo json_encode([
 'success' => true,
@@ -2192,6 +2238,8 @@ echo json_encode([
 ]);
 
 } catch (\Throwable $e) {
+
+if (Capsule::connection()->transactionLevel() > 0) Capsule::rollBack();
 
 echo json_encode([
 'success' => false,
@@ -2478,19 +2526,19 @@ exit;
 
 try {
 
+$this->beginChecadorAclMutation();
 $exists = ModuloUsuarioDptoOperativo::where('id_usuario', $idUsuario)
 ->where('id_modulo', $modulo_id)
 ->exists();
 
 if ($exists) {
+Capsule::rollBack();
 echo json_encode([
 'success' => false,
 'message' => 'Este módulo ya se encuentra registrado'
 ]);
 exit;
 }
-
-Capsule::beginTransaction();
 
 $modulo = ModuloDptoOperativo::find($modulo_id);
 if (!$modulo) {
@@ -2594,7 +2642,7 @@ exit;
 
 try {
 
-Capsule::beginTransaction();
+$this->beginChecadorAclMutation();
 
 $registroModulo = ModuloUsuarioDptoOperativo::find($id);
 if (!$registroModulo || (int) $registroModulo->id_usuario !== (int) $idUsuario) {
@@ -2748,10 +2796,13 @@ exit;
 
 try {
 
+$this->beginChecadorAclMutation();
+
 /*---------- 1) Buscar registro ----------*/
 $registro = ModuloUsuarioDptoOperativo::find($idModuloUsuario);
 
 if (!$registro) {
+Capsule::rollBack();
 echo json_encode([
 'success' => false,
 'message' => 'Registro no encontrado'
@@ -2767,6 +2818,7 @@ ModuloUsuarioSubDptoOperativo::where('id_usuario', $idUsuario)
 
 /*---------- 3) Eliminar módulo ----------*/
 $registro->delete();
+Capsule::commit();
 
 echo json_encode([
 'success' => true,
@@ -2775,12 +2827,21 @@ echo json_encode([
 
 } catch (\Throwable $e) {
 
+if (Capsule::connection()->transactionLevel() > 0) Capsule::rollBack();
+
 echo json_encode([
 'success' => false,
 'message' => $e->getMessage()
 ]);
 
 }
+}
+
+/** Begin a catalog/ACL transaction in the shared Checador lock order. */
+private function beginChecadorAclMutation(): void
+{
+    Capsule::beginTransaction();
+    ChecadorAclSerializationService::lockForAclMutation();
 }
 
 }

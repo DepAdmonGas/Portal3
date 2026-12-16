@@ -12,6 +12,17 @@ $readPairs = static function (string $path, int $keyParts): array {
 };
 
 $weeks = $readPairs($argv[1], 1);
+$periods = [];
+$periodOrder = [];
+foreach ($weeks as $payload) {
+    $html = $payload['html'] ?? '';
+    if (!is_string($html) || !preg_match('/data-period-year="(\d+)"\s+data-period-number="(\d+)"/', $html, $match)) {
+        throw new RuntimeException('La respuesta PHP no contiene el contexto institucional del periodo.');
+    }
+    $key = $match[1] . '|' . $match[2];
+    $periods[$key] = $payload;
+    if (!in_array($key, $periodOrder, true)) $periodOrder[] = $key;
+}
 $details = $readPairs($argv[2], 2);
 $initial = $weeks['2026-11-30']['html'] ?? null;
 if (!is_string($initial) || $initial === '') throw new RuntimeException('Falta la respuesta HTML generada por el controlador PHP.');
@@ -19,7 +30,7 @@ $root = dirname(__DIR__);
 $domScript = file_get_contents($argv[3] ?? dirname(__DIR__) . '/tests/checador_weekly_attendance_dom_regression.js');
 if (!is_string($domScript)) throw new RuntimeException('No se pudo leer el test DOM de AS01.');
 $port = (int) ($argv[4] ?? 18763);
-$fixtures = json_encode(['weeks' => $weeks, 'details' => $details], JSON_THROW_ON_ERROR | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE);
+$fixtures = json_encode(['periods' => $periods, 'periodOrder' => $periodOrder, 'details' => $details], JSON_THROW_ON_ERROR | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE);
 $asset = static fn(string $path): string => 'http://127.0.0.1:' . $port . '/assets/' . ltrim(str_replace($root . '/public/assets/', '', $path), '/');
 ?>
 <!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="csrf-token" content="as01-runtime-token"><title>AS01 runtime DOM regression</title>
@@ -45,8 +56,14 @@ window.axios = { post(url, payload, config = {}) {
     }
     if (window.__as01FailNextWeek) { window.__as01FailNextWeek = false; return Promise.reject({ response: { status: 503, data: { message: 'Consulta temporalmente no disponible.' } } }); }
     if (Number(payload.workplace_id) !== 1) return Promise.reject({ response: { status: 403, data: { message: 'Localidad no autorizada.' } } });
-    const envelope = window.AS01_DOM_FIXTURES.weeks[payload.week_start];
-    if (!envelope) return Promise.reject(new Error('No weekly fixture for ' + payload.week_start));
+    const order = window.AS01_DOM_FIXTURES.periodOrder;
+    const currentKey = String(payload.period_year) + '|' + String(payload.period_number);
+    const currentIndex = order.indexOf(currentKey);
+    const targetIndex = payload.direction === 'next' ? currentIndex + 1
+        : payload.direction === 'previous' ? currentIndex - 1 : currentIndex;
+    const targetKey = order[targetIndex];
+    const envelope = window.AS01_DOM_FIXTURES.periods[targetKey];
+    if (!envelope) return Promise.reject(new Error('No period fixture for ' + currentKey + ' (' + payload.direction + ')'));
     if (window.__as01DeferredWeeks) return new Promise(resolve => { request.resolve = resolve; });
     return Promise.resolve({ data: envelope });
 } };

@@ -56266,6 +56266,52 @@ word-break: break-word;
 line-height: 1.2;
 }
 
+/* Keep the authenticated identity readable in the compact sidebar. */
+[data-layout="vertical"] body[data-sidebartype="mini-sidebar"] .left-sidebar .fixed-profile {
+  display: block !important;
+}
+
+body[data-sidebartype="mini-sidebar"] .left-sidebar .fixed-profile .hstack {
+  flex-direction: column;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.25rem !important;
+}
+
+body[data-sidebartype="mini-sidebar"] .left-sidebar .fixed-profile .john-title {
+  display: block !important;
+  flex: 1 1 100%;
+  width: 100%;
+  text-align: center;
+}
+
+body[data-sidebartype="mini-sidebar"] .left-sidebar .fixed-profile .john-title h6,
+body[data-sidebartype="mini-sidebar"] .left-sidebar .fixed-profile .john-title span {
+  display: block;
+  font-size: 0.62rem !important;
+  overflow-wrap: anywhere;
+}
+
+body[data-sidebartype="mini-sidebar"] .left-sidebar .fixed-profile [data-action="logout"] {
+  margin: 0 auto !important;
+}
+
+body[data-sidebartype="mini-sidebar"] .left-sidebar:hover .fixed-profile .hstack {
+  flex-direction: row;
+  flex-wrap: nowrap;
+}
+
+body[data-sidebartype="mini-sidebar"] .left-sidebar:hover .fixed-profile .john-title {
+  flex: 1 1 auto;
+  width: auto;
+  text-align: left;
+}
+
+body[data-sidebartype="mini-sidebar"] .left-sidebar:hover .fixed-profile .john-title h6,
+body[data-sidebartype="mini-sidebar"] .left-sidebar:hover .fixed-profile .john-title span {
+  font-size: inherit !important;
+}
+
 /* En móviles, usa el viewport visible del navegador y reserva el pie del usuario. */
 @media (max-width: 1299.98px) {
   .left-sidebar:has(> .bg-footer-do) {

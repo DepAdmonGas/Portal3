@@ -86,32 +86,32 @@ $slotDefinitions = [
     'EXIT:2' => 'Salida 2',
 ];
 $statusPresentation = static fn(string $status): array => match ($status) {
-    'evaluated' => ['Evaluación disponible', 'bg-success-subtle border border-success-subtle text-body-emphasis', 'ti-circle-check'],
-    'review' => ['Requiere revisión', 'bg-warning-subtle border border-warning-subtle text-body-emphasis', 'ti-alert-triangle'],
-    'ambiguous' => ['Pendiente de revisión', 'bg-warning-subtle border border-warning-subtle text-body-emphasis', 'ti-alert-triangle'],
-    'incomplete' => ['Información insuficiente', 'bg-info-subtle border border-info-subtle text-body-emphasis', 'ti-info-circle'],
-    'pending_review' => ['Pendiente de revisión', 'bg-warning-subtle border border-warning-subtle text-body-emphasis', 'ti-clock'],
-    'entry_exit_recorded' => ['Entrada y salida registradas', 'bg-success-subtle border border-success-subtle text-body-emphasis', 'ti-circle-check'],
-    'exit_pending' => ['Salida pendiente', 'bg-warning-subtle border border-warning-subtle text-body-emphasis', 'ti-clock'],
-    'classification_pending' => ['Pendiente de clasificación', 'bg-info-subtle border border-info-subtle text-body-emphasis', 'ti-clock'],
-    'no_observed_event' => ['Sin marcación', 'bg-body-secondary border text-body-emphasis', 'ti-minus'],
-    'unscheduled_marked' => ['Sin horario asignado', 'bg-info-subtle border border-info-subtle text-body-emphasis', 'ti-calendar-off'],
-    'day_off_marked' => ['Marcación en descanso', 'bg-primary-subtle border border-primary-subtle text-body-emphasis', 'ti-info-circle'],
-    'automatic_lateness' => ['Retardo', 'bg-warning-subtle border border-warning-subtle text-body-emphasis', 'ti-clock-exclamation'],
-    'possible_lateness' => ['Posible retardo', 'bg-warning-subtle border border-warning-subtle text-body-emphasis', 'ti-clock-exclamation'],
-    'justified_lateness' => ['Retardo justificado', 'bg-warning-subtle border border-warning-subtle text-body-emphasis', 'ti-circle-check'],
-    'm06_authorized_lateness' => ['Retardo autorizado', 'bg-success-subtle border border-success-subtle text-body-emphasis', 'ti-circle-check'],
-    'permission_applied' => ['Permiso aplicado', 'bg-success-subtle border border-success-subtle text-body-emphasis', 'ti-circle-check'],
-    'vacation_applied' => ['Vacaciones aplicadas', 'bg-success-subtle border border-success-subtle text-body-emphasis', 'ti-calendar-check'],
-    'disability_applied' => ['Incapacidad aplicada', 'bg-success-subtle border border-success-subtle text-body-emphasis', 'ti-first-aid-kit'],
-    'punches_unavailable' => ['Marcaciones no disponibles', 'bg-danger-subtle border border-danger-subtle text-body-emphasis', 'ti-alert-triangle'],
-    'journey_unavailable' => ['Resultado de asistencia no disponible', 'bg-danger-subtle border border-danger-subtle text-body-emphasis', 'ti-alert-triangle'],
-    'journey_not_evaluated' => ['Pendiente de evaluación', 'bg-info-subtle border border-info-subtle text-body-emphasis', 'ti-clock'],
-    'calculation_pending' => ['Evaluación pendiente', 'bg-info-subtle border border-info-subtle text-body-emphasis', 'ti-clock'],
-    'calculation_unavailable' => ['Evaluación no disponible', 'bg-danger-subtle border border-danger-subtle text-body-emphasis', 'ti-alert-triangle'],
-    'day_off_recorded' => ['Descanso registrado', 'bg-primary-subtle border border-primary-subtle text-body-emphasis', 'ti-info-circle'],
-    'authorized_absence' => ['Falta registrada', 'bg-danger-subtle border border-danger-subtle text-body-emphasis', 'ti-calendar-x'],
-    default => ['No determinado', 'bg-body-secondary border text-body-emphasis', 'ti-info-circle'],
+    'evaluated' => ['Evaluación disponible', 'bg-success text-white', 'ti-circle-check'],
+    'review' => ['Requiere revisión', 'bg-warning text-white', 'ti-alert-triangle'],
+    'ambiguous' => ['Pendiente de revisión', 'bg-warning text-white', 'ti-alert-triangle'],
+    'incomplete' => ['Información insuficiente', 'bg-info text-white', 'ti-info-circle'],
+    'pending_review' => ['Pendiente de revisión', 'bg-warning text-white', 'ti-clock'],
+    'entry_exit_recorded' => ['Entrada y salida registradas', 'bg-success text-white', 'ti-circle-check'],
+    'exit_pending' => ['Salida pendiente', 'bg-warning text-white', 'ti-clock'],
+    'classification_pending' => ['Pendiente de clasificación', 'bg-info text-white', 'ti-clock'],
+    'no_observed_event' => ['Sin marcación', 'bg-secondary text-white', 'ti-minus'],
+    'unscheduled_marked' => ['Sin horario asignado', 'bg-info text-white', 'ti-calendar-off'],
+    'day_off_marked' => ['Marcación en descanso', 'bg-primary text-white', 'ti-info-circle'],
+    'automatic_lateness' => ['Retardo', 'bg-warning text-white', 'ti-clock-exclamation'],
+    'possible_lateness' => ['Posible retardo', 'bg-warning text-white', 'ti-clock-exclamation'],
+    'justified_lateness' => ['Retardo justificado', 'bg-warning text-white', 'ti-circle-check'],
+    'm06_authorized_lateness' => ['Retardo autorizado', 'bg-success text-white', 'ti-circle-check'],
+    'permission_applied' => ['Permiso aplicado', 'bg-success text-white', 'ti-circle-check'],
+    'vacation_applied' => ['Vacaciones aplicadas', 'bg-success text-white', 'ti-calendar-check'],
+    'disability_applied' => ['Incapacidad aplicada', 'bg-success text-white', 'ti-first-aid-kit'],
+    'punches_unavailable' => ['Marcaciones no disponibles', 'bg-danger text-white', 'ti-alert-triangle'],
+    'journey_unavailable' => ['Resultado de asistencia no disponible', 'bg-danger text-white', 'ti-alert-triangle'],
+    'journey_not_evaluated' => ['Pendiente de evaluación', 'bg-info text-white', 'ti-clock'],
+    'calculation_pending' => ['Evaluación pendiente', 'bg-info text-white', 'ti-clock'],
+    'calculation_unavailable' => ['Evaluación no disponible', 'bg-danger text-white', 'ti-alert-triangle'],
+    'day_off_recorded' => ['Descanso registrado', 'bg-primary text-white', 'ti-info-circle'],
+    'authorized_absence' => ['Falta registrada', 'bg-danger text-white', 'ti-calendar-x'],
+    default => ['No determinado', 'bg-secondary text-white', 'ti-info-circle'],
 };
 $localDateTime = static function (mixed $utc, mixed $timezone): string {
     if (!is_string($utc) || trim($utc) === '' || !\App\Services\ChecadorOperationalPeriod::isIanaTimezone(is_string($timezone) ? $timezone : null)) return 'No disponible';
@@ -153,7 +153,7 @@ $incidenceCategoryLabel = static fn(mixed $category): string => match ((string) 
     'DISABILITY' => 'Incapacidad',
     'AUTHORIZED_LATENESS' => 'Retardo autorizado',
     'AUTHORIZED_EARLY_DEPARTURE' => 'Salida anticipada autorizada',
-    'OFFICIAL_MISSION' => 'Misión oficial',
+    'OFFICIAL_MISSION' => 'Comisión oficial',
     default => 'Tipo no disponible',
 };
 
@@ -578,47 +578,266 @@ if ($rosterFallbackDisplayed) {
     // controller may survive an unsuccessful API read.
     $viewRows = [];
 }
+
+$dailyKpiTotal = count($viewRows);
+$dailyKpiWithMarks = 0;
+$dailyKpiConfirmed = 0;
+$dailyKpiProvisional = 0;
+$dailyKpiAlerts = 0;
+$dailyKpiIncidenceWorkers = 0;
+$dailyKpiIncidenceTotal = 0;
+$dailyKpiNoMarks = 0;
+foreach ($viewRows as $rowIdx => $viewRow) {
+    $hasObservedMarks = ($viewRow['evidence'] ?? []) !== [];
+    if (!$hasObservedMarks) {
+        foreach ($viewRow['display_cells'] ?? [] as $dc) {
+            if (($dc['slot']['time_local'] ?? null) !== null || ($dc['slot']['value']['ambiguous'] ?? false) === true) {
+                $hasObservedMarks = true;
+                break;
+            }
+        }
+    }
+    $statusLabelText = (string) ($viewRow['status'][0] ?? '');
+    $statusLabelLower = mb_strtolower($statusLabelText, 'UTF-8');
+    $latenessStatus = strtoupper((string) ($viewRow['automatic_lateness']['status'] ?? ''));
+    $evalStatus = strtoupper((string) ($viewRow['administrative_evaluation']['status'] ?? ''));
+    $isAlertRow = in_array($statusLabelText, ['Retardo', 'Posible retardo', 'Posible falta', 'Falta registrada', 'Salida anticipada'], true)
+        || ($latenessStatus === 'RETARDO' && $statusLabelText !== 'Retardo autorizado')
+        || ($evalStatus === 'FALTA' && strtoupper((string) ($viewRow['administrative_evaluation']['human_review_status'] ?? '')) === 'REVIEWED_APPROVED');
+    $isProvisionalRow = ($viewRow['provisional'] ?? false) === true
+        || ($viewRow['persisted_pairing_subset'] ?? false) === true
+        || ($viewRow['official_calculation_pending'] ?? false) === true
+        || str_contains($statusLabelLower, 'provisional')
+        || str_contains($statusLabelLower, 'pendiente')
+        || str_contains($statusLabelLower, 'no confirmada')
+        || str_contains($statusLabelLower, 'revisión')
+        || str_contains($statusLabelLower, 'incomplet');
+    $isConfirmedRow = is_int($viewRow['worked_seconds'] ?? null)
+        || in_array($statusLabelText, ['Confirmado', 'Evaluado', 'Asistencia completa', 'Descanso', 'Retardo autorizado'], true);
+    $hasIncidenceRow = is_int($viewRow['incidence_count'] ?? null) && $viewRow['incidence_count'] > 0;
+
+    if ($hasObservedMarks) {
+        $dailyKpiWithMarks++;
+    } else {
+        $dailyKpiNoMarks++;
+    }
+    if ($isConfirmedRow && !$isProvisionalRow) {
+        $dailyKpiConfirmed++;
+    }
+    if ($isProvisionalRow) {
+        $dailyKpiProvisional++;
+    }
+    if ($isAlertRow) {
+        $dailyKpiAlerts++;
+    }
+    if ($hasIncidenceRow) {
+        $dailyKpiIncidenceWorkers++;
+        $dailyKpiIncidenceTotal += (int) $viewRow['incidence_count'];
+    }
+
+    $flags = [];
+    $flags[] = $hasObservedMarks ? 'has_marks' : 'no_marks';
+    if ($isAlertRow) {
+        $flags[] = 'alerts';
+    }
+    if ($isProvisionalRow) {
+        $flags[] = 'provisional';
+    }
+    if ($hasIncidenceRow) {
+        $flags[] = 'incidences';
+    }
+    $viewRows[$rowIdx]['filter_flags'] = implode(' ', $flags);
+}
+$showDailyKpiStrip = $state === 'success' && !$rosterFallbackDisplayed && $dailyKpiTotal > 0;
+$selectedWorkerFilterName = '';
+if ($selectedWorkerId !== null) {
+    foreach ($workerSelectOptions as $workerOpt) {
+        if (is_array($workerOpt) && (int) ($workerOpt['worker_id'] ?? 0) === $selectedWorkerId) {
+            $selectedWorkerFilterName = trim((string) ($workerOpt['full_name'] ?? ''));
+            break;
+        }
+    }
+}
 ?>
 
-<div id="container" class="mb-4" data-attendance-state="<?= $esc($state) ?>" data-attendance-empty-message="<?= $esc($attendanceTableEmptyMessage) ?>">
-    <header class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-3">
-        <div>
-            <h1 class="visually-hidden">Asistencia del día</h1>
-            <div class="d-flex flex-wrap align-items-center gap-3 small text-muted">
+<style>
+    #container .table-responsive { overflow-x: auto; overflow-y: clip; }
+    #container table > tbody > tr.selected > *,
+    #container table.table > tbody > tr.selected > * *:not(.dropdown-menu):not(.dropdown-menu *) {
+        box-shadow: none !important;
+        background-color: inherit !important;
+        color: inherit !important;
+        -webkit-text-fill-color: inherit !important;
+    }
+    #container .modal-dialog-scrollable > form.modal-content { max-height: 100%; overflow: hidden; display: flex; flex-direction: column; }
+    #container .modal-dialog-scrollable > form.modal-content > .modal-header,
+    #container .modal-dialog-scrollable > form.modal-content > .modal-footer { flex-shrink: 0; }
+    #container .modal-dialog-scrollable > form.modal-content > .modal-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+    #container [data-daily-status-filter].active {
+        background-color: var(--bs-primary) !important;
+        border-color: var(--bs-primary) !important;
+        color: #fff !important;
+    }
+    #container [data-daily-status-filter].active .badge {
+        background-color: rgba(255, 255, 255, 0.22) !important;
+        color: #fff !important;
+        border-color: transparent !important;
+    }
+    html[data-bs-theme="dark"] #container .btn-light { background-color: var(--bs-tertiary-bg); border-color: var(--bs-border-color) !important; color: var(--bs-body-color) !important; }
+    html[data-bs-theme="dark"] #container .btn-light:hover { background-color: var(--bs-secondary-bg); }
+</style>
+
+<div id="container" class="mt-3 mb-5" data-portal-table-selection="false" data-attendance-state="<?= $esc($state) ?>" data-attendance-empty-message="<?= $esc($attendanceTableEmptyMessage) ?>">
+    <header class="card border shadow-sm mb-3" aria-label="Resumen y filtros de Asistencia del día">
+        <div class="card-body py-2 px-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+            <div class="d-flex flex-wrap align-items-center gap-2 min-w-0">
+                <h1 class="visually-hidden">Asistencia del día</h1>
                 <?php if (!$syntheticDetailPreviewMode): ?>
-                    <span class="d-inline-flex align-items-center gap-2">
+                    <span class="visually-hidden">
                         <i class="ti ti-building-store" aria-hidden="true"></i>
-                        <span><?= $esc(($selectedWorkplaceKind ?? 'Estación') . ':') ?> <strong class="text-body" data-checador-context-workplace><?= $esc($selectedWorkplaceDisplayName) ?></strong></span>
+                        <span><?= $esc(($selectedWorkplaceKind ?? 'Estación') . ':') ?> <strong data-checador-context-workplace><?= $esc($selectedWorkplaceDisplayName) ?></strong></span>
                     </span>
                 <?php endif; ?>
                 <?php if ($selectedDate !== ''): ?>
-                    <span class="d-inline-flex align-items-center gap-2">
-                        <i class="ti ti-calendar" aria-hidden="true"></i>
-                        <span>Fecha laboral: <strong class="text-body" data-checador-context-date><?= $esc($selectedDateLabel) ?></strong></span>
+                    <div class="d-inline-flex align-items-center bg-body-tertiary border rounded-pill px-3 py-1 gap-2 small">
+                        <i class="ti ti-calendar-event text-primary fs-4 flex-shrink-0" aria-hidden="true"></i>
+                        <span class="text-body-secondary">Fecha laboral: <strong class="text-body" data-checador-context-date><?= $esc($selectedDateLabel) ?></strong></span>
+                    </div>
+                <?php endif; ?>
+                <?php if ($selectedWorkerFilterName !== ''): ?>
+                    <span class="badge rounded-pill bg-info-subtle text-info-emphasis border border-info-subtle fw-semibold d-inline-flex align-items-center gap-1 py-2 px-3">
+                        <i class="ti ti-user" aria-hidden="true"></i>
+                        <span><?= $esc($selectedWorkerFilterName) ?></span>
                     </span>
                 <?php endif; ?>
             </div>
-        </div>
-        <div class="d-flex flex-wrap align-items-center gap-2">
-            <button type="button" class="btn btn-primary" id="checador-search-modal-toggle" data-bs-toggle="modal" data-bs-target="#checador-filter-modal" aria-controls="checador-filter-modal">
-                <i class="ti ti-search me-1" aria-hidden="true"></i>Buscar
-            </button>
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <a href="<?= $esc($dashboardHref) ?>" class="btn btn-sm btn-light border text-body fw-semibold">
+                    <i class="ti ti-arrow-left me-1" aria-hidden="true"></i>Volver a Checador
+                </a>
+                <button type="button" class="btn btn-sm bg-primary-subtle text-primary fw-semibold" id="checador-search-modal-toggle" data-bs-toggle="modal" data-bs-target="#checador-filter-modal" aria-controls="checador-filter-modal">
+                    <i class="ti ti-search me-1" aria-hidden="true"></i>Buscar
+                </button>
+            </div>
         </div>
     </header>
 
     <div data-checador-attendance-results data-attendance-state="<?= $esc($state) ?>" data-attendance-roster-fallback="<?= $rosterFallbackDisplayed ? 'true' : 'false' ?>" data-workplace-id="<?= $selectedWorkplaceId ?? '' ?>">
 
     <?php if ($stateMessageForAttendance !== ''): ?>
-        <div class="alert <?= $state === 'idle' ? 'alert-info' : 'alert-warning' ?> py-2" role="status">
-            <?= $esc($stateMessageForAttendance) ?>
+        <div class="alert <?= $state === 'idle' ? 'alert-info' : 'alert-warning' ?> d-flex align-items-start gap-2 py-2 px-3 mb-3" role="status">
+            <i class="ti <?= $state === 'idle' ? 'ti-info-circle' : 'ti-alert-triangle' ?> fs-5 flex-shrink-0 mt-1" aria-hidden="true"></i>
+            <span><?= $esc($stateMessageForAttendance) ?></span>
         </div>
     <?php elseif (!$successfulM01SqlRead && ($attendanceCoverage['complete'] ?? false) !== true): ?>
-        <div class="alert alert-info py-2" role="status">No se puede confirmar que estén todas las marcaciones del periodo.</div>
+        <div class="alert alert-info d-flex align-items-center gap-2 py-2 px-3 mb-3" role="status">
+            <i class="ti ti-info-circle fs-5 flex-shrink-0" aria-hidden="true"></i>
+            <span>No se puede confirmar que estén todas las marcaciones del periodo.</span>
+        </div>
     <?php endif; ?>
 
+    <?php if ($showDailyKpiStrip): ?>
+        <section class="row row-cols-1 row-cols-sm-2 row-cols-xl-4 g-3 mb-3" aria-label="Resumen operativo del día" data-daily-kpi-strip>
+            <div class="col">
+                <div class="card h-100 mb-0 overflow-hidden">
+                    <div class="card-body py-2 px-3 d-flex align-items-center justify-content-between gap-2">
+                        <div class="flex-grow-1 min-w-0">
+                            <div class="small text-body-secondary text-truncate">Personal en consulta</div>
+                            <div class="fs-6 fw-bolder text-body lh-sm mt-1"><?= $dailyKpiTotal ?></div>
+                            <div class="small text-body-secondary text-truncate mt-1"><?= $dailyKpiWithMarks ?> con marcación</div>
+                        </div>
+                        <span class="rounded-2 bg-primary-subtle text-primary p-2 d-inline-flex align-items-center justify-content-center flex-shrink-0">
+                            <i class="ti ti-users fs-6" aria-hidden="true"></i>
+                        </span>
+                    </div>
+                </div>
+            </div>
+            <div class="col">
+                <div class="card h-100 mb-0 overflow-hidden">
+                    <div class="card-body py-2 px-3 d-flex align-items-center justify-content-between gap-2">
+                        <div class="flex-grow-1 min-w-0">
+                            <div class="small text-body-secondary text-truncate">Jornadas confirmadas</div>
+                            <div class="fs-6 fw-bolder text-body lh-sm mt-1"><?= $dailyKpiConfirmed ?></div>
+                            <div class="small text-body-secondary text-truncate mt-1"><?= $dailyKpiProvisional ?> provisionales o pendientes</div>
+                        </div>
+                        <span class="rounded-2 bg-success-subtle text-success p-2 d-inline-flex align-items-center justify-content-center flex-shrink-0">
+                            <i class="ti ti-circle-check fs-6" aria-hidden="true"></i>
+                        </span>
+                    </div>
+                </div>
+            </div>
+            <div class="col">
+                <div class="card h-100 mb-0 overflow-hidden">
+                    <div class="card-body py-2 px-3 d-flex align-items-center justify-content-between gap-2">
+                        <div class="flex-grow-1 min-w-0">
+                            <div class="small text-body-secondary text-truncate">Retardos y alertas</div>
+                            <div class="fs-6 fw-bolder text-body lh-sm mt-1"><?= $dailyKpiAlerts ?></div>
+                            <div class="small text-body-secondary text-truncate mt-1"><?= $dailyKpiAlerts > 0 ? 'Requieren seguimiento' : 'Sin alertas observadas' ?></div>
+                        </div>
+                        <span class="rounded-2 bg-warning-subtle text-warning p-2 d-inline-flex align-items-center justify-content-center flex-shrink-0">
+                            <i class="ti ti-alert-triangle fs-6" aria-hidden="true"></i>
+                        </span>
+                    </div>
+                </div>
+            </div>
+            <div class="col">
+                <div class="card h-100 mb-0 overflow-hidden">
+                    <div class="card-body py-2 px-3 d-flex align-items-center justify-content-between gap-2">
+                        <div class="flex-grow-1 min-w-0">
+                            <div class="small text-body-secondary text-truncate">Incidencias</div>
+                            <div class="fs-6 fw-bolder text-body lh-sm mt-1"><?= $dailyKpiIncidenceTotal ?></div>
+                            <div class="small text-body-secondary text-truncate mt-1"><?= $dailyKpiIncidenceWorkers === 1 ? '1 colaborador' : $dailyKpiIncidenceWorkers . ' colaboradores' ?></div>
+                        </div>
+                        <span class="rounded-2 bg-info-subtle text-info p-2 d-inline-flex align-items-center justify-content-center flex-shrink-0">
+                            <i class="ti ti-file-description fs-6" aria-hidden="true"></i>
+                        </span>
+                    </div>
+                </div>
+            </div>
+        </section>
+    <?php endif; ?>
+
+    <section class="card mb-3" aria-label="Tabla de asistencia del día">
+    <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+        <h4 class="card-title mb-0">Registro diario de asistencia</h4>
+        <?php if ($showDailyKpiStrip): ?>
+            <span class="small text-body-secondary"><?= $dailyKpiTotal ?> <?= $dailyKpiTotal === 1 ? 'colaborador' : 'colaboradores' ?></span>
+        <?php endif; ?>
+    </div>
+    <?php if ($showDailyKpiStrip): ?>
+        <div class="px-3 py-2 bg-body-tertiary border-bottom">
+            <div class="d-flex flex-wrap align-items-center gap-1" role="group" aria-label="Filtros rápidos por estado" data-daily-status-filter-bar>
+                <button type="button" class="btn btn-sm bg-body border text-body fw-semibold d-inline-flex align-items-center gap-1 active" data-daily-status-filter="all" aria-pressed="true">
+                    <span>Todos</span>
+                    <span class="badge rounded-pill bg-body-secondary text-body-secondary"><?= $dailyKpiTotal ?></span>
+                </button>
+                <button type="button" class="btn btn-sm bg-body border text-body fw-semibold d-inline-flex align-items-center gap-1" data-daily-status-filter="has_marks" aria-pressed="false">
+                    <span>Con marcación</span>
+                    <span class="badge rounded-pill bg-primary-subtle text-primary"><?= $dailyKpiWithMarks ?></span>
+                </button>
+                <button type="button" class="btn btn-sm bg-body border text-body fw-semibold d-inline-flex align-items-center gap-1" data-daily-status-filter="alerts" aria-pressed="false">
+                    <span>Retardos y alertas</span>
+                    <span class="badge rounded-pill bg-warning-subtle text-warning-emphasis"><?= $dailyKpiAlerts ?></span>
+                </button>
+                <button type="button" class="btn btn-sm bg-body border text-body fw-semibold d-inline-flex align-items-center gap-1" data-daily-status-filter="provisional" aria-pressed="false">
+                    <span>Provisionales</span>
+                    <span class="badge rounded-pill bg-info-subtle text-info-emphasis"><?= $dailyKpiProvisional ?></span>
+                </button>
+                <button type="button" class="btn btn-sm bg-body border text-body fw-semibold d-inline-flex align-items-center gap-1" data-daily-status-filter="incidences" aria-pressed="false">
+                    <span>Con incidencias</span>
+                    <span class="badge rounded-pill bg-success-subtle text-success-emphasis"><?= $dailyKpiIncidenceWorkers ?></span>
+                </button>
+                <button type="button" class="btn btn-sm bg-body border text-body fw-semibold d-inline-flex align-items-center gap-1" data-daily-status-filter="no_marks" aria-pressed="false">
+                    <span>Sin marcación</span>
+                    <span class="badge rounded-pill bg-body-secondary text-body-secondary"><?= $dailyKpiNoMarks ?></span>
+                </button>
+            </div>
+        </div>
+    <?php endif; ?>
+    <div class="card-body">
     <div class="datatables">
-        <div class="table-responsive">
-            <table class="table table-striped table-bordered mb-0 align-middle w-100 portal-table portal-table--selectable" style="font-size: .82rem;" id="checador-daily-attendance-table">
+        <div class="table-responsive overflow-x-auto overflow-y-hidden pb-4">
+            <table class="table table-striped table-bordered table-hover mb-0 align-middle w-100 portal-table" id="checador-daily-attendance-table" data-portal-table-selection="false">
                     <caption class="<?= ($showCoverageIndicator || $showJourneyNotEvaluated || $rosterFallbackDisplayed) ? 'caption-top text-start small text-body-secondary py-1' : 'visually-hidden' ?>">
                         <span class="visually-hidden"><?= $rosterFallbackDisplayed ? 'Padrón autorizado de referencia; no constituye evidencia de asistencia en la fecha consultada.' : 'Asistencia observada por colaborador para la fecha laboral seleccionada.' ?></span>
                         <?php if ($rosterFallbackDisplayed): ?><span class="d-inline-flex align-items-center gap-1" role="status"><i class="ti ti-info-circle text-warning-emphasis" aria-hidden="true"></i><span>PADRÓN DE REFERENCIA: las marcaciones no están disponibles.</span></span><?php endif; ?>
@@ -634,39 +853,51 @@ if ($rosterFallbackDisplayed) {
                         <tr>
                             <th scope="col">Nombre completo</th>
                             <th scope="col">Horario efectivo</th>
-                            <th scope="col" class="text-nowrap">Entrada</th>
-                            <th scope="col" class="text-nowrap">Salida a comida</th>
-                            <th scope="col" class="text-nowrap">Regreso</th>
-                            <th scope="col" class="text-nowrap">Salida</th>
+                            <th scope="col" class="text-nowrap text-center">Entrada</th>
+                            <th scope="col" class="text-nowrap text-center">Salida a comida</th>
+                            <th scope="col" class="text-nowrap text-center">Regreso</th>
+                            <th scope="col" class="text-nowrap text-center">Salida</th>
                             <th scope="col">Estado</th>
-                            <th scope="col" class="text-center">Incidencias</th>
-                            <th scope="col" class="text-center text-nowrap"><i class="ti ti-dots-vertical fs-6" aria-hidden="true"></i><span class="visually-hidden">Acciones</span></th>
+                            <th scope="col" class="text-center text-nowrap">Incidencias</th>
+                            <th scope="col" class="text-center text-nowrap"><a class="text-muted"><i class="ti ti-dots-vertical fs-6" aria-hidden="true"></i></a><span class="visually-hidden">Acciones</span></th>
                         </tr>
                     </thead>
                     <tbody>
                         <?php if ($viewRows === []): ?>
                             <tr>
-                                <td colspan="9" class="text-center text-muted py-4">
-                                    <?php if ($state === 'success'): ?>No hay colaboradores atribuibles dentro de la información disponible para esta consulta.<?php else: ?>El padrón no está disponible y no se muestran personas sin una membresía autorizada verificable.<?php endif; ?>
+                                <td colspan="9" class="text-center text-body-secondary py-4">
+                                    <i class="ti ti-calendar-off fs-2 d-block mb-2 text-body-secondary" aria-hidden="true"></i>
+                                    <span class="fw-semibold d-block text-body mb-1">Sin registros para esta consulta</span>
+                                    <span class="small"><?php if ($state === 'success'): ?>No hay colaboradores atribuibles dentro de la información disponible para esta consulta.<?php else: ?>El padrón no está disponible y no se muestran personas sin una membresía autorizada verificable.<?php endif; ?></span>
                                 </td>
                             </tr>
                         <?php else: ?>
                             <?php foreach ($viewRows as $viewRow): ?>
-                                <tr data-worker-id="<?= (int) $viewRow['worker_id'] ?>">
+                                <tr data-worker-id="<?= (int) $viewRow['worker_id'] ?>" data-daily-filter-flags="<?= $esc((string) ($viewRow['filter_flags'] ?? '')) ?>">
                                     <th scope="row" class="text-wrap">
-                                        <span class="fw-semibold"><?= $esc($viewRow['name']) ?></span>
+                                        <span class="fw-semibold d-block lh-sm"><?= $esc($viewRow['name']) ?></span>
+                                        <?php if (trim((string) ($viewRow['employee_number'] ?? '')) !== ''): ?>
+                                            <span class="small text-body-secondary">No. <?= $esc($viewRow['employee_number']) ?></span>
+                                        <?php endif; ?>
                                     </th>
-                                    <td class="text-wrap"><?= $esc($viewRow['schedule']) ?></td>
+                                    <td class="text-wrap">
+                                        <span class="d-block"><?= $esc($viewRow['schedule']) ?></span>
+                                        <?php if (is_int($viewRow['worked_seconds'])): ?>
+                                            <span class="small text-body-secondary text-nowrap"><?= intdiv($viewRow['worked_seconds'], 3600) ?> h <?= str_pad((string) intdiv($viewRow['worked_seconds'] % 3600, 60), 2, '0', STR_PAD_LEFT) ?> min</span>
+                                        <?php endif; ?>
+                                    </td>
                                     <?php foreach ($viewRow['display_cells'] as $displayCell): ?>
                                         <?php $slot = $displayCell['slot']; $time = $slot['time_local']; $slotValue = $slot['value']; ?>
-                                        <td>
+                                        <td class="text-center text-nowrap">
                                             <?php if (($slotValue['ambiguous'] ?? false) === true): ?>
-                                                <span class="text-warning-emphasis">Requiere revisión</span>
+                                                <span class="badge rounded-pill bg-warning-subtle text-warning-emphasis border border-warning-subtle fw-semibold">Requiere revisión</span>
                                             <?php elseif ($time !== null): ?>
                                                 <time class="fw-semibold" datetime="<?= $esc((string) ($time['utc'] ?? '')) ?>">
                                                     <?= $esc(substr((string) ($time['time'] ?? '—'), 0, 5)) ?>
                                                 </time>
-                                            <?php else: ?>—<?php endif; ?>
+                                            <?php else: ?>
+                                                <span class="text-body-tertiary">—</span>
+                                            <?php endif; ?>
                                         </td>
                                     <?php endforeach; ?>
                                     <td class="align-middle">
@@ -674,24 +905,30 @@ if ($rosterFallbackDisplayed) {
                                     </td>
                                     <td class="text-center">
                                         <?php if ($viewRow['incidence_count'] !== null): ?>
-                                            <span class="badge rounded-pill <?= $viewRow['incidence_count'] > 0 ? 'text-bg-primary' : 'text-bg-secondary' ?>"><?= (int) $viewRow['incidence_count'] ?></span>
+                                            <?php if ($viewRow['incidence_count'] > 0): ?>
+                                                <span class="badge rounded-pill bg-primary text-white fw-semibold px-2"><?= (int) $viewRow['incidence_count'] ?></span>
+                                            <?php else: ?>
+                                                <span class="badge rounded-pill bg-secondary text-white fw-normal px-2">0</span>
+                                            <?php endif; ?>
                                             <span class="visually-hidden"><?= $viewRow['incidence_count'] === 1 ? 'incidencia registrada' : 'incidencias registradas' ?></span>
-                                        <?php else: ?><span class="text-muted">No disponible</span><?php endif; ?>
+                                        <?php else: ?>
+                                            <span class="text-body-secondary">No disponible</span>
+                                        <?php endif; ?>
                                     </td>
                                     <td class="text-center align-middle text-nowrap">
-                                        <div class="dropdown">
+                                        <div class="dropdown dropstart">
                                             <a class="pointer" role="button"
                                                data-bs-toggle="dropdown" data-checador-attendance-actions
                                                aria-expanded="false" aria-haspopup="true"
                                                aria-controls="daily-attendance-actions-<?= (int) $viewRow['worker_id'] ?>"
                                                aria-label="Acciones para <?= $esc($viewRow['name']) ?><?= $rosterFallbackDisplayed ? '. No disponibles: marcaciones y adscripción histórica sin confirmar' : '' ?>"
                                                title="<?= $rosterFallbackDisplayed ? 'Acciones no disponibles sin marcaciones y adscripción histórica confirmadas.' : 'Acciones del colaborador' ?>">
-                                                <i class="ti ti-dots-vertical fs-6" aria-hidden="true"></i>
+                                                <i class="ti ti-dots-vertical fs-5" aria-hidden="true"></i>
                                             </a>
-                                            <div class="dropdown-menu dropdown-menu-end" id="daily-attendance-actions-<?= (int) $viewRow['worker_id'] ?>">
+                                            <div class="dropdown-menu" id="daily-attendance-actions-<?= (int) $viewRow['worker_id'] ?>">
                                                 <?php if ($rosterFallbackDisplayed): ?>
                                                     <a class="dropdown-item pointer disabled" aria-disabled="true" tabindex="-1"><i class="ti ti-eye me-1" aria-hidden="true"></i> Ver detalle</a>
-                                                    <a class="dropdown-item pointer disabled" aria-disabled="true" tabindex="-1"><i class="ti ti-calendar-time me-1" aria-hidden="true"></i> Resultado</a>
+                                                    <a class="dropdown-item pointer disabled" aria-disabled="true" tabindex="-1"><i class="ti ti-calendar-time me-1" aria-hidden="true"></i> Ver resultado</a>
                                                     <a class="dropdown-item pointer disabled" aria-disabled="true" tabindex="-1"><i class="ti ti-alert-circle me-1" aria-hidden="true"></i> Incidencias</a>
                                                 <?php elseif ($syntheticDetailPreviewMode): ?>
                                                     <button type="button" class="dropdown-item pointer" data-bs-toggle="modal" data-bs-target="#<?= $esc($viewRow['modal_id']) ?>"><i class="ti ti-eye me-1" aria-hidden="true"></i> Ver detalle</button>
@@ -702,7 +939,7 @@ if ($rosterFallbackDisplayed) {
                                                     <form method="post" action="<?= $journeyBaseUrl ?>" class="m-0"><input type="hidden" name="_csrf_token" value="<?= $esc(\App\Core\CsrfToken::token()) ?>"><input type="hidden" name="workplace_id" value="<?= (int) ($selectedWorkplaceId ?? 0) ?>"><input type="hidden" name="worker_id" value="<?= (int) $viewRow['worker_id'] ?>"><input type="hidden" name="start_date" value="<?= $esc($selectedDate) ?>"><input type="hidden" name="end_date" value="<?= $esc($selectedDate) ?>"><input type="hidden" name="detail_view" value="1"><button class="dropdown-item pointer" type="submit"><i class="ti ti-calendar-time me-1" aria-hidden="true"></i> Ver resultado</button></form>
                                                     <?php if ($viewRow['report_href'] !== null): ?><form method="post" action="<?= $reportBaseUrl ?>" class="m-0"><input type="hidden" name="_csrf_token" value="<?= $esc(\App\Core\CsrfToken::token()) ?>"><input type="hidden" name="workplace_id" value="<?= (int) ($selectedWorkplaceId ?? 0) ?>"><input type="hidden" name="worker_id" value="<?= (int) $viewRow['worker_id'] ?>"><input type="hidden" name="from_date" value="<?= $esc($selectedDate) ?>"><input type="hidden" name="to_date" value="<?= $esc($selectedDate) ?>"><input type="hidden" name="source_work_date" value="<?= $esc($selectedDate) ?>"><input type="hidden" name="source_worker_id" value="<?= (int) $viewRow['worker_id'] ?>"><button class="dropdown-item pointer" type="submit"><i class="ti ti-list-details me-1" aria-hidden="true"></i> Marcaciones</button></form><?php endif; ?>
                                                     <?php if (!$viewRow['incidence_access_denied']): ?>
-                                                        <form method="post" action="<?= $incidenceBaseUrl ?>" class="m-0"><input type="hidden" name="_csrf_token" value="<?= $esc(\App\Core\CsrfToken::token()) ?>"><input type="hidden" name="workplace_id" value="<?= (int) ($selectedWorkplaceId ?? 0) ?>"><input type="hidden" name="worker_id" value="<?= (int) $viewRow['worker_id'] ?>"><input type="hidden" name="date" value="<?= $esc($selectedDate) ?>"><input type="hidden" name="detail_view" value="1"><button class="dropdown-item pointer" type="submit"><i class="ti <?= $viewRow['can_create_incidence'] ? 'ti-plus' : 'ti-alert-circle' ?> me-1" aria-hidden="true"></i><?= $viewRow['can_create_incidence'] ? 'Registrar incidencia' : 'Incidencias' ?></button></form>
+                                                        <form method="post" action="<?= $incidenceBaseUrl ?>" class="m-0"><input type="hidden" name="_csrf_token" value="<?= $esc(\App\Core\CsrfToken::token()) ?>"><input type="hidden" name="workplace_id" value="<?= (int) ($selectedWorkplaceId ?? 0) ?>"><input type="hidden" name="worker_id" value="<?= (int) $viewRow['worker_id'] ?>"><input type="hidden" name="date" value="<?= $esc($selectedDate) ?>"><input type="hidden" name="detail_view" value="1"><button class="dropdown-item pointer" type="submit"><i class="ti <?= $viewRow['can_create_incidence'] ? 'ti-plus' : 'ti-alert-circle' ?> me-1" aria-hidden="true"></i> <?= $viewRow['can_create_incidence'] ? 'Registrar incidencia' : 'Incidencias' ?></button></form>
                                                     <?php endif; ?>
                                                 <?php endif; ?>
                                             </div>
@@ -715,182 +952,213 @@ if ($rosterFallbackDisplayed) {
                     </table>
         </div>
     </div>
+    </div>
+    </section>
 
     <?php foreach ($rosterFallbackDisplayed ? [] : $viewRows as $viewRow): ?>
         <div class="modal fade" id="<?= $esc($viewRow['modal_id']) ?>" tabindex="-1" aria-labelledby="<?= $esc($viewRow['modal_id']) ?>-title" aria-hidden="true">
-            <div class="modal-dialog modal-dialog-scrollable modal-xl">
+            <div class="modal-dialog modal-dialog-scrollable modal-xl modal-dialog-centered">
                 <div class="modal-content">
-                    <div class="modal-header modal-colored-header bg-primary text-white">
+                    <div class="modal-header bg-primary">
                         <div>
-                            <h2 class="modal-title h5 text-white mb-0" id="<?= $esc($viewRow['modal_id']) ?>-title">Detalle de asistencia · <?= $esc($viewRow['name']) ?></h2>
-                            <p class="small text-white-50 mb-0"><?= $syntheticDetailPreviewMode ? $esc($selectedDate) : $esc($selectedWorkplaceName ?? 'Centro autorizado') . ' · ' . $esc($selectedDate) ?></p>
+                            <h5 class="modal-title text-white mb-0" id="<?= $esc($viewRow['modal_id']) ?>-title"><i class="ti ti-eye me-2" aria-hidden="true"></i><?= $esc($viewRow['name']) ?></h5>
+                            <p class="small text-white opacity-75 mb-0">Detalle de jornada · <?= $esc($selectedDateLabel !== '' ? $selectedDateLabel : $selectedDate) ?><?php if (trim((string) ($viewRow['employee_number'] ?? '')) !== ''): ?> · No. <?= $esc($viewRow['employee_number']) ?><?php endif; ?></p>
                         </div>
+                        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Cerrar detalle"></button>
                     </div>
                     <div class="modal-body">
-                        <section class="mb-3" aria-labelledby="<?= $esc($viewRow['modal_id']) ?>-schedule-title">
-                            <h3 class="h6 mb-1" id="<?= $esc($viewRow['modal_id']) ?>-schedule-title">Horario</h3>
-                            <p class="mb-1"><?= $esc($viewRow['schedule']) ?></p>
-                            <span class="badge rounded-pill fw-semibold d-inline-flex align-items-center gap-1 <?= $esc($viewRow['status'][1]) ?>"><i class="ti <?= $esc($viewRow['status'][2]) ?>" aria-hidden="true"></i><?= $esc($viewRow['status'][0]) ?></span>
-                            <?php if (is_int($viewRow['worked_seconds'])): ?>
-                                <p class="mb-0">Tiempo trabajado: <?= intdiv($viewRow['worked_seconds'], 3600) ?> h <?= str_pad((string) intdiv($viewRow['worked_seconds'] % 3600, 60), 2, '0', STR_PAD_LEFT) ?> min</p>
+                        <section class="bg-body-tertiary border rounded-3 p-3 mb-3" aria-labelledby="<?= $esc($viewRow['modal_id']) ?>-schedule-title">
+                            <div class="row g-3 align-items-start">
+                                <div class="col-12 col-md-5">
+                                    <h3 class="small text-body-secondary text-uppercase fw-semibold mb-1" id="<?= $esc($viewRow['modal_id']) ?>-schedule-title">Horario efectivo</h3>
+                                    <p class="fw-semibold text-body mb-1"><?= $esc($viewRow['schedule']) ?></p>
+                                    <?php if (is_string($viewRow['schedule_source_label'] ?? null) && $viewRow['schedule_source_label'] !== ''): ?>
+                                        <span class="small text-body-secondary"><?= $esc($viewRow['schedule_source_label']) ?></span>
+                                    <?php endif; ?>
+                                </div>
+                                <div class="col-12 col-sm-6 col-md-4">
+                                    <div class="small text-body-secondary text-uppercase fw-semibold mb-1">Resultado de asistencia</div>
+                                    <div class="mb-1">
+                                        <span class="badge checador-attendance-status-badge rounded-pill fw-semibold d-inline-flex align-items-center gap-1 <?= $esc($viewRow['status'][1]) ?>"><i class="ti <?= $esc($viewRow['status'][2]) ?>" aria-hidden="true"></i><?= $esc($viewRow['status'][0]) ?></span>
+                                    </div>
+                                    <?php if (is_int($viewRow['worked_seconds'])): ?>
+                                        <p class="small fw-semibold text-body mb-0">Tiempo trabajado: <?= intdiv($viewRow['worked_seconds'], 3600) ?> h <?= str_pad((string) intdiv($viewRow['worked_seconds'] % 3600, 60), 2, '0', STR_PAD_LEFT) ?> min</p>
+                                    <?php else: ?>
+                                        <p class="small text-body-secondary mb-0">Tiempo trabajado pendiente de confirmar</p>
+                                    <?php endif; ?>
+                                </div>
+                                <?php if (is_string($viewRow['lateness_detail_state'] ?? null)): ?>
+                                    <div class="col-12 col-sm-6 col-md-3">
+                                        <div class="small text-body-secondary text-uppercase fw-semibold mb-1">Puntualidad</div>
+                                        <p class="small fw-semibold text-body mb-0"><?= $esc($viewRow['lateness_detail_state']) ?></p>
+                                        <p class="small text-body-secondary mb-0"><?= $esc($viewRow['lateness_difference'] ?? 'No disponible') ?></p>
+                                    </div>
+                                <?php endif; ?>
+                            </div>
+                            <?php if (is_string($viewRow['secondary_attendance_label'] ?? null) && trim($viewRow['secondary_attendance_label']) !== ''): ?>
+                                <p class="small text-body-secondary border-top pt-2 mt-2 mb-0"><strong>Información complementaria:</strong> <?= $esc($viewRow['secondary_attendance_label']) ?></p>
+                            <?php endif; ?>
+                            <?php if (is_string($viewRow['lateness_summary'] ?? null)): ?>
+                                <p class="small text-body-secondary mt-2 mb-0"><?= $esc($viewRow['lateness_summary']) ?></p>
+                            <?php endif; ?>
+                            <?php if (($viewRow['active_lateness_awaiting_evaluation'] ?? false) === true): ?>
+                                <p class="small text-body-secondary mt-2 mb-0">La incidencia está activa; su evaluación administrativa todavía no confirma la aplicación.</p>
                             <?php endif; ?>
                         </section>
 
-                        <?php if (!$viewRow['persisted_pairing_subset'] && $viewRow['evaluation_incomplete']): ?>
-                            <p class="alert alert-warning py-2 mt-3" role="status">No se pudo confirmar el total de marcaciones.</p>
-                        <?php endif; ?>
-                        <section class="mb-3" aria-labelledby="<?= $esc($viewRow['modal_id']) ?>-punches-title">
-                        <h3 class="h6 mb-2" id="<?= $esc($viewRow['modal_id']) ?>-punches-title">Detalle de marcaciones</h3>
-                        <div class="mt-2">
-                        <?php if ($viewRow['evidence'] === []): ?>
-                            <p class="text-muted mb-0">No hay marcaciones atribuibles que mostrar en el detalle de esta consulta.</p>
-                        <?php else: ?>
-                            <div class="table-responsive overflow-x-auto overflow-y-hidden pb-2">
-                                <table class="table table-sm table-striped table-bordered align-middle mb-0">
-                                    <caption class="visually-hidden">Marcaciones, fecha y hora local, método, estado y referencia del trabajador</caption>
-                                    <thead><tr><th class="text-nowrap" scope="col">Marcación</th><th class="text-nowrap" scope="col">Fecha y hora local</th><th class="text-nowrap" scope="col">Método</th><th scope="col">Estado</th><th scope="col">Referencia</th></tr></thead>
-                                    <tbody>
-                                        <?php foreach ($viewRow['evidence'] as $item): ?>
-                                            <?php $event = $item['event']; $local = is_array($item['local']) ? $item['local'] : null; $reference = trim((string) ($event['event_uuid'] ?? $event['id_evento'] ?? $event['id'] ?? '')); ?>
-                                            <tr>
-                                                <th class="text-nowrap" scope="row"><?= $esc($item['label']) ?></th>
-                                                <td class="text-nowrap"><?= $local !== null ? $esc((string) ($local['date'] ?? '') . ' ' . (string) ($local['time_seconds'] ?? $local['time'] ?? '')) : 'No disponible' ?></td>
-                                                <td class="text-nowrap"><?= $esc(\App\Services\ChecadorPresentationFormatter::captureMethodLabel($event['metodo_captura'] ?? null)) ?></td>
-                                                <td><?= $esc(\App\Services\ChecadorPresentationFormatter::processingStatusLabel($event['estado_procesamiento'] ?? $event['processing_status'] ?? null)) ?></td>
-                                                <td class="text-break"><code><?= $esc($reference !== '' ? $reference : 'No disponible') ?></code></td>
-                                            </tr>
-                                        <?php endforeach; ?>
-                                    </tbody>
-                                </table>
+                        <?php if ($viewRow['persisted_pairing_subset']): ?>
+                            <div class="alert alert-info d-flex align-items-start gap-2 py-2 px-3 mb-3" role="status">
+                                <i class="ti ti-info-circle fs-5 flex-shrink-0 mt-1" aria-hidden="true"></i>
+                                <div>
+                                    <p class="mb-1"><strong>Resultado provisional.</strong> Evidencia almacenada; verificación no confirmada.</p>
+                                    <p class="mb-0 small">No se ha confirmado que el resultado incluya todas las marcaciones guardadas.</p>
+                                </div>
+                            </div>
+                        <?php elseif ($viewRow['evaluation_incomplete']): ?>
+                            <div class="alert alert-warning d-flex align-items-center gap-2 py-2 px-3 mb-3" role="status">
+                                <i class="ti ti-alert-triangle fs-5 flex-shrink-0" aria-hidden="true"></i>
+                                <span>No se pudo confirmar el total de marcaciones.</span>
                             </div>
                         <?php endif; ?>
-                        </div>
-                        </section>
 
-                        <?php if (is_string($viewRow['lateness_summary'] ?? null)): ?>
-                            <p class="mb-3"><?= $esc($viewRow['lateness_summary']) ?></p>
-                        <?php endif; ?>
-                        <?php if (($viewRow['active_lateness_awaiting_evaluation'] ?? false) === true): ?>
-                            <p class="small text-body-secondary mb-3">La incidencia está activa; su evaluación administrativa todavía no confirma la aplicación.</p>
-                        <?php endif; ?>
-
-                        <section class="border rounded p-3" aria-labelledby="<?= $esc($viewRow['modal_id']) ?>-incidences-title">
-                        <h3 class="h6 mb-2" id="<?= $esc($viewRow['modal_id']) ?>-incidences-title">Incidencias relacionadas<?php if (!$viewRow['incidence_error'] && $viewRow['incidences'] !== null): ?> (<?= count($viewRow['incidences']) ?>)<?php endif; ?></h3>
-                        <?php if ($viewRow['incidence_error']): ?>
-                            <?php if ($viewRow['incidence_access_denied']): ?>
-                                <p class="text-muted" role="status">No cuentas con permiso para consultar incidencias en esta localidad.</p>
+                        <section class="border rounded-3 p-3 mb-3" aria-labelledby="<?= $esc($viewRow['modal_id']) ?>-punches-title">
+                            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+                                <h3 class="h6 fw-semibold mb-0" id="<?= $esc($viewRow['modal_id']) ?>-punches-title">Detalle de marcaciones</h3>
+                                <?php if ($viewRow['evidence'] !== []): ?>
+                                    <span class="badge rounded-pill bg-body-secondary text-body-secondary border"><?= count($viewRow['evidence']) ?> <?= count($viewRow['evidence']) === 1 ? 'registro' : 'registros' ?></span>
+                                <?php endif; ?>
+                            </div>
+                            <?php if ($viewRow['evidence'] === []): ?>
+                                <p class="small text-body-secondary mb-0">No hay marcaciones atribuibles que mostrar en el detalle de esta consulta.</p>
                             <?php else: ?>
-                                <p class="alert alert-warning py-2" role="status">La consulta de incidencias no está disponible; no se confirma un resultado vacío.</p>
+                                <div class="table-responsive overflow-x-auto overflow-y-hidden">
+                                    <table class="table table-sm table-striped table-bordered table-hover align-middle mb-0" data-portal-table-selection="false">
+                                        <caption class="visually-hidden">Marcaciones, fecha y hora local, método, estado y referencia del trabajador</caption>
+                                        <thead><tr><th class="text-nowrap small fw-semibold" scope="col">Marcación</th><th class="text-nowrap small fw-semibold" scope="col">Fecha y hora local</th><th class="text-nowrap small fw-semibold" scope="col">Método</th><th class="small fw-semibold" scope="col">Estado</th><th class="small fw-semibold" scope="col">Referencia</th></tr></thead>
+                                        <tbody>
+                                            <?php foreach ($viewRow['evidence'] as $item): ?>
+                                                <?php $event = $item['event']; $local = is_array($item['local']) ? $item['local'] : null; $reference = trim((string) ($event['event_uuid'] ?? $event['id_evento'] ?? $event['id'] ?? '')); $localDate = (string) ($local['date'] ?? ''); ?>
+                                                <tr>
+                                                    <th class="text-nowrap small fw-semibold" scope="row"><?= $esc($item['label']) ?></th>
+                                                    <td class="text-nowrap small"><?php if ($local !== null): ?><?php if ($localDate !== '' && $localDate !== $selectedDate): ?><span class="d-block small text-warning-emphasis">Fecha local: <?= $esc($localDate) ?></span><?php endif; ?><span class="fw-semibold"><?= $esc($localDate . ' ' . (string) ($local['time_seconds'] ?? $local['time'] ?? '')) ?></span><?php else: ?>No disponible<?php endif; ?></td>
+                                                    <td class="text-nowrap small"><?= $esc(\App\Services\ChecadorPresentationFormatter::captureMethodLabel($event['metodo_captura'] ?? null)) ?></td>
+                                                    <td class="small"><?= $esc(\App\Services\ChecadorPresentationFormatter::processingStatusLabel($event['estado_procesamiento'] ?? $event['processing_status'] ?? null)) ?></td>
+                                                    <td class="small text-break"><code class="small"><?= $esc($reference !== '' ? $reference : 'No disponible') ?></code></td>
+                                                </tr>
+                                            <?php endforeach; ?>
+                                        </tbody>
+                                    </table>
+                                </div>
                             <?php endif; ?>
-                        <?php elseif ($viewRow['incidences'] === null): ?>
-                            <p class="text-muted">No hay una lectura de incidencias disponible para este colaborador.</p>
-                        <?php elseif ($viewRow['incidences'] === []): ?>
-                            <p class="text-muted mb-0">No se encontraron incidencias en esta consulta.</p>
-                        <?php else: ?>
-                            <div class="table-responsive overflow-x-auto overflow-y-hidden pb-2">
-                                <table class="table table-sm table-striped table-bordered align-middle mb-0">
-                                    <thead><tr><th class="text-nowrap" scope="col">Tipo</th><th class="text-nowrap" scope="col">Periodo</th><th scope="col">Motivo</th><th class="text-nowrap" scope="col">Estado</th><th class="text-nowrap" scope="col">Revisión</th></tr></thead>
-                                    <tbody>
-                                        <?php foreach ($viewRow['incidences'] as $incidence): ?>
-                                            <tr>
-                                                <th class="text-nowrap" scope="row"><?= $esc($incidenceCategoryLabel($incidence['category'] ?? null)) ?></th>
-                                                <td class="text-nowrap"><?= $esc($incidence['date_range']['start_date'] ?? 'No disponible') ?> — <?= $esc($incidence['date_range']['end_date'] ?? 'No disponible') ?></td>
-                                                <td><?= $esc(is_string($incidence['reason'] ?? null) && trim($incidence['reason']) !== '' ? $incidence['reason'] : 'No disponible') ?></td>
-                                                <td class="text-nowrap"><?= $esc(\App\Services\ChecadorPresentationFormatter::incidenceStatusLabel($incidence['current_status'] ?? null)) ?></td>
-                                                <td class="text-nowrap"><?= isset($incidence['current_revision']) ? (int) $incidence['current_revision'] : 'No disponible' ?></td>
-                                            </tr>
-                                        <?php endforeach; ?>
-                                    </tbody>
-                                </table>
-                            </div>
-                        <?php endif; ?>
                         </section>
 
-
+                        <section class="border rounded-3 p-3" aria-labelledby="<?= $esc($viewRow['modal_id']) ?>-incidences-title">
+                            <h3 class="h6 fw-semibold mb-2" id="<?= $esc($viewRow['modal_id']) ?>-incidences-title">Incidencias relacionadas<?php if (!$viewRow['incidence_error'] && $viewRow['incidences'] !== null): ?> (<?= count($viewRow['incidences']) ?>)<?php endif; ?></h3>
+                            <?php if ($viewRow['incidence_error']): ?>
+                                <?php if ($viewRow['incidence_access_denied']): ?>
+                                    <p class="small text-body-secondary mb-0" role="status">No cuentas con permiso para consultar incidencias en esta localidad.</p>
+                                <?php else: ?>
+                                    <p class="alert alert-warning py-2 mb-0" role="status">La consulta de incidencias no está disponible; no se confirma un resultado vacío.</p>
+                                <?php endif; ?>
+                            <?php elseif ($viewRow['incidences'] === null): ?>
+                                <p class="small text-body-secondary mb-0">No hay una lectura de incidencias disponible para este colaborador.</p>
+                            <?php elseif ($viewRow['incidences'] === []): ?>
+                                <p class="small text-body-secondary mb-0">No se encontraron incidencias en esta consulta.</p>
+                            <?php else: ?>
+                                <div class="table-responsive overflow-x-auto overflow-y-hidden">
+                                    <table class="table table-sm table-striped table-bordered table-hover align-middle mb-0" data-portal-table-selection="false">
+                                        <thead><tr><th class="text-nowrap small fw-semibold" scope="col">Tipo</th><th class="text-nowrap small fw-semibold" scope="col">Periodo</th><th class="small fw-semibold" scope="col">Motivo</th><th class="text-nowrap small fw-semibold" scope="col">Estado</th><th class="text-nowrap small fw-semibold" scope="col">Revisión</th></tr></thead>
+                                        <tbody>
+                                            <?php foreach ($viewRow['incidences'] as $incidence): ?>
+                                                <tr>
+                                                    <th class="text-nowrap small fw-semibold" scope="row"><?= $esc($incidenceCategoryLabel($incidence['category'] ?? null)) ?></th>
+                                                    <td class="text-nowrap small"><?= $esc($incidence['date_range']['start_date'] ?? 'No disponible') ?> — <?= $esc($incidence['date_range']['end_date'] ?? 'No disponible') ?></td>
+                                                    <td class="small"><?= $esc(is_string($incidence['reason'] ?? null) && trim($incidence['reason']) !== '' ? $incidence['reason'] : 'No disponible') ?></td>
+                                                    <td class="text-nowrap small"><?= $esc(\App\Services\ChecadorPresentationFormatter::incidenceStatusLabel($incidence['current_status'] ?? null)) ?></td>
+                                                    <td class="text-nowrap small"><?= isset($incidence['current_revision']) ? (int) $incidence['current_revision'] : 'No disponible' ?></td>
+                                                </tr>
+                                            <?php endforeach; ?>
+                                        </tbody>
+                                    </table>
+                                </div>
+                            <?php endif; ?>
+                        </section>
                     </div>
-                    <div class="modal-footer">
-                        <div class="row g-0 ms-auto w-100 justify-content-end">
-                            <div class="col-12 col-md-auto d-grid">
-                                <button type="button" class="btn bg-danger-subtle text-danger" data-bs-dismiss="modal"><i class="ti ti-x me-1" aria-hidden="true"></i>Cerrar</button>
-                            </div>
-                        </div>
+                    <div class="modal-footer justify-content-end gap-2">
+                        <button type="button" class="btn bg-danger-subtle text-danger" data-bs-dismiss="modal"><i class="ti ti-x me-1" aria-hidden="true"></i>Cerrar</button>
                     </div>
                 </div>
             </div>
         </div>
     <?php endforeach; ?>
     <?php if ($observedOnlyEvents !== []): ?>
-        <section class="mt-3" aria-labelledby="m01-observed-outside-roster-title">
-            <h2 class="h6" id="m01-observed-outside-roster-title">Eventos observados fuera del padrón acreditado</h2>
-            <p class="small text-muted">Estos eventos se muestran aparte. No agregan trabajadores al padrón ni determinan entradas, salidas, faltas u horas trabajadas.</p>
+        <section class="card border shadow-sm mt-3" aria-labelledby="m01-observed-outside-roster-title">
+            <div class="card-header py-2 px-3 bg-body-tertiary border-bottom d-flex flex-wrap align-items-center justify-content-between gap-2">
+                <h2 class="h6 fw-semibold mb-0" id="m01-observed-outside-roster-title">Eventos observados fuera del padrón acreditado</h2>
+                <span class="badge rounded-pill bg-warning-subtle text-warning-emphasis border border-warning-subtle fw-semibold"><?= count($observedOnlyEvents) ?> <?= count($observedOnlyEvents) === 1 ? 'evento' : 'eventos' ?></span>
+            </div>
+            <div class="card-body p-3">
+            <p class="small text-body-secondary mb-3">Estos eventos se muestran aparte. No agregan trabajadores al padrón ni determinan entradas, salidas, faltas u horas trabajadas.</p>
             <div class="table-responsive overflow-x-auto overflow-y-hidden">
-                <table class="table table-sm table-striped table-bordered align-middle">
+                <table class="table table-sm table-striped table-bordered table-hover align-middle mb-0" data-portal-table-selection="false">
                     <caption class="visually-hidden">Eventos de marcación observados sin adscripción histórica acreditada</caption>
-                    <thead><tr><th scope="col">Identidad</th><th scope="col">Adscripción</th><th scope="col">Hora local</th><th scope="col">Fecha y hora UTC</th><th scope="col">Recepción</th><th scope="col">Integridad</th><th scope="col">Referencia</th></tr></thead>
+                    <thead><tr><th class="small fw-semibold" scope="col">Identidad</th><th class="small fw-semibold" scope="col">Adscripción</th><th class="small fw-semibold text-nowrap" scope="col">Hora local</th><th class="small fw-semibold text-nowrap" scope="col">Recepción</th><th class="small fw-semibold" scope="col">Integridad</th><th class="small fw-semibold" scope="col">Referencia</th></tr></thead>
                     <tbody>
                         <?php foreach ($observedOnlyEvents as $observedOnly): if (!is_array($observedOnly) || !is_array($observedOnly['event'] ?? null)) continue; $observedEvent = $observedOnly['event']; $observedLocal = is_array($observedEvent['local_time'] ?? null) ? $observedEvent['local_time'] : null; ?>
                             <tr>
-                                <td><?= $esc($observedOnly['worker_label'] ?? 'Identidad no disponible') ?></td>
-                                <td><?= $esc($observedOnly['membership_label'] ?? 'Adscripción no confirmada') ?></td>
-                                <td class="text-nowrap"><?= $observedLocal !== null ? $esc((string) ($observedLocal['date'] ?? '') . ' ' . (string) ($observedLocal['time'] ?? '')) : 'No disponible' ?></td>
-                                <td class="text-nowrap"><?= $esc($observedEvent['ocurrido_at_utc'] ?? 'No disponible') ?></td>
-                                <td class="text-nowrap"><?= $esc(\App\Services\ChecadorPresentationFormatter::processingStatusLabel($observedEvent['processing_status'] ?? null)) ?></td>
-                                <td><?= !empty($observedEvent['integrity_seal_present']) ? 'Sello almacenado' : 'Sello no disponible' ?>; formato y verificación criptográfica no confirmados por Portal3</td>
-                                <td><?= $referenceDisclosure((string) ($observedEvent['event_uuid'] ?? $observedEvent['id'] ?? 'No disponible')) ?></td>
+                                <td class="small fw-semibold"><?= $esc($observedOnly['worker_label'] ?? 'Identidad no disponible') ?></td>
+                                <td class="small"><?= $esc($observedOnly['membership_label'] ?? 'Adscripción no confirmada') ?></td>
+                                <td class="text-nowrap small" data-utc="<?= $esc((string) ($observedEvent['ocurrido_at_utc'] ?? '')) ?>"><?= $observedLocal !== null ? $esc((string) ($observedLocal['date'] ?? '') . ' ' . (string) ($observedLocal['time'] ?? '')) : 'No disponible' ?></td>
+                                <td class="text-nowrap small"><?= $esc(\App\Services\ChecadorPresentationFormatter::processingStatusLabel($observedEvent['processing_status'] ?? null)) ?></td>
+                                <td class="small"><?= !empty($observedEvent['integrity_seal_present']) ? 'Sello almacenado' : 'Sello no disponible' ?>; formato y verificación criptográfica no confirmados por Portal3</td>
+                                <td class="small"><?= $referenceDisclosure((string) ($observedEvent['event_uuid'] ?? $observedEvent['id'] ?? 'No disponible')) ?></td>
                             </tr>
                         <?php endforeach; ?>
                     </tbody>
                 </table>
             </div>
-            <p class="small text-muted mb-0">El formato del sello no se valida en esta vista. La verificación criptográfica corresponde a API V2 y su resultado no se infiere de esta lectura.</p>
+            <p class="small text-body-secondary mt-2 mb-0">El formato del sello no se valida en esta vista. La verificación criptográfica corresponde a API V2 y su resultado no se infiere de esta lectura.</p>
+            </div>
         </section>
     <?php endif; ?>
     </div>
 
 <div class="modal fade" id="checador-filter-modal" tabindex="-1" aria-labelledby="checador-filter-modal-title" aria-hidden="true" data-checador-filter-modal>
-    <div class="modal-dialog modal-lg modal-dialog-centered">
-        <div class="modal-content">
-            <form id="checador-filter-form" method="post" action="<?= $esc($baseUrl) ?>" data-checador-filter-form data-checador-ajax>
-                <div class="modal-header modal-colored-header bg-primary text-white">
-                    <h2 class="modal-title h5 text-white" id="checador-filter-modal-title"><i class="ti ti-search" aria-hidden="true"></i> Búsqueda avanzada</h2>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Cerrar búsqueda avanzada"></button>
+    <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+        <form class="modal-content" id="checador-filter-form" method="post" action="<?= $esc($baseUrl) ?>" data-checador-filter-form data-checador-ajax>
+            <div class="modal-header bg-primary">
+                <h5 class="modal-title text-white" id="checador-filter-modal-title"><i class="ti ti-search me-2" aria-hidden="true"></i>Búsqueda avanzada</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Cerrar búsqueda avanzada"></button>
+            </div>
+            <div class="modal-body">
+                <div class="alert alert-danger py-2 d-none" data-checador-search-error role="alert" aria-live="polite"></div>
+                <div id="checador-filter-controls" data-checador-filter-controls>
+                <div class="mb-3">
+                    <label for="date" class="form-label fw-semibold">Fecha laboral</label>
+                    <input id="date" name="date" type="date" class="form-control" value="<?= $esc($selectedDate) ?>" required>
                 </div>
-                <div class="modal-body">
-                    <div class="alert alert-danger py-2 d-none" data-checador-search-error role="alert" aria-live="polite"></div>
-                    <div id="checador-filter-controls" data-checador-filter-controls>
-                    <div class="mb-3">
-                        <label for="date" class="form-label">Fecha laboral</label>
-                        <input id="date" name="date" type="date" class="form-control" value="<?= $esc($selectedDate) ?>" required>
-                    </div>
-                    <div id="checador-worker-select-wrapper" class="select2-modal-field is-select2-pending">
-                        <label for="worker_id" class="form-label">Colaborador</label>
-                        <select id="worker_id" name="worker_id" class="form-select"<?= !$workerSelectAvailable ? ' disabled' : '' ?>>
-                            <option value=""<?= $selectedWorkerId === null ? ' selected' : '' ?>>Todos los colaboradores</option>
-                            <?php foreach ($workerSelectOptions as $workerOption): ?>
-                                <?php
-                                if (!is_array($workerOption)) continue;
-                                $optionWorkerId = filter_var($workerOption['worker_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
-                                $optionName = trim((string) ($workerOption['full_name'] ?? ''));
-                                if ($optionWorkerId === false || $optionName === '' || preg_match('/^Trabajador\s+\d+$/u', $optionName) === 1) continue;
-                                ?>
-                                <option value="<?= (int) $optionWorkerId ?>"<?= $selectedWorkerId === (int) $optionWorkerId ? ' selected' : '' ?>><?= $esc($optionName) ?></option>
-                            <?php endforeach; ?>
-                        </select>
-                    </div>
-                    </div>
+                <div id="checador-worker-select-wrapper" class="select2-modal-field is-select2-pending">
+                    <label for="worker_id" class="form-label fw-semibold">Colaborador</label>
+                    <select id="worker_id" name="worker_id" class="form-select"<?= !$workerSelectAvailable ? ' disabled' : '' ?>>
+                        <option value=""<?= $selectedWorkerId === null ? ' selected' : '' ?>>Todos los colaboradores</option>
+                        <?php foreach ($workerSelectOptions as $workerOption): ?>
+                            <?php
+                            if (!is_array($workerOption)) continue;
+                            $optionWorkerId = filter_var($workerOption['worker_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+                            $optionName = trim((string) ($workerOption['full_name'] ?? ''));
+                            if ($optionWorkerId === false || $optionName === '' || preg_match('/^Trabajador\s+\d+$/u', $optionName) === 1) continue;
+                            ?>
+                            <option value="<?= (int) $optionWorkerId ?>"<?= $selectedWorkerId === (int) $optionWorkerId ? ' selected' : '' ?>><?= $esc($optionName) ?></option>
+                        <?php endforeach; ?>
+                    </select>
                 </div>
-                <div class="modal-footer">
-                    <div class="row g-0 ms-auto w-100 justify-content-end">
-                        <div class="col-12 col-md-auto d-grid me-0 me-md-2 mb-1 mb-md-0">
-                            <button type="button" class="btn bg-danger-subtle text-danger" data-bs-dismiss="modal"><i class="ti ti-x me-1" aria-hidden="true"></i> Cancelar</button>
-                        </div>
-                        <div class="col-12 col-md-auto d-grid">
-                            <button type="button" class="btn btn-primary" data-checador-search-action="search"><i class="ti ti-search me-1" aria-hidden="true"></i> Buscar</button>
-                        </div>
-                    </div>
                 </div>
-            </form>
-        </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn bg-danger-subtle text-danger" data-bs-dismiss="modal"><i class="ti ti-x me-1" aria-hidden="true"></i>Cancelar</button>
+                <button type="button" class="btn btn-primary fw-semibold" data-checador-search-action="search"><i class="ti ti-search me-1" aria-hidden="true"></i>Buscar</button>
+            </div>
+        </form>
     </div>
 </div>
 </div>

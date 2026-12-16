@@ -69,30 +69,55 @@ final class ChecadorAccessService
      */
     public static function authorize(?int $requestedLocalityId = null): array
     {
-        $deny = static fn(string $reason): array => [
-            'allowed' => false,
-            'reason' => $reason,
-            'workplaces' => [],
-            'station_workplaces' => [],
-            'department_workplaces' => [],
-            'descargar' => false,
-        ];
-
         try {
             $authenticatedUser = Auth::user();
             if (!$authenticatedUser || !Auth::check()) {
-                return $deny('unauthenticated');
+                return self::scopeDenied('unauthenticated');
             }
             // Reload the authenticated identity from the database on every
             // authorization check. In particular, Checador must not trust a
             // stale session station or a multi-station UI context.
-            $user = Usuario::query()
-                ->where('id', (int) $authenticatedUser->id)
-                ->where('estatus', 0)
-                ->first();
-            if (!$user) {
-                return $deny('inactive_user');
+            $userQuery = Usuario::query()->where('id', (int) $authenticatedUser->id)->where('estatus', 0);
+            if (\Illuminate\Database\Capsule\Manager::connection()->transactionLevel() > 0) {
+                $userQuery->lockForUpdate();
             }
+            $user = $userQuery->first();
+            if (!$user) {
+                return self::scopeDenied('inactive_user');
+            }
+            return self::authorizeActiveUser($user, $requestedLocalityId);
+        } catch (Throwable) {
+            return self::scopeDenied('authorization_lookup_failed');
+        }
+    }
+
+    /**
+     * Resolve an active candidate's Checador locality scope for server-side
+     * responsibility validation. Do not expose this as a browser endpoint.
+     */
+    public static function authorizeResponsibilityCandidate(int $userId, int $requestedLocalityId): array
+    {
+        if ($userId < 1 || $requestedLocalityId < 1) return self::scopeDenied('invalid_responsibility_context');
+        try {
+            $userQuery = Usuario::query()->where('id', $userId)->where('estatus', 0);
+            if (\Illuminate\Database\Capsule\Manager::connection()->transactionLevel() > 0) {
+                $userQuery->lockForUpdate();
+            }
+            $user = $userQuery->first();
+            if ($user === null) return self::scopeDenied('inactive_user');
+            return self::authorizeActiveUser($user, $requestedLocalityId);
+        } catch (Throwable) {
+            return self::scopeDenied('authorization_lookup_failed');
+        }
+    }
+
+    private static function authorizeActiveUser(Usuario $user, ?int $requestedLocalityId): array
+    {
+        try {
+            // Publication and other transactional Checador decisions hold the
+            // shared ACL row before reading the effective module/submodule
+            // graph. Standalone read-only page checks remain non-locking.
+            ChecadorAclSerializationService::lockForTransactionalAuthorization();
 
             $parent = ModuloDptoOperativoService::getPermiso((int) $user->id, self::PARENT_KEY);
             if (empty($parent)
@@ -102,7 +127,7 @@ final class ChecadorAccessService
                     ->where('clave', self::PARENT_KEY)
                     ->where('activo', 1)
                     ->exists()) {
-                return $deny('parent_module_denied');
+                return self::scopeDenied('parent_module_denied');
             }
 
             $activeSubmodule = ModuloSubDptoOperativo::query()
@@ -118,7 +143,7 @@ final class ChecadorAccessService
                 }
             }
             if (!$activeSubmodule || !$hasSubmodule) {
-                return $deny('submodule_denied');
+                return self::scopeDenied('submodule_denied');
             }
 
             // Station allowlist values are tb_estaciones IDs and are mapped to
@@ -130,7 +155,7 @@ final class ChecadorAccessService
                 ->where('activo', 1)
                 ->first();
             if (!$moduleConfig) {
-                return $deny('station_configuration_missing');
+                return self::scopeDenied('station_configuration_missing');
             }
             $configType = (string) ($moduleConfig->tipo ?? '');
             $departmentType = (string) ($moduleConfig->tipo_departamento ?? '');
@@ -140,11 +165,11 @@ final class ChecadorAccessService
                 && $departmentType === 'puestos';
             if ((!$supportsLocalityDepartments && !$legacyStationOnlyConfig)
                 || (bool) $moduleConfig->allow_all) {
-                return $deny('station_configuration_invalid');
+                return self::scopeDenied('station_configuration_invalid');
             }
             $supportedStationIds = self::positiveIdList($moduleConfig->estaciones_soportadas);
             if ($supportedStationIds === null && !$supportsLocalityDepartments) {
-                return $deny('empty_station_scope');
+                return self::scopeDenied('empty_station_scope');
             }
             $supportedStationIds ??= [];
 
@@ -155,14 +180,14 @@ final class ChecadorAccessService
                 ? self::resolveExplicitDepartmentLocalities($user, $moduleConfig, $stationWorkplaces)
                 : [];
             if ($stationWorkplaces === [] && $departmentWorkplaces === []) {
-                return $deny($stationIds !== [] ? 'station_mapping_unavailable' : 'empty_station_scope');
+                return self::scopeDenied($stationIds !== [] ? 'station_mapping_unavailable' : 'empty_station_scope');
             }
             $workplaces = self::mergeWorkplaceGroups($stationWorkplaces, $departmentWorkplaces);
 
             if ($requestedLocalityId !== null) {
                 $ids = array_column($workplaces, 'id');
                 if (!in_array($requestedLocalityId, $ids, true)) {
-                    return $deny('requested_station_out_of_scope');
+                    return self::scopeDenied('requested_station_out_of_scope');
                 }
                 $workplaces = array_values(array_filter(
                     $workplaces,
@@ -182,8 +207,20 @@ final class ChecadorAccessService
                 'descargar' => !empty($parent['descargar']),
             ];
         } catch (Throwable) {
-            return $deny('authorization_lookup_failed');
+            return self::scopeDenied('authorization_lookup_failed');
         }
+    }
+
+    private static function scopeDenied(string $reason): array
+    {
+        return [
+            'allowed' => false,
+            'reason' => $reason,
+            'workplaces' => [],
+            'station_workplaces' => [],
+            'department_workplaces' => [],
+            'descargar' => false,
+        ];
     }
 
     /**

@@ -71,11 +71,43 @@ $evaluation = \App\Services\ChecadorAttendanceProjection::currentAdministrativeE
 );
 $assert(($evaluations['ok'] ?? false) === true && ($evaluation['status'] ?? '') === 'REVIEW_REQUIRED',
     'authorized persisted administrative evaluation is read and linked to the current J2');
+$evaluation31 = $service->evaluationsForWorkerPeriod($actor, 1, 23, '2026-11-01', '2026-12-01');
+$assert(($evaluation31['ok'] ?? false) === true, 'evaluation query accepts the inclusive 31-day maximum');
+$evaluation32 = $service->evaluationsForWorkerPeriod($actor, 1, 23, '2026-11-01', '2026-12-02');
+$assert(($evaluation32['error'] ?? '') === 'invalid_filter', 'evaluation query rejects a 32-day range');
+$evaluationInvalidDate = $service->evaluationsForWorkerPeriod($actor, 1, 23, '2026-02-30', '2026-03-01');
+$assert(($evaluationInvalidDate['error'] ?? '') === 'invalid_filter', 'evaluation query rejects nonexistent civil dates');
+$evaluationReversed = $service->evaluationsForWorkerPeriod($actor, 1, 23, '2026-11-20', '2026-11-19');
+$assert(($evaluationReversed['error'] ?? '') === 'invalid_filter', 'evaluation query rejects reversed date ranges');
 $assert(\App\Services\ChecadorAttendanceProjection::currentAdministrativeEvaluation(
     $evaluations['data']['items'] ?? [], ['id'=>41, 'calculation'=>['id'=>52]]
 ) === null, 'an evaluation linked to an older J2 is not presented as current');
 $read = $service->listForWorkplace($actor, 1, ['start_date' => '2026-11-19', 'end_date' => '2026-11-20'], 1, 25);
 $assert(($read['ok'] ?? false) === true && count($read['data']['items'] ?? []) === 1, 'authorized SQL list returns a persisted logical adjustment in the selected date window');
+$filtered = $service->listForWorkplace($actor, 1, [
+    'worker_id' => 23, 'type' => 'OVERRIDE_STATUS', 'status' => 'ACTIVE',
+    'start_date' => '2026-11-19', 'end_date' => '2026-11-19',
+], 1, 25);
+$assert(($filtered['ok'] ?? false) === true && count($filtered['data']['items'] ?? []) === 1
+    && (int) ($filtered['data']['items'][0]['current']['worker_id'] ?? 0) === 23,
+    'worker, date, type and status filters combine without leaving the authorized locality');
+$workerNoMatch = $service->listForWorkplace($actor, 1, [
+    'worker_id' => 999, 'start_date' => '2026-11-19', 'end_date' => '2026-11-19',
+]);
+$assert(($workerNoMatch['ok'] ?? false) === true && ($workerNoMatch['data']['pagination']['total_records'] ?? -1) === 0,
+    'an authorized worker-specific query with no matching records is an explicit empty result');
+$invalidType = $service->listForWorkplace($actor, 1, [
+    'type' => 'UNSUPPORTED', 'start_date' => '2026-11-19', 'end_date' => '2026-11-19',
+]);
+$assert(($invalidType['error'] ?? '') === 'invalid_filter', 'unsupported adjustment types fail validation');
+$invalidDate = $service->listForWorkplace($actor, 1, [
+    'start_date' => '2026-02-30', 'end_date' => '2026-03-01',
+]);
+$assert(($invalidDate['error'] ?? '') === 'invalid_filter', 'nonexistent civil dates fail validation before SQL reads');
+$reversedDate = $service->listForWorkplace($actor, 1, [
+    'start_date' => '2026-11-20', 'end_date' => '2026-11-19',
+]);
+$assert(($reversedDate['error'] ?? '') === 'invalid_filter', 'reversed date ranges fail validation');
 $group = $read['data']['items'][0] ?? [];
 $assert(($group['current']['uuid'] ?? '') === 'adj-rev-2' && ($group['current']['reason'] ?? '') === 'Motivo vigente'
     && count($group['revisions'] ?? []) === 2, 'current revision and complete immutable history are projected from persisted rows');
@@ -92,6 +124,10 @@ $empty = $service->listForWorkplace($actor, 1, ['start_date' => '2026-11-21', 'e
 $assert(($empty['ok'] ?? false) === true && ($empty['data']['pagination']['total_records'] ?? -1) === 0, 'valid empty query is distinct from SQL failure');
 $invalid = $service->listForWorkplace($actor, 1, ['start_date' => '2026-11-01', 'end_date' => '2026-12-05']);
 $assert(($invalid['error'] ?? '') === 'invalid_filter', 'date window above 31 local dates is rejected');
+$list31 = $service->listForWorkplace($actor, 1, ['start_date' => '2026-11-01', 'end_date' => '2026-12-01']);
+$assert(($list31['ok'] ?? false) === true, 'adjustment list accepts an inclusive 31-day range');
+$list32 = $service->listForWorkplace($actor, 1, ['start_date' => '2026-11-01', 'end_date' => '2026-12-02']);
+$assert(($list32['error'] ?? '') === 'invalid_filter', 'adjustment list rejects a 32-day range');
 $broken = ChecadorAdjustmentSqlReadService::selectCurrentRevision([
     ['id' => 1, 'revision' => 1, 'status' => 'SUPERSEDED', 'previous_id' => null],
     ['id' => 3, 'revision' => 2, 'status' => 'ACTIVE', 'previous_id' => 2],

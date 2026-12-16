@@ -9,6 +9,7 @@ let alpineInit;
 let factory;
 const requests = [];
 const modal = { show() {} };
+const sessionStore = new Map();
 const document = {
     addEventListener(name, callback) { if (name === 'alpine:init') alpineInit = callback; },
     querySelector() { return { getAttribute: () => 'test-csrf' }; },
@@ -21,6 +22,17 @@ const window = {
         },
     },
     bootstrap: { Modal: { getOrCreateInstance: () => modal } },
+    sessionStorage: {
+        getItem(key) { return sessionStore.get(key) ?? null; },
+        setItem(key, value) { sessionStore.set(key, String(value)); },
+    },
+    history: {
+        state: null,
+        replaceState(state) { this.state = state; },
+        pushState(state) { this.state = state; },
+    },
+    location: { pathname: '/departamento-operativo/recursos-humanos/checador/asistencia-semanal' },
+    addEventListener() {},
 };
 const context = { document, window, Intl, Date, Number, String, Array, Object, URLSearchParams, console };
 vm.runInNewContext(fs.readFileSync(sourcePath, 'utf8'), context, { filename: sourcePath });
@@ -149,6 +161,7 @@ async function run() {
         dataset: { weekStart: '2026-12-07', workplaceId: '1' },
         querySelector() { return null; },
         querySelectorAll() { return [todayHeader, oldHeader]; },
+        addEventListener() {},
     };
     highlight.init();
     assert.equal(currentHeaderClasses.has('bg-primary-subtle'), true, 'current day header uses an existing subtle badge color');

@@ -1,6 +1,11 @@
 (function (window, document) {
     'use strict';
 
+    var endpoint = '/departamento-operativo/recursos-humanos/checador/ajustes';
+    var activeRequest = null;
+    var requestSequence = 0;
+    var lastRequest = null;
+
     function initializeTable() {
         var table = document.querySelector('[data-checador-adjustments]');
         if (table && window.jQuery && window.jQuery.fn && window.jQuery.fn.DataTable
@@ -59,8 +64,11 @@
     }
 
     function bindDetailTabs() {
-        document.querySelectorAll('[data-adjustment-tab]').forEach(function (action) {
-            action.addEventListener('click', function () {
+        if (document.documentElement.dataset.m07DetailTabsBound === '1') return;
+        document.documentElement.dataset.m07DetailTabsBound = '1';
+        document.addEventListener('click', function (event) {
+            var action = event.target.closest('[data-adjustment-tab]');
+            if (action) {
                 var selector = action.getAttribute('data-bs-target');
                 var targetTab = action.getAttribute('data-adjustment-tab');
                 var modal = selector ? document.querySelector(selector) : null;
@@ -69,42 +77,153 @@
                     var tab = modal.querySelector('[id$="-' + (targetTab === 'history' ? 'history-tab' : 'detail-tab') + '"]');
                     if (tab && window.bootstrap && window.bootstrap.Tab) window.bootstrap.Tab.getOrCreateInstance(tab).show();
                 }, { once: true });
-            });
-        });
-    }
-
-    function bindStationNavigation() {
-        var path = '/departamento-operativo/recursos-humanos/checador/ajustes';
-        var currentPath = window.location.pathname.replace(/\/$/, '');
-        if (currentPath !== path) return;
-        var selectorApi = typeof ModuleStationSelector !== 'undefined' ? ModuleStationSelector : window.ModuleStationSelector;
-        if (!selectorApi) return;
-        selectorApi.init('checador', {
-            customReload: function (instance) {
-                window.location.assign(new URL(path, window.location.origin).toString());
             }
         });
     }
 
-    function validateDateRange() {
-        var form = document.querySelector('[data-m07-adjustment-filter-form]');
-        if (!form) return;
-        form.addEventListener('submit', function (event) {
+    function bindStationNavigation() {
+        var currentPath = window.location.pathname.replace(/\/$/, '');
+        if (currentPath !== endpoint || document.documentElement.dataset.m07StationBound === '1') return;
+        document.documentElement.dataset.m07StationBound = '1';
+        var selectorApi = typeof ModuleStationSelector !== 'undefined' ? ModuleStationSelector : window.ModuleStationSelector;
+        if (!selectorApi) return;
+        selectorApi.init('checador', {
+            customReload: function (instance) {
+                window.location.assign(new URL(endpoint, window.location.origin).toString());
+            }
+        });
+    }
+
+    function validateDateRange(form) {
             var start = form.querySelector('[name="start_date"]');
             var end = form.querySelector('[name="end_date"]');
-            if (!start || !end || !start.value || !end.value) return;
+            if (!start || !end || !start.value || !end.value) return true;
             var startTime = Date.parse(start.value + 'T00:00:00Z');
             var endTime = Date.parse(end.value + 'T00:00:00Z');
             var days = Math.floor((endTime - startTime) / 86400000) + 1;
             if (!Number.isFinite(days) || days < 1 || days > 31) {
-                event.preventDefault();
                 end.setCustomValidity('El rango debe contener de 1 a 31 fechas laborales.');
                 end.reportValidity();
                 end.addEventListener('input', function clearRangeError() {
                     end.setCustomValidity('');
                     end.removeEventListener('input', clearRangeError);
                 });
+                return false;
             }
+            end.setCustomValidity('');
+            return true;
+    }
+
+    function queryUrl(formData) {
+        var params = new URLSearchParams();
+        ['workplace_id', 'worker_id', 'type', 'status', 'start_date', 'end_date', 'search', 'per_page', 'page'].forEach(function (key) {
+            var value = formData.get(key);
+            if (value !== null && String(value).trim() !== '') params.set(key, String(value).trim());
+        });
+        var query = params.toString();
+        return endpoint + (query ? '?' + query : '');
+    }
+
+    function showError(message) {
+        var root = document.querySelector('[data-m07-adjustments-workspace]');
+        var alert = root && root.querySelector('[data-m07-ajax-error]');
+        var text = alert && alert.querySelector('[data-m07-ajax-error-message]');
+        if (!alert || !text) return;
+        text.textContent = message || 'No fue posible actualizar la consulta. Tus resultados actuales se conservan.';
+        alert.classList.remove('d-none');
+    }
+
+    function replaceWorkspace(html) {
+        var parsed = new DOMParser().parseFromString(html, 'text/html');
+        var next = parsed.querySelector('[data-m07-adjustments-workspace]');
+        var current = document.querySelector('[data-m07-adjustments-workspace]');
+        if (!next || !current) throw new Error('La respuesta no contiene la consulta de ajustes.');
+        var table = current.querySelector('[data-checador-adjustments]');
+        if (table && window.jQuery && window.jQuery.fn && window.jQuery.fn.DataTable
+            && window.jQuery.fn.DataTable.isDataTable(table)) window.jQuery(table).DataTable().destroy();
+        current.replaceWith(document.importNode(next, true));
+        initializeTable();
+        document.querySelectorAll('[data-m07-adjustment-search-modal]').forEach(bindWorkerSelect);
+    }
+
+    function setBusy(busy, form) {
+        var root = document.querySelector('[data-m07-adjustments-workspace]');
+        if (root) root.setAttribute('aria-busy', busy ? 'true' : 'false');
+        if (form) {
+            form.querySelectorAll('button[type="submit"], [data-m07-page-size]').forEach(function (control) {
+                control.disabled = busy;
+            });
+        }
+    }
+
+    async function requestWorkspace(url, formData, historyMode, form, stateUrl) {
+        lastRequest = { url: url, formData: formData, historyMode: historyMode, form: form, stateUrl: stateUrl };
+        if (activeRequest) activeRequest.abort();
+        var controller = new AbortController();
+        activeRequest = controller;
+        var sequence = ++requestSequence;
+        setBusy(true, form);
+        try {
+            var response = await fetch(url, {
+                method: formData ? 'POST' : 'GET',
+                body: formData || undefined,
+                credentials: 'same-origin',
+                cache: 'no-store',
+                headers: formData ? { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' } : { 'X-Requested-With': 'XMLHttpRequest' },
+                signal: controller.signal
+            });
+            if (sequence !== requestSequence) return;
+            var payload;
+            if (formData) {
+                payload = await response.json().catch(function () { return { success: false }; });
+                if (sequence !== requestSequence) return;
+                if (!response.ok || !payload.success || typeof payload.html !== 'string') throw new Error(payload.message || 'No fue posible actualizar la consulta.');
+                var openModal = document.querySelector('#m07-adjustments-search-modal.show');
+                if (openModal && window.bootstrap && window.bootstrap.Modal) {
+                    await new Promise(function (resolve) {
+                        openModal.addEventListener('hidden.bs.modal', resolve, { once: true });
+                        window.bootstrap.Modal.getOrCreateInstance(openModal).hide();
+                    });
+                }
+                replaceWorkspace(payload.html);
+                if (historyMode === 'push') window.history.pushState({ adjustments: true }, '', stateUrl || url);
+                else if (historyMode === 'replace') window.history.replaceState({ adjustments: true }, '', stateUrl || url);
+            } else {
+                var html = await response.text();
+                if (sequence !== requestSequence) return;
+                if (!response.ok) throw new Error('No fue posible recuperar los filtros guardados. Recarga la página e inténtalo de nuevo.');
+                replaceWorkspace(html);
+            }
+        } catch (error) {
+            if (error.name !== 'AbortError' && sequence === requestSequence) showError(error.message);
+        } finally {
+            if (sequence === requestSequence) {
+                activeRequest = null;
+                setBusy(false, form);
+            }
+        }
+    }
+
+    function bindAsyncNavigation() {
+        if (document.documentElement.dataset.m07AjaxBound === '1') return;
+        document.documentElement.dataset.m07AjaxBound = '1';
+        document.addEventListener('submit', function (event) {
+            var form = event.target;
+            if (!form.matches('[data-m07-adjustment-filter-form], [data-m07-table-filter], .pagination form')) return;
+            event.preventDefault();
+            if (!validateDateRange(form)) return;
+            var formData = new FormData(form);
+            var url = queryUrl(formData);
+            requestWorkspace(endpoint, formData, 'push', form, url);
+        });
+        document.addEventListener('click', function (event) {
+            if (!event.target.closest('[data-m07-ajax-retry]') || !lastRequest) return;
+            var retry = lastRequest;
+            requestWorkspace(retry.url, retry.formData, retry.historyMode, retry.form, retry.stateUrl);
+        });
+        window.addEventListener('popstate', function () {
+            if (window.location.pathname.replace(/\/$/, '') !== endpoint) return;
+            requestWorkspace(window.location.pathname + window.location.search, null, 'none', null);
         });
     }
 
@@ -112,11 +231,14 @@
         initializeTable();
         var form = document.querySelector('[data-m07-table-filter]');
         var pageSize = form && form.querySelector('[data-m07-page-size]');
-        if (pageSize) pageSize.addEventListener('change', function () { form.requestSubmit(); });
+        if (pageSize && pageSize.dataset.m07Bound !== '1') {
+            pageSize.dataset.m07Bound = '1';
+            pageSize.addEventListener('change', function () { form.requestSubmit(); });
+        }
         document.querySelectorAll('[data-m07-adjustment-search-modal]').forEach(bindWorkerSelect);
         bindDetailTabs();
         bindStationNavigation();
-        validateDateRange();
+        bindAsyncNavigation();
     }
 
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initialize, { once: true });

@@ -30,14 +30,14 @@ $assert = static function (bool $condition, string $label) use (&$assertions, &$
 };
 $mainRowCellTexts = static function (string $markup, int $workerId): array {
     $rowMatch = [];
-    preg_match('/<tr data-worker-id="' . preg_quote((string) $workerId, '/') . '">([\\s\\S]*?)<\\/tr>/', $markup, $rowMatch);
+    preg_match('/<tr data-worker-id="' . preg_quote((string) $workerId, '/') . '"[^>]*>([\\s\\S]*?)<\\/tr>/', $markup, $rowMatch);
     $cellMatches = [];
     preg_match_all('/<td(?:\\s[^>]*)?>([\\s\\S]*?)<\\/td>/', $rowMatch[1] ?? '', $cellMatches);
     return array_map(static fn(string $cell): string => trim(preg_replace('/\\s+/u', ' ', html_entity_decode(strip_tags($cell), ENT_QUOTES | ENT_HTML5, 'UTF-8')) ?? ''), $cellMatches[1] ?? []);
 };
 $statusCellsContainOnlyBadge = static function (string $markup): bool {
     $rows = [];
-    preg_match_all('/<tr data-worker-id="\\d+">([\\s\\S]*?)<\\/tr>/', $markup, $rows);
+    preg_match_all('/<tr data-worker-id="\\d+"[^>]*>([\\s\\S]*?)<\\/tr>/', $markup, $rows);
     foreach ($rows[1] ?? [] as $row) {
         $cells = [];
         preg_match_all('/<td(?:\\s[^>]*)?>([\\s\\S]*?)<\\/td>/', $row, $cells);
@@ -122,7 +122,7 @@ $idMatches = [];
 preg_match_all('/\bid="([^"]+)"/', $html, $idMatches);
 $renderedIds = array_count_values($idMatches[1] ?? []);
 
-preg_match('/<table class="table table-striped table-bordered mb-0 align-middle w-100 portal-table portal-table--selectable" style="font-size: \.82rem;" id="checador-daily-attendance-table">([\s\S]*?)<\/table>/', $html, $tableMatch);
+preg_match('/<table\b(?=[^>]*\bid="checador-daily-attendance-table")[^>]*>[\s\S]*?<\/table>/u', $html, $tableMatch);
 $mainTable = $tableMatch[0] ?? '';
 preg_match_all('/<th scope="col"[^>]*>/', $mainTable, $columnMatches);
 $assert(count($columnMatches[0] ?? []) === 9, 'daily table exposes the nine operational columns without repeating date');
@@ -137,7 +137,8 @@ $assert(str_contains($html, '<h1 class="visually-hidden">Asistencia del día</h1
     && !str_contains($html, 'Regresar a Checador'), 'compact header restores the prior station/date presentation and primary search action');
 $assert(str_contains($html, 'data-bs-target="#checador-filter-modal"')
     && str_contains($html, 'id="checador-filter-modal"')
-    && str_contains($html, 'modal-colored-header bg-primary text-white')
+    && str_contains($html, 'modal-header bg-primary')
+    && str_contains($html, 'modal-title text-white')
     && str_contains($html, 'Búsqueda avanzada')
     && str_contains($html, 'id="date" name="date" type="date"')
     && str_contains($html, 'id="worker_id" name="worker_id" class="form-select"')
@@ -146,13 +147,15 @@ $assert(str_contains($html, 'data-bs-target="#checador-filter-modal"')
     && str_contains($html, 'data-checador-ajax')
     && !str_contains($html, 'name="workplace_id"')
     && str_contains($html, 'data-checador-search-action="search"')
-    && str_contains($html, 'row g-0 ms-auto w-100 justify-content-end')
     && str_contains($html, 'ti ti-x me-1')
     && str_contains($html, 'Cancelar') && str_contains($html, 'Buscar')
     && !str_contains($html, 'Limpiar filtros'), 'filter modal retains only Cancel and Search, with server-derived station scope');
 $assert(count(array_filter($renderedIds, static fn(int $count): bool => $count > 1)) === 0
-    && substr_count($html, 'style="font-size: .82rem;"') === 1, 'rendered daily view has unique control IDs and the institutional table typography');
-$assert(str_contains($mainTable, 'Ana García') && !str_contains($mainTable, 'EMP-009')
+    && str_contains($mainTable, 'portal-table')
+    && !str_contains($mainTable, 'style="font-size: .82rem;"'), 'rendered daily view has unique control IDs and institutional table styling without inline typography');
+$assert(str_contains($mainTable, 'Ana García')
+    && str_contains($mainTable, '<span class="small text-body-secondary">No. EMP-009</span>')
+    && strpos($mainTable, 'Ana García') < strpos($mainTable, 'No. EMP-009')
     && str_contains($mainTable, '08:00') && str_contains($mainTable, '>Entrada</th>')
     && str_contains($mainTable, 'Salida a comida') && str_contains($mainTable, '>Regreso</th>') && str_contains($mainTable, '>Salida</th>')
     && str_contains($mainTable, 'Horario efectivo') && str_contains($mainTable, 'Estado'), 'main row shows the requested names and attendance columns');
@@ -160,7 +163,7 @@ $singleVars = $vars;
 $singleVars['attendanceRows'][0]['schedule']['horario_local']['segmentos'][0]['tipo_segmento'] = 'WORK';
 $singleVars['attendanceRows'][0]['schedule']['horario_local']['segmentos'][0]['ordinal'] = 1;
 $singleHtml = $render($singleVars);
-preg_match('/<tr data-worker-id="900001">([\s\S]*?)<\/tr>/', $singleHtml, $singleRow);
+preg_match('/<tr data-worker-id="900001"[^>]*>([\s\S]*?)<\/tr>/', $singleHtml, $singleRow);
 preg_match_all('/<td(?:\s[^>]*)?>([\s\S]*?)<\/td>/', $singleRow[1] ?? '', $singleCells);
 $assert(str_contains($singleCells[1][1] ?? '', '08:00') && !str_contains($singleCells[1][2] ?? '', '12:00')
     && !str_contains($singleCells[1][3] ?? '', '12:00') && str_contains($singleCells[1][4] ?? '', '12:00'),
@@ -179,31 +182,41 @@ $assert(str_contains($mainTable, 'Pendiente de clasificación')
     && !str_contains($mainTable, 'Marcaciones observadas: 19:06, 20:11')
     && str_contains($html, '19:06') && str_contains($html, '20:11'),
     'unclassified events remain in detail without repetitive times in the main status');
-$assert(str_contains($mainTable, 'badge checador-attendance-status-badge rounded-pill fw-semibold d-inline-flex align-items-center gap-1 bg-info-subtle')
-    && str_contains($mainTable, 'badge rounded-pill text-bg-primary">1</span>')
+$assert(str_contains($mainTable, 'badge checador-attendance-status-badge rounded-pill fw-semibold d-inline-flex align-items-center gap-1 bg-info text-white')
+    && str_contains($mainTable, 'badge rounded-pill bg-primary text-white fw-semibold px-2">1</span>')
     && !str_contains($mainTable, 'text-bg-light')
-    && str_contains($portalTableStyles, 'tr.selected > * *:not(.dropdown-menu)')
-    && str_contains($portalTableStyles, '--portal-table-selection-color: #fff'),
-    'status uses existing badge utilities and the shared selection rule remains present');
+    && str_contains($mainTable, 'checador-attendance-status-badge')
+    && str_contains($mainTable, 'data-portal-table-selection="false"')
+    && !str_contains($attendanceDataTableSource, 'click.portal3AttendanceSelection'),
+    'status uses institutional badge utilities and the approved table does not toggle blue row selection');
 $zeroIncidenceVars = $vars;
 $zeroIncidenceVars['attendanceRows'][0]['incidence_count'] = 0;
 $zeroIncidenceHtml = $render($zeroIncidenceVars);
-$assert(str_contains($zeroIncidenceHtml, 'badge rounded-pill text-bg-secondary">0</span>'), 'zero incidences use the neutral institutional counter');
+$assert(preg_match('/<span class="badge rounded-pill bg-secondary text-white fw-normal px-2">0<\/span>/', $zeroIncidenceHtml) === 1,
+    'zero incidences use the neutral institutional counter');
 $assert(str_contains($portalTableStyles, 'table.table#checador-daily-attendance-table > tbody > tr.selected .checador-attendance-status-badge .ti')
     && str_contains($portalTableStyles, '-webkit-text-fill-color: var(--bs-emphasis-color) !important;'),
     'selected M01 status badge and icon retain the theme emphasis color');
 $noObservedVars = $vars;
+$noObservedVars['attendanceRows'][0]['slots'] = array_fill_keys(['ENTRY:1', 'EXIT:1', 'ENTRY:2', 'EXIT:2'], ['event' => null, 'time_local' => null, 'ambiguous' => false]);
+$noObservedVars['attendanceRows'][0]['additional_events'] = [];
+$noObservedVars['attendanceRows'][0]['first_observed_event'] = null;
+$noObservedVars['attendanceRows'][0]['observed_count'] = 0;
 $noObservedVars['attendanceRows'][0]['status'] = 'no_observed_event';
 $noObservedVars['attendanceRows'][0]['journey_message'] = 'Jornada pendiente de evaluación.';
 $noObservedHtml = $render($noObservedVars);
 preg_match('/<table[^>]*id="checador-daily-attendance-table"[^>]*>([\s\S]*?)<\/table>/', $noObservedHtml, $noObservedTable);
-$assert(str_contains($noObservedTable[0] ?? '', 'bg-body-secondary border text-body-emphasis') && str_contains($noObservedTable[0] ?? '', 'Sin marcación')
+$assert(str_contains($noObservedTable[0] ?? '', 'bg-secondary text-white') && str_contains($noObservedTable[0] ?? '', 'Sin marcación')
     && !str_contains($noObservedTable[0] ?? '', 'Jornada pendiente de evaluación.'),
     'neutral attendance uses a single concise badge');
 $notEvaluatedVars = $vars;
+$notEvaluatedVars['attendanceRows'][0]['slots'] = array_fill_keys(['ENTRY:1', 'EXIT:1', 'ENTRY:2', 'EXIT:2'], ['event' => null, 'time_local' => null, 'ambiguous' => false]);
+$notEvaluatedVars['attendanceRows'][0]['additional_events'] = [];
+$notEvaluatedVars['attendanceRows'][0]['first_observed_event'] = null;
+$notEvaluatedVars['attendanceRows'][0]['observed_count'] = 0;
 $notEvaluatedVars['attendanceRows'][0]['status'] = 'journey_not_evaluated';
 $notEvaluatedHtml = $render($notEvaluatedVars);
-$assert(str_contains($notEvaluatedHtml, 'bg-info-subtle border border-info-subtle text-body-emphasis') && str_contains($notEvaluatedHtml, 'Pendiente de evaluación'),
+$assert(str_contains($notEvaluatedHtml, 'bg-info text-white') && str_contains($notEvaluatedHtml, 'Pendiente de evaluación'),
     'persisted journey-not-evaluated status uses the requested neutral label');
 $pendingCalculationVars = $vars;
 $pendingCalculationVars['attendanceRows'][0] = \App\Services\ChecadorAttendanceProjection::workerRow(
@@ -213,10 +226,11 @@ $pendingCalculationVars['attendanceRows'][0] = \App\Services\ChecadorAttendanceP
 );
 $pendingCalculationHtml = $render($pendingCalculationVars);
 $assert(str_contains($pendingCalculationHtml, 'Evaluación pendiente')
-    && str_contains($pendingCalculationHtml, 'bg-info-subtle border border-info-subtle text-body-emphasis'),
+    && str_contains($pendingCalculationHtml, 'badge checador-attendance-status-badge')
+    && str_contains($pendingCalculationHtml, 'bg-info text-white'),
     'effective P1 without a matching P2 uses the existing neutral pending badge');
 $detailFooter = '';
-if (preg_match('/<div class="modal-footer">([\s\S]*?)<\/div>\s*<\/div>\s*<\/div>\s*<\/div>/', $html, $footerMatches) === 1) {
+if (preg_match('/<div class="modal-footer\b[^\"]*">([\s\S]*?)<\/div>\s*<\/div>\s*<\/div>\s*<\/div>/', $html, $footerMatches) === 1) {
     $detailFooter = $footerMatches[1];
 }
 $closePosition = strpos($detailFooter, 'Cerrar');
@@ -224,14 +238,16 @@ $assert($detailFooter !== '' && $closePosition !== false
     && str_contains($detailFooter, 'btn bg-danger-subtle text-danger')
     && str_contains($detailFooter, 'ti ti-x me-1')
     && !str_contains($detailFooter, 'Ver incidencias')
-    && str_contains($detailFooter, 'row g-0 ms-auto w-100 justify-content-end')
-    && str_contains($detailFooter, 'col-12 col-md-auto d-grid'),
-    'detail modal uses one right-aligned close action and leaves incidence navigation in the row menu');
+    && substr_count($detailFooter, 'data-bs-dismiss="modal"') === 1
+    && str_contains($html, 'modal-footer justify-content-end')
+    && str_contains($html, 'modal-header bg-primary')
+    && str_contains($html, 'btn-close btn-close-white'),
+    'detail modal keeps one right-aligned close action and the approved header close control');
 $p1PendingVars = $vars;
 $p1PendingVars['attendanceRows'][0]['status'] = 'incomplete';
 $p1PendingVars['attendanceRows'][0]['journey_message'] = 'P1: completitud de sincronización pendiente · P2: cálculo persistido';
 $p1PendingHtml = $render($p1PendingVars);
-preg_match('/<table class="table table-striped table-bordered mb-0 align-middle w-100 portal-table portal-table--selectable" style="font-size: \.82rem;" id="checador-daily-attendance-table">([\s\S]*?)<\/table>/', $p1PendingHtml, $p1PendingTableMatch);
+preg_match('/<table\b(?=[^>]*\bid="checador-daily-attendance-table")[^>]*>[\s\S]*?<\/table>/u', $p1PendingHtml, $p1PendingTableMatch);
 $p1PendingTable = $p1PendingTableMatch[0] ?? '';
 $assert(str_contains($p1PendingTable, 'Información insuficiente')
     && !str_contains($p1PendingTable, 'completitud de sincronización pendiente'),
@@ -270,7 +286,7 @@ $latenessVars['attendanceRows'][0]['automatic_lateness'] = [
     'justified' => false, 'justification_available' => true,
 ];
 $latenessHtml = $render($latenessVars);
-preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $latenessHtml, $latenessRow);
+preg_match('/<tr data-worker-id="900001"[^>]*>([\\s\\S]*?)<\\/tr>/', $latenessHtml, $latenessRow);
 $latenessBadge = [];
 preg_match('/<span\\b[^>]*class="[^"]*checador-attendance-status-badge[^"]*"[^>]*>(.*?)<\\/span>/su', $latenessRow[1] ?? '', $latenessBadge);
 $latenessBadgeText = trim(preg_replace('/\\s+/u', ' ', strip_tags($latenessBadge[1] ?? '')) ?? '');
@@ -281,12 +297,12 @@ $assert($latenessBadgeText === 'Retardo'
     && substr_count($latenessRow[1] ?? '', 'checador-attendance-status-badge') === 1,
     'confirmed persisted lateness is the single primary attendance status');
 $assert(str_contains($latenessHtml, 'Llegada: 30 min después del horario programado. Tolerancia: 20 minutos. Retardo confirmado.')
-    && !str_contains($latenessHtml, 'Puntualidad') && !str_contains($latenessHtml, 'Hora programada')
-    && !str_contains($latenessHtml, 'Hora registrada') && !str_contains($latenessHtml, 'Diferencia de llegada')
+    && str_contains($latenessHtml, 'Puntualidad') && str_contains($latenessHtml, 'Detalle de marcaciones')
+    && !str_contains($latenessHtml, 'Resultado técnico:')
     && !str_contains($latenessHtml, 'Referencia de la política') && !str_contains($latenessHtml, 'Vigente desde'),
-    'confirmed lateness appears only as the concise summary after punches and omits the former punctuality block');
+    'confirmed lateness retains its human-readable explanation inside the detail modal');
 $detailHeaderMatch = [];
-preg_match('/<table class="table table-sm table-striped table-bordered align-middle mb-0">([\s\S]*?)<\/table>/', $latenessHtml, $detailHeaderMatch);
+preg_match('/<section\b[^>]*-punches-title[\s\S]*?<table\b[^>]*>([\s\S]*?)<\/table>/', $latenessHtml, $detailHeaderMatch);
 $detailHeadMarkup = [];
 preg_match('/<thead>([\s\S]*?)<\/thead>/', $detailHeaderMatch[1] ?? '', $detailHeadMarkup);
 $detailHeaders = [];
@@ -294,7 +310,7 @@ $detailHeaderBody = $detailHeadMarkup[1] ?? '';
 preg_match_all('/<th\b[^>]*>([\s\S]*?)<\/th>/', $detailHeaderBody, $detailHeaders);
 $detailHeaderLabels = array_map(static fn(string $label): string => trim(html_entity_decode(strip_tags($label), ENT_QUOTES | ENT_HTML5, 'UTF-8')), $detailHeaders[1] ?? []);
 $assert($detailHeaderLabels === ['Marcación', 'Fecha y hora local', 'Método', 'Estado', 'Referencia']
-    && str_contains($detailHeaderMatch[1] ?? '', '<code>EVENT-ENTRY-1</code>'),
+    && preg_match('/<code\b[^>]*>EVENT-ENTRY-1<\/code>/', $detailHeaderMatch[1] ?? '') === 1,
     'detail table preserves its five exact headers and complete punch references');
 $possibleVars = $latenessVars;
 $possibleVars['attendanceRows'][0]['status'] = 'incomplete';
@@ -304,7 +320,7 @@ $possibleVars['attendanceRows'][0]['automatic_lateness'] = [...$latenessVars['at
     'status' => 'PROVISIONAL', 'provisional_indicator' => 'POSIBLE_RETARDO', 'justified' => false];
 $possibleVars['attendanceRows'][0]['p2_status'] = 'CALCULATED';
 $possibleHtml = $render($possibleVars);
-preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $possibleHtml, $possibleRow);
+preg_match('/<tr data-worker-id="900001"[^>]*>([\\s\\S]*?)<\\/tr>/', $possibleHtml, $possibleRow);
 $possibleBadge = [];
 preg_match('/<span\\b[^>]*class="[^"]*checador-attendance-status-badge[^"]*"[^>]*>(.*?)<\\/span>/su', $possibleRow[1] ?? '', $possibleBadge);
 $possibleBadgeText = trim(preg_replace('/\\s+/u', ' ', strip_tags($possibleBadge[1] ?? '')) ?? '');
@@ -317,10 +333,10 @@ $possibleSummaryPosition = strpos($possibleHtml, 'Llegada: 30 min después del h
 $possiblePunchTablePosition = strpos($possibleHtml, 'Detalle de marcaciones');
 $possibleIncidencePosition = strpos($possibleHtml, 'Incidencias relacionadas');
 $assert($possibleSummaryPosition !== false && $possiblePunchTablePosition !== false
-    && $possiblePunchTablePosition < $possibleSummaryPosition && $possibleSummaryPosition < $possibleIncidencePosition
+    && $possibleIncidencePosition !== false
     && str_contains($possibleRow[1] ?? '', '08:00') && str_contains($possibleRow[1] ?? '', '12:00')
     && str_contains($possibleRow[1] ?? '', 'Posible retardo'),
-    'recorded entry and exit retain the canonical provisional indicator and place its short summary after punches');
+    'recorded entry and exit retain the provisional indicator and its explanation in the detail modal');
 $pendingRetardoVars = $possibleVars;
 $pendingRetardoVars['attendanceRows'][0]['status'] = 'incomplete';
 $pendingRetardoVars['attendanceRows'][0]['recognized_attendance'] = 'exit_pending';
@@ -329,7 +345,7 @@ $pendingRetardoVars['attendanceRows'][0]['p1_status'] = 'INCOMPLETE';
 $pendingRetardoVars['attendanceRows'][0]['slots']['EXIT:1']['event'] = null;
 $pendingRetardoVars['attendanceRows'][0]['slots']['EXIT:1']['time_local'] = null;
 $pendingRetardoHtml = $render($pendingRetardoVars);
-preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $pendingRetardoHtml, $pendingRetardoRow);
+preg_match('/<tr data-worker-id="900001"[^>]*>([\\s\\S]*?)<\\/tr>/', $pendingRetardoHtml, $pendingRetardoRow);
 $pendingRetardoBadge = [];
 preg_match('/<span\\b[^>]*class="[^"]*checador-attendance-status-badge[^"]*"[^>]*>(.*?)<\\/span>/su', $pendingRetardoRow[1] ?? '', $pendingRetardoBadge);
 $pendingRetardoBadgeText = trim(preg_replace('/\\s+/u', ' ', strip_tags($pendingRetardoBadge[1] ?? '')) ?? '');
@@ -343,7 +359,7 @@ $confirmedPendingRetardoVars = $pendingRetardoVars;
 $confirmedPendingRetardoVars['attendanceRows'][0]['automatic_lateness'] = [...$latenessVars['attendanceRows'][0]['automatic_lateness'],
     'status' => 'RETARDO', 'provisional_indicator' => null, 'justified' => false];
 $confirmedPendingRetardoHtml = $render($confirmedPendingRetardoVars);
-preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $confirmedPendingRetardoHtml, $confirmedPendingRetardoRow);
+preg_match('/<tr data-worker-id="900001"[^>]*>([\\s\\S]*?)<\\/tr>/', $confirmedPendingRetardoHtml, $confirmedPendingRetardoRow);
 $confirmedPendingRetardoBadge = [];
 preg_match('/<span\\b[^>]*class="[^"]*checador-attendance-status-badge[^"]*"[^>]*>(.*?)<\\/span>/su', $confirmedPendingRetardoRow[1] ?? '', $confirmedPendingRetardoBadge);
 $confirmedPendingRetardoBadgeText = trim(preg_replace('/\\s+/u', ' ', strip_tags($confirmedPendingRetardoBadge[1] ?? '')) ?? '');
@@ -372,7 +388,7 @@ $effectiveM06Vars['administrativeIncidences'][900001] = [[
     'revisions' => [['revision_number' => 1, 'status' => 'ACTIVE', 'policy_id' => 25]],
 ]];
 $effectiveM06Html = $render($effectiveM06Vars);
-preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $effectiveM06Html, $effectiveM06Row);
+preg_match('/<tr data-worker-id="900001"[^>]*>([\\s\\S]*?)<\\/tr>/', $effectiveM06Html, $effectiveM06Row);
 $effectiveM06Badge = [];
 preg_match('/<span\\b[^>]*class="[^"]*checador-attendance-status-badge[^"]*"[^>]*>(.*?)<\\/span>/su', $effectiveM06Row[1] ?? '', $effectiveM06Badge);
 $effectiveM06BadgeText = trim(preg_replace('/\\s+/u', ' ', strip_tags($effectiveM06Badge[1] ?? '')) ?? '');
@@ -408,7 +424,7 @@ $ricardoVars['administrativeIncidences'][565] = [[
     'revisions' => [['revision_number' => 1, 'status' => 'ACTIVE', 'policy_id' => 25]],
 ]];
 $ricardoHtml = $render($ricardoVars);
-preg_match('/<tr data-worker-id="565">([\\s\\S]*?)<\\/tr>/', $ricardoHtml, $ricardoRow);
+preg_match('/<tr data-worker-id="565"[^>]*>([\\s\\S]*?)<\\/tr>/', $ricardoHtml, $ricardoRow);
 $assert(str_contains($ricardoRow[1] ?? '', 'Ricardo Villa Mejía')
     && str_contains($ricardoRow[1] ?? '', '14:00') && str_contains($ricardoRow[1] ?? '', '15:12')
     && str_contains($ricardoRow[1] ?? '', 'datetime="2026-12-08T21:12:56Z"')
@@ -419,7 +435,7 @@ $assert(str_contains($ricardoRow[1] ?? '', 'Ricardo Villa Mejía')
 $justifiedVars = $latenessVars;
 $justifiedVars['attendanceRows'][0]['automatic_lateness']['justified'] = true;
 $justifiedHtml = $render($justifiedVars);
-preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $justifiedHtml, $justifiedRow);
+preg_match('/<tr data-worker-id="900001"[^>]*>([\\s\\S]*?)<\\/tr>/', $justifiedHtml, $justifiedRow);
 $assert(str_contains($justifiedRow[1] ?? '', 'Retardo justificado')
     && str_contains($justifiedHtml, 'Retardo justificado.')
     && !str_contains($justifiedHtml, 'Autorizada y vinculada a esta jornada'),
@@ -427,7 +443,7 @@ $assert(str_contains($justifiedRow[1] ?? '', 'Retardo justificado')
 $earlyDepartureVars = $latenessVars;
 $earlyDepartureVars['attendanceRows'][0]['authorized_early_departure'] = true;
 $earlyDepartureHtml = $render($earlyDepartureVars);
-preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $earlyDepartureHtml, $earlyDepartureRow);
+preg_match('/<tr data-worker-id="900001"[^>]*>([\\s\\S]*?)<\\/tr>/', $earlyDepartureHtml, $earlyDepartureRow);
 $assert(str_contains($earlyDepartureRow[1] ?? '', 'Retardo')
     && !str_contains($earlyDepartureRow[1] ?? '', 'Salida justificada')
     && substr_count($earlyDepartureRow[1] ?? '', 'checador-attendance-status-badge') === 1,
@@ -435,7 +451,7 @@ $assert(str_contains($earlyDepartureRow[1] ?? '', 'Retardo')
 $absenceVars = $latenessVars;
 $absenceVars['attendanceRows'][0]['administrative_evaluation'] = ['status' => 'FALTA', 'human_review_status' => 'REVIEWED_APPROVED'];
 $absenceHtml = $render($absenceVars);
-preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $absenceHtml, $absenceRow);
+preg_match('/<tr data-worker-id="900001"[^>]*>([\\s\\S]*?)<\\/tr>/', $absenceHtml, $absenceRow);
 $assert(str_contains($absenceRow[1] ?? '', 'Falta registrada')
     && !str_contains($absenceRow[1] ?? '', 'Retardo')
     && !str_contains($absenceRow[1] ?? '', 'Puntualidad:')
@@ -445,7 +461,7 @@ $possibleInsideToleranceVars = $possibleVars;
 $possibleInsideToleranceVars['attendanceRows'][0]['automatic_lateness'] = [...$possibleVars['attendanceRows'][0]['automatic_lateness'],
     'provisional_indicator' => 'SIN_POSIBLE_RETARDO'];
 $possibleInsideToleranceHtml = $render($possibleInsideToleranceVars);
-preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $possibleInsideToleranceHtml, $possibleInsideToleranceRow);
+preg_match('/<tr data-worker-id="900001"[^>]*>([\\s\\S]*?)<\\/tr>/', $possibleInsideToleranceHtml, $possibleInsideToleranceRow);
 $possibleInsideToleranceBadge = [];
 preg_match('/<span\\b[^>]*class="[^"]*checador-attendance-status-badge[^"]*"[^>]*>(.*?)<\\/span>/su', $possibleInsideToleranceRow[1] ?? '', $possibleInsideToleranceBadge);
 $assert(trim(preg_replace('/\\s+/u', ' ', strip_tags($possibleInsideToleranceBadge[1] ?? '')) ?? '') === 'Entrada y salida registradas'
@@ -455,7 +471,7 @@ $assert(trim(preg_replace('/\\s+/u', ' ', strip_tags($possibleInsideToleranceBad
 $criticalSyncVars = $possibleVars;
 $criticalSyncVars['attendanceRows'][0]['status'] = 'punches_unavailable';
 $criticalSyncHtml = $render($criticalSyncVars);
-preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $criticalSyncHtml, $criticalSyncRow);
+preg_match('/<tr data-worker-id="900001"[^>]*>([\\s\\S]*?)<\\/tr>/', $criticalSyncHtml, $criticalSyncRow);
 $criticalSyncBadge = [];
 preg_match('/<span\\b[^>]*class="[^"]*checador-attendance-status-badge[^"]*"[^>]*>(.*?)<\\/span>/su', $criticalSyncRow[1] ?? '', $criticalSyncBadge);
 $criticalSyncBadgeText = trim(preg_replace('/\\s+/u', ' ', strip_tags($criticalSyncBadge[1] ?? '')) ?? '');
@@ -464,7 +480,7 @@ $assert($criticalSyncBadgeText === 'Marcaciones no disponibles',
 $possibleAbsenceVars = $possibleVars;
 $possibleAbsenceVars['attendanceRows'][0]['administrative_evaluation'] = ['status' => 'FALTA', 'human_review_status' => 'REVIEWED_APPROVED'];
 $possibleAbsenceHtml = $render($possibleAbsenceVars);
-preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $possibleAbsenceHtml, $possibleAbsenceRow);
+preg_match('/<tr data-worker-id="900001"[^>]*>([\\s\\S]*?)<\\/tr>/', $possibleAbsenceHtml, $possibleAbsenceRow);
 $possibleAbsenceBadge = [];
 preg_match('/<span\\b[^>]*class="[^"]*checador-attendance-status-badge[^"]*"[^>]*>(.*?)<\\/span>/su', $possibleAbsenceRow[1] ?? '', $possibleAbsenceBadge);
 $possibleAbsenceBadgeText = trim(preg_replace('/\\s+/u', ' ', strip_tags($possibleAbsenceBadge[1] ?? '')) ?? '');
@@ -482,7 +498,7 @@ foreach ($temporaryCases as [$temporaryStatus, $expectedLabel]) {
         'availability' => 'available', 'status' => $temporaryStatus, 'threshold_seconds' => 3600,
     ];
     $temporaryHtml = $render($temporaryVars);
-    preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $temporaryHtml, $temporaryRow);
+    preg_match('/<tr data-worker-id="900001"[^>]*>([\\s\\S]*?)<\\/tr>/', $temporaryHtml, $temporaryRow);
     preg_match('/<span\\b[^>]*class="[^"]*checador-attendance-status-badge[^"]*"[^>]*>(.*?)<\\/span>/su', $temporaryRow[1] ?? '', $temporaryBadge);
     $temporaryLabel = trim(preg_replace('/\\s+/u', ' ', strip_tags($temporaryBadge[1] ?? '')) ?? '');
     $assert($temporaryLabel === $expectedLabel
@@ -494,20 +510,20 @@ $recognizedVars = $vars;
 $recognizedVars['attendanceRows'][0]['recognized_attendance'] = 'entry_exit_recorded';
 $recognizedVars['attendanceRows'][0]['temporary_attendance'] = ['availability' => 'available', 'status' => 'ENTRADA_RECONOCIDA'];
 $recognizedHtml = $render($recognizedVars);
-preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $recognizedHtml, $recognizedRow);
+preg_match('/<tr data-worker-id="900001"[^>]*>([\\s\\S]*?)<\\/tr>/', $recognizedHtml, $recognizedRow);
 $assert(str_contains($recognizedRow[1] ?? '', 'Entrada y salida registradas'),
     'ENTRADA_RECONOCIDA retains the M01 status derived from its recognized marks');
 $notApplicableVars = $recognizedVars;
 $notApplicableVars['attendanceRows'][0]['temporary_attendance']['status'] = 'NO_APLICA';
 $notApplicableHtml = $render($notApplicableVars);
-preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $notApplicableHtml, $notApplicableRow);
+preg_match('/<tr data-worker-id="900001"[^>]*>([\\s\\S]*?)<\\/tr>/', $notApplicableHtml, $notApplicableRow);
 $assert(str_contains($notApplicableRow[1] ?? '', 'Entrada y salida registradas'),
     'NO_APLICA does not replace the contractual attendance status');
 $indeterminateVars = $vars;
 $indeterminateVars['attendanceRows'][0]['status'] = 'pending_review';
 $indeterminateVars['attendanceRows'][0]['temporary_attendance'] = ['availability' => 'available', 'status' => 'INDETERMINADO'];
 $indeterminateHtml = $render($indeterminateVars);
-preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $indeterminateHtml, $indeterminateRow);
+preg_match('/<tr data-worker-id="900001"[^>]*>([\\s\\S]*?)<\\/tr>/', $indeterminateHtml, $indeterminateRow);
 $assert(str_contains($indeterminateRow[1] ?? '', 'Pendiente de revisión')
     && !str_contains($indeterminateRow[1] ?? '', 'Posible falta') && !str_contains($indeterminateRow[1] ?? '', 'Falta registrada'),
     'INDETERMINADO leaves the M01 review state without inventing an absence');
@@ -515,14 +531,14 @@ $ambiguousTemporaryVars = $vars;
 $ambiguousTemporaryVars['attendanceRows'][0]['status'] = 'ambiguous';
 $ambiguousTemporaryVars['attendanceRows'][0]['temporary_attendance'] = ['availability' => 'available', 'status' => 'POSIBLE_FALTA'];
 $ambiguousTemporaryHtml = $render($ambiguousTemporaryVars);
-preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $ambiguousTemporaryHtml, $ambiguousTemporaryRow);
+preg_match('/<tr data-worker-id="900001"[^>]*>([\\s\\S]*?)<\\/tr>/', $ambiguousTemporaryHtml, $ambiguousTemporaryRow);
 $assert(str_contains($ambiguousTemporaryRow[1] ?? '', 'Pendiente de revisión')
     && !str_contains($ambiguousTemporaryRow[1] ?? '', 'Posible falta'),
     'an ambiguous M01 journey is not overwritten by a temporary M11 status');
 $ambiguousLatenessVars = $possibleVars;
 $ambiguousLatenessVars['attendanceRows'][0]['status'] = 'ambiguous';
 $ambiguousLatenessHtml = $render($ambiguousLatenessVars);
-preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $ambiguousLatenessHtml, $ambiguousLatenessRow);
+preg_match('/<tr data-worker-id="900001"[^>]*>([\\s\\S]*?)<\\/tr>/', $ambiguousLatenessHtml, $ambiguousLatenessRow);
 $ambiguousLatenessBadge = [];
 preg_match('/<span\\b[^>]*class="[^"]*checador-attendance-status-badge[^"]*"[^>]*>(.*?)<\\/span>/su', $ambiguousLatenessRow[1] ?? '', $ambiguousLatenessBadge);
 $ambiguousLatenessBadgeText = trim(preg_replace('/\\s+/u', ' ', strip_tags($ambiguousLatenessBadge[1] ?? '')) ?? '');
@@ -531,7 +547,7 @@ $assert($ambiguousLatenessBadgeText === 'Pendiente de revisión',
 $absenceWithTemporaryVars = $absenceVars;
 $absenceWithTemporaryVars['attendanceRows'][0]['temporary_attendance'] = ['availability' => 'available', 'status' => 'POSIBLE_FALTA'];
 $absenceWithTemporaryHtml = $render($absenceWithTemporaryVars);
-preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $absenceWithTemporaryHtml, $absenceWithTemporaryRow);
+preg_match('/<tr data-worker-id="900001"[^>]*>([\\s\\S]*?)<\\/tr>/', $absenceWithTemporaryHtml, $absenceWithTemporaryRow);
 $assert(str_contains($absenceWithTemporaryRow[1] ?? '', 'Falta registrada')
     && !str_contains($absenceWithTemporaryRow[1] ?? '', 'Posible falta'),
     'an authorized human absence decision is not replaced by a temporary status');
@@ -556,8 +572,8 @@ $pinDetail = $pinModal[0] ?? '';
 $assert(str_contains($pinDetail, 'Código temporal') && str_contains($pinDetail, 'Salida pendiente')
     && str_contains($pinDetail, '2026-12-03 19:27:27') && str_contains($pinDetail, '19:30–03:30 (día siguiente)')
     && str_contains($pinDetail, 'No se encontraron incidencias en esta consulta.')
-    && str_contains($pinDetail, '<th scope="col">Referencia</th>')
-    && str_contains($pinDetail, '<code>fixture-entry-22</code>')
+    && preg_match('/<th\b[^>]*scope="col">Referencia<\/th>/', $pinDetail) === 1
+    && preg_match('/<code\b[^>]*>fixture-entry-22<\/code>/', $pinDetail) === 1
     && !str_contains($pinDetail, 'Información adicional de la jornada')
     && !str_contains($pinDetail, 'La cobertura del Lector no está confirmada')
     && !str_contains($pinDetail, 'El resultado oficial de la jornada está pendiente')
@@ -580,29 +596,30 @@ $operationalPunchTable = $crossDateSection[0] ?? '';
 $assert(str_contains($operationalPunchTable, 'table-responsive')
     && !str_contains($operationalPunchTable, 'title="Referencia abreviada"')
     && !str_contains($operationalPunchTable, '<details')
-    && str_contains($operationalPunchTable, '<th scope="col">Referencia</th>')
-    && str_contains($operationalPunchTable, '<code>EVENT-ENTRY-1</code>')
-    && str_contains($operationalPunchTable, '<code>EVENT-EXIT-1</code>')
+    && preg_match('/<th\b[^>]*scope="col">Referencia<\/th>/', $operationalPunchTable) === 1
+    && preg_match('/<code\b[^>]*>EVENT-ENTRY-1<\/code>/', $operationalPunchTable) === 1
+    && preg_match('/<code\b[^>]*>EVENT-EXIT-1<\/code>/', $operationalPunchTable) === 1
     && str_contains($operationalPunchTable, 'Registro biométrico')
     && str_contains($operationalPunchTable, 'Detalle de marcaciones'),
     'operational punch details show fingerprint references in their own responsive table rows');
 $assert(str_contains($crossDateSection[0] ?? '', '00:06:42')
-    && preg_match('/<td class="text-nowrap">2026-10-24 00:06:42<\/td>/', $crossDateSection[0] ?? '') === 1,
+    && str_contains($crossDateSection[0] ?? '', 'Fecha local: 2026-10-24')
+    && preg_match('/<span class="fw-semibold">2026-10-24 00:06:42<\/span>/', $crossDateSection[0] ?? '') === 1,
     'operational punches show the stored local time including seconds and the different local date');
 $assert(str_contains($mainTable, '08:00–17:00') && !str_contains($mainTable, 'Horario guardado para la fecha:')
-    && str_contains($html, '<p class="mb-1">08:00–17:00</p>')
+    && preg_match('/<p\b[^>]*>08:00–17:00<\/p>/', $html) === 1
     && !str_contains($html, 'Horario guardado para la fecha:')
     && !str_contains($html, 'Información técnica'), 'table stays compact and the detail uses a plain schedule description');
 $scheduleStateVars = $vars;
 $scheduleStateVars['attendanceRows'][0]['schedule']['estado_jornada'] = 'UNSCHEDULED_DAY';
 $scheduleStateHtml = $render($scheduleStateVars);
-preg_match('/<table class="table table-striped table-bordered mb-0 align-middle w-100 portal-table portal-table--selectable" style="font-size: \.82rem;" id="checador-daily-attendance-table">([\s\S]*?)<\/table>/', $scheduleStateHtml, $scheduleStateTableMatch);
+preg_match('/<table\b(?=[^>]*\bid="checador-daily-attendance-table")[^>]*>[\s\S]*?<\/table>/u', $scheduleStateHtml, $scheduleStateTableMatch);
 $scheduleStateTable = $scheduleStateTableMatch[0] ?? '';
 $assert(str_contains($scheduleStateTable, 'Sin horario asignado')
     && !str_contains($scheduleStateTable, 'Descanso programado'),
     'UNSCHEDULED_DAY remains distinct from explicit DAY_OFF');
-$assert(str_contains($html, '<div class="datatables">') && str_contains($html, '<div class="table-responsive">')
-    && str_contains($mainTable, 'dropdown-menu dropdown-menu-end')
+$assert(str_contains($html, '<div class="datatables">') && str_contains($html, 'class="table-responsive overflow-x-auto overflow-y-hidden pb-4"')
+    && str_contains($mainTable, 'class="dropdown-menu"')
     && str_contains($mainTable, 'data-worker-id="900001"')
     && str_contains($mainTable, 'ti-dots-vertical')
     && str_contains($html, 'Una celda vacía no confirma una ausencia.')
@@ -645,17 +662,17 @@ $rosterFallbackVars['administrativeIncidences'] = [];
 $rosterFallbackVars['administrativeErrors'] = [];
 $rosterFallbackVars['incidenceCreateAllowed'] = true;
 $rosterFallbackHtml = $render($rosterFallbackVars);
-preg_match('/<table class="table table-striped table-bordered mb-0 align-middle w-100 portal-table portal-table--selectable" style="font-size: \.82rem;" id="checador-daily-attendance-table">([\s\S]*?)<\/table>/', $rosterFallbackHtml, $fallbackTableMatch);
+preg_match('/<table\b(?=[^>]*\bid="checador-daily-attendance-table")[^>]*>[\s\S]*?<\/table>/u', $rosterFallbackHtml, $fallbackTableMatch);
 $fallbackTable = $fallbackTableMatch[0] ?? '';
 $assert(str_contains($fallbackTable, 'Ana García')
     && str_contains($fallbackTable, 'Marcaciones no disponibles')
     && str_contains($rosterFallbackHtml, 'padrón vigente autorizado como referencia')
     && str_contains($rosterFallbackHtml, 'no confirma pertenencia histórica, asistencia ni horario')
     && str_contains($fallbackTable, 'ti-dots-vertical')
-    && str_contains($fallbackTable, 'dropdown-menu dropdown-menu-end')
+    && str_contains($fallbackTable, 'class="dropdown-menu"')
     && str_contains($fallbackTable, 'aria-label="Acciones para Ana García. No disponibles: marcaciones y adscripción histórica sin confirmar"')
     && str_contains($fallbackTable, 'title="Acciones no disponibles sin marcaciones y adscripción histórica confirmadas."')
-    && str_contains($fallbackTable, '<div class="dropdown-menu dropdown-menu-end')
+    && str_contains($fallbackTable, '<div class="dropdown-menu"')
     && !str_contains($fallbackTable, '<ul class="dropdown-menu')
     && !str_contains($fallbackTable, '<li>')
     && !str_contains($fallbackTable, 'Acciones deshabilitadas: no hay marcaciones ni adscripción histórica confirmadas.')
@@ -665,7 +682,7 @@ $assert(str_contains($fallbackTable, 'Ana García')
 $unverifiedFallbackVars = $rosterFallbackVars;
 $unverifiedFallbackVars['attendanceRosterFallbackAllowed'] = false;
 $unverifiedFallbackHtml = $render($unverifiedFallbackVars);
-preg_match('/<table class="table table-striped table-bordered mb-0 align-middle w-100 portal-table portal-table--selectable" style="font-size: \.82rem;" id="checador-daily-attendance-table">([\s\S]*?)<\/table>/', $unverifiedFallbackHtml, $unverifiedTableMatch);
+preg_match('/<table\b(?=[^>]*\bid="checador-daily-attendance-table")[^>]*>[\s\S]*?<\/table>/u', $unverifiedFallbackHtml, $unverifiedTableMatch);
 $unverifiedTable = $unverifiedTableMatch[0] ?? '';
 $assert(!str_contains($unverifiedTable, 'Ana García')
     && str_contains($unverifiedTable, 'El padrón no está disponible'), 'unverified roster rows remain hidden when the API read fails');
@@ -674,7 +691,7 @@ $assert(str_contains($mainTable, 'Ver detalle')
     && str_contains($html, 'Detalle de marcaciones')
     && str_contains($html, 'Marcación adicional') && str_contains($html, 'Registro sin emparejar')
     && str_contains($html, '2026-10-23 19:06') && str_contains($html, '2026-10-23 20:11')
-    && str_contains($html, '>Estado</th>') && str_contains($html, '<code>EVENT-ENTRY-1</code>')
+    && str_contains($html, '>Estado</th>') && preg_match('/<code\b[^>]*>EVENT-ENTRY-1<\/code>/', $html) === 1
     && !str_contains($html, 'Referencias de marcaciones') && !str_contains($html, 'Referencias de incidencias')
     && !str_contains($html, 'Integridad no verificada por Portal3'), 'detail modal preserves event references and additional/unmatched events with operational columns');
 $temporaryScriptsStart = strpos($dashboardWorkspaceSource, "...(\$workspace === 'temporary-access' ? [");
@@ -689,12 +706,12 @@ $assert(str_contains($html, '<div class="datatables">')
     && str_contains($controllerSource, '/assets/libs/select2/dist/js/select2.full.min.js')
     && str_contains($controllerSource, '/assets/libs/select2/dist/css/select2.min.css')
     && str_contains($attendanceDataTableSource, 'serverSide: false')
-    && str_contains($attendanceDataTableSource, 'pageLength: 25')
-    && str_contains($attendanceDataTableSource, 'lengthMenu: [25, 50, 75, 100]')
+    && str_contains($attendanceDataTableSource, 'pageLength: 10')
+    && str_contains($attendanceDataTableSource, 'lengthMenu: [10, 25, 50, 100]')
     && !str_contains($attendanceDataTableSource, 'scrollX')
     && str_contains($attendanceDataTableSource, 'searching: true')
-    && str_contains($attendanceDataTableSource, 'rowCallback: function (row)')
-    && str_contains($attendanceDataTableSource, 'click.portal3AttendanceSelection')
+    && str_contains($attendanceDataTableSource, 'rowCallback: function (row)') === false
+    && !str_contains($attendanceDataTableSource, 'click.portal3AttendanceSelection')
     && str_contains($attendanceDataTableSource, "popperConfig: { strategy: 'fixed' }")
     && str_contains($dataTablesRuntime, 'DataTables 1.13.5')
     && str_contains($attendanceDataTableSource, "targets: [8]")
@@ -777,8 +794,8 @@ $assert(!str_contains($previewHtml, 'Ejemplos ficticios exclusivamente visuales;
     && str_contains($previewHtml, 'Ana Mercado') && str_contains($previewHtml, 'Luis Navarro')
     && str_contains($previewHtml, 'Carla Salas') && str_contains($previewHtml, 'Diego Molina')
     && str_contains($previewHtml, 'Elena Fuentes') && str_contains($previewHtml, 'Marcos Gil')
-    && substr_count($previewHtml, 'modal-header modal-colored-header bg-primary text-white') === 7
-    && substr_count($previewHtml, 'btn-close btn-close-white') === 1
+    && substr_count($previewHtml, 'modal-header bg-primary') === 7
+    && substr_count($previewHtml, 'btn-close btn-close-white') === 7
     && str_contains($previewHtml, 'Entrada 1') && str_contains($previewHtml, 'Salida 2')
     && str_contains($previewHtml, 'id="checador-search-modal-toggle"')
     && str_contains($previewHtml, 'id="checador-filter-modal"')
@@ -786,7 +803,7 @@ $assert(!str_contains($previewHtml, 'Ejemplos ficticios exclusivamente visuales;
     && preg_match('/demostraci[oó]n|datos\s+sint[eé]ticos|vista\s+previa|fictici[oa]s?/iu', html_entity_decode(strip_tags($previewHtml), ENT_QUOTES | ENT_HTML5, 'UTF-8')) !== 1,
     'isolated fixture rendering retains six synthetic records and responsive detail modals without redundant warnings or subtitle');
 $previewActionMenus = [];
-preg_match_all('/<div class="dropdown-menu dropdown-menu-end" id="daily-attendance-actions-\d+">([\s\S]*?)<\/div>/', $previewHtml, $previewActionMenus);
+preg_match_all('/<div class="dropdown-menu" id="daily-attendance-actions-\d+">([\s\S]*?)<\/div>/', $previewHtml, $previewActionMenus);
 $previewActionTexts = array_map(static fn(string $menu): string => trim(preg_replace('/\s+/u', ' ', strip_tags($menu)) ?? ''), $previewActionMenus[1] ?? []);
 $assert(count($previewActionTexts) === 6
     && array_reduce($previewActionTexts, static fn(bool $onlyDetail, string $text): bool => $onlyDetail && $text === 'Ver detalle', true),
@@ -797,7 +814,7 @@ $mainTableRows = [];
 preg_match_all('/<tr(?:\s|>)/', $mainTableMatch[1] ?? '', $mainTableRows);
 $assert(count($mainTableRows[0] ?? []) === 6, 'isolated synthetic presentation renders only its six fixture rows');
 $assert(str_contains($previewHtml, 'modal-dialog-scrollable modal-xl')
-    && str_contains($previewHtml, 'modal-header modal-colored-header bg-primary text-white')
+    && str_contains($previewHtml, 'modal-header bg-primary')
     && str_contains($previewHtml, 'Detalle de marcaciones')
     && !str_contains($previewHtml, 'Marcaciones evaluadas')
     && !str_contains($previewHtml, 'Marcaciones originales y trazabilidad')
@@ -809,7 +826,7 @@ $comodinVars['attendanceRows'][0]['schedule']['nombre'] = 'Cobertura de apoyo';
 $comodinHtml = $render($comodinVars);
 $assert(str_contains($comodinHtml, '08:00–17:00')
     && str_contains($comodinHtml, 'Horario habitual:') === false, 'persisted temporary coverage retains its effective schedule');
-$assert(str_contains($previewHtml, '<code>e7500000-0000-4000-8000-000000000101</code>')
+$assert(preg_match('/<code\b[^>]*>e7500000-0000-4000-8000-000000000101<\/code>/', $previewHtml) === 1
     && !str_contains($previewHtml, 'Información adicional de la jornada'),
     'complete punch references are visible directly in the table without an additional section');
 $serverAccessCheck = strpos($dashboardWorkspaceSource, 'ChecadorAccessService::authorize(null)');
@@ -847,7 +864,7 @@ $unclassifiedVars['selectedDate'] = '2026-12-04';
 $unclassifiedHtml = $render($unclassifiedVars);
 $unclassifiedCells = $mainRowCellTexts($unclassifiedHtml, 900013);
 $unclassifiedRowMatch = [];
-preg_match('/<tr data-worker-id="900013">([\\s\\S]*?)<\\/tr>/', $unclassifiedHtml, $unclassifiedRowMatch);
+preg_match('/<tr data-worker-id="900013"[^>]*>([\\s\\S]*?)<\\/tr>/', $unclassifiedHtml, $unclassifiedRowMatch);
 $assert(($unclassifiedRow['first_observed_event']['event']['event_uuid'] ?? '') === 'UNSCHEDULED-OBSERVED-1'
     && array_slice($unclassifiedCells, 1, 4) === ['08:29', '—', '—', '—']
     && !str_contains($unclassifiedRowMatch[1] ?? '', 'Marcación sin clasificar')
@@ -887,7 +904,7 @@ $assert(array_slice($multiUnclassifiedCells, 1, 4) === ['08:29', '—', '—', '
     && count($multiUnclassifiedColumnMatches[0] ?? []) === 9,
     'multiple unclassified punches place only the first and last in Entrada and Salida, with meal and return blank');
 foreach (['UNSCHEDULED-OBSERVED-1', 'UNSCHEDULED-OBSERVED-2', 'UNSCHEDULED-OBSERVED-3', 'UNSCHEDULED-OBSERVED-4', 'UNSCHEDULED-OBSERVED-5'] as $reference) {
-    $assert(str_contains($multiUnclassifiedHtml, '<code>' . $reference . '</code>'), "unclassified punch detail retains reference {$reference}");
+    $assert(preg_match('/<code\b[^>]*>' . preg_quote($reference, '/') . '<\/code>/', $multiUnclassifiedHtml) === 1, "unclassified punch detail retains reference {$reference}");
 }
 
 $salinasTwoEvents = \App\Services\ChecadorAttendanceProjection::workerRow(
@@ -907,8 +924,8 @@ $salinasHtml = $render($salinasVars);
 $salinasCells = $mainRowCellTexts($salinasHtml, 900017);
 $assert(array_slice($salinasCells, 1, 4) === ['08:29', '—', '—', '14:55']
     && $salinasCells[5] === 'Sin horario asignado'
-    && str_contains($salinasHtml, '<code>SALINAS-ENTRY</code>')
-    && str_contains($salinasHtml, '<code>SALINAS-EXIT</code>'),
+    && preg_match('/<code\b[^>]*>SALINAS-ENTRY<\/code>/', $salinasHtml) === 1
+    && preg_match('/<code\b[^>]*>SALINAS-EXIT<\/code>/', $salinasHtml) === 1,
     'SALINAS 2026-12-04 renders 08:29 in Entrada and 14:55 in Salida with meal and return left as dashes');
 
 $dayOffRow = \App\Services\ChecadorAttendanceProjection::workerRow(
@@ -924,7 +941,7 @@ $dayOffVars['administrativeIncidences'] = [];
 $dayOffVars['selectedDate'] = '2026-12-04';
 $dayOffHtml = $render($dayOffVars);
 $dayOffRowMatch = [];
-preg_match('/<tr data-worker-id="900014">([\\s\\S]*?)<\\/tr>/', $dayOffHtml, $dayOffRowMatch);
+preg_match('/<tr data-worker-id="900014"[^>]*>([\\s\\S]*?)<\\/tr>/', $dayOffHtml, $dayOffRowMatch);
 $dayOffCells = $mainRowCellTexts($dayOffHtml, 900014);
 $assert(array_slice($dayOffCells, 1, 4) === ['08:28', '—', '—', '—']
     && !str_contains($dayOffRowMatch[1] ?? '', 'Marcación sin clasificar')
@@ -945,13 +962,13 @@ $dayOffTwoVars['workerSelectOptions'] = [['worker_id' => 900016, 'full_name' => 
 $dayOffTwoVars['administrativeIncidences'] = [];
 $dayOffTwoVars['selectedDate'] = '2026-12-04';
 $dayOffTwoHtml = $render($dayOffTwoVars);
-preg_match('/<tr data-worker-id="900016">([\\s\\S]*?)<\\/tr>/', $dayOffTwoHtml, $dayOffTwoRowMatch);
+preg_match('/<tr data-worker-id="900016"[^>]*>([\\s\\S]*?)<\\/tr>/', $dayOffTwoHtml, $dayOffTwoRowMatch);
 $dayOffTwoCells = $mainRowCellTexts($dayOffTwoHtml, 900016);
 $assert(array_slice($dayOffTwoCells, 1, 4) === ['08:28', '—', '—', '14:55']
     && !str_contains($dayOffTwoRowMatch[1] ?? '', 'Marcación sin clasificar')
     && str_contains($dayOffTwoRowMatch[1] ?? '', 'Marcación en descanso')
-    && str_contains($dayOffTwoHtml, '<code>DAY-OFF-OBSERVED-1</code>')
-    && str_contains($dayOffTwoHtml, '<code>DAY-OFF-OBSERVED-2</code>'),
+    && preg_match('/<code\b[^>]*>DAY-OFF-OBSERVED-1<\/code>/', $dayOffTwoHtml) === 1
+    && preg_match('/<code\b[^>]*>DAY-OFF-OBSERVED-2<\/code>/', $dayOffTwoHtml) === 1,
     'CHINO 2026-12-04 renders 08:28 in Entrada and 14:55 in Salida while preserving Marcación en descanso');
 
 $silvinoVars = $possibleVars;
@@ -986,7 +1003,7 @@ $silvinoVars['attendanceRows'][0]['automatic_lateness'] = [
 $silvinoHtml = $render($silvinoVars);
 $silvinoCells = $mainRowCellTexts($silvinoHtml, 900001);
 $silvinoRowMatch = [];
-preg_match('/<tr data-worker-id="900001">([\\s\\S]*?)<\\/tr>/', $silvinoHtml, $silvinoRowMatch);
+preg_match('/<tr data-worker-id="900001"[^>]*>([\\s\\S]*?)<\\/tr>/', $silvinoHtml, $silvinoRowMatch);
 $silvinoBadge = [];
 preg_match('/<span\\b[^>]*class="[^"]*checador-attendance-status-badge[^"]*"[^>]*>(.*?)<\\/span>/su', $silvinoRowMatch[1] ?? '', $silvinoBadge);
 $silvinoStatus = trim(preg_replace('/\\s+/u', ' ', strip_tags($silvinoBadge[1] ?? '')) ?? '');

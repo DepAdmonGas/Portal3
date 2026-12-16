@@ -56,6 +56,7 @@ namespace App\Core {
     {
         public static function auth(array $handler): \Closure { return self::direct($handler); }
         public static function guest(array $handler): \Closure { return self::direct($handler); }
+        public static function middleware(array $middlewares, array $handler): \Closure { return self::direct($handler); }
 
         private static function direct(array $handler): \Closure
         {
@@ -157,10 +158,19 @@ namespace App\Services {
 
 namespace {
     require_once __DIR__ . '/../vendor/autoload.php';
+    $periodCapsule = new \Illuminate\Database\Capsule\Manager();
+    $periodCapsule->addConnection(['driver' => 'sqlite', 'database' => ':memory:', 'prefix' => '']);
+    $periodCapsule->setAsGlobal();
+    $periodCapsule->bootEloquent();
     require_once __DIR__ . '/../app/Controllers/ChecadorController.php';
     $GLOBALS['as01_actor'] = new \App\Models\Usuario();
     $GLOBALS['as01_incidence_items'] = [];
     $GLOBALS['as01_context'] = ['id_estacion' => 1];
+    $as01Period = \App\Services\ChecadorPayrollPeriodService::currentForDate(1, '2026-11-30');
+    if (!is_array($as01Period)) throw new RuntimeException('No se resolvió el periodo sintético de AS01.');
+    $as01PeriodContext = [
+        'period_year' => $as01Period['year'], 'period_number' => $as01Period['number'],
+    ];
 
     function as01Assert(bool $condition, string $message): void
     {
@@ -182,8 +192,8 @@ namespace {
         $_SERVER['HTTP_X_CSRF_TOKEN'] = $method === 'POST' ? 'as01-runtime-token' : '';
         $_GET = [];
         $GLOBALS['as01_json'] = match ($path) {
-            '/departamento-operativo/recursos-humanos/checador/asistencia-semanal/data' => ['workplace_id' => 1, 'week_start' => '2026-11-30'],
-            '/departamento-operativo/recursos-humanos/checador/asistencia-semanal/detalle' => ['workplace_id' => 1, 'worker_id' => 101, 'week_start' => '2026-11-30', 'date' => '2026-11-30'],
+            '/departamento-operativo/recursos-humanos/checador/asistencia-semanal/data' => $as01PeriodContext + ['workplace_id' => 1],
+            '/departamento-operativo/recursos-humanos/checador/asistencia-semanal/detalle' => $as01PeriodContext + ['workplace_id' => 1, 'worker_id' => 101, 'date' => '2026-11-30'],
             default => [],
         };
         $GLOBALS['as01_rendered_html'] = '';
@@ -218,14 +228,14 @@ namespace {
     }
 
     $detailRoute = $dispatcher->dispatch('POST', '/departamento-operativo/recursos-humanos/checador/asistencia-semanal/detalle');
-    $readDetail = static function (array $items) use ($detailRoute): array {
+    $readDetail = static function (array $items) use ($detailRoute, $as01PeriodContext): array {
         $GLOBALS['as01_incidence_items'] = $items;
         $_SERVER['REQUEST_METHOD'] = 'POST';
         $_SERVER['REQUEST_URI'] = '/departamento-operativo/recursos-humanos/checador/asistencia-semanal/detalle';
         $_SERVER['CONTENT_TYPE'] = 'application/json';
         $_SERVER['HTTP_X_REQUESTED_WITH'] = 'XMLHttpRequest';
         $_SERVER['HTTP_X_CSRF_TOKEN'] = 'as01-runtime-token';
-        $GLOBALS['as01_json'] = ['workplace_id' => 1, 'worker_id' => 101, 'week_start' => '2026-11-30', 'date' => '2026-11-30'];
+        $GLOBALS['as01_json'] = $as01PeriodContext + ['workplace_id' => 1, 'worker_id' => 101, 'date' => '2026-11-30'];
         try { ($detailRoute[1])(...array_values($detailRoute[2])); }
         catch (App\Core\ResponseSent $response) { return $response->payload['data'] ?? []; }
         throw new RuntimeException('El controlador no respondió al detalle M06 sintético.');
@@ -241,9 +251,13 @@ namespace {
     $weeklyJsonScenario = getenv('AS01_EMIT_WEEKLY_JSON');
     if (is_string($weeklyJsonScenario) && $weeklyJsonScenario !== '') {
         $weekStart = getenv('AS01_WEEK_START') ?: '2026-11-30';
+        $emitPeriod = \App\Services\ChecadorPayrollPeriodService::currentForDate(1, $weekStart);
         $GLOBALS['as01_position_id'] = (int) (getenv('AS01_POSITION_ID') ?: 6);
         $GLOBALS['as01_context'] = ['id_estacion' => 1];
-        $GLOBALS['as01_json'] = ['workplace_id' => 1, 'week_start' => $weekStart];
+        $GLOBALS['as01_json'] = [
+            'workplace_id' => 1, 'period_year' => $emitPeriod['year'] ?? 0,
+            'period_number' => $emitPeriod['number'] ?? 0,
+        ];
         $_SERVER['REQUEST_METHOD'] = 'POST';
         $_SERVER['REQUEST_URI'] = '/departamento-operativo/recursos-humanos/checador/asistencia-semanal/data';
         $_SERVER['CONTENT_TYPE'] = 'application/json';
@@ -263,11 +277,13 @@ namespace {
     if (is_string($jsonScenario) && $jsonScenario !== '') {
         $date = getenv('AS01_DETAIL_DATE') ?: '2026-11-30';
         $weekStart = getenv('AS01_DETAIL_WEEK_START') ?: (string) \App\Services\ChecadorWeeklyScheduleService::monday($date);
+        $detailPeriod = \App\Services\ChecadorPayrollPeriodService::currentForDate(1, $date);
         $GLOBALS['as01_position_id'] = (int) (getenv('AS01_POSITION_ID') ?: 6);
         $GLOBALS['as01_json'] = [
             'workplace_id' => 1,
             'worker_id' => 101,
-            'week_start' => $weekStart,
+            'period_year' => $detailPeriod['year'] ?? 0,
+            'period_number' => $detailPeriod['number'] ?? 0,
             'date' => $date,
         ];
         $GLOBALS['as01_incidence_items'] = match ($jsonScenario) {
@@ -319,8 +335,8 @@ namespace {
         'M06 ACTIVE sin evaluación efectiva vigente permanece como incidencia pendiente de aplicación');
     $approvedDetail = $readDetail([$activeLateness()]);
     as01Assert(($approvedDetail['incidence_reasons'][0]['original_reason'] ?? null) === 'Original'
-        && ($approvedDetail['incidence_reasons'][0]['authorization_reason'] ?? null) === 'Autorizada',
-        'la proyección conserva por separado el motivo fuente y el de autorización vigente');
+        && ($approvedDetail['incidence_reasons'][0]['authorization_reason'] ?? null) === null,
+        'la proyección conserva el motivo original y omite el motivo de autorización sin vínculo efectivo verificable');
     $GLOBALS['as01_pagination_override'] = ['total_records' => 101, 'total_pages' => 2];
     $incompleteRead = $readDetail([$activeLateness()]);
     as01Assert(($incompleteRead['authorized_lateness'] ?? null) === false

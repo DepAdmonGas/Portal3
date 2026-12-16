@@ -153,11 +153,12 @@ $assert(($workerRoute[0] ?? null) === \FastRoute\Dispatcher::FOUND
 $assert(str_contains($view, 'Fecha local · detalle UTC')
     && str_contains($formatter, 'Integridad no verificada por Portal3')
     && str_contains($controller, "'ocurrido_at_utc' =>"), 'view and JSON projection explain UTC and integrity remains explicitly unverified by Portal3');
-$assert(str_contains($view, 'class="card-header bg-primary text-white')
+$assert(str_contains($view, 'class="card-header ')
+    && !str_contains($view, 'class="card-header bg-primary')
     && str_contains($view, 'aria-label="Opciones del reporte"')
     && str_contains($view, 'ti ti-dots-vertical')
     && str_contains($view, 'Buscar marcaciones')
-    && str_contains($view, 'data-bs-target="#punch-report-filter-modal"'), 'report uses the institutional blue card header and three-dot search dropdown');
+    && str_contains($view, 'data-bs-target="#punch-report-filter-modal"'), 'report uses the institutional neutral card header and three-dot search dropdown');
 $assert(str_contains($view, 'id="punch-report-worker" name="worker_id"')
     && str_contains($datatableJs, 'dropdownParent: filterModal ? jQuery(filterModal) : jQuery(document.body)')
     && str_contains($datatableJs, 'periodWorkerValue.value = workerFilter.value'), 'worker Select2 lives in the search modal and its selection persists in both query paths');

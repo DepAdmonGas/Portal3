@@ -219,10 +219,18 @@
 
             cleanTemplateName(value) {
                 const rawName = String(value ?? '').trim();
-                let displayName = rawName.replace(/^Legacy\s+[^—–-]+[—–-]\s*/iu, '');
+                const station = String(this.rootElement?.dataset?.workplaceName || '').trim();
+                let displayName = rawName;
+                if (station) {
+                    const escaped = station.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                    displayName = displayName.replace(new RegExp(`^Legacy\\s+${escaped}(?:\\s*[—–\\-:·]\\s*|\\s+)`, 'iu'), '');
+                    displayName = displayName.replace(new RegExp(`^${escaped}\\s*[—–\\-:·]\\s*`, 'iu'), '');
+                }
+                displayName = displayName.replace(/^Legacy\s+[^—–\-:·]+[—–\-:·]\s*/iu, '');
+                displayName = displayName.replace(/^Legacy(?:\s*[—–\-:·]\s*|\s+)/iu, '');
                 displayName = displayName.replace(/\s*(?:[—–-]\s*)?\b\d{1,2}:\d{2}(?::\d{2})?\s*[—–-]\s*\d{1,2}:\d{2}(?::\d{2})?(?:\s*\(\+?\d+\s*d[ií]a\))?\s*$/u, '');
-                displayName = displayName.replace(/[—–-]\s*$/u, '').trim();
-                return displayName || rawName;
+                displayName = displayName.replace(/[—–\-:·]\s*$/u, '').trim();
+                return displayName || rawName.replace(/^Legacy\s*/iu, '').trim() || 'Turno';
             },
 
             timeToMinutes(timeStr) {

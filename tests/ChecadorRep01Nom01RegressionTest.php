@@ -878,7 +878,12 @@ $assert(str_contains($controllerSrc, "'label' => 'Reportes de asistencia'")
     && str_contains($controllerSrc, "Breadcrumb::add('Reportes de asistencia', '')")
     && str_contains($controllerSrc, "'title' => 'Reportes de asistencia'"),
     'Report title is homologated as Reportes de asistencia across directory card, breadcrumb, page title, and H1');
-$assert(str_contains($punchView, '>Reportes de asistencia</h1>')
+$assert(str_contains($punchView, 'id="punch-report-title"')
+    && !str_contains($punchView, 'card-header bg-primary')
+    && substr_count($punchView, '/departamento-operativo/recursos-humanos/checador/asistencia') === 1
+    && str_contains($punchView, 'data-initial-worker-id=')
+    && str_contains($punchView, 'id="integral-active-worker-banner"')
+    && str_contains($punchView, 'id="integral-clear-worker-btn"')
     && str_contains($punchView, 'Resumen de asistencia')
     && str_contains($punchView, 'Marcaciones')
     && str_contains($punchView, 'Incidencias')
@@ -886,7 +891,7 @@ $assert(str_contains($punchView, '>Reportes de asistencia</h1>')
     && str_contains($punchView, 'Excel técnico detallado (7 hojas)')
     && str_contains($punchView, 'Exportar CSV')
     && !str_contains($punchView, '<style'),
-    'REP-01 view unifies single card with 3 tabs, CSV in Marcaciones, Corporate 5-sheet & Technical 7-sheet XLSX, and zero custom CSS');
+    'REP-01 view uses neutral Portal3 card header, single back-to-daily action, preselected worker context & clear action, 3 tabs, CSV in Marcaciones, Corporate 5-sheet & Technical 7-sheet XLSX, and zero custom CSS');
 
 $serviceSource = (string) file_get_contents(__DIR__ . '/../app/Services/ChecadorIntegralReportSqlReadService.php');
 $assert(str_contains($serviceSource, 'ChecadorPayrollPeriodService::byNumber')

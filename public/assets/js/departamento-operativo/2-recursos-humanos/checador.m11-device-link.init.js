@@ -37,6 +37,31 @@ document.addEventListener('alpine:init', () => {
             return true;
         },
 
+        formatLocalDateTime(raw) {
+            const text = String(raw || '').trim();
+            if (!text) return 'No disponible';
+            const normalized = text.includes('T') ? text : `${text.replace(' ', 'T')}Z`;
+            const parsed = new Date(normalized);
+            if (Number.isNaN(parsed.getTime())) return text;
+            const tz = this.$el?.dataset?.timezone || 'America/Mexico_City';
+            try {
+                const parts = new Intl.DateTimeFormat('es-MX', {
+                    timeZone: tz,
+                    day: '2-digit',
+                    month: '2-digit',
+                    year: 'numeric',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    hour12: false,
+                }).formatToParts(parsed);
+                const map = {};
+                parts.forEach((p) => { map[p.type] = p.value; });
+                return `${map.day}/${map.month}/${map.year} · ${map.hour}:${map.minute}`;
+            } catch (_) {
+                return text;
+            }
+        },
+
         async issue(deviceId) {
             const id = Number(deviceId);
             if (!Number.isSafeInteger(id) || id < 1 || this.loadingDevice !== null) return;
@@ -61,13 +86,17 @@ document.addEventListener('alpine:init', () => {
                     || Number(body.device_id) !== id || typeof body.expires_at_utc !== 'string') {
                     throw { response: { status: response.status, data: body } };
                 }
-                this.tokens[id] = { value: body.token, expiresAt: body.expires_at_utc };
+                this.tokens[id] = {
+                    value: body.token,
+                    expiresAt: this.formatLocalDateTime(body.expires_at_utc),
+                    expiresAtUtc: body.expires_at_utc,
+                };
                 const device = this.devices.find(item => Number(item.device.id) === id);
                 if (device) {
                     if (device.link_status !== 'LINKED') device.link_status = 'TOKEN_PENDING';
                     device.pending_token_expires_at_utc = body.expires_at_utc;
                 }
-                this.success = body.message || 'Token generado. Cópialo ahora; no volverá a mostrarse.';
+                this.success = body.message || 'Código generado. Cópialo ahora; no volverá a mostrarse.';
             } catch (failure) {
                 this.setRequestError(failure);
             } finally {
@@ -141,8 +170,8 @@ document.addEventListener('alpine:init', () => {
                 409: body.message || 'La estación, el dispositivo o sus permisos biométricos requieren revisión.',
                 419: 'La protección de sesión venció. Actualiza la página e inténtalo de nuevo.',
                 422: body.message || 'La solicitud de vinculación no es válida.',
-                426: body.message || 'Abre Configuración mediante HTTPS para vincular el dispositivo.',
-                503: body.message || 'La base compartida no pudo confirmar la operación.',
+                426: body.message || 'Abre esta página mediante conexión segura para vincular el lector.',
+                503: body.message || 'No fue posible confirmar la operación en este momento.',
             };
             this.error = body.message || messages[status] || (failure?.message === 'clipboard_unavailable'
                 ? 'El navegador no permite copiar en este contexto.'

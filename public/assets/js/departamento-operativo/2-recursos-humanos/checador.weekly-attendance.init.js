@@ -1,10 +1,25 @@
 (() => {
     'use strict';
 
+    const weeklyStateKey = 'portal3.checador.weekly-attendance.state.v1';
+
+    function readWeeklyNavigationState() {
+        try {
+            const state = JSON.parse(window.sessionStorage.getItem(weeklyStateKey) || 'null');
+            if (!state || typeof state !== 'object') return null;
+            const positive = (value) => Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : 0;
+            return {
+                workplaceId: positive(state.workplaceId), periodYear: positive(state.periodYear),
+                periodNumber: positive(state.periodNumber),
+                workerSearch: typeof state.workerSearch === 'string' ? state.workerSearch.slice(0, 120) : '',
+            };
+        } catch (_) { return null; }
+    }
+
     const categoryLabels = {
         VACATION: 'Vacaciones', PERMISSION: 'Permiso', DISABILITY: 'Incapacidad',
         AUTHORIZED_LATENESS: 'Retardo autorizado',
-        AUTHORIZED_EARLY_DEPARTURE: 'Salida anticipada autorizada', OFFICIAL_MISSION: 'Misión oficial',
+        AUTHORIZED_EARLY_DEPARTURE: 'Salida anticipada autorizada', OFFICIAL_MISSION: 'Comisión oficial',
     };
     const statusLabels = {
         PENDING_APPROVAL: 'Pendiente de autorización',
@@ -46,24 +61,9 @@
             : '';
     }
 
-    function normalizeMonday(value) {
-        if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return '';
-        const date = new Date(value + 'T00:00:00Z');
-        if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== value) return '';
-        date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7));
-        return date.toISOString().slice(0, 10);
-    }
-
-    function shiftWeek(value, offset) {
-        const monday = normalizeMonday(value);
-        if (!monday || !Number.isInteger(offset)) return '';
-        const date = new Date(monday + 'T00:00:00Z');
-        date.setUTCDate(date.getUTCDate() + (offset * 7));
-        return date.toISOString().slice(0, 10);
-    }
-
     function highlightCurrentDay(root) {
-        const today = currentLocalDate();
+        const today = root && Object.prototype.hasOwnProperty.call(root.dataset, 'todayLocal')
+            ? root.dataset.todayLocal : currentLocalDate();
         root?.querySelectorAll('[data-weekly-date]').forEach((header) => {
             const current = header.dataset.weeklyDate === today;
             header.classList.toggle('bg-primary-subtle', current);
@@ -76,6 +76,20 @@
     function initializeTable(root) {
         const table = root?.querySelector('[data-weekly-attendance-table]');
         if (!table || !window.jQuery?.fn?.DataTable) return null;
+        if (!window.__portal3WeeklyStatusFilterRegistered && window.jQuery.fn.dataTable?.ext?.search) {
+            window.__portal3WeeklyStatusFilterRegistered = true;
+            window.jQuery.fn.dataTable.ext.search.push((settings, _data, dataIndex) => {
+                const currentTable = settings?.nTable;
+                if (!currentTable || currentTable.id !== 'checador-weekly-attendance-table') return true;
+                const activeStatus = String(currentTable.dataset.activeStatusFilter || '');
+                if (activeStatus === '') return true;
+                const rowNode = settings?.aoData?.[dataIndex]?.nTr;
+                const flagNode = rowNode?.querySelector?.('[data-weekly-row-flags]');
+                if (!flagNode) return true;
+                const flags = String(flagNode.dataset.weeklyRowFlags || '').split(/\s+/).filter(Boolean);
+                return flags.includes(activeStatus);
+            });
+        }
         if (window.jQuery.fn.DataTable.isDataTable(table)) return window.jQuery(table).DataTable();
         return window.jQuery(table).DataTable({
             processing: false,
@@ -90,22 +104,24 @@
             pageLength: 25,
             lengthMenu: [25, 50, 75, 100],
             order: [[0, 'asc']],
-            dom: 'lrt<"d-flex flex-wrap align-items-center justify-content-between gap-2 mt-2"ip>',
+            dom: 'lrtip',
             language: { url: '/assets/libs/datatables.net/js/es-ES.json' },
-            columnDefs: [{ targets: [1, 2, 3, 4, 5, 6, 7, 8], orderable: false }],
+            columnDefs: [{ targets: Array.from({ length: Math.max(0, (table.tHead?.rows?.[0]?.cells?.length || 0) - 2) }, (_, index) => index + 1), orderable: false }],
         });
     }
 
     function copyTableHeaders(currentTable, nextTable) {
         const currentHeaders = Array.from(currentTable.tHead?.rows?.[0]?.cells || []);
         const nextHeaders = Array.from(nextTable.tHead?.rows?.[0]?.cells || []);
-        if (currentHeaders.length !== nextHeaders.length || currentHeaders.length !== 9) {
-            throw new Error('La estructura semanal recibida no coincide con la tabla activa.');
+        if (currentHeaders.length !== nextHeaders.length || currentHeaders.length < 3) {
+            throw new Error('La estructura del periodo recibido no coincide con la tabla activa.');
         }
         currentHeaders.forEach((current, index) => {
             const next = nextHeaders[index];
             current.replaceChildren(...Array.from(next.childNodes, (node) => node.cloneNode(true)));
             current.className = next.className;
+            if (next.hasAttribute('data-period-date')) current.dataset.periodDate = next.dataset.periodDate;
+            else delete current.dataset.periodDate;
             if (next.hasAttribute('data-weekly-date')) current.dataset.weeklyDate = next.dataset.weeklyDate;
             else delete current.dataset.weeklyDate;
             if (next.hasAttribute('scope')) current.setAttribute('scope', next.getAttribute('scope'));
@@ -117,13 +133,14 @@
     function updateDataTable(currentTable, nextTable) {
         const api = window.jQuery(currentTable).DataTable();
         const nextRows = Array.from(nextTable.tBodies?.[0]?.rows || []);
-        if (nextRows.some((row) => row.cells.length !== 9)) {
-            throw new Error('La tabla semanal recibida tiene columnas incompletas.');
+        if (nextRows.some((row) => row.cells.length !== currentTable.tHead.rows[0].cells.length)) {
+            throw new Error('La tabla del periodo recibida tiene columnas incompletas.');
         }
         const previousRows = api.rows().nodes().toArray();
         const previousHeaders = Array.from(currentTable.tHead.rows[0].cells, (cell) => ({
             html: cell.innerHTML,
             className: cell.className,
+            periodDate: cell.dataset.periodDate || '',
             weeklyDate: cell.dataset.weeklyDate || '',
         }));
         try {
@@ -138,6 +155,8 @@
                 const previous = previousHeaders[index];
                 cell.innerHTML = previous.html;
                 cell.className = previous.className;
+                if (previous.periodDate) cell.dataset.periodDate = previous.periodDate;
+                else delete cell.dataset.periodDate;
                 if (previous.weeklyDate) cell.dataset.weeklyDate = previous.weeklyDate;
                 else delete cell.dataset.weeklyDate;
             });
@@ -151,10 +170,14 @@
     document.addEventListener('alpine:init', () => {
         Alpine.data('as01WeeklyAttendance', () => ({
             root: null,
-            weekStart: '',
-            weekInput: '',
+            periodYear: 0,
+            periodNumber: 0,
+            periodType: '',
+            periodStart: '',
+            periodEnd: '',
             workplaceId: 0,
             workerSearch: '',
+            statusFilter: '',
             loading: false,
             detailLoading: false,
             error: '',
@@ -162,50 +185,73 @@
             detail: null,
             detailRequestSequence: 0,
             detailRequestContext: null,
-            weekRequestSequence: 0,
-            weekAbortController: null,
+            periodRequestSequence: 0,
+            periodAbortController: null,
             init() {
                 this.root = this.$root;
-                this.weekStart = this.root.dataset.weekStart || '';
-                this.weekInput = this.weekStart;
+                this.periodYear = Number(this.root.dataset.periodYear || 0);
+                this.periodNumber = Number(this.root.dataset.periodNumber || 0);
+                this.periodType = this.root.dataset.periodType || '';
+                this.periodStart = this.root.dataset.periodStart || '';
+                this.periodEnd = this.root.dataset.periodEnd || '';
                 this.workplaceId = Number(this.root.dataset.workplaceId || 0);
+                const savedState = readWeeklyNavigationState();
+                if (savedState?.workplaceId) this.workerSearch = savedState.workerSearch;
                 initializeTable(this.root);
                 highlightCurrentDay(this.root);
+                const serverState = { workplaceId: this.workplaceId, periodYear: this.periodYear,
+                    periodNumber: this.periodNumber, workerSearch: this.workerSearch };
+                const initialState = savedState?.workplaceId ? savedState : serverState;
+                window.history.replaceState({ ...(window.history.state || {}), portal3WeeklyAttendance: initialState }, '', window.location.pathname);
+                if (savedState?.workplaceId && (savedState.workplaceId !== serverState.workplaceId
+                    || savedState.periodYear !== serverState.periodYear || savedState.periodNumber !== serverState.periodNumber)) {
+                    this.loadPeriod({ direction: savedState.periodYear > 0 ? '' : 'current',
+                        workplaceId: savedState.workplaceId, periodYear: savedState.periodYear,
+                        periodNumber: savedState.periodNumber });
+                } else {
+                    this.workerSearch = initialState.workerSearch || '';
+                    this.filterWorker();
+                    this.persistNavigationState();
+                }
             },
             filterWorker() {
                 const table = this.root?.querySelector('[data-weekly-attendance-table]');
+                if (table) {
+                    table.dataset.activeStatusFilter = String(this.statusFilter || '');
+                }
                 if (table && window.jQuery?.fn?.DataTable && window.jQuery.fn.DataTable.isDataTable(table)) {
                     window.jQuery(table).DataTable().search(this.workerSearch).draw();
                 }
+                this.persistNavigationState();
             },
-            async changeWeek(value) {
-                if (this.loading) return;
-                this.weekInput = normalizeMonday(value) || value;
-                await this.loadWeek();
+            persistNavigationState() {
+                const state = { workplaceId: Number(this.workplaceId) || 0, periodYear: Number(this.periodYear) || 0,
+                    periodNumber: Number(this.periodNumber) || 0,
+                    workerSearch: String(this.workerSearch || '').slice(0, 120) };
+                try { window.sessionStorage.setItem(weeklyStateKey, JSON.stringify(state)); } catch (_) { /* Current view remains available. */ }
+                window.history.replaceState({ ...(window.history.state || {}), portal3WeeklyAttendance: state }, '', window.location.pathname);
             },
-            async navigateWeek(offset) {
+            async navigatePeriod(direction) {
                 if (this.loading) return;
-                const nextWeek = shiftWeek(this.weekStart, offset);
-                if (!nextWeek) {
-                    this.error = 'No se pudo calcular la semana solicitada.';
+                if (!['previous', 'current', 'next'].includes(direction)) {
+                    this.error = 'No se pudo determinar el periodo solicitado.';
                     return;
                 }
-                this.weekInput = nextWeek;
-                const request = this.loadWeek();
-                await request;
+                await this.loadPeriod({ direction });
             },
             async changeWorkplace(workplaceId) {
                 const nextWorkplaceId = Number(workplaceId);
                 if (this.loading || !Number.isSafeInteger(nextWorkplaceId) || nextWorkplaceId < 1) return;
                 if (nextWorkplaceId === this.workplaceId) return;
-                await this.loadWeek({ workplaceId: nextWorkplaceId });
+                await this.loadPeriod({ workplaceId: nextWorkplaceId, direction: 'current' });
             },
-            async loadWeek(options = {}) {
-                const input = this.root?.querySelector('#weekly-start');
-                const requestedWeek = normalizeMonday(this.weekInput);
-                if (!requestedWeek || (input && !input.checkValidity())) {
-                    input?.reportValidity();
-                    this.error = 'Selecciona una fecha válida para consultar su semana laboral.';
+            async loadPeriod(options = {}) {
+                const requestedDirection = options.direction || '';
+                const requestedYear = Number(options.periodYear ?? this.periodYear);
+                const requestedNumber = Number(options.periodNumber ?? this.periodNumber);
+                if (requestedDirection !== 'current' && (!Number.isSafeInteger(requestedYear) || requestedYear < 1
+                    || !Number.isSafeInteger(requestedNumber) || requestedNumber < 1)) {
+                    this.error = 'No se pudo confirmar el periodo actual.';
                     return;
                 }
                 const token = csrfToken();
@@ -213,68 +259,102 @@
                     this.error = 'La consulta semanal no está disponible. Recarga la página e inténtalo de nuevo.';
                     return;
                 }
-                const requestSequence = ++this.weekRequestSequence;
+                const requestSequence = ++this.periodRequestSequence;
                 const requestedWorkplaceId = options.workplaceId ?? this.workplaceId;
                 if (!Number.isSafeInteger(requestedWorkplaceId) || requestedWorkplaceId < 1) {
                     this.error = 'Selecciona una localidad autorizada.';
                     return;
                 }
-                this.weekAbortController?.abort();
+                this.periodAbortController?.abort();
                 const abortController = new AbortController();
-                this.weekAbortController = abortController;
+                this.periodAbortController = abortController;
+                const targetYear = requestedYear > 0 ? requestedYear : 1;
+                const targetNumber = requestedNumber > 0 ? requestedNumber : 1;
                 this.loading = true;
                 this.error = '';
                 try {
                     const response = await window.axios.post(this.root.dataset.dataUrl, {
-                        week_start: requestedWeek,
+                        period_year: targetYear,
+                        period_number: targetNumber,
+                        direction: requestedDirection,
                         workplace_id: requestedWorkplaceId,
                     }, { ...requestConfig(), signal: abortController.signal });
-                    if (requestSequence !== this.weekRequestSequence) return;
+                    if (requestSequence !== this.periodRequestSequence) return;
                     const result = response?.data;
-                    if (!result || result.success !== true || typeof result.html !== 'string') throw new Error('Respuesta semanal no válida.');
+                    if (!result || result.success !== true || typeof result.html !== 'string') throw new Error('Respuesta del periodo no válida.');
                     const parsed = new DOMParser().parseFromString(result.html, 'text/html');
                     const nextRoot = parsed.querySelector('#weekly-attendance-container');
                     const nextResults = parsed.querySelector('[data-weekly-results]');
                     const currentResults = this.root.querySelector('[data-weekly-results]');
+                    const nextYear = Number(nextRoot?.dataset.periodYear || 0);
+                    const nextNumber = Number(nextRoot?.dataset.periodNumber || 0);
                     if (!nextRoot || !nextResults || !currentResults
-                        || nextRoot.dataset.weekStart !== requestedWeek
+                        || !Number.isSafeInteger(nextYear) || nextYear < 1
+                        || !Number.isSafeInteger(nextNumber) || nextNumber < 1
+                        || (requestedDirection === '' && (nextYear !== targetYear || nextNumber !== targetNumber))
                         || Number(nextRoot.dataset.workplaceId) !== requestedWorkplaceId) {
-                        throw new Error('La respuesta semanal no corresponde a la semana y localidad solicitadas.');
+                        throw new Error('La respuesta no corresponde al periodo y estación solicitados.');
                     }
                     const currentTable = currentResults.querySelector('[data-weekly-attendance-table]');
                     const nextTable = nextResults.querySelector('[data-weekly-attendance-table]');
-                    const nextContext = nextRoot.querySelector('[data-weekly-context]');
-                    const currentContext = this.root.querySelector('[data-weekly-context]');
-                    if (!nextContext || !currentContext) throw new Error('La respuesta semanal no incluye su periodo visible.');
+                    const nextContext = nextRoot.querySelector('[data-period-context]');
+                    const currentContext = this.root.querySelector('[data-period-context]');
+                    const nextLabel = nextRoot.querySelector('[data-period-label]');
+                    const currentLabel = this.root.querySelector('[data-period-label]');
+                    if (!nextContext || !currentContext || !nextLabel || !currentLabel) throw new Error('La respuesta no incluye el periodo visible.');
+                    const nextStateMessage = nextRoot.querySelector('[data-period-state-message]');
+                    const currentStateMessage = this.root.querySelector('[data-period-state-message]');
+                    if (!nextStateMessage || !currentStateMessage) throw new Error('La respuesta no incluye el estado del periodo.');
                     if (currentTable && nextTable && window.jQuery?.fn?.DataTable
                         && window.jQuery.fn.DataTable.isDataTable(currentTable)) {
-                        updateDataTable(currentTable, nextTable);
+                        if (currentTable.tHead.rows[0].cells.length !== nextTable.tHead?.rows?.[0]?.cells?.length) {
+                            window.jQuery(currentTable).DataTable().destroy();
+                            currentResults.replaceWith(nextResults);
+                            if (!initializeTable(this.root)) throw new Error('No se pudo reinicializar la tabla del periodo.');
+                        } else {
+                            updateDataTable(currentTable, nextTable);
+                        }
                     } else if (!currentTable && nextTable) {
                         currentResults.replaceWith(nextResults);
                         const table = initializeTable(this.root);
-                        if (!table) throw new Error('No se pudo inicializar la tabla semanal.');
+                        if (!table) throw new Error('No se pudo inicializar la tabla del periodo.');
                     } else if (!currentTable || !nextTable) {
-                        throw new Error('La respuesta semanal no contiene una tabla consultable.');
+                        throw new Error('La respuesta del periodo no contiene una tabla consultable.');
                     }
                     currentContext.textContent = nextContext.textContent;
-                    this.weekStart = requestedWeek;
-                    this.weekInput = requestedWeek;
+                    currentLabel.textContent = nextLabel.textContent;
+                    currentStateMessage.replaceWith(nextStateMessage.cloneNode(true));
+                    const nextSummary = nextRoot.querySelector('[data-weekly-summary]');
+                    const currentSummary = this.root.querySelector('[data-weekly-summary]');
+                    if (nextSummary && currentSummary) {
+                        currentSummary.replaceWith(nextSummary.cloneNode(true));
+                    }
+                    this.periodYear = nextYear;
+                    this.periodNumber = nextNumber;
+                    this.periodType = nextRoot.dataset.periodType || '';
+                    this.periodStart = nextRoot.dataset.periodStart || '';
+                    this.periodEnd = nextRoot.dataset.periodEnd || '';
                     this.workplaceId = requestedWorkplaceId;
-                    this.root.dataset.weekStart = requestedWeek;
+                    this.root.dataset.periodYear = String(nextYear);
+                    this.root.dataset.periodNumber = String(nextNumber);
+                    this.root.dataset.periodType = this.periodType;
+                    this.root.dataset.periodStart = this.periodStart;
+                    this.root.dataset.periodEnd = this.periodEnd;
+                    this.root.dataset.todayLocal = nextRoot.dataset.todayLocal || '';
                     this.root.dataset.workplaceId = String(requestedWorkplaceId);
                     this.invalidateDetail();
                     this.filterWorker();
                     highlightCurrentDay(this.root);
+                    this.persistNavigationState();
                 } catch (error) {
-                    if (requestSequence !== this.weekRequestSequence || error?.code === 'ERR_CANCELED' || error?.name === 'AbortError') return;
-                    console.error('[AS01] No se pudo actualizar la asistencia semanal.', error);
-                    this.weekInput = this.weekStart;
-                    this.error = error?.response?.data?.message || 'No fue posible actualizar la semana. Se conserva la última consulta válida.';
+                    if (requestSequence !== this.periodRequestSequence || error?.code === 'ERR_CANCELED' || error?.name === 'AbortError') return;
+                    console.error('[PER-01] No se pudo actualizar la asistencia por periodo.', error);
+                    this.error = error?.response?.data?.message || 'No fue posible actualizar el periodo. Se conserva la última consulta válida.';
                     const attemptedWorkplaceId = options.workplaceId;
                     if (attemptedWorkplaceId && attemptedWorkplaceId !== this.workplaceId) this.restoreWorkplaceSelection();
                 } finally {
-                    if (requestSequence === this.weekRequestSequence) {
-                        this.weekAbortController = null;
+                    if (requestSequence === this.periodRequestSequence) {
+                        this.periodAbortController = null;
                         this.loading = false;
                     }
                 }
@@ -332,7 +412,8 @@
                 const requestContext = {
                     requestSequence,
                     workplaceId: this.workplaceId,
-                    weekStart: this.weekStart,
+                    periodYear: this.periodYear,
+                    periodNumber: this.periodNumber,
                     workerId,
                     date,
                 };
@@ -348,12 +429,14 @@
                 try {
                     const response = await window.axios.post(this.root.dataset.detailUrl, {
                         workplace_id: requestContext.workplaceId,
-                        week_start: requestContext.weekStart,
+                        period_year: requestContext.periodYear,
+                        period_number: requestContext.periodNumber,
                         worker_id: requestContext.workerId,
                         date: requestContext.date,
                     }, requestConfig());
                     if (requestSequence !== this.detailRequestSequence
-                        || requestContext.weekStart !== this.weekStart
+                        || requestContext.periodYear !== this.periodYear
+                        || requestContext.periodNumber !== this.periodNumber
                         || requestContext.workplaceId !== this.workplaceId) return;
                     const source = response?.data?.data;
                     if (response?.data?.success !== true || !source) throw new Error('No fue posible confirmar el detalle del día.');
@@ -365,7 +448,8 @@
                         || activeContext.requestSequence !== requestContext.requestSequence
                         || activeContext.workerId !== requestContext.workerId
                         || activeContext.workplaceId !== requestContext.workplaceId
-                        || activeContext.weekStart !== requestContext.weekStart
+                        || activeContext.periodYear !== requestContext.periodYear
+                        || activeContext.periodNumber !== requestContext.periodNumber
                         || activeContext.date !== requestContext.date) {
                         throw new Error('La respuesta no corresponde al colaborador, localidad y fecha seleccionados.');
                     }

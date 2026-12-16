@@ -19,12 +19,27 @@ use Throwable;
 /** Canonical M06 SQL reader and gated writer for administrative incidences. */
 final class ChecadorAdministrativeIncidenceSqlService
 {
+    /** All canonical incidence categories, including retired types preserved for historical reads and traceability. */
     public const CATEGORIES = [
         'VACATION',
         'PERMISSION',
         'DISABILITY',
         'AUTHORIZED_LATENESS',
         'AUTHORIZED_EARLY_DEPARTURE',
+        'OFFICIAL_MISSION',
+    ];
+
+    /** Active incidence categories available for new registrations. */
+    public const CREATABLE_CATEGORIES = [
+        'VACATION',
+        'PERMISSION',
+        'DISABILITY',
+        'AUTHORIZED_LATENESS',
+        'AUTHORIZED_EARLY_DEPARTURE',
+    ];
+
+    /** Retired categories blocked for new registrations while kept readable for historical integrity. */
+    public const RETIRED_CATEGORIES = [
         'OFFICIAL_MISSION',
     ];
 
@@ -35,6 +50,10 @@ final class ChecadorAdministrativeIncidenceSqlService
     private const STATUS_REJECTED = 'REJECTED';
     private const STATUS_CANCELLED = 'CANCELLED';
     private const DIRECT_CATEGORIES = ['AUTHORIZED_LATENESS', 'AUTHORIZED_EARLY_DEPARTURE'];
+    private const ACTIVE_RULE_TYPES = [
+        'AUTHORIZED_LATENESS', 'AUTHORIZED_EARLY_DEPARTURE', 'VACATION',
+        'PERMISSION', 'DISABILITY',
+    ];
     private const RULE_TYPES = [
         'AUTHORIZED_LATENESS', 'AUTHORIZED_EARLY_DEPARTURE', 'VACATION',
         'PERMISSION', 'DISABILITY', 'OFFICIAL_MISSION',
@@ -58,6 +77,10 @@ final class ChecadorAdministrativeIncidenceSqlService
     private $writerGate;
     /** @var callable():DateTimeImmutable */
     private $clock;
+    /** New AUTH-02 responsibility decisions are enabled only for runtime construction. */
+    private bool $versionedResponsibilityEnabled;
+    /** Presentation-only request-local decisions. Mutation methods never read this cache. */
+    private array $presentationAuthorizationCache = [];
     /** History append-only is an application rule; the owner accepted that the
      * shared default principal does not let MariaDB enforce it independently. */
     public function __construct(
@@ -71,6 +94,8 @@ final class ChecadorAdministrativeIncidenceSqlService
         ?callable $authorizeLifecycle = null,
         ?callable $writerGate = null
     ) {
+        $this->versionedResponsibilityEnabled = $authorizeCreate === null
+            && $authorizeRevision === null && $authorizeLifecycle === null;
         $this->authorizeRead = $authorizeRead ?? static fn(Usuario $actor, int $workplaceId): bool =>
             self::authenticatedActorMatches($actor)
             && (ChecadorAccessService::authorizeIncidenceRead($workplaceId)['allowed'] ?? false) === true;
@@ -250,16 +275,18 @@ final class ChecadorAdministrativeIncidenceSqlService
         if ($workplaceId < 1 || !self::isUuid($uuid)) return ['ok' => false, 'error' => 'invalid_request'];
         if (!(($this->authorizeRead)($actor, $workplaceId))) return ['ok' => false, 'error' => 'permission_denied'];
         try {
-            $master = Capsule::connection('default')->table('op_rh_v2_incidencias_maestro as m')
+            [$masterQuery, $evidenceSchemaState] = $this->scopedMasterQuery(Capsule::connection('default'), $workplaceId);
+            $master = $masterQuery
                 ->leftJoin('op_rh_personal as p', 'p.id', '=', 'm.id_personal')
                 ->where('m.uuid_incidencia', $uuid)
-                ->where('m.id_localidad', $workplaceId)
                 ->select([
-                    'm.id', 'm.uuid_incidencia', 'm.id_personal', 'm.id_localidad', 'm.id_estacion',
+                    'm.id', 'm.uuid_incidencia', 'm.id_personal', 'm.id_estacion',
                     'm.tipo_incidencia', 'm.alcance_incidencia', 'm.fecha_inicio_local', 'm.fecha_fin_local',
                     'm.estado_actual', 'm.revision_actual', 'm.creado_at_utc', 'm.actualizado_at_utc',
                     'p.nombre_completo', 'p.no_colaborador',
-                ])->first();
+                ])
+                ->selectRaw($this->canonicalWorkplaceSelect($evidenceSchemaState, $workplaceId))
+                ->first();
             if ($master === null) return ['ok' => false, 'error' => 'not_found'];
             $actorMeta = self::actorJoinSchemaMetadata();
             $hasPolicyProvenance = Capsule::schema('default')->hasColumn('op_rh_v2_incidencias_revisiones', 'id_politica_m11');
@@ -336,6 +363,25 @@ final class ChecadorAdministrativeIncidenceSqlService
         return ['ready' => true, 'reason' => 'ready'];
     }
 
+    /** Presentation-only capability check; each mutation still resolves again in its writer transaction. */
+    public function canWriteForContext(Usuario $actor, int $workplaceId, string $action, string $category): bool
+    {
+        $action = strtoupper($action);
+        $category = strtoupper($category);
+        $cacheKey = implode(':', [(int) ($actor->id ?? 0), $workplaceId, $action, $category]);
+        if (array_key_exists($cacheKey, $this->presentationAuthorizationCache)) return $this->presentationAuthorizationCache[$cacheKey];
+        $authorization = $this->resolveWriteAuthorization($action, $actor, $workplaceId, $category);
+        if (!($authorization['ok'] ?? false)) return $this->presentationAuthorizationCache[$cacheKey] = false;
+        if (($authorization['path'] ?? 'LEGACY') === 'NEW') return $this->presentationAuthorizationCache[$cacheKey] = true;
+        $allowed = match ($action) {
+            'CREATE' => (bool) (($this->authorizeCreate)($actor, $workplaceId)),
+            'CORRECT' => (bool) (($this->authorizeRevision)($actor, $workplaceId)),
+            'AUTHORIZE', 'REJECT', 'REVOKE', 'RESOLVE' => (bool) (($this->authorizeLifecycle)($actor, $workplaceId, strtolower($action))),
+            default => false,
+        };
+        return $this->presentationAuthorizationCache[$cacheKey] = $allowed;
+    }
+
     /** @return array{ok:bool,data?:array,error?:string} */
     public function create(
         Usuario $actor,
@@ -344,22 +390,28 @@ final class ChecadorAdministrativeIncidenceSqlService
         string $category,
         string $startDate,
         string $endDate,
-        string $reason,
+        ?string $reason,
         ?string $evidenceReference,
         string $idempotencyKey
     ): array {
-        if ($workplaceId < 1 || $workerId < 1 || !in_array($category, self::CATEGORIES, true)
+        if (in_array($category, self::RETIRED_CATEGORIES, true)) {
+            return ['ok' => false, 'error' => 'category_retired'];
+        }
+        if ($workplaceId < 1 || $workerId < 1 || !in_array($category, self::CREATABLE_CATEGORIES, true)
             || !self::isCivilDate($startDate) || !self::isCivilDate($endDate) || $endDate < $startDate
-            || trim($reason) === '' || mb_strlen($reason, 'UTF-8') > 5000
+            || !self::isValidMotive($reason)
             || ($evidenceReference !== null && mb_strlen($evidenceReference, 'UTF-8') > 100)
             || !preg_match('/\A[A-Za-z0-9._:-]{1,64}\z/D', $idempotencyKey)) {
             return ['ok' => false, 'error' => 'invalid_request'];
         }
-        if (!(($this->authorizeCreate)($actor, $workplaceId))) return ['ok' => false, 'error' => 'permission_denied'];
+        $authorization = $this->resolveWriteAuthorization('CREATE', $actor, $workplaceId, $category);
+        if (!($authorization['ok'] ?? false)) return ['ok' => false, 'error' => (string) ($authorization['error'] ?? 'permission_denied')];
+        if (($authorization['path'] ?? 'LEGACY') === 'LEGACY'
+            && !(($this->authorizeCreate)($actor, $workplaceId))) return ['ok' => false, 'error' => 'permission_denied'];
         $readiness = $this->writeReadiness();
         if (!$readiness['ready']) return ['ok' => false, 'error' => $readiness['reason']];
 
-        $reason = trim(str_replace(["\r\n", "\r"], "\n", $reason));
+        $reason = self::normalizeText((string) $reason);
         $evidenceReference = $evidenceReference === null || trim($evidenceReference) === '' ? null : trim($evidenceReference);
         $uuid = self::uuidV5ForIdempotencyKey($idempotencyKey);
         $policy = $this->policyForPeriod($workplaceId, $startDate, $endDate);
@@ -370,7 +422,8 @@ final class ChecadorAdministrativeIncidenceSqlService
             return ['ok' => false, 'error' => 'policy_unavailable'];
         }
         $initialStatus = $requiresDirection ? self::STATUS_PENDING : self::STATUS_ACTIVE;
-        $initialApprover = $requiresDirection ? null : (int) $actor->id;
+        // Direct activation is explicit policy behavior, not a fabricated approval.
+        $initialApprover = null;
         if (!(($this->workerCoversPeriod)($workerId, $workplaceId, $startDate, $endDate, (string) $policy['timezone']))) {
             return ['ok' => false, 'error' => 'worker_scope_unverified'];
         }
@@ -379,8 +432,9 @@ final class ChecadorAdministrativeIncidenceSqlService
         try {
             $created = $connection->transaction(function () use (
                 $connection, $actor, $workplaceId, $workerId, $category, $startDate, $endDate,
-                $reason, $evidenceReference, $uuid, $initialStatus, $initialApprover, $policy, $requiresDirection
+                $reason, $evidenceReference, $uuid, $initialStatus, $initialApprover, $policy, $requiresDirection, $authorization, $idempotencyKey
             ): array {
+                $this->revalidateWriteAuthorization($authorization, 'CREATE', $actor, $workplaceId, $category);
                 $locality = RhLocalidad::query()->whereKey($workplaceId)->lockForUpdate()->first();
                 if ($locality === null) throw new DomainException('workplace_not_found');
                 $worker = RhPersonal::query()->whereKey($workerId)->where('estado', 1)->lockForUpdate()->first();
@@ -416,7 +470,6 @@ final class ChecadorAdministrativeIncidenceSqlService
                     'uuid_incidencia' => $uuid,
                     'id_personal' => $workerId,
                     'id_estacion' => null,
-                    'id_localidad' => $workplaceId,
                     'tipo_incidencia' => $category,
                     'alcance_incidencia' => 'WORKER',
                     'fecha_inicio_local' => $startDate,
@@ -427,7 +480,15 @@ final class ChecadorAdministrativeIncidenceSqlService
                     'actualizado_at_utc' => $createdAt,
                 ]);
                 if ($masterId < 1) throw new DomainException('master_insert_failed');
-                Capsule::connection('default')->table('op_rh_v2_incidencias_revisiones')->insert([
+                $authorizationEvidenceId = null;
+                if (($authorization['path'] ?? 'LEGACY') === 'NEW') {
+                    $authorizationEvidenceId = $this->createOperationalEvidence(
+                        $connection, $authorization, 'CREATE', $workplaceId, (int) $policy['policy_id'],
+                        $category, (int) $masterId, null, 1, $idempotencyKey,
+                        null, !$requiresDirection
+                    );
+                }
+                $revisionPayload = [
                     'id_incidencia_maestro' => $masterId,
                     'revision_numero' => 1,
                     'estado_revision' => $initialStatus,
@@ -437,7 +498,14 @@ final class ChecadorAdministrativeIncidenceSqlService
                     'aprobado_por_usuario_id' => $initialApprover,
                     'id_politica_m11' => (int) $policy['policy_id'],
                     'creado_at_utc' => $createdAt,
-                ]);
+                ];
+                if ($authorizationEvidenceId !== null) {
+                    $revisionPayload['id_m06_responsibility_version'] = (int) $authorization['configuration_version_id'];
+                    $revisionPayload['modalidad_autorizacion_m06'] = !$requiresDirection ? 'DIRECT' : (string) $authorization['responsibility_mode'];
+                    $revisionPayload['id_m06_authorization_evidence'] = $authorizationEvidenceId;
+                }
+                $revisionId = (int) $connection->table('op_rh_v2_incidencias_revisiones')->insertGetId($revisionPayload);
+                if ($authorizationEvidenceId !== null) $this->linkOperationalEvidence($connection, $authorizationEvidenceId, null, $revisionId);
                 return ['uuid' => $uuid, 'replayed' => false];
             });
         } catch (DomainException $exception) {
@@ -445,7 +513,18 @@ final class ChecadorAdministrativeIncidenceSqlService
         } catch (Throwable) {
             // A concurrent replay can win the unique UUID index. Re-read and
             // compare the persisted original payload before calling it success.
-            $created = ['uuid' => $uuid, 'replayed' => true];
+            try {
+                $existing = Capsule::connection('default')->table('op_rh_v2_incidencias_maestro')->where('uuid_incidencia', $uuid)->first();
+                $revision = $existing === null ? null : Capsule::connection('default')->table('op_rh_v2_incidencias_revisiones')
+                    ->where('id_incidencia_maestro', (int) $existing->id)->where('revision_numero', 1)->first();
+                if ($existing === null || !self::sameCreatePayload(
+                    $existing, $revision, $actor, $workplaceId, $workerId, $category, $startDate, $endDate,
+                    $reason, $evidenceReference, $initialStatus, (int) $policy['policy_id']
+                )) return ['ok' => false, 'error' => 'sql_write_failed'];
+                $created = ['uuid' => $uuid, 'replayed' => true];
+            } catch (Throwable) {
+                return ['ok' => false, 'error' => 'sql_write_failed'];
+            }
         }
 
         $readback = $this->detail($actor, $workplaceId, (string) $created['uuid']);
@@ -466,7 +545,7 @@ final class ChecadorAdministrativeIncidenceSqlService
             || (int) ($first['created_by_user_id'] ?? 0) !== (int) $actor->id
             || (string) ($first['reason'] ?? '') !== $reason
             || ($first['evidence_reference'] ?? null) !== $evidenceReference
-            || (int) ($first['approved_by_user_id'] ?? 0) !== (int) ($initialApprover ?? 0)) {
+            || (int) ($first['approved_by_user_id'] ?? 0) !== 0) {
             return ['ok' => false, 'error' => 'readback_unconfirmed'];
         }
         return ['ok' => true, 'data' => ['incidence' => $data, 'replayed' => (bool) ($created['replayed'] ?? false)]];
@@ -478,27 +557,30 @@ final class ChecadorAdministrativeIncidenceSqlService
         int $workplaceId,
         string $uuid,
         int $expectedRevision,
-        string $reason,
+        ?string $reason,
         ?string $evidenceReference = null,
         ?string $startDate = null,
         ?string $endDate = null
     ): array {
-        $reason = self::normalizeText($reason);
+        $reason = self::normalizeText((string) ($reason ?? ''));
         $evidenceReference = self::normalizeOptionalText($evidenceReference);
         if ($workplaceId < 1 || !self::isUuid($uuid) || $expectedRevision < 1
-            || $reason === '' || mb_strlen($reason, 'UTF-8') > 5000
+            || !self::isValidMotive($reason)
             || ($evidenceReference !== null && mb_strlen($evidenceReference, 'UTF-8') > 100)
             || ($startDate !== null && !self::isCivilDate($startDate))
             || ($endDate !== null && !self::isCivilDate($endDate))) {
             return ['ok' => false, 'error' => 'invalid_request'];
         }
-        if (!(($this->authorizeRevision)($actor, $workplaceId))) return ['ok' => false, 'error' => 'permission_denied'];
+        $authorization = $this->resolveWriteAuthorization('CORRECT', $actor, $workplaceId, (string) ($this->readCategoryForUuid($uuid) ?? ''));
+        if (!($authorization['ok'] ?? false)) return ['ok' => false, 'error' => (string) ($authorization['error'] ?? 'permission_denied')];
+        if (($authorization['path'] ?? 'LEGACY') === 'LEGACY'
+            && !(($this->authorizeRevision)($actor, $workplaceId))) return ['ok' => false, 'error' => 'permission_denied'];
         $readiness = $this->writeReadiness();
         if (!$readiness['ready']) return ['ok' => false, 'error' => $readiness['reason']];
 
         return $this->appendPersistedRevision(
             $actor, $workplaceId, $uuid, $expectedRevision, null, $reason,
-            $evidenceReference, $startDate, $endDate
+            $evidenceReference, $startDate, $endDate, 'correct', null, $authorization
         );
     }
 
@@ -509,7 +591,7 @@ final class ChecadorAdministrativeIncidenceSqlService
         string $uuid,
         string $action,
         int $expectedRevision,
-        string $reason,
+        ?string $reason,
         ?string $evidenceReference = null
     ): array {
         $targets = [
@@ -518,21 +600,26 @@ final class ChecadorAdministrativeIncidenceSqlService
             'reject' => self::STATUS_REJECTED,
             'revoke' => self::STATUS_CANCELLED,
         ];
-        $reason = self::normalizeText($reason);
+        $reason = self::normalizeText((string) ($reason ?? ''));
         $evidenceReference = self::normalizeOptionalText($evidenceReference);
         $requiredReason = $action !== 'authorize';
         if ($workplaceId < 1 || !self::isUuid($uuid) || $expectedRevision < 1 || !isset($targets[$action])
-            || ($requiredReason && $reason === '') || mb_strlen($reason, 'UTF-8') > 5000
+            || ($requiredReason && !self::isValidMotive($reason))
+            || (!$requiredReason && ($reason !== '' && !self::isValidMotive($reason)))
             || ($evidenceReference !== null && mb_strlen($evidenceReference, 'UTF-8') > 100)) {
             return ['ok' => false, 'error' => 'invalid_request'];
         }
-        if (!(($this->authorizeLifecycle)($actor, $workplaceId, $action))) return ['ok' => false, 'error' => 'permission_denied'];
+        $category = (string) ($this->readCategoryForUuid($uuid) ?? '');
+        $authorization = $this->resolveWriteAuthorization(strtoupper($action), $actor, $workplaceId, $category);
+        if (!($authorization['ok'] ?? false)) return ['ok' => false, 'error' => (string) ($authorization['error'] ?? 'permission_denied')];
+        if (($authorization['path'] ?? 'LEGACY') === 'LEGACY'
+            && !(($this->authorizeLifecycle)($actor, $workplaceId, $action))) return ['ok' => false, 'error' => 'permission_denied'];
         $readiness = $this->writeReadiness();
         if (!$readiness['ready']) return ['ok' => false, 'error' => $readiness['reason']];
 
         return $this->appendPersistedRevision(
             $actor, $workplaceId, $uuid, $expectedRevision, $targets[$action],
-            $reason, $evidenceReference, null, null, $action
+            $reason, $evidenceReference, null, null, $action, null, $authorization
         );
     }
 
@@ -547,7 +634,9 @@ final class ChecadorAdministrativeIncidenceSqlService
         ?string $evidenceReference,
         ?string $startDate,
         ?string $endDate,
-        ?string $action = null
+        ?string $action = null,
+        ?string $idempotencyKey = null,
+        ?array $authorization = null
     ): array {
         $connection = Capsule::connection('default');
         $newRevision = $expectedRevision + 1;
@@ -555,12 +644,24 @@ final class ChecadorAdministrativeIncidenceSqlService
         try {
             $write = $connection->transaction(function () use (
                 $connection, $actor, $workplaceId, $uuid, $expectedRevision, $newRevision,
-                $targetStatus, $statusForRetry, $reason, $evidenceReference, $startDate, $endDate, $action
+                $targetStatus, $statusForRetry, $reason, $evidenceReference, $startDate, $endDate, $action,
+                $idempotencyKey, $authorization
             ): array {
-                $master = $connection->table('op_rh_v2_incidencias_maestro')
-                    ->where('uuid_incidencia', $uuid)->where('id_localidad', $workplaceId)
-                    ->lockForUpdate()->first();
+                if (is_array($authorization)) {
+                    $authAction = $action === null ? 'CORRECT' : strtoupper($action);
+                    if ($authAction !== 'RESOLVE') {
+                        $this->revalidateWriteAuthorization($authorization, $authAction, $actor, $workplaceId, (string) ($authorization['incidence_type'] ?? ''));
+                    } else {
+                        if (!(($this->authorizeLifecycle)($actor, $workplaceId, 'resolve'))) throw new DomainException('permission_denied');
+                    }
+                }
+                [$masterQuery] = $this->scopedMasterQuery($connection, $workplaceId);
+                $master = $masterQuery->where('m.uuid_incidencia', $uuid)
+                    ->select('m.*')->lockForUpdate()->first();
                 if ($master === null) throw new DomainException('incidence_not_found');
+            if ((string) $master->tipo_incidencia !== (string) ($authorization['incidence_type'] ?? $master->tipo_incidencia)) {
+                throw new DomainException('authorization_context_changed');
+            }
                 if ((int) ($actor->id ?? 0) < 1) throw new DomainException('unauthenticated');
                 $currentNumber = (int) $master->revision_actual;
                 $latest = $connection->table('op_rh_v2_incidencias_revisiones')
@@ -571,6 +672,7 @@ final class ChecadorAdministrativeIncidenceSqlService
                 }
                 $effectiveStart = $startDate ?? (string) $master->fecha_inicio_local;
                 $effectiveEnd = $endDate ?? (string) $master->fecha_fin_local;
+                $category = (string) $master->tipo_incidencia;
                 $nextStatus = $targetStatus ?? (string) $master->estado_actual;
                 $approvedBy = in_array($action, ['authorize', 'reject', 'revoke'], true) ? (int) $actor->id : null;
                 $policyId = $latest->id_politica_m11 === null ? null : (int) $latest->id_politica_m11;
@@ -602,21 +704,84 @@ final class ChecadorAdministrativeIncidenceSqlService
                 }
                 if ($policyId === null || $policyId < 1) throw new DomainException('historical_policy_unavailable');
                 $pinnedRules = $this->readPinnedPolicyRules($connection, $policyId, $workplaceId);
-                $requiresDirection = $pinnedRules[(string) $master->tipo_incidencia] ?? null;
+                $requiresDirection = $pinnedRules[$category] ?? null;
                 if (!is_bool($requiresDirection)) {
                     throw new DomainException($legacyPolicyResolved ? 'historical_policy_unavailable' : 'policy_unavailable');
                 }
                 // Pre-migration pending incidences must remain subject to Direction review,
                 // even when their original revision did not persist the M11 policy ID.
                 if ($legacyPolicyResolved) $requiresDirection = true;
+                $requestRevision = $latest;
+                if (in_array($action, ['authorize', 'reject'], true)
+                    && (string) $master->estado_actual === self::STATUS_RESOLVED) {
+                    $requestRevision = $connection->table('op_rh_v2_incidencias_revisiones')
+                        ->where('id_incidencia_maestro', (int) $master->id)
+                        ->where('revision_numero', '<', $currentNumber)
+                        ->where('estado_revision', self::STATUS_PENDING)
+                        ->orderByDesc('revision_numero')->lockForUpdate()->first();
+                    if ($requestRevision === null) throw new DomainException('request_provenance_unavailable');
+                }
+                if (in_array($action, ['authorize', 'reject'], true) && $currentNumber === $newRevision
+                    && in_array((string) $master->estado_actual, [self::STATUS_ACTIVE, self::STATUS_REJECTED], true)) {
+                    $requestRevision = null;
+                    $evidenceId = (int) ($latest->id_m06_authorization_evidence ?? 0);
+                    if ($evidenceId > 0) {
+                        $requestLink = $connection->table('op_rh_v2_m06_authorization_evidence_revisions')
+                            ->where('id_evidence', $evidenceId)->where('relacion', 'REQUEST')->first();
+                        if ($requestLink !== null) {
+                            $requestRevision = $connection->table('op_rh_v2_incidencias_revisiones')
+                                ->where('id', (int) $requestLink->id_incidencia_revision)
+                                ->where('id_incidencia_maestro', (int) $master->id)->lockForUpdate()->first();
+                        }
+                    }
+                    if ($requestRevision === null) {
+                        $requestRevision = $connection->table('op_rh_v2_incidencias_revisiones')
+                            ->where('id_incidencia_maestro', (int) $master->id)
+                            ->where('revision_numero', '<', $currentNumber)
+                            ->where('estado_revision', self::STATUS_PENDING)
+                            ->orderByDesc('revision_numero')->lockForUpdate()->first();
+                    }
+                    if ($requestRevision === null) throw new DomainException('request_provenance_unavailable');
+                }
+                if ($action === 'revoke' && $currentNumber === $newRevision && (string) $master->estado_actual === self::STATUS_CANCELLED) {
+                    $requestRevision = $connection->table('op_rh_v2_incidencias_revisiones')
+                        ->where('id_incidencia_maestro', (int) $master->id)
+                        ->where('revision_numero', '<', $currentNumber)
+                        ->where('estado_revision', self::STATUS_ACTIVE)
+                        ->orderByDesc('revision_numero')->lockForUpdate()->first();
+                    if ($requestRevision === null) throw new DomainException('request_provenance_unavailable');
+                }
+                $persistedReason = $reason;
+                if ($action === 'authorize') {
+                    $persistedReason = self::normalizeText((string) ($latest->motivo ?? ''));
+                    if ($requestRevision !== $latest) {
+                        $persistedReason = self::normalizeText((string) ($requestRevision->motivo ?? ''));
+                    }
+                    if (!self::isValidMotive($persistedReason)) throw new DomainException('request_motive_invalid');
+                }
+                if (in_array($action, ['reject', 'revoke'], true) && ($authorization['path'] ?? 'LEGACY') === 'NEW') {
+                    $persistedReason = self::normalizeText((string) ($requestRevision->motivo ?? ''));
+                    if (!self::isValidMotive($persistedReason)) throw new DomainException('request_motive_invalid');
+                }
+                $semanticReason = $reason;
+                if ($action === 'authorize'
+                    || (in_array($action, ['reject', 'revoke'], true) && ($authorization['path'] ?? 'LEGACY') === 'NEW')) {
+                    $semanticReason = $persistedReason;
+                }
                 if ($currentNumber === $newRevision && $this->matchesSemanticReplay(
-                    $master, $latest, $actor, $nextStatus, $reason, $evidenceReference,
+                    $master, $latest, $actor, $nextStatus, $semanticReason, $evidenceReference,
                     $effectiveStart, $effectiveEnd, $approvedBy
                 )) {
-                    return ['revision' => $newRevision, 'status' => $nextStatus, 'policy_id' => $policyId, 'replayed' => true];
+                    if (($authorization['path'] ?? 'LEGACY') === 'NEW' && in_array($action, ['authorize', 'reject', 'revoke'], true)) {
+                        $savedNote = $connection->table('op_rh_v2_m06_authorization_evidence')
+                            ->where('id', (int) ($latest->id_m06_authorization_evidence ?? 0))->value('nota_autorizacion');
+                        if ((string) ($savedNote ?? '') !== $reason) throw new DomainException('stale_revision_conflict');
+                    }
+                    return ['revision' => $newRevision, 'status' => $nextStatus, 'policy_id' => $policyId,
+                        'reason' => (string) ($latest->motivo ?? ''), 'replayed' => true];
                 }
                 if ($action === 'authorize'
-                    && (!$requiresDirection || (int) $latest->creado_por_usuario_id === (int) $actor->id
+                    && (!$requiresDirection || (int) $requestRevision->creado_por_usuario_id === (int) $actor->id
                         || !in_array((string) $master->estado_actual, [self::STATUS_PENDING, self::STATUS_RESOLVED], true))) {
                     throw new DomainException('invalid_lifecycle_transition');
                 }
@@ -626,6 +791,9 @@ final class ChecadorAdministrativeIncidenceSqlService
                 }
                 if ($action === 'revoke' && (string) $master->estado_actual !== self::STATUS_ACTIVE) {
                     throw new DomainException('invalid_lifecycle_transition');
+                }
+                if ($action === 'authorize' && ($authorization['path'] ?? 'LEGACY') === 'LEGACY' && $reason !== '') {
+                    throw new DomainException('authorization_note_unavailable');
                 }
 
                 if ($currentNumber !== $expectedRevision) throw new DomainException('stale_revision_conflict');
@@ -651,13 +819,13 @@ final class ChecadorAdministrativeIncidenceSqlService
                     if (!($periodPolicy['ok'] ?? false)) throw new DomainException((string) ($periodPolicy['error'] ?? 'policy_unavailable'));
                     $timezone = (string) $periodPolicy['timezone'];
                     $policyId = (int) $periodPolicy['policy_id'];
-                    $requiresDirection = $periodPolicy['rules'][(string) $master->tipo_incidencia] ?? null;
+                    $requiresDirection = $periodPolicy['rules'][$category] ?? null;
                     if (!is_bool($requiresDirection)
                         || (!$requiresDirection && !in_array((string) $master->tipo_incidencia, self::DIRECT_CATEGORIES, true))) {
                         throw new DomainException('policy_unavailable');
                     }
                     $nextStatus = $requiresDirection ? self::STATUS_PENDING : self::STATUS_ACTIVE;
-                    $approvedBy = $requiresDirection ? null : (int) $actor->id;
+                    $approvedBy = null;
                     if (!(($this->workerCoversPeriod)(
                         (int) $master->id_personal, $workplaceId, $effectiveStart, $effectiveEnd, $timezone
                     ))) throw new DomainException('worker_scope_unverified');
@@ -665,23 +833,67 @@ final class ChecadorAdministrativeIncidenceSqlService
 
                 if ($action === null) {
                     $nextStatus = $requiresDirection ? self::STATUS_PENDING : self::STATUS_ACTIVE;
-                    $approvedBy = $requiresDirection ? null : (int) $actor->id;
+                    $approvedBy = null;
+                }
+                if ($action === 'correct') {
+                    // A correction is a new request. It returns to review when
+                    // the pinned M11 policy requires independent authorization.
+                    $nextStatus = $requiresDirection ? self::STATUS_PENDING : self::STATUS_ACTIVE;
+                    $approvedBy = null;
+                }
+
+                if (in_array($action, ['authorize', 'reject', 'revoke'], true) && $authorization !== null
+                    && ($authorization['path'] ?? 'LEGACY') === 'NEW') {
+                    // The result revision's motivo remains the source request's motive.
+                    // Decision text is kept only in append-only M06 evidence.
+                    $persistedReason = self::normalizeText((string) ($requestRevision->motivo ?? ''));
+                    if (!self::isValidMotive($persistedReason)) throw new DomainException('request_motive_invalid');
                 }
 
                 $createdAt = ($this->clock)()->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
-                $connection->table('op_rh_v2_incidencias_revisiones')->insert([
+                $authorizationEvidenceId = null;
+                $evidenceAction = null;
+                $directRevision = in_array($action, [null, 'correct'], true) && !$requiresDirection;
+                if (is_array($authorization) && ($authorization['path'] ?? 'LEGACY') === 'NEW') {
+                    $evidenceAction = match ($action) {
+                        null, 'correct' => 'REVISE', 'authorize' => 'APPROVE', 'reject' => 'REJECT', 'revoke' => 'REVOKE',
+                        default => throw new DomainException('unsupported_new_model_action'),
+                    };
+                    $authorizationEvidenceId = $this->createOperationalEvidence(
+                        $connection, $authorization, $evidenceAction, $workplaceId, $policyId, $category,
+                        (int) $master->id,
+                        in_array($evidenceAction, ['APPROVE', 'REJECT', 'REVOKE'], true) ? (int) $requestRevision->id : null,
+                        $newRevision,
+                        $idempotencyKey ?? ('m06:' . $master->id . ':' . $newRevision),
+                        in_array($evidenceAction, ['APPROVE', 'REJECT', 'REVOKE'], true) ? $reason : null,
+                        $directRevision
+                    );
+                }
+                $revisionPayload = [
                     'id_incidencia_maestro' => (int) $master->id,
                     'revision_numero' => $newRevision,
                     'estado_revision' => $nextStatus,
-                    'motivo' => $reason === '' ? null : $reason,
+                    'motivo' => $persistedReason === '' ? null : $persistedReason,
                     'folio_evidencia' => $evidenceReference,
                     'creado_por_usuario_id' => (int) $actor->id,
                     'aprobado_por_usuario_id' => $approvedBy,
                     'id_politica_m11' => $policyId,
                     'creado_at_utc' => $createdAt,
-                ]);
+                ];
+                if ($authorizationEvidenceId !== null) {
+                    $revisionPayload['id_m06_responsibility_version'] = (int) $authorization['configuration_version_id'];
+                    $revisionPayload['modalidad_autorizacion_m06'] = $directRevision
+                        ? 'DIRECT' : (string) $authorization['responsibility_mode'];
+                    $revisionPayload['id_m06_authorization_evidence'] = $authorizationEvidenceId;
+                }
+                $revisionId = (int) $connection->table('op_rh_v2_incidencias_revisiones')->insertGetId($revisionPayload);
+                if ($authorizationEvidenceId !== null) {
+                    $requestRevisionId = in_array($evidenceAction, ['APPROVE', 'REJECT', 'REVOKE'], true)
+                        ? (int) $requestRevision->id : null;
+                    $this->linkOperationalEvidence($connection, $authorizationEvidenceId, $requestRevisionId, $revisionId);
+                }
                 $updated = $connection->table('op_rh_v2_incidencias_maestro')
-                    ->where('id', (int) $master->id)->where('id_localidad', $workplaceId)
+                    ->where('id', (int) $master->id)
                     ->where('revision_actual', $expectedRevision)
                     ->update([
                         'fecha_inicio_local' => $effectiveStart,
@@ -691,7 +903,8 @@ final class ChecadorAdministrativeIncidenceSqlService
                         'actualizado_at_utc' => $createdAt,
                     ]);
                 if ($updated !== 1) throw new DomainException('stale_revision_conflict');
-                return ['revision' => $newRevision, 'status' => $nextStatus, 'policy_id' => $policyId, 'replayed' => false];
+                return ['revision' => $newRevision, 'status' => $nextStatus, 'policy_id' => $policyId,
+                    'reason' => $persistedReason, 'replayed' => false];
             });
         } catch (DomainException $exception) {
             return ['ok' => false, 'error' => $exception->getMessage()];
@@ -715,7 +928,7 @@ final class ChecadorAdministrativeIncidenceSqlService
             || (string) ($latestRead['status'] ?? '') !== $target
             || (int) ($latestRead['policy_id'] ?? 0) !== (int) ($write['policy_id'] ?? 0)
             || (int) ($latestRead['created_by_user_id'] ?? 0) !== (int) $actor->id
-            || (string) ($latestRead['reason'] ?? '') !== $reason
+            || (string) ($latestRead['reason'] ?? '') !== (string) ($write['reason'] ?? $reason)
             || ($latestRead['evidence_reference'] ?? null) !== $evidenceReference
             || (in_array($action, ['authorize', 'reject', 'revoke'], true)
                 && (int) ($latestRead['approved_by_user_id'] ?? 0) !== (int) $actor->id)) {
@@ -766,6 +979,177 @@ final class ChecadorAdministrativeIncidenceSqlService
         return trim(str_replace(["\r\n", "\r"], "\n", $value));
     }
 
+    private static function isValidMotive(?string $value): bool
+    {
+        if ($value === null) return false;
+        $normalized = self::normalizeText($value);
+        return $normalized !== '' && strlen($normalized) <= 2000 && preg_match('//u', $normalized) === 1;
+    }
+
+    /** Resolve the additive responsibility contract; legacy localities retain the prior M06 ACL path. */
+    private function resolveWriteAuthorization(string $action, Usuario $actor, int $workplaceId, string $category): array
+    {
+        if (!$this->versionedResponsibilityEnabled) return ['ok' => true, 'path' => 'LEGACY'];
+        try {
+            $decision = (new ChecadorStationIncidenceResponsibilityResolver())->resolve($action, $workplaceId, $category);
+        } catch (Throwable) {
+            return ['ok' => false, 'error' => 'authorization_unavailable'];
+        }
+        if (($decision['decision'] ?? '') !== 'ALLOW') return ['ok' => false, 'error' => 'permission_denied'];
+        $path = (string) ($decision['path'] ?? '');
+        if ($path === 'LEGACY') return ['ok' => true, 'path' => 'LEGACY', 'decision' => $decision];
+        if ($path !== 'NEW' || (int) ($decision['actor_id'] ?? 0) !== (int) ($actor->id ?? 0)
+            || (int) ($decision['locality_id'] ?? 0) !== $workplaceId) {
+            return ['ok' => false, 'error' => 'authorization_unavailable'];
+        }
+        return ['ok' => true, 'path' => 'NEW'] + $decision;
+    }
+
+    /** Recheck the same action inside the M06 transaction before appending anything. */
+    private function revalidateWriteAuthorization(array $authorization, string $action, Usuario $actor, int $workplaceId, string $category): void
+    {
+        $path = (string) ($authorization['path'] ?? 'LEGACY');
+        if ($path === 'NEW') {
+            $decision = (new ChecadorStationIncidenceResponsibilityResolver())
+                ->revalidateInCurrentTransaction($action, [$workplaceId], $category);
+            if (($decision['decision'] ?? '') !== 'ALLOW' || ($decision['path'] ?? '') !== 'NEW'
+                || (int) ($decision['actor_id'] ?? 0) !== (int) ($actor->id ?? 0)
+                || (int) ($decision['locality_id'] ?? 0) !== $workplaceId
+                || (int) ($decision['configuration_version_id'] ?? 0) !== (int) ($authorization['configuration_version_id'] ?? 0)
+                || (int) ($decision['permission_grant_id'] ?? 0) !== (int) ($authorization['permission_grant_id'] ?? 0)
+                || (int) ($decision['position_id'] ?? 0) !== (int) ($authorization['position_id'] ?? 0)
+                || (string) ($decision['responsibility_mode'] ?? '') !== (string) ($authorization['responsibility_mode'] ?? '')) {
+                throw new DomainException('authorization_changed_retry');
+            }
+            return;
+        }
+        $allowed = match ($action) {
+            'CREATE' => (bool) (($this->authorizeCreate)($actor, $workplaceId)),
+            'CORRECT' => (bool) (($this->authorizeRevision)($actor, $workplaceId)),
+            'AUTHORIZE', 'REJECT', 'REVOKE', 'RESOLVE' => (bool) (($this->authorizeLifecycle)($actor, $workplaceId, strtolower($action))),
+            default => false,
+        };
+        if (!$allowed) throw new DomainException('permission_denied');
+    }
+
+    private function readCategoryForUuid(string $uuid): ?string
+    {
+        try {
+            $row = Capsule::connection('default')->table('op_rh_v2_incidencias_maestro')
+                ->where('uuid_incidencia', $uuid)->first(['tipo_incidencia']);
+            $category = strtoupper(trim((string) ($row->tipo_incidencia ?? '')));
+            return in_array($category, self::CATEGORIES, true) ? $category : null;
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
+    /** Insert the immutable AUTH-02B evidence row before inserting its result revision. */
+    private function createOperationalEvidence(
+        $connection,
+        array $authorization,
+        string $action,
+        int $workplaceId,
+        int $policyId,
+        string $category,
+        int $masterId,
+        ?int $requestRevisionId,
+        int $resultRevisionNumber,
+        string $idempotencyKey,
+        ?string $note,
+        bool $direct
+    ): int {
+        $decision = $authorization;
+        $actorId = (int) ($decision['actor_id'] ?? 0);
+        $positionId = (int) ($decision['position_id'] ?? 0);
+        $versionId = (int) ($decision['configuration_version_id'] ?? 0);
+        $grantId = (int) ($decision['permission_grant_id'] ?? 0);
+        $permissionKey = (string) ($decision['capability'] ?? '');
+        $principalType = (string) ($decision['permission_source'] ?? '');
+        $principalId = (int) ($decision['permission_principal_id'] ?? 0);
+        if ($actorId < 1 || $positionId < 1 || $versionId < 1 || $grantId < 1
+            || $permissionKey === '' || !in_array($principalType, ['USER', 'POSITION'], true) || $principalId < 1
+            || $policyId < 1 || $workplaceId < 1 || !in_array($action, ['CREATE', 'REVISE', 'APPROVE', 'REJECT', 'REVOKE'], true)) {
+            throw new DomainException('authorization_evidence_unavailable');
+        }
+        $grant = $connection->table('op_rh_v2_permission_grants')->where('id', $grantId)->lockForUpdate()->first();
+        if ($grant === null || (string) $grant->permission_key !== $permissionKey
+            || (string) $grant->principal_type !== $principalType || (int) $grant->principal_id !== $principalId
+            || (int) $grant->active !== 1 || (int) $grant->granted !== 1) {
+            throw new DomainException('authorization_evidence_unavailable');
+        }
+        $scopeDecision = ChecadorAccessService::authorize($workplaceId);
+        $scopeIds = [];
+        foreach (is_array($scopeDecision['workplaces'] ?? null) ? $scopeDecision['workplaces'] : [] as $item) {
+            if (is_array($item) && (int) ($item['id'] ?? 0) > 0) $scopeIds[] = (int) $item['id'];
+        }
+        $scopeIds = array_values(array_unique($scopeIds));
+        sort($scopeIds, SORT_NUMERIC);
+        if (empty($scopeDecision['allowed']) || !in_array($workplaceId, $scopeIds, true)) {
+            throw new DomainException('authorization_scope_changed');
+        }
+        $grantSnapshot = (array) $grant;
+        unset($grantSnapshot['secret'], $grantSnapshot['token'], $grantSnapshot['password']);
+        ksort($grantSnapshot);
+        $grantJson = json_encode($grantSnapshot, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        $scopeJson = json_encode([
+            'workplace_id' => $workplaceId,
+            'authorized_locality_ids' => $scopeIds,
+            'responsibility_path' => 'NEW',
+            'responsibility_version_id' => $versionId,
+            'actor_user_id' => $actorId,
+            'actor_position_id' => $positionId,
+        ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        $modality = $direct ? 'DIRECT' : (string) ($decision['responsibility_mode'] ?? '');
+        if (!in_array($modality, ['POSITION', 'USER', 'POSITION_AND_USER', 'DIRECT'], true)) {
+            throw new DomainException('authorization_evidence_unavailable');
+        }
+        $note = $note === null || trim($note) === '' ? null : self::normalizeText($note);
+        $now = ($this->clock)()->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s.u');
+        $idempotencyHash = hash('sha256', implode('|', [
+            'AUTH03', $workplaceId, $masterId, $action, $actorId,
+            $requestRevisionId ?? 0, $resultRevisionNumber, $idempotencyKey,
+        ]));
+        $payload = [
+            'id_localidad' => $workplaceId,
+            'id_version_responsabilidad' => $versionId,
+            'id_politica_m11' => $policyId,
+            'accion' => $action,
+            'tipo_incidencia' => $category,
+            'modalidad' => $modality,
+            'actor_usuario_id' => $actorId,
+            'puesto_actor_id' => $positionId,
+            'permission_key' => $permissionKey,
+            'permission_grant_id' => $grantId,
+            'permission_decision' => 'ALLOW',
+            'permission_grant_snapshot_json' => $grantJson,
+            'alcance_snapshot_json' => $scopeJson,
+            'nota_autorizacion' => $note,
+            'idempotency_key_hash' => $idempotencyHash,
+            'created_at_utc' => $now,
+        ];
+        $canonical = json_encode($payload + [
+            'request_revision_id' => $requestRevisionId,
+            'result_revision_number' => $resultRevisionNumber,
+            'incidence_master_id' => $masterId,
+        ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        $payload['evidence_sha256'] = hash('sha256', $canonical);
+        return (int) $connection->table('op_rh_v2_m06_authorization_evidence')->insertGetId($payload);
+    }
+
+    private function linkOperationalEvidence($connection, int $evidenceId, ?int $requestRevisionId, int $resultRevisionId): void
+    {
+        if ($evidenceId < 1 || $resultRevisionId < 1) throw new DomainException('authorization_evidence_unavailable');
+        if ($requestRevisionId !== null) {
+            $connection->table('op_rh_v2_m06_authorization_evidence_revisions')->insert([
+                'id_evidence' => $evidenceId, 'id_incidencia_revision' => $requestRevisionId, 'relacion' => 'REQUEST',
+            ]);
+        }
+        $connection->table('op_rh_v2_m06_authorization_evidence_revisions')->insert([
+            'id_evidence' => $evidenceId, 'id_incidencia_revision' => $resultRevisionId, 'relacion' => 'RESULT',
+        ]);
+    }
+
     private static function normalizeOptionalText(?string $value): ?string
     {
         if ($value === null) return null;
@@ -795,7 +1179,7 @@ final class ChecadorAdministrativeIncidenceSqlService
             $schema = Capsule::schema('default');
             $required = [
                 'op_rh_v2_incidencias_maestro' => [
-                    'id', 'uuid_incidencia', 'id_personal', 'id_estacion', 'id_localidad', 'tipo_incidencia',
+                    'id', 'uuid_incidencia', 'id_personal', 'id_estacion', 'tipo_incidencia',
                     'alcance_incidencia', 'fecha_inicio_local', 'fecha_fin_local', 'estado_actual', 'revision_actual',
                     'creado_at_utc', 'actualizado_at_utc',
                 ],
@@ -807,6 +1191,7 @@ final class ChecadorAdministrativeIncidenceSqlService
             foreach ($required as $table => $columns) {
                 foreach ($columns as $column) if (!$schema->hasColumn($table, $column)) return false;
             }
+            if ($this->m06EvidenceSchemaState() < 0) return false;
             if (!$schema->hasColumn('op_rh_v2_attendance_policy_versions', 'incidence_authorization_rules_json')) return false;
             $nullableColumns = $connection->select(
                 "SELECT TABLE_NAME, COLUMN_NAME, IS_NULLABLE FROM information_schema.COLUMNS "
@@ -964,8 +1349,15 @@ final class ChecadorAdministrativeIncidenceSqlService
 
     private static function isCanonicalAuthorizationRules(mixed $rules): bool
     {
-        if (!is_array($rules) || array_is_list($rules) || count($rules) !== count(self::RULE_TYPES)) return false;
-        foreach (self::RULE_TYPES as $type) if (!array_key_exists($type, $rules) || !is_bool($rules[$type])) return false;
+        if (!is_array($rules) || array_is_list($rules)) return false;
+        $count = count($rules);
+        if ($count !== count(self::ACTIVE_RULE_TYPES) && $count !== count(self::RULE_TYPES)) return false;
+        foreach (self::ACTIVE_RULE_TYPES as $type) {
+            if (!array_key_exists($type, $rules) || !is_bool($rules[$type])) return false;
+        }
+        foreach ($rules as $type => $value) {
+            if (!in_array($type, self::RULE_TYPES, true) || !is_bool($value)) return false;
+        }
         return true;
     }
 
@@ -1061,21 +1453,34 @@ final class ChecadorAdministrativeIncidenceSqlService
         }
     }
 
+    /** Lightweight read-only check for whether a station has historical records of a given category. */
+    public function hasHistoricalCategory(int $workplaceId, string $category): bool
+    {
+        if ($workplaceId < 1 || !in_array($category, self::CATEGORIES, true)) {
+            return false;
+        }
+        try {
+            [$query] = $this->scopedMasterQuery(Capsule::connection('default'), $workplaceId);
+            return $query->where('m.tipo_incidencia', $category)->exists();
+        } catch (Throwable) {
+            return false;
+        }
+    }
+
     private function baseListQuery(int $workplaceId, array $filters): mixed
     {
-        $query = Capsule::connection('default')->table('op_rh_v2_incidencias_maestro as m')
-            ->leftJoin('op_rh_v2_incidencias_revisiones as r', static function ($join): void {
-                $join->on('r.id_incidencia_maestro', '=', 'm.id')->on('r.revision_numero', '=', 'm.revision_actual');
-            })
+        [$query, $evidenceSchemaState] = $this->scopedMasterQuery(Capsule::connection('default'), $workplaceId);
+        $query
             ->leftJoin('op_rh_personal as p', 'p.id', '=', 'm.id_personal')
-            ->where('m.id_localidad', $workplaceId)
             ->select([
-                'm.uuid_incidencia', 'm.id_personal', 'm.id_localidad', 'm.tipo_incidencia', 'm.alcance_incidencia',
+                'm.uuid_incidencia', 'm.id_personal', 'm.tipo_incidencia', 'm.alcance_incidencia',
                 'm.fecha_inicio_local', 'm.fecha_fin_local', 'm.estado_actual', 'm.revision_actual',
                 'm.id as _master_id', 'm.creado_at_utc', 'p.nombre_completo', 'p.no_colaborador', 'r.motivo', 'r.folio_evidencia',
                 'r.creado_por_usuario_id', 'r.creado_at_utc as revision_creado_at_utc',
-            ]);
+            ])
+            ->selectRaw($this->canonicalWorkplaceSelect($evidenceSchemaState, $workplaceId));
         if ($filters['worker_id'] !== null) $query->where('m.id_personal', $filters['worker_id']);
+        if ($filters['worker_ids'] !== []) $query->whereIn('m.id_personal', $filters['worker_ids']);
         if ($filters['category'] !== null) $query->where('m.tipo_incidencia', $filters['category']);
         if ($filters['status'] !== null) $query->where('m.estado_actual', $filters['status']);
         if ($filters['start_date'] !== null) $query->where('m.fecha_fin_local', '>=', $filters['start_date']);
@@ -1086,7 +1491,8 @@ final class ChecadorAdministrativeIncidenceSqlService
             $categoryLabels = [
                 'VACATION' => 'Vacaciones', 'PERMISSION' => 'Permiso', 'DISABILITY' => 'Incapacidad',
                 'AUTHORIZED_LATENESS' => 'Retardo autorizado',
-                'AUTHORIZED_EARLY_DEPARTURE' => 'Salida anticipada autorizada', 'OFFICIAL_MISSION' => 'Misión oficial',
+                'AUTHORIZED_EARLY_DEPARTURE' => 'Salida anticipada autorizada',
+                'OFFICIAL_MISSION' => 'Comisión oficial Misión oficial',
             ];
             $statusLabels = [
                 'PENDING_APPROVAL' => 'Pendiente de autorización',
@@ -1111,6 +1517,183 @@ final class ChecadorAdministrativeIncidenceSqlService
             });
         }
         return $query;
+    }
+
+    /**
+     * Scope M06 rows using persisted canonical workplace provenance. AUTH-02
+     * evidence is authoritative when linked; otherwise the pinned M11 policy
+     * supplies the locality. The master table has no id_localidad column, and
+     * optional id_estacion is never treated as a substitute for locality.
+     * @return array{0:mixed,1:int}
+     */
+    private function scopedMasterQuery(mixed $connection, int $workplaceId): array
+    {
+        if ($workplaceId < 1) throw new DomainException('invalid_workplace_scope');
+        $evidenceState = $this->m06EvidenceSchemaState();
+        if ($evidenceState < 0) throw new DomainException('authorization_evidence_schema_unavailable');
+        $legacyMasterIds = $this->legacyScopeCandidateMasterIds($connection, $workplaceId, $evidenceState);
+
+        $query = $connection->table('op_rh_v2_incidencias_maestro as m')
+            ->join('op_rh_v2_incidencias_revisiones as r', static function ($join): void {
+                $join->on('r.id_incidencia_maestro', '=', 'm.id')->on('r.revision_numero', '=', 'm.revision_actual');
+            })
+            ->leftJoin('op_rh_v2_attendance_policy_versions as policy', 'policy.id', '=', 'r.id_politica_m11');
+        if ($evidenceState === 1) {
+            $query->leftJoin('op_rh_v2_m06_authorization_evidence as evidence', 'evidence.id', '=', 'r.id_m06_authorization_evidence')
+                ->where(static function ($scope) use ($workplaceId, $legacyMasterIds): void {
+                    $scope->where(static function ($verifiedEvidence) use ($workplaceId): void {
+                        $verifiedEvidence->whereNotNull('r.id_m06_authorization_evidence')
+                            ->where('evidence.id_localidad', $workplaceId)
+                            ->where(static function ($policyScope) use ($workplaceId): void {
+                                $policyScope->whereNull('policy.id')->orWhere('policy.workplace_id', $workplaceId);
+                            });
+                    })->orWhere(static function ($legacyPolicy) use ($workplaceId): void {
+                        $legacyPolicy->whereNull('r.id_m06_authorization_evidence')
+                            ->where('policy.workplace_id', $workplaceId);
+                    });
+                    if ($legacyMasterIds !== []) {
+                        $scope->orWhere(static function ($legacyUnpinned) use ($legacyMasterIds): void {
+                            $legacyUnpinned->whereNull('r.id_m06_authorization_evidence')
+                                ->whereNull('policy.id')->whereIn('m.id', $legacyMasterIds);
+                        });
+                    }
+                });
+        } else {
+            $query->where(static function ($scope) use ($workplaceId, $legacyMasterIds): void {
+                $scope->where('policy.workplace_id', $workplaceId);
+                if ($legacyMasterIds !== []) {
+                    $scope->orWhere(static function ($legacyUnpinned) use ($legacyMasterIds): void {
+                        $legacyUnpinned->whereNull('policy.id')->whereIn('m.id', $legacyMasterIds);
+                    });
+                }
+            });
+        }
+        return [$query, $evidenceState];
+    }
+
+    private function canonicalWorkplaceSelect(int $evidenceSchemaState, int $workplaceId): string
+    {
+        if ($workplaceId < 1) throw new DomainException('invalid_workplace_scope');
+        return $evidenceSchemaState === 1
+            ? 'COALESCE(evidence.id_localidad, policy.workplace_id, ' . $workplaceId . ') AS id_localidad'
+            : 'COALESCE(policy.workplace_id, ' . $workplaceId . ') AS id_localidad';
+    }
+
+    /** Resolve pre-AUTH-02 NULL-policy rows only from historical membership and timezone authority. */
+    private function legacyScopeCandidateMasterIds(mixed $connection, int $workplaceId, int $evidenceSchemaState): array
+    {
+        try {
+            $query = $connection->table('op_rh_v2_incidencias_maestro as m')
+                ->join('op_rh_v2_incidencias_revisiones as r', static function ($join): void {
+                    $join->on('r.id_incidencia_maestro', '=', 'm.id')->on('r.revision_numero', '=', 'm.revision_actual');
+                })
+                ->whereNull('r.id_politica_m11');
+            if ($evidenceSchemaState === 1) $query->whereNull('r.id_m06_authorization_evidence');
+            $rows = $query->get([
+                'm.id', 'm.id_personal', 'm.fecha_inicio_local', 'm.fecha_fin_local', 'm.creado_at_utc',
+            ]);
+            $ids = [];
+            foreach ($rows as $row) {
+                $masterId = (int) ($row->id ?? 0);
+                $workerId = (int) ($row->id_personal ?? 0);
+                $startDate = (string) ($row->fecha_inicio_local ?? '');
+                $endDate = (string) ($row->fecha_fin_local ?? '');
+                $createdAt = $this->parseUtcDatabaseInstant((string) ($row->creado_at_utc ?? ''));
+                if ($masterId < 1 || $workerId < 1 || !self::isCivilDate($startDate) || !self::isCivilDate($endDate)
+                    || $endDate < $startDate || $createdAt === null) continue;
+                if ($this->workerHadSingleHistoricalWorkplace($workerId, $workplaceId, $startDate, $endDate, $createdAt)) {
+                    $ids[] = $masterId;
+                }
+            }
+            sort($ids, SORT_NUMERIC);
+            return $ids;
+        } catch (Throwable) {
+            return [];
+        }
+    }
+
+    private function workerHadSingleHistoricalWorkplace(
+        int $workerId,
+        int $workplaceId,
+        string $startDate,
+        string $endDate,
+        DateTimeImmutable $recordedAt
+    ): bool {
+        try {
+            $startPolicy = ($this->readPolicy)($workplaceId, $startDate);
+            $endPolicy = $startDate === $endDate ? $startPolicy : ($this->readPolicy)($workplaceId, $endDate);
+            $timezone = trim((string) ($startPolicy['data']['timezone_id'] ?? ''));
+            if (!ChecadorOperationalPeriod::isIanaTimezone($timezone)
+                || $timezone !== trim((string) ($endPolicy['data']['timezone_id'] ?? ''))) return false;
+
+            $zone = new DateTimeZone($timezone);
+            $rangeStart = (new DateTimeImmutable($startDate . ' 00:00:00', $zone))->setTimezone(new DateTimeZone('UTC'));
+            $rangeEnd = (new DateTimeImmutable($endDate . ' 00:00:00', $zone))->modify('+1 day')
+                ->setTimezone(new DateTimeZone('UTC'));
+            $recordedAtUtc = $recordedAt->setTimezone(new DateTimeZone('UTC'));
+            $versions = RhPersonalLocalidadVersion::query()->where('worker_id', $workerId)
+                ->where('recorded_at_utc', '<=', $recordedAtUtc->format('Y-m-d H:i:s.u'))
+                ->orderBy('id')->get(['valid_from_utc', 'valid_to_utc']);
+            $points = [$rangeStart->format('Y-m-d\TH:i:s.u\Z') => $rangeStart];
+            foreach ($versions as $version) {
+                foreach ([$version->valid_from_utc, $version->valid_to_utc] as $raw) {
+                    if ($raw === null) continue;
+                    $boundary = $this->parseUtcDatabaseInstant((string) $raw);
+                    if ($boundary !== null && $boundary > $rangeStart && $boundary < $rangeEnd) {
+                        $points[$boundary->format('Y-m-d\TH:i:s.u\Z')] = $boundary;
+                    }
+                }
+            }
+            ksort($points, SORT_STRING);
+            $effectiveInstants = array_keys($points);
+            $resolved = (new WorkerWorkplaceAssignmentResolver($this->clock))->resolveAssignmentsForInstants(
+                $workerId, $effectiveInstants, $recordedAtUtc->format('Y-m-d\TH:i:s.u\Z')
+            );
+            if (count($resolved) !== count($effectiveInstants)) return false;
+            foreach ($resolved as $assignment) {
+                if (($assignment['status'] ?? '') !== 'RESOLVED_SINGLE'
+                    || (int) ($assignment['assignments'][0]['workplace_id'] ?? 0) !== $workplaceId) return false;
+            }
+            return true;
+        } catch (Throwable) {
+            return false;
+        }
+    }
+
+    private function parseUtcDatabaseInstant(string $value): ?DateTimeImmutable
+    {
+        if (!preg_match('/\A(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})(?:\.(\d{1,6}))?\z/D', $value, $parts)) return null;
+        $format = isset($parts[3]) ? '!Y-m-d H:i:s.u' : '!Y-m-d H:i:s';
+        $normalized = $parts[1] . ' ' . $parts[2] . (isset($parts[3]) ? '.' . str_pad($parts[3], 6, '0') : '');
+        $parsed = DateTimeImmutable::createFromFormat($format, $normalized, new DateTimeZone('UTC'));
+        $errors = DateTimeImmutable::getLastErrors();
+        return $parsed && ($errors === false || (($errors['warning_count'] ?? 0) === 0 && ($errors['error_count'] ?? 0) === 0))
+            && $parsed->format(isset($parts[3]) ? 'Y-m-d H:i:s.u' : 'Y-m-d H:i:s') === $normalized ? $parsed : null;
+    }
+
+    /** Return 0 for pre-AUTH-02 schema, 1 for locality evidence, -1 for partial schema. */
+    private function m06EvidenceSchemaState(): int
+    {
+        try {
+            $schema = Capsule::schema('default');
+            $tableExists = $schema->hasTable('op_rh_v2_m06_authorization_evidence');
+            $revisionColumns = [
+                'id_m06_responsibility_version', 'modalidad_autorizacion_m06', 'id_m06_authorization_evidence',
+            ];
+            $present = 0;
+            foreach ($revisionColumns as $column) {
+                if ($schema->hasColumn('op_rh_v2_incidencias_revisiones', $column)) $present++;
+            }
+            if (!$tableExists && $present === 0) return 0;
+            if (!$tableExists || $present !== count($revisionColumns)
+                || !$schema->hasColumn('op_rh_v2_m06_authorization_evidence', 'id')
+                || !$schema->hasColumn('op_rh_v2_m06_authorization_evidence', 'id_localidad')) {
+                return -1;
+            }
+            return 1;
+        } catch (Throwable) {
+            return -1;
+        }
     }
 
     /** Inspect actor display/position schema safely for both MariaDB and isolated SQLite tests. */
@@ -1536,6 +2119,18 @@ final class ChecadorAdministrativeIncidenceSqlService
             }
         }
         if ($worker !== null && (!is_int($worker) || $worker < 1)) return null;
+        $workerIds = $filters['worker_ids'] ?? [];
+        if (!is_array($workerIds) || count($workerIds) > 25 || ($worker !== null && $workerIds !== [])) return null;
+        $normalizedWorkerIds = [];
+        foreach ($workerIds as $workerId) {
+            if (is_string($workerId)) {
+                $workerId = trim($workerId);
+                $workerId = $workerId === '' ? false : filter_var($workerId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            }
+            if (!is_int($workerId) || $workerId < 1) return null;
+            $normalizedWorkerIds[$workerId] = $workerId;
+        }
+        sort($normalizedWorkerIds, SORT_NUMERIC);
         $category = $filters['category'] ?? null;
         if (is_string($category)) $category = trim($category);
         if ($category === '') $category = null;
@@ -1555,7 +2150,7 @@ final class ChecadorAdministrativeIncidenceSqlService
             || ($end !== null && (!is_string($end) || !self::isCivilDate($end)))
             || ($start !== null && $end !== null && $end < $start)
             || ($search !== null && (!is_string($search) || mb_strlen($search, 'UTF-8') > 120))) return null;
-        return ['worker_id' => $worker, 'category' => $category, 'status' => $status,
+        return ['worker_id' => $worker, 'worker_ids' => array_values($normalizedWorkerIds), 'category' => $category, 'status' => $status,
             'start_date' => $start, 'end_date' => $end, 'search' => $search === null || trim($search) === '' ? null : trim($search)];
     }
 
@@ -1628,7 +2223,6 @@ final class ChecadorAdministrativeIncidenceSqlService
     ): bool {
         return $revision !== null
             && (int) $master->id_personal === $workerId
-            && (int) $master->id_localidad === $workplaceId
             && $master->id_estacion === null
             && (string) $master->tipo_incidencia === $category
             && (string) $master->alcance_incidencia === 'WORKER'

@@ -24,7 +24,8 @@ window.initChecadorAttendanceDataTable = function (root) {
     if (jQuery.fn.DataTable.isDataTable(tableElement)) return true;
 
     var $table = jQuery(tableElement);
-    var selectedWorkerId = null;
+    var resultsScope = tableElement.closest ? tableElement.closest('[data-checador-attendance-results]') : null;
+    var activeStatusFilter = 'all';
     var actionDropdownSelector = '[data-checador-attendance-actions]';
     var initializeActionDropdowns = function () {
         if (!window.bootstrap || !window.bootstrap.Dropdown) return;
@@ -35,6 +36,22 @@ window.initChecadorAttendanceDataTable = function (root) {
         });
     };
 
+    if (!window.__portal3DailyStatusFilterRegistered) {
+        window.__portal3DailyStatusFilterRegistered = true;
+        jQuery.fn.dataTable.ext.search.push(function (settings, _data, dataIndex) {
+            var currentTable = settings && settings.nTable;
+            if (!currentTable || currentTable.id !== 'checador-daily-attendance-table') return true;
+            var filter = currentTable.dataset.activeStatusFilter || 'all';
+            if (filter === 'all') return true;
+            var rowMeta = settings.aoData && settings.aoData[dataIndex];
+            var rowNode = rowMeta && rowMeta.nTr;
+            if (!rowNode) return true;
+            var flags = String(rowNode.dataset.dailyFilterFlags || '').split(/\s+/).filter(Boolean);
+            return flags.indexOf(filter) !== -1;
+        });
+    }
+    tableElement.dataset.activeStatusFilter = activeStatusFilter;
+
     $table.on('preDraw.dt.portal3AttendanceDropdown', function () {
         if (!window.bootstrap || !window.bootstrap.Dropdown) return;
         tableElement.querySelectorAll(actionDropdownSelector).forEach(function (trigger) {
@@ -44,7 +61,7 @@ window.initChecadorAttendanceDataTable = function (root) {
     });
     $table.on('draw.dt.portal3AttendanceDropdown', initializeActionDropdowns);
 
-    $table.DataTable({
+    var dtApi = $table.DataTable({
         processing: false,
         serverSide: false,
         deferRender: true,
@@ -55,8 +72,8 @@ window.initChecadorAttendanceDataTable = function (root) {
         paging: true,
         info: true,
         ordering: true,
-        pageLength: 25,
-        lengthMenu: [25, 50, 75, 100],
+        pageLength: 10,
+        lengthMenu: [10, 25, 50, 100],
         order: [[0, 'asc']],
         columnDefs: [
             { orderable: false, searchable: false, targets: [8] }
@@ -66,22 +83,26 @@ window.initChecadorAttendanceDataTable = function (root) {
             emptyTable: pageContainer && pageContainer.dataset.attendanceEmptyMessage
                 ? pageContainer.dataset.attendanceEmptyMessage
                 : 'No hay marcaciones observadas para esta consulta.',
-            zeroRecords: 'No hay colaboradores que coincidan con la búsqueda.'
-        },
-        rowCallback: function (row) {
-            row.classList.add('pointer');
-            row.classList.toggle('selected', Number(row.dataset.workerId || 0) === selectedWorkerId);
+            zeroRecords: 'No hay colaboradores que coincidan con los filtros aplicados.'
         }
     });
-    $table.find('tbody').off('click.portal3AttendanceSelection', 'tr').on('click.portal3AttendanceSelection', 'tr', function (event) {
-        if (event.target.closest('a, button, input, select, .dropdown-menu')) return;
-        var workerId = Number(this.dataset.workerId || 0);
-        if (workerId <= 0) return;
-        selectedWorkerId = workerId;
-        tableElement.querySelectorAll('tbody tr').forEach(function (row) {
-            row.classList.toggle('selected', Number(row.dataset.workerId || 0) === selectedWorkerId);
+
+    if (resultsScope) {
+        var filterButtons = Array.from(resultsScope.querySelectorAll('[data-daily-status-filter]'));
+        filterButtons.forEach(function (button) {
+            button.addEventListener('click', function () {
+                activeStatusFilter = button.dataset.dailyStatusFilter || 'all';
+                tableElement.dataset.activeStatusFilter = activeStatusFilter;
+                filterButtons.forEach(function (item) {
+                    var isActive = item === button;
+                    item.classList.toggle('active', isActive);
+                    item.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+                });
+                dtApi.draw();
+            });
         });
-    });
+    }
+
     initializeActionDropdowns();
     return true;
 };

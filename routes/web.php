@@ -656,6 +656,9 @@ $r->addRoute('GET', '/recursos-humanos/checador/programacion-semanal', Route::au
 $r->addRoute('POST', '/recursos-humanos/checador/programacion-semanal', Route::auth(['ChecadorController', 'scheduleWeek']));
 $r->addRoute('POST', '/recursos-humanos/checador/programacion-semanal/rotacion/preview', Route::auth(['ChecadorController', 'scheduleRotationPreview']));
 $r->addRoute('POST', '/recursos-humanos/checador/programacion-semanal/rotacion/confirmar', Route::auth(['ChecadorController', 'scheduleRotationConfirm']));
+$r->addRoute('GET', '/recursos-humanos/checador/configuracion-periodos', Route::auth(['ChecadorPayrollPeriodConfigurationController', 'index']));
+$r->addRoute('POST', '/recursos-humanos/checador/configuracion-periodos/guardar', Route::auth(['ChecadorPayrollPeriodConfigurationController', 'save']));
+$r->addRoute('POST', '/recursos-humanos/checador/configuracion-periodos/historial', Route::auth(['ChecadorPayrollPeriodConfigurationController', 'history']));
 $r->addRoute('POST', '/recursos-humanos/checador/horarios-turnos', Route::auth(['ChecadorController', 'scheduleHistory']));
 $r->addRoute('GET', '/recursos-humanos/checador/asistencia', Route::auth(['ChecadorController', 'dailyAttendance']));
 $r->addRoute('GET', '/recursos-humanos/checador/asistencia-semanal', Route::auth(['ChecadorController', 'weeklyAttendance']));
@@ -676,6 +679,10 @@ $r->addRoute('POST', '/recursos-humanos/checador/ajustes/crear', Route::auth(['C
 $r->addRoute('GET', '/recursos-humanos/checador/acceso-temporal', Route::auth(['ChecadorController', 'temporaryAccess']));
 $r->addRoute('GET', '/recursos-humanos/checador/configuracion', Route::auth(['ChecadorController', 'configuration']));
 $r->addRoute('POST', '/recursos-humanos/checador/configuracion', Route::auth(['ChecadorController', 'configuration']));
+$r->addRoute('GET', '/recursos-humanos/checador/configuracion/responsabilidades', Route::auth(['ChecadorResponsibilityController', 'index']));
+$r->addRoute('POST', '/recursos-humanos/checador/configuracion/responsabilidades/datos', Route::auth(['ChecadorResponsibilityController', 'data']));
+$r->addRoute('POST', '/recursos-humanos/checador/configuracion/responsabilidades/revisar', Route::auth(['ChecadorResponsibilityController', 'preview']));
+$r->addRoute('POST', '/recursos-humanos/checador/configuracion/responsabilidades/publicar', Route::auth(['ChecadorResponsibilityController', 'publish']));
 $r->addRoute('GET', '/recursos-humanos/checador/configuracion/permisos-capacidades', Route::auth(['ChecadorController', 'capabilityGrantIndex']));
 $r->addRoute('GET', '/recursos-humanos/checador/configuracion/permisos-capacidades/puestos/{positionId:\d+}', Route::auth(['ChecadorController', 'capabilityGrantPosition']));
 $r->addRoute('GET', '/recursos-humanos/checador/configuracion/permisos-capacidades/usuarios/{userId:\d+}', Route::auth(['ChecadorController', 'capabilityGrantUser']));

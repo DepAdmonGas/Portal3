@@ -105,10 +105,10 @@ $assert(!str_contains($mainHtml, '<h1')
     && !str_contains($mainHtml, 'Centro de prueba &amp; estación')
     && !str_contains($mainHtml, '<table')
     && !str_contains($mainHtml, 'snapshot_ref'), 'main route renders only the card directory without duplicate title, station text, or operational data');
-$assert(str_contains($layout, '<h4 class="fw-semibold mt-3"><?= $title; ?></h4>')
+$assert(str_contains($layout, '<h4 class="fw-semibold mt-3"><?= htmlspecialchars($displayTitle, ENT_QUOTES, \'UTF-8\'); ?></h4>')
     && str_contains($layout, '<?= $moduleStationSelector ?>')
     && str_contains($layout, 'Breadcrumb::render();')
-    && str_contains($controller, "'title' => 'Checador'"), 'institutional title, breadcrumb layout, and shared station selector remain outside the directory view');
+    && str_contains($controller, "'title' => 'Checador'"), 'institutional title stays escaped while breadcrumb and station selector remain outside the directory view');
 $assert(substr_count($mainHtml, 'data-checador-featured-card') === 1
     && substr_count($mainHtml, 'data-checador-module-card') === 9
     && substr_count($mainHtml, 'body-container-do') === 1
@@ -117,20 +117,26 @@ $assert(substr_count($mainHtml, 'data-checador-featured-card') === 1
 $labelsPresent = true;
 foreach ($cards as [$label]) $labelsPresent = $labelsPresent && str_contains($mainHtml, htmlspecialchars($label, ENT_QUOTES, 'UTF-8'));
 $assert($labelsPresent && substr_count($mainHtml, 'aria-label="Contenido incluido"') === 10, 'directory presents module names and the restored utility lists');
-$controllerCopyPreserved = true;
-foreach ($cards as [$label, $description, $utility, $action]) {
-    foreach ([$label, $description, $utility, $action] as $text) {
-        $controllerCopyPreserved = $controllerCopyPreserved && str_contains($controller, "'" . $text . "'");
-    }
-}
-$assert($controllerCopyPreserved, 'controller defines all owner-approved card copy verbatim');
-$expectedColumns = ['Nombre completo', 'Horario efectivo', '1.ª entrada', '1.ª salida', '2.ª entrada', '2.ª salida', 'Estado', 'Incidencias'];
-$columnCount = 0;
-foreach ($expectedColumns as $column) if (str_contains($dailyHtml, '>' . $column . '</th>')) $columnCount++;
-$assert($columnCount === 8 && str_contains($dailyHtml, 'visually-hidden">Acciones') && str_contains($dailyHtml, '<h1 class="visually-hidden">Asistencia del día</h1>')
+$navigationMethodStart = strpos($controller, 'private function buildModuleNavigation(');
+$navigationMethodEnd = $navigationMethodStart === false ? false : strpos($controller, 'private function renderDashboardWorkspace(', $navigationMethodStart);
+$navigationMethodSource = $navigationMethodStart !== false && $navigationMethodEnd !== false
+    ? substr($controller, $navigationMethodStart, $navigationMethodEnd - $navigationMethodStart)
+    : '';
+$assert(str_contains($navigationMethodSource, "'label' => 'Asistencia del día'")
+    && str_contains($navigationMethodSource, "'label' => 'Asistencia por periodo'")
+    && str_contains($navigationMethodSource, "'label' => 'Programación de horarios'")
+    && str_contains($navigationMethodSource, 'authorizeScheduling')
+    && str_contains($navigationMethodSource, 'authorizeIncidenceRead')
+    && str_contains($navigationMethodSource, "'available' =>"),
+    'controller builds current module copy and keeps navigation tied to the existing authorization gates');
+$expectedColumns = ['Nombre completo', 'Horario efectivo', 'Entrada', 'Salida a comida', 'Regreso', 'Salida', 'Estado', 'Incidencias', 'Acciones'];
+$expectedHeaderText = implode(' ', $expectedColumns);
+preg_match('/<thead\b[^>]*>([\s\S]*?)<\/thead>/', $dailyHtml, $dailyHeaderMatch);
+$actualHeaderText = trim(preg_replace('/\s+/u', ' ', strip_tags($dailyHeaderMatch[1] ?? '')) ?? '');
+$assert($actualHeaderText === $expectedHeaderText && str_contains($dailyHtml, '<h1 class="visually-hidden">Asistencia del día</h1>')
     && str_contains($dailyHtml, 'data-checador-filter-modal')
     && str_contains($dailyView, 'Ver detalle')
-    && !str_contains($dailyView, 'Almuerzo') && !str_contains($dailyView, 'Comida'), 'separate attendance workspace keeps nine operational columns and neutral four-slot semantics');
+    && !str_contains($dailyView, 'Almuerzo'), 'separate attendance workspace keeps the approved nine-column model and neutral four-slot semantics');
 $assert(str_contains($mainView, 'aria-label="Módulos de Checador"')
     && !str_contains($dailyHtml, 'Comparación con Nómina')
     && !str_contains($dailyHtml, 'Configuración')

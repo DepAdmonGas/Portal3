@@ -28,6 +28,8 @@ final class ChecadorDailyAttendanceSqlReadService
     private ?Connection $testConnection;
     /** @var callable(int):bool|null */
     private $authorizeLocality;
+    /** Instance-scoped schema preflight cache (strictly limited to this instance / request). @var array<string,bool> */
+    private array $schemaReadyCache = [];
 
     /** Test seams accept only an in-memory SQLite connection while APP_ENV=test. */
     public function __construct(?Connection $testConnection = null, ?callable $authorizeLocality = null)
@@ -534,11 +536,17 @@ final class ChecadorDailyAttendanceSqlReadService
             'tb_estaciones' => ['id','numlista','estatus'],
             'op_rh_v2_localidades_zonas_horarias' => ['id_localidad','timezone_iana','valido_desde','valido_hasta'],
         ];
+        $cacheKey = spl_object_id($connection) . ':coverage';
+        if (array_key_exists($cacheKey, $this->schemaReadyCache)) {
+            return $this->schemaReadyCache[$cacheKey];
+        }
         $schema = $connection->getSchemaBuilder();
         foreach ($required as $table => $columns) {
-            if (!$schema->hasTable($table) || !$schema->hasColumns($table, $columns)) return false;
+            if (!$schema->hasTable($table) || !$schema->hasColumns($table, $columns)) {
+                return $this->schemaReadyCache[$cacheKey] = false;
+            }
         }
-        return true;
+        return $this->schemaReadyCache[$cacheKey] = true;
     }
 
     /** @param array<string,array<string,mixed>> $assignmentsByDay */
@@ -630,13 +638,17 @@ final class ChecadorDailyAttendanceSqlReadService
                 'id', 'worker_id', 'workplace_id', 'valid_from_utc', 'valid_to_utc', 'recorded_at_utc',
             ],
         ];
+        $cacheKey = spl_object_id($connection) . ':daily';
+        if (array_key_exists($cacheKey, $this->schemaReadyCache)) {
+            return $this->schemaReadyCache[$cacheKey];
+        }
         $schema = $connection->getSchemaBuilder();
         foreach ($required as $table => $columns) {
             if (!$schema->hasTable($table) || !$schema->hasColumns($table, $columns)) {
-                return false;
+                return $this->schemaReadyCache[$cacheKey] = false;
             }
         }
-        return true;
+        return $this->schemaReadyCache[$cacheKey] = true;
     }
 
     /** @param list<int> $authorizedLocalityIds */

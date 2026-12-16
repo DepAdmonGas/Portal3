@@ -24,9 +24,15 @@ $layout = (string) file_get_contents($root . '/app/Views/layouts/departamento-op
 $dailyView = (string) file_get_contents($root . '/app/Views/departamento-operativo/2-recursos-humanos/checador/daily-attendance.php');
 $reportView = (string) file_get_contents($root . '/app/Views/departamento-operativo/2-recursos-humanos/checador/punch-report.php');
 $navigation = (string) file_get_contents($root . '/public/assets/js/departamento-operativo/2-recursos-humanos/checador.module-station.init.js');
+$dailyFilterForm = '';
+$dailyFilterFormStart = strpos($dailyView, '<form class="modal-content" id="checador-filter-form"');
+$dailyFilterFormEnd = $dailyFilterFormStart === false ? false : strpos($dailyView, '</form>', $dailyFilterFormStart);
+if ($dailyFilterFormStart !== false && $dailyFilterFormEnd !== false) {
+    $dailyFilterForm = substr($dailyView, $dailyFilterFormStart, $dailyFilterFormEnd - $dailyFilterFormStart + strlen('</form>'));
+}
 
 $indexStart = strpos($controller, 'public function index(): void');
-$reportStart = strpos($controller, 'public function punchReport(): void');
+$reportStart = strpos($controller, 'public function punchReport(');
 $dataStart = strpos($controller, 'public function punchReportData(): void');
 $index = $indexStart !== false && $reportStart !== false ? substr($controller, $indexStart, $reportStart - $indexStart) : '';
 $report = $reportStart !== false && $dataStart !== false ? substr($controller, $reportStart, $dataStart - $reportStart) : '';
@@ -73,12 +79,13 @@ $assert(str_contains($index, 'ChecadorAccessService::authorize(null)')
 $assert(!preg_match('/<select\b[^>]*\bname="workplace_id"/i', $dailyView . $reportView)
     && str_contains($layout, 'if (!empty($moduleStationSelector))')
     && str_contains($dailyView, 'method="post" action="<?= $esc($baseUrl) ?>" data-checador-filter-form data-checador-ajax')
-    && !preg_match('/<input\b(?=[^>]*\btype="hidden")(?=[^>]*\bname="workplace_id")[^>]*>/i', $dailyView)
+    && $dailyFilterForm !== ''
+    && !preg_match('/<input\b(?=[^>]*\btype="hidden")(?=[^>]*\bname="workplace_id")[^>]*>/i', $dailyFilterForm)
     && str_contains($controller, '$moduleContext[\'id_depto\'] ?? $moduleContext[\'id_estacion\'] ?? null'),
     'V6B1 the shared layout owns station selection while daily AJAX filters use the server-validated session context');
 $assert(str_contains($navigation, "url.searchParams.delete('workplace_id')")
     && str_contains($navigation, 'if (isJourneys) {')
-    && str_contains($navigation, 'url.searchParams.set(\'workplace_id\', nextStationId)')
+    && !str_contains($navigation, 'url.searchParams.set(\'workplace_id\', nextStationId)')
     && str_contains($navigation, "url.searchParams.delete('source_workplace_id')")
     && str_contains($navigation, "['date', 'worker_id', 'snapshot_ref', 'page', 'per_page']")
     && str_contains($navigation, "window.location.assign(url)")

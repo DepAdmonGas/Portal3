@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 require __DIR__ . '/../vendor/autoload.php';
+App\Core\Session::init();
 use Illuminate\Database\Capsule\Manager as Capsule;
 use App\Services\ChecadorJourneySqlReadService;
 use App\Services\ChecadorAttendanceProjection;

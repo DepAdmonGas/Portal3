@@ -14,10 +14,12 @@ use Throwable;
 /** SQL boundary for reading and append-only, explicitly gated M11 policy version writes. */
 final class ChecadorAttendancePolicyStoreService
 {
-    private const RULE_TYPES = [
+    public const ACTIVE_RULE_TYPES = [
         'AUTHORIZED_LATENESS', 'AUTHORIZED_EARLY_DEPARTURE', 'VACATION',
-        'PERMISSION', 'DISABILITY', 'OFFICIAL_MISSION',
+        'PERMISSION', 'DISABILITY',
     ];
+
+    private const RULE_TYPES = self::ACTIVE_RULE_TYPES;
     /** @var callable():DateTimeImmutable */
     private $clock;
 
@@ -56,6 +58,107 @@ final class ChecadorAttendancePolicyStoreService
         return $readFlag('CHECADOR_M11_API_WRITER_CUT_CONFIRMED') === '1'
             && $readFlag('CHECADOR_M11_SQL_WRITER_ENABLED') === '1'
             && !ChecadorDailyReadService::demoModeEnabled();
+    }
+
+    /** Normalize user-supplied rule values without inventing defaults. */
+    public static function normalizeSubmittedRules(mixed $input): array
+    {
+        if (!is_array($input)) {
+            return ['status' => 'invalid', 'rules' => null, 'missing' => []];
+        }
+        if ($input !== [] && array_is_list($input)) {
+            return ['status' => 'invalid', 'rules' => null, 'missing' => []];
+        }
+
+        $invalidKeys = array_diff(array_keys($input), self::ACTIVE_RULE_TYPES);
+        $missing = [];
+        $rules = [];
+        $invalidValue = false;
+        foreach (self::ACTIVE_RULE_TYPES as $type) {
+            if (!array_key_exists($type, $input) || $input[$type] === '' || $input[$type] === null) {
+                $missing[] = $type;
+                continue;
+            }
+            $value = $input[$type];
+            if (!in_array($value, ['0', '1', 0, 1, false, true], true)) {
+                $invalidValue = true;
+                continue;
+            }
+            $rules[$type] = in_array($value, ['1', 1, true], true);
+        }
+
+        if ($invalidKeys !== [] || $invalidValue) {
+            return ['status' => 'invalid', 'rules' => null, 'missing' => $missing];
+        }
+        if ($missing !== []) {
+            return ['status' => 'incomplete', 'rules' => null, 'missing' => $missing];
+        }
+
+        return ['status' => 'complete', 'rules' => $rules, 'missing' => []];
+    }
+
+    /**
+     * Read-only schema check for versioned M11 attendance-policy writes.
+     *
+     * Never modifies the database; fails closed as 'unavailable' if metadata cannot be read.
+     *
+     * @return array{status:string,missing_columns:list<string>,pending_migrations:list<string>}
+     */
+    public static function schemaStatus(): array
+    {
+        $requiredColumns = [
+            'possible_absence_threshold_minutes' => '2026_12_03_000001_add_m11_temporal_attendance_status.sql',
+            'incidence_authorization_rules_json' => '2026_12_07_000001_add_incidence_authorization_policy_provenance.sql',
+        ];
+        try {
+            $connection = Capsule::connection('default');
+            $tableExists = $connection->select(
+                'SELECT 1 FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? LIMIT 1',
+                ['op_rh_v2_attendance_policy_versions']
+            );
+            if ($tableExists === []) {
+                return [
+                    'status' => 'schema_pending',
+                    'missing_columns' => array_keys($requiredColumns),
+                    'pending_migrations' => array_values(array_unique(array_values($requiredColumns))),
+                ];
+            }
+
+            $rows = $connection->select(
+                'SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?',
+                ['op_rh_v2_attendance_policy_versions']
+            );
+            $present = [];
+            foreach ($rows as $row) {
+                $name = (string) ($row->COLUMN_NAME ?? $row->column_name ?? '');
+                if ($name !== '') {
+                    $present[$name] = true;
+                }
+            }
+
+            $missingColumns = [];
+            $pendingMigrations = [];
+            foreach ($requiredColumns as $column => $migration) {
+                if (!isset($present[$column])) {
+                    $missingColumns[] = $column;
+                    if (!in_array($migration, $pendingMigrations, true)) {
+                        $pendingMigrations[] = $migration;
+                    }
+                }
+            }
+
+            return [
+                'status' => $missingColumns === [] ? 'ready' : 'schema_pending',
+                'missing_columns' => $missingColumns,
+                'pending_migrations' => $pendingMigrations,
+            ];
+        } catch (Throwable) {
+            return [
+                'status' => 'unavailable',
+                'missing_columns' => [],
+                'pending_migrations' => [],
+            ];
+        }
     }
 
     /** @return array{ok:bool,created?:bool,policy?:array<string,mixed>,current_local_date?:string,error?:string} */
@@ -126,10 +229,16 @@ final class ChecadorAttendancePolicyStoreService
                 }
                 $effectiveRules = $incidenceRules ?? self::rulesFrom($latest);
                 $effectiveClassification = $classification ?? self::classificationFrom($latest);
-                if ($effectiveRules === null) throw new DomainException('incidence_rules_not_configured');
-                if ($effectiveClassification === null) throw new DomainException('classification_policy_not_configured');
+                if ($effectiveRules === null) throw new DomainException($latest === null
+                    ? 'first_policy_rules_required' : 'incidence_rules_incomplete');
+                if ($effectiveClassification === null) {
+                    throw new DomainException($latest === null
+                        ? 'first_policy_classification_required' : 'classification_policy_incomplete');
+                }
                 $threshold = $possibleAbsenceMinutes
                     ?? ($latest?->possible_absence_threshold_minutes === null ? null : (int) $latest->possible_absence_threshold_minutes);
+                if ($threshold === null) throw new DomainException($latest === null
+                    ? 'first_policy_threshold_required' : 'policy_threshold_incomplete');
                 if ($threshold !== null && $threshold <= $toleranceMinutes) throw new DomainException('policy_threshold_incompatible');
 
                 $policy = new AttendancePolicyVersion();

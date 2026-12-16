@@ -11,6 +11,12 @@ $apiGuard = (string) getenv('CHECADOR_API_TEST_GUARD');
 if ($apiGuard === '' || !is_file($apiGuard)) throw new RuntimeException('API_ISOLATION_GUARD_UNAVAILABLE');
 require_once $apiGuard;
 $socket = TestMariaDbIsolationGuard::requireExplicitAuthorization();
+// Match the application request bootstrap, but keep the CLI session file
+// inside the disposable MariaDB fixture, never in the host session directory.
+session_save_path(dirname($socket));
+if (session_status() !== PHP_SESSION_ACTIVE) {
+    \App\Core\Session::init();
+}
 $mysqli = new mysqli('localhost', (string) getenv('DB_USER'), (string) getenv('DB_PASS'), (string) getenv('DB_NAME'), (int) getenv('DB_PORT'), $socket);
 $identity = TestMariaDbIsolationGuard::assertConnection($mysqli, $socket);
 $version = (string) $mysqli->query('SELECT VERSION() version')->fetch_assoc()['version'];

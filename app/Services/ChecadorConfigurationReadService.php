@@ -205,16 +205,36 @@ final class ChecadorConfigurationReadService
             $rows = $query->orderByDesc('created_at_utc')->orderByDesc('id')
                 ->offset(($page - 1) * $pageSize)->limit($pageSize)->get();
 
+            // Name resolution occurs only after at least one effective read
+            // capability produced a scoped audit query above. Historical rows
+            // remain readable if the current user directory cannot be verified.
+            $responsibleNames = [];
+            $actorIds = $rows->pluck('actor_portal_user_id')->map(static fn($id): int => (int) $id)
+                ->filter(static fn(int $id): bool => $id > 0)->unique()->values()->all();
+            try {
+                $userSchema = Capsule::connection()->getSchemaBuilder();
+                if ($actorIds !== [] && $userSchema->hasTable('tb_usuarios')
+                    && $userSchema->hasColumns('tb_usuarios', ['id', 'nombre'])) {
+                    foreach (Capsule::table('tb_usuarios')->whereIn('id', $actorIds)->get(['id', 'nombre']) as $user) {
+                        $name = trim((string) ($user->nombre ?? ''));
+                        if ($name !== '') $responsibleNames[(int) $user->id] = $name;
+                    }
+                }
+            } catch (Throwable) {
+                // Do not replace an authorized audit result with a name lookup failure.
+            }
+
             $items = [];
             foreach ($rows as $row) {
                 $entity = (string) $row->entity_type;
                 $action = (string) $row->action;
+                $actorId = (int) $row->actor_portal_user_id;
+                $responsibleName = $responsibleNames[$actorId] ?? null;
                 $items[] = [
                     'id' => (int) $row->id,
                     'timestamp_utc' => (string) $row->created_at_utc,
-                    'actor_label' => (int) $row->actor_portal_user_id > 0
-                        ? 'Usuario #' . (int) $row->actor_portal_user_id
-                        : 'No disponible',
+                    'responsable_nombre' => $responsibleName,
+                    'actor_label' => $responsibleName ?? ($actorId > 0 ? 'Usuario #' . $actorId : 'No disponible'),
                     'module' => match ($entity) {
                         'POSITION' => 'Puestos',
                         'attendance_policy' => 'Configuración de asistencia',

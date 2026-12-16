@@ -181,9 +181,7 @@ document.addEventListener('alpine:init', () => {
                                 : status >= 500
                                     ? 'El servidor no pudo confirmar el cambio. Intenta de nuevo más tarde.'
                                     : (failure?.message || 'No se pudo guardar el puesto. Revisa los datos e inténtalo de nuevo.'));
-                this.error = body.diagnostic_id
-                    ? `${message} Referencia: ${String(body.diagnostic_id).replace(/[^a-f0-9]/gi, '').slice(0, 32)}`
-                    : message;
+                this.error = message;
             } finally {
                 this.loading = false;
             }

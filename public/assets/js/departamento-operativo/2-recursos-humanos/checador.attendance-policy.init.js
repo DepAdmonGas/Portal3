@@ -9,6 +9,24 @@ document.addEventListener('alpine:init', () => {
         error: '',
         consultUrl: '',
 
+        formatTimezone(tz) {
+            const code = String(tz || '').trim();
+            if (!code) return '';
+            const map = {
+                'America/Mexico_City': 'Hora del centro de México',
+                'America/Monterrey': 'Hora del centro de México',
+                'America/Merida': 'Hora del centro de México',
+                'America/Bahia_Banderas': 'Hora del centro de México',
+                'America/Cancun': 'Hora del sureste de México',
+                'America/Chihuahua': 'Hora del Pacífico de México',
+                'America/Mazatlan': 'Hora del Pacífico de México',
+                'America/Hermosillo': 'Hora del Pacífico de México',
+                'America/Tijuana': 'Hora del noroeste de México',
+                'America/Ciudad_Juarez': 'Hora del noroeste de México',
+            };
+            return map[code] || code;
+        },
+
         initialize(element) {
             const parse = (value, fallback) => {
                 try { return JSON.parse(value || ''); } catch (_) { return fallback; }
@@ -44,6 +62,7 @@ document.addEventListener('alpine:init', () => {
             this.editModal = bootstrap.Modal.getOrCreateInstance(modalElement);
             this.error = '';
             this.success = '';
+            form.elements.confirm_policy.checked = false;
             this.editorDefaults = {
                 effective_from_local_date: form.elements.effective_from_local_date.value,
                 retardo_tolerance_minutes: form.elements.retardo_tolerance_minutes.value,
@@ -151,6 +170,55 @@ document.addEventListener('alpine:init', () => {
             this.fieldErrors = {};
             this.error = '';
             this.consultUrl = '';
+            const ruleLabels = {
+                AUTHORIZED_LATENESS: 'Retardo autorizado',
+                AUTHORIZED_EARLY_DEPARTURE: 'Salida anticipada autorizada',
+                VACATION: 'Vacaciones',
+                PERMISSION: 'Permiso',
+                DISABILITY: 'Incapacidad',
+            };
+            const ruleSelects = Array.from(form.querySelectorAll('[name^="incidence_authorization_rules["]'));
+            const missingRules = [];
+            for (const select of ruleSelects) {
+                const match = /^incidence_authorization_rules\[([A-Z_]+)\]$/.exec(select.name);
+                if (!match || !['0', '1'].includes(String(select.value))) {
+                    const type = match ? match[1] : select.name;
+                    missingRules.push(type);
+                    this.fieldErrors[`rule_${type}`] = 'Selecciona Sí o No.';
+                }
+            }
+            const thresholdInput = form.elements.possible_absence_threshold_minutes;
+            const toleranceInput = form.elements.retardo_tolerance_minutes;
+            const thresholdText = String(thresholdInput?.value ?? '').trim();
+            const toleranceValue = Number(toleranceInput?.value);
+            const thresholdValue = thresholdText === '' ? null : Number(thresholdText);
+            const thresholdMissing = thresholdText === '';
+            const thresholdInvalid = !thresholdMissing
+                && (!Number.isSafeInteger(thresholdValue) || thresholdValue <= toleranceValue);
+            if (thresholdMissing) {
+                this.fieldErrors.possible_absence_threshold_minutes = 'Define el umbral de posible falta.';
+            } else if (thresholdInvalid) {
+                this.fieldErrors.possible_absence_threshold_minutes = 'Usa un entero mayor que la tolerancia.';
+            }
+            if (missingRules.length > 0 || thresholdMissing || thresholdInvalid) {
+                const pending = [
+                    ...missingRules.map((type) => ruleLabels[type] || type),
+                    ...(thresholdMissing || thresholdInvalid ? ['Umbral de posible falta'] : []),
+                ];
+                const ruleEditAllowed = form.dataset.incidenceRuleEditAllowed === '1';
+                const state = form.dataset.policyRuleState || 'incomplete';
+                const version = Number(form.dataset.latestPolicyVersion || 0);
+                const scope = state === 'first_policy'
+                    ? 'la primera configuración'
+                    : `la configuración vigente${version > 0 ? ` versión ${version}` : ''}`;
+                this.error = `Falta completar ${pending.join(', ')} en ${scope}.`;
+                if (missingRules.length > 0 && !ruleEditAllowed) {
+                    this.error += ' Sólo Dirección con el permiso efectivo puede modificar las reglas de incidencias. No se envió ningún cambio.';
+                } else {
+                    this.error += ' No se envió ningún cambio.';
+                }
+                return;
+            }
             if (!form.checkValidity()) {
                 const date = form.elements.effective_from_local_date;
                 const toleranceInput = form.elements.retardo_tolerance_minutes;
@@ -176,14 +244,6 @@ document.addEventListener('alpine:init', () => {
                     this.fieldErrors.confirm_policy = 'Confirma los valores para continuar.';
                 }
                 form.reportValidity();
-                return;
-            }
-            const thresholdText = form.elements.possible_absence_threshold_minutes.value.trim();
-            const toleranceValue = Number(form.elements.retardo_tolerance_minutes.value);
-            const thresholdValue = thresholdText === '' ? null : Number(thresholdText);
-            if (thresholdText !== '' && (!Number.isSafeInteger(thresholdValue) || thresholdValue <= toleranceValue)) {
-                this.fieldErrors.possible_absence_threshold_minutes = 'Usa un número entero mayor que la tolerancia.';
-                form.elements.possible_absence_threshold_minutes.classList.add('is-invalid');
                 return;
             }
             this.loading = true;
@@ -221,12 +281,9 @@ document.addEventListener('alpine:init', () => {
                     419: 'La protección de sesión venció. Actualiza la página antes de volver a guardar.',
                 };
                 const baseMessage = body.message || messages[status] || (status >= 500
-                    ? 'El servidor no pudo confirmar el guardado. Consulta el estado antes de reintentar.'
+                    ? 'No fue posible confirmar el guardado en este momento. Consulta el estado antes de reintentar.'
                     : 'No se pudo completar la solicitud. Comprueba tu conexión e inténtalo de nuevo.');
-                const apiDiagnostic = body.api_error_kind
-                    ? ` (API: ${String(body.api_error_code || body.api_error_kind)}; HTTP ${Number(body.api_http_status || status)})`
-                    : '';
-                const message = baseMessage + apiDiagnostic;
+                const message = baseMessage;
                 this.error = message;
                 form.dispatchEvent(new CustomEvent('attendance-policy-error', {
                     bubbles: true,

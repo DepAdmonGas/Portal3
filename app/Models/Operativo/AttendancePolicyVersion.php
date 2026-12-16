@@ -65,17 +65,32 @@ final class AttendancePolicyVersion extends Model
         ];
     }
 
-    /** Return only the complete canonical six-rule map; malformed history fails closed. */
+    /** Active incidence authorization rule keys required on every policy version. */
+    public const ACTIVE_RULE_TYPES = [
+        'AUTHORIZED_LATENESS', 'AUTHORIZED_EARLY_DEPARTURE', 'VACATION',
+        'PERMISSION', 'DISABILITY',
+    ];
+
+    /** Canonical rule keys including retired OFFICIAL_MISSION for historical policy versions. */
+    public const HISTORICAL_RULE_TYPES = [
+        'AUTHORIZED_LATENESS', 'AUTHORIZED_EARLY_DEPARTURE', 'VACATION',
+        'PERMISSION', 'DISABILITY', 'OFFICIAL_MISSION',
+    ];
+
+    /** Return canonical active (5-rule) or historical (6-rule) maps; malformed history fails closed. */
     private static function decodeIncidenceAuthorizationRules(mixed $json): ?array
     {
         if (!is_string($json) || $json === '') return null;
         $rules = json_decode($json, true);
-        $types = [
-            'AUTHORIZED_LATENESS', 'AUTHORIZED_EARLY_DEPARTURE', 'VACATION',
-            'PERMISSION', 'DISABILITY', 'OFFICIAL_MISSION',
-        ];
-        if (!is_array($rules) || array_is_list($rules) || count($rules) !== count($types)) return null;
-        foreach ($types as $type) if (!array_key_exists($type, $rules) || !is_bool($rules[$type])) return null;
+        if (!is_array($rules) || array_is_list($rules)) return null;
+        $count = count($rules);
+        if ($count !== count(self::ACTIVE_RULE_TYPES) && $count !== count(self::HISTORICAL_RULE_TYPES)) return null;
+        foreach (self::ACTIVE_RULE_TYPES as $type) {
+            if (!array_key_exists($type, $rules) || !is_bool($rules[$type])) return null;
+        }
+        foreach ($rules as $type => $value) {
+            if (!in_array($type, self::HISTORICAL_RULE_TYPES, true) || !is_bool($value)) return null;
+        }
         return $rules;
     }
 }

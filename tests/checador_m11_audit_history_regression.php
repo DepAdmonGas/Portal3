@@ -20,6 +20,11 @@ $capsule = new Capsule();
 $capsule->addConnection(['driver' => 'sqlite', 'database' => ':memory:', 'prefix' => '']);
 $capsule->setAsGlobal();
 $capsule->bootEloquent();
+Capsule::schema()->create('tb_usuarios', static function (Blueprint $table): void {
+    $table->unsignedInteger('id')->primary();
+    $table->string('nombre')->nullable();
+});
+Capsule::table('tb_usuarios')->insert(['id' => 7, 'nombre' => 'Directora verificada']);
 Capsule::schema()->create('op_rh_v2_m11_configuration_audit', static function (Blueprint $table): void {
     $table->increments('id');
     $table->unsignedInteger('actor_portal_user_id')->nullable();
@@ -82,6 +87,9 @@ $assert(($direction['items'][0]['module'] ?? '') === 'Configuración de asistenc
     && ($direction['items'][0]['action'] ?? '') === 'Nueva vigencia'
     && ($direction['items'][0]['id'] ?? 0) > ($direction['items'][1]['id'] ?? PHP_INT_MAX),
     'timestamp ties use descending IDs and policy-version events are labeled accurately');
+$assert(($direction['items'][0]['responsable_nombre'] ?? '') === 'Directora verificada'
+    && ($direction['items'][0]['actor_label'] ?? '') === 'Directora verificada',
+    'authorized M11 history resolves a responsible name from the current user directory');
 $assert(($direction['items'][0]['module'] ?? '') === 'Configuración de asistencia'
     && ($direction['items'][0]['action'] ?? '') === 'Nueva vigencia', 'authorized history shows real policy-version events from the shared M11 audit table');
 $directionPageTwo = $read(1, 2, true, true, true);
@@ -102,6 +110,12 @@ $assert(($otherLocality['pagination']['total_records'] ?? 0) === 3
 $denied = $read(1, 1, false, false);
 $assert(($denied['status'] ?? '') === 'permission_denied' && ($denied['items'] ?? []) === [],
     'no effective read grant returns denied without querying or showing events');
+
+Capsule::table('tb_usuarios')->where('id', 7)->delete();
+$withoutVerifiedName = $read(1, 1, true, true, true);
+$assert(($withoutVerifiedName['items'][0]['responsable_nombre'] ?? null) === null
+    && ($withoutVerifiedName['items'][0]['actor_label'] ?? '') === 'Usuario #7',
+    'missing directory identity keeps the event and uses a neutral ID label instead of inventing a name');
 
 Capsule::table('op_rh_v2_m11_configuration_audit')->delete();
 $empty = $read(1, 1, true, true);

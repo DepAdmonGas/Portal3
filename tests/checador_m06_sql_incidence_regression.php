@@ -66,7 +66,6 @@ $schema->create('op_rh_v2_incidencias_maestro', static function (Blueprint $tabl
     $table->string('uuid_incidencia', 64)->unique();
     $table->integer('id_personal');
     $table->integer('id_estacion')->nullable();
-    $table->integer('id_localidad')->nullable();
     $table->string('tipo_incidencia', 32);
     $table->string('alcance_incidencia', 32)->default('WORKER');
     $table->date('fecha_inicio_local');
@@ -97,6 +96,12 @@ Capsule::table('op_rh_localidades')->insert([
 Capsule::table('op_rh_personal')->insert([
     ['id' => 23, 'nombre_completo' => 'Trabajador Uno', 'no_colaborador' => 'A23', 'estado' => 1],
     ['id' => 41, 'nombre_completo' => 'Trabajador Dos', 'no_colaborador' => 'B41', 'estado' => 1],
+]);
+Capsule::table('op_rh_personal_localidad_version')->insert([
+    ['worker_id' => 23, 'workplace_id' => 1, 'valid_from_utc' => '2025-01-01 00:00:00', 'valid_to_utc' => null,
+        'recorded_at_utc' => '2025-01-01 00:00:00', 'recorded_by' => 7, 'reason' => 'Synthetic historical membership', 'supersedes_id' => null],
+    ['worker_id' => 41, 'workplace_id' => 1, 'valid_from_utc' => '2025-01-01 00:00:00', 'valid_to_utc' => null,
+        'recorded_at_utc' => '2025-01-01 00:00:00', 'recorded_by' => 7, 'reason' => 'Synthetic historical membership', 'supersedes_id' => null],
 ]);
 $canonicalRulesJson = json_encode([
     'AUTHORIZED_LATENESS' => false, 'AUTHORIZED_EARLY_DEPARTURE' => false,
@@ -193,7 +198,7 @@ $legacyPolicyResult = $policyForPeriodMethod->invoke($legacyPolicyService, 1, '2
 $legacyIncidence = $legacyPolicyService->create($actor, 1, 23, 'AUTHORIZED_LATENESS', '2026-11-19', '2026-11-19', 'Retardo histórico', null, 'm06-legacy-null-rules');
 $legacyUuid = (string) ($legacyIncidence['data']['incidence']['uuid_incidencia'] ?? '');
 $legacyApproval = $legacyUuid !== ''
-    ? $legacyPolicyService->transition($directionActor, 1, $legacyUuid, 'authorize', 1, 'Revisada por Dirección')
+    ? $legacyPolicyService->transition($directionActor, 1, $legacyUuid, 'authorize', 1, '')
     : ['ok' => false];
 $malformedHistoricalPolicy = new ChecadorAdministrativeIncidenceSqlService(
     readPolicy: static fn(int $workplace, string $date): array => ['ok' => true, 'data' => [
@@ -216,8 +221,9 @@ $assert(($legacyPolicyResult['ok'] ?? false) === true
     && ($legacyIncidence['data']['incidence']['current_status'] ?? '') === 'PENDING_APPROVAL'
     && ($legacyIncidence['data']['incidence']['revisions'][0]['policy_id'] ?? 0) === 2
     && ($legacyApproval['data']['incidence']['current_status'] ?? '') === 'ACTIVE'
-    && ($legacyApproval['data']['incidence']['revisions'][1]['approved_by_user_id'] ?? 0) === 8,
-    'historical SQL NULL rules preserve M06 creation as pending and allow a separate Direction authorization against the pinned historical policy');
+    && ($legacyApproval['data']['incidence']['revisions'][1]['approved_by_user_id'] ?? 0) === 8
+    && ($legacyApproval['data']['incidence']['revisions'][1]['reason'] ?? '') === 'Retardo histórico',
+    'historical SQL NULL rules preserve pending review, original motive and distinct Direction authorization');
 $legacyMasterId = Capsule::table('op_rh_v2_incidencias_maestro')->where('uuid_incidencia', $legacyUuid)->value('id');
 if ($legacyMasterId !== null) {
     Capsule::table('op_rh_v2_incidencias_revisiones')->where('id_incidencia_maestro', (int) $legacyMasterId)->delete();
@@ -427,8 +433,8 @@ $assert(($revisionConflict['error'] ?? '') === 'stale_revision_conflict'
 
 $resolved = $service->transition($actor, 1, $uuid, 'resolve', 2, 'Revisión de resolución', 'FOLIO-RES-1');
 $resolveReplay = $service->transition($actor, 1, $uuid, 'resolve', 2, 'Revisión de resolución', 'FOLIO-RES-1');
-$authorized = $service->transition($directionActor, 1, $uuid, 'authorize', 3, 'Autorización revisada', 'FOLIO-AUTH-1');
-$authorizeReplay = $service->transition($directionActor, 1, $uuid, 'authorize', 3, 'Autorización revisada', 'FOLIO-AUTH-1');
+$authorized = $service->transition($directionActor, 1, $uuid, 'authorize', 3, '', 'FOLIO-AUTH-1');
+$authorizeReplay = $service->transition($directionActor, 1, $uuid, 'authorize', 3, '', 'FOLIO-AUTH-1');
 $revoked = $service->transition($directionActor, 1, $uuid, 'revoke', 4, 'Revocación documentada', 'FOLIO-REV-2');
 $rejectRequest = $service->create($actor, 1, 23, 'PERMISSION', '2026-11-19', '2026-11-19', 'Solicitud para rechazar', null, 'm06-test-reject-request');
 $rejectUuid = (string) ($rejectRequest['data']['incidence']['uuid_incidencia'] ?? '');
@@ -462,8 +468,9 @@ $assert(($resolved['ok'] ?? false) === true
     'resolve appends its pending-authorization state and semantically replays without duplication');
 $assert(($authorized['ok'] ?? false) === true && ($authorizeReplay['data']['replayed'] ?? false) === true
     && ($authorized['data']['incidence']['current_status'] ?? '') === 'ACTIVE'
-    && ($authorized['data']['incidence']['revisions'][3]['approved_by_user_id'] ?? 0) === 8,
-    'authorize persists ACTIVE with the authenticated actor in the approval audit field');
+    && ($authorized['data']['incidence']['revisions'][3]['approved_by_user_id'] ?? 0) === 8
+    && ($authorized['data']['incidence']['revisions'][3]['reason'] ?? '') === 'Ajuste de periodo solicitado',
+    'authorize persists ACTIVE with the authenticated decision actor and preserves the exact request revision motive');
 $assert(($rejected['ok'] ?? false) === true
     && ($rejected['data']['incidence']['current_status'] ?? '') === 'REJECTED'
     && ($revoked['ok'] ?? false) === true
@@ -482,7 +489,10 @@ $legacyNullPolicyService = new ChecadorAdministrativeIncidenceSqlService(
         && $workplace === 1 && in_array($action, ['authorize', 'reject', 'revoke'], true),
     readPolicy: static function (int $workplace, string $date) use (&$legacyReadDates, $canonicalRules): array {
         $legacyReadDates[] = $date;
-        if ($workplace !== 1 || $date === '2025-10-03') return ['ok' => false, 'error' => 'policy_unavailable'];
+        if ($workplace !== 1) return ['ok' => false, 'error' => 'policy_unavailable'];
+        if ($date === '2025-10-03') return ['ok' => true, 'data' => [
+            'status' => 'UNVERSIONED', 'timezone_id' => 'America/Mexico_City', 'policy' => null,
+        ]];
         $policyId = $date < '2026-01-01' ? 2 : 6;
         return ['ok' => true, 'data' => [
             'status' => 'VERSIONED', 'timezone_id' => 'America/Mexico_City',
@@ -500,7 +510,7 @@ $seedPreMigrationIncidence = static function (int $workerId, string $category, s
     $uuid = ChecadorAdministrativeIncidenceSqlService::uuidV5ForIdempotencyKey('m06-pre-migration-' . $workerId . '-' . $category . '-' . $date);
     $createdAt = $date . ' 18:00:00';
     $masterId = Capsule::table('op_rh_v2_incidencias_maestro')->insertGetId([
-        'uuid_incidencia' => $uuid, 'id_personal' => $workerId, 'id_estacion' => null, 'id_localidad' => 1,
+        'uuid_incidencia' => $uuid, 'id_personal' => $workerId, 'id_estacion' => null,
         'tipo_incidencia' => $category, 'alcance_incidencia' => 'WORKER',
         'fecha_inicio_local' => $date, 'fecha_fin_local' => $date, 'estado_actual' => 'PENDING_APPROVAL',
         'revision_actual' => 1, 'creado_at_utc' => $createdAt, 'actualizado_at_utc' => $createdAt,
@@ -516,10 +526,10 @@ $legacyVacationUuid = $seedPreMigrationIncidence(23, 'VACATION', 'Vacaciones sol
 $legacyPermissionUuid = $seedPreMigrationIncidence(41, 'PERMISSION', 'No aplicar retardo se le dio permiso', '2025-10-02');
 $legacyVacationManagerAttempt = $legacyNullPolicyService->transition($actor, 1, $legacyVacationUuid, 'authorize', 1, 'Intento de Encargado');
 $legacyVacationApproval = $legacyNullPolicyService->transition(
-    $directionActor, 1, $legacyVacationUuid, 'authorize', 1, 'Autorización histórica de vacaciones'
+    $directionActor, 1, $legacyVacationUuid, 'authorize', 1, ''
 );
 $legacyPermissionApproval = $legacyNullPolicyService->transition(
-    $directionActor, 1, $legacyPermissionUuid, 'authorize', 1, 'Autorización histórica de permiso'
+    $directionActor, 1, $legacyPermissionUuid, 'authorize', 1, ''
 );
 $legacyVacationMasterId = (int) Capsule::table('op_rh_v2_incidencias_maestro')->where('uuid_incidencia', $legacyVacationUuid)->value('id');
 $legacyPermissionMasterId = (int) Capsule::table('op_rh_v2_incidencias_maestro')->where('uuid_incidencia', $legacyPermissionUuid)->value('id');
@@ -539,9 +549,23 @@ $legacyApprovalChecks = [
     ($legacyPermissionApproval['data']['incidence']['current_status'] ?? '') === 'ACTIVE',
     !in_array('2026-01-01', $legacyReadDates, true), count($legacyReadDates) >= 2,
 ];
-$assert(!in_array(false, $legacyApprovalChecks, true)
-    && count($legacyVacationRows) === 2 && count($legacyPermissionRows) === 2,
-    'pre-migration NULL-policy VACATION and PERMISSION rows resolve policy at their original period, append policy-2 Direction approvals, preserve originals and never apply policy 6');
+$legacyHistoryRowsIntact = count($legacyVacationRows) === 2 && count($legacyPermissionRows) === 2
+    && $legacyVacationRows[0]->id_politica_m11 === null && $legacyPermissionRows[0]->id_politica_m11 === null;
+$legacyHistoricalPolicyPinned = (int) $legacyVacationRows[1]->id_politica_m11 === 2
+    && (int) $legacyPermissionRows[1]->id_politica_m11 === 2
+    && !in_array('2026-01-01', $legacyReadDates, true);
+$legacyDirectionApprovalsComplete = ($legacyVacationApproval['ok'] ?? false) === true
+    && ($legacyPermissionApproval['ok'] ?? false) === true
+    && ($legacyVacationApproval['data']['incidence']['current_status'] ?? '') === 'ACTIVE'
+    && ($legacyPermissionApproval['data']['incidence']['current_status'] ?? '') === 'ACTIVE'
+    && ($legacyVacationApproval['data']['incidence']['revisions'][1]['reason'] ?? '') === 'Vacaciones solicitadas'
+    && ($legacyPermissionApproval['data']['incidence']['revisions'][1]['reason'] ?? '') === 'No aplicar retardo se le dio permiso';
+$assert(!in_array(false, $legacyApprovalChecks, true) && $legacyHistoryRowsIntact,
+    'pre-migration NULL-policy rows stay intact while each verifiable policy is resolved historically');
+$assert($legacyHistoricalPolicyPinned,
+    'pre-migration approvals pin policy 2 without applying the later policy');
+$assert($legacyDirectionApprovalsComplete,
+    'historical Direction approvals keep the original request motives and append distinct decisions');
 $unverifiableUuid = $seedPreMigrationIncidence(23, 'VACATION', 'Política no verificable', '2025-10-03');
 $unverifiableLegacyApproval = $legacyNullPolicyService->transition(
     $directionActor, 1, $unverifiableUuid, 'authorize', 1, 'No debe generarse revisión'
@@ -590,11 +614,24 @@ $allWorkerRows = $service->listForWorkplace($actor, 1, [], 1, 25);
 $individualWorkerRows = $service->listForWorkplace($actor, 1, [
     'worker_id' => 23, 'start_date' => '2026-11-19', 'end_date' => '2026-11-19',
 ], 1, 25);
+$groupedWorkerRows = $service->listForWorkplace($actor, 1, [
+    'worker_ids' => [41, 23, 41], 'start_date' => '2026-11-19', 'end_date' => '2026-11-19',
+], 1, 100);
 $assert(($otherWorkerIncidence['ok'] ?? false) === true
     && count($allWorkerRows['data']['items'] ?? []) === 6
     && count($individualWorkerRows['data']['items'] ?? []) === 2
     && (int) ($individualWorkerRows['data']['items'][0]['worker_id'] ?? 0) === 23,
     'the newly created incidence appears for its worker/date while a second worker remains outside the individual result');
+$groupedWorkerIds = array_values(array_unique(array_map(
+    static fn(array $item): int => (int) ($item['worker_id'] ?? 0),
+    $groupedWorkerRows['data']['items'] ?? []
+)));
+sort($groupedWorkerIds, SORT_NUMERIC);
+$assert(($groupedWorkerRows['ok'] ?? false) === true
+    && count($groupedWorkerRows['data']['items'] ?? []) === 3
+    && $groupedWorkerIds === [23, 41]
+    && ($groupedWorkerRows['data']['pagination']['total_records'] ?? 0) === 3,
+    'the scoped bulk-read filter deduplicates worker IDs and returns only selected workers for the requested period');
 
 $controller = file_get_contents(dirname(__DIR__) . '/app/Controllers/ChecadorController.php') ?: '';
 $routeSource = file_get_contents(dirname(__DIR__) . '/routes/web.php') ?: '';
@@ -730,11 +767,11 @@ $assert(str_contains($view, '<i class="ti ti-search me-1"')
 $searchOption = strpos($view, 'Buscar incidencias</button>');
 $createOption = strpos($view, 'Nueva incidencia</button>');
 $createPermissionGuard = strpos($view, "if ((\$incidenceCanCreate ?? false) === true):", $searchOption ?: 0);
-$assert(str_contains($view, 'id="m06-incidence-options" data-bs-toggle="dropdown"')
-    && str_contains($view, 'data-bs-target="#m06-incidence-search-modal"')
+$assert(str_contains($view, 'data-bs-target="#m06-incidence-search-modal"')
     && str_contains($view, 'data-bs-target="#m06-incidence-create-modal"')
+    && !str_contains($view, 'id="m06-incidence-options"')
     && $searchOption !== false && $createOption !== false && $createPermissionGuard !== false && $createPermissionGuard < $createOption,
-    'Options dropdown targets both Bootstrap modals and keeps the create option inside the server permission guard');
+    'Header actions target both Bootstrap modals without duplicate options dropdown and keep the create action inside the server permission guard');
 $assert(str_contains($moduleJs, 'No hay incidencias registradas para los filtros seleccionados')
     && str_contains($moduleJs, 'No fue posible consultar las incidencias')
     && str_contains($moduleJs, "setListState(message + (preserveRows")
@@ -743,16 +780,15 @@ $assert(str_contains($moduleJs, 'No hay incidencias registradas para los filtros
     && str_contains($view, 'if ($feedbackMessage !== null):')
     && substr_count($view, '<?= $esc($writerBlockMessage) ?>') === 1,
     'empty state is legible and exact, SQL failure remains distinct, and the blocked-write notice is not duplicated');
-$assert(str_contains($view, 'card-header bg-primary text-white')
-    && str_contains($view, 'id="incidence-workspace-heading">Incidencias del personal</h2>')
-    && str_contains($view, 'ti ti-alert-triangle fs-5')
-    && str_contains($view, 'btn btn-light dropdown-toggle text-dark')
+$assert(str_contains($view, 'class="card-header ')
+    && !str_contains($view, 'card-header bg-primary')
+    && str_contains($view, 'id="incidence-workspace-heading">Listado de incidencias</h4>')
     && str_contains($view, 'modal-header modal-colored-header bg-primary text-white')
     && str_contains($view, 'ti ti-plus me-1')
-    && str_contains($view, 'btn btn-light')
+    && str_contains($view, 'btn bg-danger-subtle text-danger')
     && str_contains($view, 'btn btn-success')
     && str_contains($view, 'btn btn-primary'),
-    'card, icon dropdown, modal headers and modal footer buttons reuse the referenced Portal3 components');
+    'card, modal headers and modal footer buttons reuse the referenced Portal3 components');
 $incidencePathWorkerId = 23;
 $incidencePathWorkerName = 'Trabajador Uno';
 $incidencePathDate = '2026-12-04';
@@ -832,12 +868,21 @@ $incidenceGetSource = $incidenceGetStart !== false && $incidenceDataStart !== fa
 $incidenceCreateSource = $incidenceCreateStart !== false && $incidenceCreateEnd !== false
     ? substr($controller, $incidenceCreateStart, $incidenceCreateEnd - $incidenceCreateStart)
     : '';
-$assert(str_contains($incidenceGetSource, "Request::method() === 'GET' && (\$query !== [] || \$workerIdPath !== null || \$datePath !== null)")
+$contextHandoffStart = strpos($controller, 'private static function renderM06ContextHandoff(');
+$contextHandoffEnd = $contextHandoffStart === false ? false : strpos($controller, 'private static function isM06AjaxMutation(', $contextHandoffStart);
+$contextHandoffSource = $contextHandoffStart !== false && $contextHandoffEnd !== false
+    ? substr($controller, $contextHandoffStart, $contextHandoffEnd - $contextHandoffStart)
+    : '';
+$assert(str_contains($incidenceGetSource, "Request::method() === 'GET' && !\$navigationStateRestored")
+    && str_contains($incidenceGetSource, "&& (\$query !== [] || \$workerIdPath !== null || \$datePath !== null)")
     && str_contains($incidenceGetSource, "'incidencePathWorkerName' => \$pathWorkerName")
     && str_contains($incidenceGetSource, "self::renderM06ContextHandoff(\$handoff")
+    && str_contains($contextHandoffSource, '<form method="post" action="')
+    && str_contains($contextHandoffSource, "name=\"_csrf_token\"")
+    && str_contains($contextHandoffSource, 'CsrfToken::token()')
     && str_contains($incidenceCreateSource, 'renderM06ActionReturn')
     && !str_contains($incidenceCreateSource, 'm06IncidenceReturnLocation'),
-    'legacy paths require explicit CSRF POST recovery and M06 create returns through a context-preserving clean handoff');
+    'legacy GET links hand off only when browser state is not restored; the recovery POST is CSRF-protected and M06 creation returns through its bound clean context');
 $assert(str_contains($controller, 'public function incidencesData(?string $workerIdPath = null, ?string $datePath = null): void')
     && str_contains($controller, 'normalizeM06IncidenceDataPayload($payload)')
     && str_contains($controller, 'authorizeIncidenceRead($workplaceId)')
@@ -994,7 +1039,7 @@ $assert(($timely['ok'] ?? false) && ($backdate['error'] ?? '') === 'registration
     'revision cannot backdate an incidence to a period already expired at original registration');
 $lateRevision = $lateService->appendRevision($actor, 1, $timelyUuid, 1, 'Revisión posterior');
 $lateResolve = $lateService->transition($actor, 1, $timelyUuid, 'resolve', 2, 'Revisión completa');
-$lateAuthorize = $lateService->transition($directionActor, 1, $timelyUuid, 'authorize', 3, 'Autorizada');
+$lateAuthorize = $lateService->transition($directionActor, 1, $timelyUuid, 'authorize', 3, '');
 $assert(($lateRevision['ok'] ?? false) && ($lateResolve['ok'] ?? false) && ($lateAuthorize['ok'] ?? false),
     'timely incidence remains reviewable and authorizable after the deadline');
 $direct = $service->create($actor, 1, 23, 'AUTHORIZED_LATENESS', '2026-11-19', '2026-11-19', 'Autorización directa según M11', null, 'm06-test-direct-lateness');
@@ -1002,11 +1047,11 @@ $assert(($direct['ok'] ?? false) === true
     && ($direct['data']['incidence']['current_status'] ?? '') === 'ACTIVE'
     && ($direct['data']['incidence']['revisions'][0]['status'] ?? '') === 'ACTIVE'
     && ($direct['data']['incidence']['revisions'][0]['policy_id'] ?? 0) === 1
-    && ($direct['data']['incidence']['revisions'][0]['approved_by_user_id'] ?? 0) === 7,
-    'M11 false rule creates direct ACTIVE lateness with pinned policy and creator/approver attribution');
+    && ($direct['data']['incidence']['revisions'][0]['approved_by_user_id'] ?? 0) === 0,
+    'M11 false rule creates direct ACTIVE lateness with pinned policy and no fabricated approver');
 $deniedRulePolicy = static function (int $workplaceId, string $date) use ($canonicalRules): array {
     $rules = $canonicalRules;
-    $rules['OFFICIAL_MISSION'] = false;
+    $rules['PERMISSION'] = false;
     return ['ok' => true, 'data' => ['status' => 'VERSIONED', 'timezone_id' => 'America/Mexico_City',
         'policy' => ['id' => 2, 'incidence_deadline_days' => 7, 'incidence_authorization_rules' => $rules]]];
 };
@@ -1019,15 +1064,45 @@ $invalidDirectService = new ChecadorAdministrativeIncidenceSqlService(
     clock: $clock,
     writerGate: static fn(): bool => true
 );
-$unauthorizedDirect = $invalidDirectService->create($actor, 1, 23, 'OFFICIAL_MISSION', '2026-11-19', '2026-11-19', 'No debe ser directa', null, 'm06-test-invalid-direct');
+$unauthorizedDirect = $invalidDirectService->create($actor, 1, 23, 'PERMISSION', '2026-11-19', '2026-11-19', 'No debe ser directa', null, 'm06-test-invalid-direct');
 $assert(($unauthorizedDirect['ok'] ?? false) === false
     && ($unauthorizedDirect['error'] ?? '') === 'policy_unavailable',
     'M11 false rule cannot grant direct authority to a category outside the two approved types');
+$retiredOfficialMission = $service->create($actor, 1, 23, 'OFFICIAL_MISSION', '2026-11-19', '2026-11-19', 'Comisión oficial retirada', null, 'm06-test-retired-official-mission');
+$assert(($retiredOfficialMission['ok'] ?? false) === false
+    && ($retiredOfficialMission['error'] ?? '') === 'category_retired',
+    'OFFICIAL_MISSION is rejected server-side for new incidence registrations');
 $directEarlyDeparture = $service->create($actor, 1, 23, 'AUTHORIZED_EARLY_DEPARTURE', '2026-11-19', '2026-11-19', 'Salida directa según M11', null, 'm06-test-direct-early-departure');
 $assert(($directEarlyDeparture['ok'] ?? false) === true
     && ($directEarlyDeparture['data']['incidence']['current_status'] ?? '') === 'ACTIVE'
     && ($directEarlyDeparture['data']['incidence']['revisions'][0]['policy_id'] ?? 0) === 1,
     'M11 false rule also permits direct early-departure registration with policy provenance');
+
+$motiveCountBefore = Capsule::table('op_rh_v2_incidencias_maestro')->count();
+$nullMotive = $service->create($actor, 1, 23, 'PERMISSION', '2026-11-19', '2026-11-19', null, null, 'm06-null-motive');
+$emptyMotive = $service->create($actor, 1, 23, 'PERMISSION', '2026-11-19', '2026-11-19', " \t\n ", null, 'm06-empty-motive');
+$invalidUtf8Motive = $service->create($actor, 1, 23, 'PERMISSION', '2026-11-19', '2026-11-19', "\xC3\x28", null, 'm06-invalid-utf8-motive');
+$tooLongMotive = $service->create($actor, 1, 23, 'PERMISSION', '2026-11-19', '2026-11-19', str_repeat('a', 2001), null, 'm06-long-motive');
+$exactByteMotive = str_repeat('a', 1998) . 'ñ';
+$exactByteCreate = $service->create($actor, 1, 23, 'PERMISSION', '2026-11-19', '2026-11-19', $exactByteMotive, null, 'm06-exact-byte-motive');
+$exactByteIncidence = is_array($exactByteCreate['data']['incidence'] ?? null) ? $exactByteCreate['data']['incidence'] : [];
+$exactByteMasterId = (int) ($exactByteIncidence['id'] ?? 0);
+$exactByteReadback = $exactByteMasterId > 0
+    ? Capsule::table('op_rh_v2_incidencias_revisiones')->where('id_incidencia_maestro', $exactByteMasterId)->where('revision_numero', 1)->value('motivo')
+    : null;
+$assert(($nullMotive['error'] ?? '') === 'invalid_request'
+    && ($emptyMotive['error'] ?? '') === 'invalid_request'
+    && ($invalidUtf8Motive['error'] ?? '') === 'invalid_request'
+    && ($tooLongMotive['error'] ?? '') === 'invalid_request'
+    && Capsule::table('op_rh_v2_incidencias_maestro')->count() === $motiveCountBefore + 1,
+    'AUTH-03 motive contract rejects NULL, blank, invalid UTF-8, and 2001-byte motives before writes');
+$assert(($exactByteCreate['ok'] ?? false) === true && strlen((string) $exactByteReadback) === 2000
+    && (string) $exactByteReadback === $exactByteMotive,
+    'AUTH-03 motive contract accepts and reads back the exact 2000-byte UTF-8 limit without truncation');
+if ($exactByteMasterId > 0) {
+    Capsule::table('op_rh_v2_incidencias_revisiones')->where('id_incidencia_maestro', $exactByteMasterId)->delete();
+    Capsule::table('op_rh_v2_incidencias_maestro')->where('id', $exactByteMasterId)->delete();
+}
 
 printf("\nM06_SQL_INCIDENCE_ISOLATED: %d PASS / %d FAIL\n", $passes, $fails);
 exit($fails === 0 ? 0 : 1);

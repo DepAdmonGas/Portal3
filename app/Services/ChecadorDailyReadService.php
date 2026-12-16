@@ -29,6 +29,13 @@ final class ChecadorDailyReadService
         'AUTHORIZED_EARLY_DEPARTURE',
         'OFFICIAL_MISSION',
     ];
+    public const CREATABLE_INCIDENCE_CATEGORIES = [
+        'VACATION',
+        'PERMISSION',
+        'DISABILITY',
+        'AUTHORIZED_LATENESS',
+        'AUTHORIZED_EARLY_DEPARTURE',
+    ];
 
     /** @var callable(Usuario): string */
     private $tokenFactory;
@@ -1764,7 +1771,7 @@ final class ChecadorDailyReadService
         $evidenceReference = $input['evidence_reference'] ?? null;
 
         if ($workerId === null || $workplaceId === null
-            || !in_array($category, self::INCIDENCE_CATEGORIES, true)
+            || !in_array($category, self::CREATABLE_INCIDENCE_CATEGORIES, true)
             || !self::isCivilDate($startDate) || !self::isCivilDate($endDate) || $endDate < $startDate
             || $reason === ''
             || ($evidenceReference !== null && !is_string($evidenceReference))
