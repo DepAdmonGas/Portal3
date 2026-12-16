@@ -134,28 +134,6 @@ $formatPrincipal = static function (string $type, mixed $id) use ($positionNameB
         </div>
     </section>
 
-    <?php if (is_array($capabilitiesFeedback ?? null)): ?>
-        <?php
-        $feedbackCode = (string) ($capabilitiesFeedback['code'] ?? '');
-        $feedbackMessages = [
-            'saved' => 'El permiso se guardó correctamente.',
-            'invalid_input' => 'Revisa la capacidad, decisión y motivo. No incluyas contraseñas ni claves confidenciales.',
-            'principal_unavailable' => 'El puesto o usuario ya no está activo.',
-            'administrator_permission_denied' => 'No tienes permiso para administrar estas capacidades.',
-            'principal_out_of_scope' => 'No puedes asignar capacidades a tu propio usuario o puesto.',
-            'capability_not_applicable' => 'La capacidad seleccionada no aplica a este puesto.',
-            'already_inherited' => 'El permiso individual ya hereda el permiso del puesto.',
-            'state_stale' => 'El permiso cambió desde que abriste esta pantalla. Actualiza e inténtalo nuevamente.',
-            'grant_schema_unavailable' => 'Esta configuración no está disponible en este momento; no se guardaron cambios.',
-            'audit_schema_pending' => 'El guardado está temporalmente bloqueado en este entorno; no se guardaron cambios.',
-            'permission_write_unavailable' => 'No se pudo confirmar el cambio; no se guardaron modificaciones.',
-        ];
-        ?>
-        <div class="alert <?= !empty($capabilitiesFeedback['ok']) ? 'alert-success' : 'alert-warning' ?>" role="status">
-            <?= $esc($feedbackMessages[$feedbackCode] ?? 'No fue posible completar el cambio de permiso.') ?>
-        </div>
-    <?php endif; ?>
-
     <?php if ($principalType !== null && $principalId !== null && is_array($capabilitiesPanel ?? null)): ?>
         <?php require dirname(__DIR__, 3) . '/sistemas/partials/checador-capability-grants-panel.php'; ?>
     <?php else: ?>

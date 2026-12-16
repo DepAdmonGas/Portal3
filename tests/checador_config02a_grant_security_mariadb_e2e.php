@@ -213,10 +213,11 @@ $update = static function (
     string $decision,
     string $reason,
     string $from,
-    string $until
+    ?string $until,
+    string $validityMode = 'temporary'
 ) use ($grantItem): array {
     $item = $grantItem($service, $actor, $type, $target, $key);
-    return $service->update($actor, $type, $target, $key, $decision, $reason, (string) $item['expected_state'], $from, $until);
+    return $service->update($actor, $type, $target, $key, $decision, $reason, (string) $item['expected_state'], $from, $until, $validityMode);
 };
 $service = new ChecadorPermissionGrantAdminService();
 $loginAs($ids['administrator']);
@@ -348,6 +349,57 @@ $assert($modifiedRow !== null && (string) $modifiedRow->valid_from_utc === $isoS
     && ($modifiedEvent['after']['valid_until_utc'] ?? null) === $isoSql($modifiedEnd),
     'G03 validity modification records the exact prior and resulting windows');
 
+$permanentStart = $fromNow($now->modify('-30 minutes'));
+$permanentItem = $grantItem($service, $ids['administrator'], 'USER', $ids['grant_user'], $capabilities[0]);
+$permanentGrant = $service->update(
+    $ids['administrator'], 'USER', $ids['grant_user'], $capabilities[0], 'allow',
+    'Permiso permanente aprobado', (string) $permanentItem['expected_state'], $permanentStart, null, 'permanent'
+);
+$permanentRow = $db->table('op_rh_v2_permission_grants')->where('permission_key', $capabilities[0])
+    ->where('principal_type', 'USER')->where('principal_id', $ids['grant_user'])->first();
+$permanentDecision = ChecadorV2PermissionService::resolveEffectiveGrantAt(
+    $ids['grant_user'], 6, $capabilities[0], new DateTimeImmutable('now', new DateTimeZone('UTC'))
+);
+$permanentAudit = $service->auditHistory($ids['administrator'], 'USER', $ids['grant_user']);
+$permanentEvent = $permanentAudit['items'][0] ?? [];
+$assert(!empty($permanentGrant['ok']) && $permanentRow !== null
+    && (string) $permanentRow->valid_from_utc === $isoSql($permanentStart) && $permanentRow->valid_until_utc === null
+    && !empty($permanentDecision['allowed']) && ChecadorV2PermissionService::allows($ids['grant_user'], 6, $capabilities[0])
+    && array_key_exists('valid_until_utc', $permanentEvent['after'] ?? [])
+    && $permanentEvent['after']['valid_until_utc'] === null
+    && ($permanentEvent['after']['valid_from_utc'] ?? null) === $isoSql($permanentStart),
+    'G03 permanent grant stores NULL end, resolves as effective without expiry, and audits exact UTC validity');
+$missingPermanentStart = $service->update(
+    $ids['administrator'], 'USER', $ids['history_user'], $capabilities[0], 'allow',
+    'Inicio permanente requerido', str_repeat('a', 64), null, null, 'permanent'
+);
+$missingTemporaryEnd = $service->update(
+    $ids['administrator'], 'USER', $ids['history_user'], $capabilities[0], 'allow',
+    'Termino temporal requerido', str_repeat('a', 64), $windowStart, null, 'temporary'
+);
+$assert(($missingPermanentStart['code'] ?? '') === 'invalid_validity'
+    && ($missingTemporaryEnd['code'] ?? '') === 'invalid_validity'
+    && !(bool) $db->table('op_rh_v2_permission_grants')->where('permission_key', $capabilities[0])
+        ->where('principal_type', 'USER')->where('principal_id', $ids['history_user'])->exists(),
+    'G03 permanent and temporary modes both require a start and temporary mode also requires an exclusive end');
+
+$permanentRevokeItem = $grantItem($service, $ids['administrator'], 'USER', $ids['grant_user'], $capabilities[0]);
+$permanentRevoke = $service->update(
+    $ids['administrator'], 'USER', $ids['grant_user'], $capabilities[0], 'revoke',
+    'Revocar permiso permanente', (string) $permanentRevokeItem['expected_state']
+);
+$afterPermanentRevoke = $db->table('op_rh_v2_permission_grants')->where('permission_key', $capabilities[0])
+    ->where('principal_type', 'USER')->where('principal_id', $ids['grant_user'])->first();
+$permanentRevokeHistory = $service->auditHistory($ids['administrator'], 'USER', $ids['grant_user']);
+$permanentRevokeEvent = $permanentRevokeHistory['items'][0] ?? [];
+$assert(!empty($permanentRevoke['ok']) && $afterPermanentRevoke !== null && (int) $afterPermanentRevoke->active === 0
+    && $afterPermanentRevoke->valid_until_utc === null
+    && ($permanentRevokeEvent['action'] ?? '') === 'REVOKE'
+    && array_key_exists('valid_until_utc', $permanentRevokeEvent['after'] ?? [])
+    && $permanentRevokeEvent['after']['valid_until_utc'] === null
+    && ($permanentRevokeEvent['validity_mode'] ?? null) === 'unchanged',
+    'G03 revocation requires no new dates, preserves NULL end, and records the before/after audit');
+
 $readOnlyExpected = $grantItem($service, $ids['administrator'], 'USER', $ids['future_user'], $capabilities[0]);
 $loginAs($ids['read_only']);
 $g04Count = (int) $db->table('op_rh_v2_m11_configuration_audit')->where('entity_type', 'CHECADOR_PERMISSION')->count();
@@ -406,9 +458,43 @@ $g07Position = $update($service, $ids['administrator'], 'POSITION', 6, $capabili
 $expectPass($g07Position, 'G07 fixture enables the position grant');
 $g07Deny = $update($service, $ids['administrator'], 'USER', $ids['deny_user'], $capabilities[0], 'deny', 'Denegación individual expresa', $windowStart, $windowEnd);
 $expectPass($g07Deny, 'G07 individual denial is saved');
+$positionPermanentItem = $grantItem($service, $ids['administrator'], 'POSITION', 6, $capabilities[0]);
+$positionPermanent = $service->update(
+    $ids['administrator'], 'POSITION', 6, $capabilities[0], 'allow', 'Permiso permanente del puesto',
+    (string) $positionPermanentItem['expected_state'], $windowStart, null, 'permanent'
+);
+$positionPermanentRow = $db->table('op_rh_v2_permission_grants')->where('permission_key', $capabilities[0])
+    ->where('principal_type', 'POSITION')->where('principal_id', 6)->first();
+$assert(!empty($positionPermanent['ok']) && $positionPermanentRow !== null
+    && $positionPermanentRow->valid_until_utc === null,
+    'G07 permanent grants can be assigned to an authorized position and persist a NULL end');
 $denyResolution = ChecadorV2PermissionService::resolveEffectiveGrantAt($ids['deny_user'], 6, $capabilities[0], $now);
 $assert(empty($denyResolution['allowed']) && ($denyResolution['reason'] ?? '') === 'grant_denied'
     && ($denyResolution['principal_type'] ?? '') === 'USER', 'G07 individual denial overrides the allowing position grant');
+$permanentDenialItem = $grantItem($service, $ids['administrator'], 'USER', $ids['deny_user'], $capabilities[0]);
+$permanentDenial = $service->update(
+    $ids['administrator'], 'USER', $ids['deny_user'], $capabilities[0], 'deny',
+    'Denegación individual permanente', (string) $permanentDenialItem['expected_state'], $windowStart, null, 'permanent'
+);
+$permanentDenialRow = $db->table('op_rh_v2_permission_grants')->where('permission_key', $capabilities[0])
+    ->where('principal_type', 'USER')->where('principal_id', $ids['deny_user'])->first();
+$denialStillEffective = ChecadorV2PermissionService::resolveEffectiveGrantAt(
+    $ids['deny_user'], 6, $capabilities[0], new DateTimeImmutable('now', new DateTimeZone('UTC'))
+);
+$inheritPermanentDeny = $service->update(
+    $ids['administrator'], 'USER', $ids['deny_user'], $capabilities[0], 'inherit',
+    'Restaurar permiso del puesto', (string) $grantItem($service, $ids['administrator'], 'USER', $ids['deny_user'], $capabilities[0])['expected_state']
+);
+$inheritedAfterPermanentDeny = ChecadorV2PermissionService::resolveEffectiveGrantAt(
+    $ids['deny_user'], 6, $capabilities[0], new DateTimeImmutable('now', new DateTimeZone('UTC'))
+);
+$assert(!empty($permanentDenial['ok']) && $permanentDenialRow !== null && $permanentDenialRow->valid_until_utc === null
+    && ($denialStillEffective['reason'] ?? '') === 'grant_denied'
+    && !empty($inheritPermanentDeny['ok']) && !empty($inheritedAfterPermanentDeny['allowed'])
+    && ($inheritedAfterPermanentDeny['principal_type'] ?? '') === 'POSITION'
+    && array_key_exists('valid_until_utc', $inheritedAfterPermanentDeny)
+    && $inheritedAfterPermanentDeny['valid_until_utc'] === null,
+    'G07 permanent individual denial prevails over position inheritance until explicitly removed');
 
 $outOfScopeExpected = $grantItem($service, $ids['administrator'], 'USER', $ids['future_user'], $capabilities[0]);
 $loginAs($ids['out_of_scope']);
@@ -428,6 +514,7 @@ $atFuture = new DateTimeImmutable($futureFrom, new DateTimeZone('UTC'));
 $futureBeforeResolution = ChecadorV2PermissionService::resolveEffectiveGrantAt($ids['future_user'], 6, $capabilities[0], $beforeFuture);
 $futureAtResolution = ChecadorV2PermissionService::resolveEffectiveGrantAt($ids['future_user'], 6, $capabilities[0], $atFuture);
 $assert(empty($futureBeforeResolution['allowed']) && ($futureBeforeResolution['reason'] ?? '') === 'grant_not_yet_valid'
+    && !ChecadorV2PermissionService::allows($ids['future_user'], 6, $capabilities[0])
     && !empty($futureAtResolution['allowed']), 'G09 grant is not effective before start and becomes effective at the inclusive start');
 
 $expiredFrom = $fromNow((new DateTimeImmutable('now', new DateTimeZone('UTC')))->modify('-2 hours'));
@@ -435,7 +522,9 @@ $expiredUntil = $fromNow((new DateTimeImmutable('now', new DateTimeZone('UTC')))
 $g10 = $update($service, $ids['administrator'], 'USER', $ids['expired_user'], $capabilities[0], 'allow', 'Autorización vencida de prueba', $expiredFrom, $expiredUntil);
 $expectPass($g10, 'G10 expired grant is persisted as historical interval');
 $expiredResolution = ChecadorV2PermissionService::resolveEffectiveGrantAt($ids['expired_user'], 6, $capabilities[0], new DateTimeImmutable($expiredUntil, new DateTimeZone('UTC')));
-$assert(empty($expiredResolution['allowed']) && ($expiredResolution['reason'] ?? '') === 'grant_expired', 'G10 exclusive end does not remain effective');
+$assert(empty($expiredResolution['allowed']) && ($expiredResolution['reason'] ?? '') === 'grant_expired'
+    && !ChecadorV2PermissionService::allows($ids['expired_user'], 6, $capabilities[0]),
+    'G10 exclusive end does not remain effective through the operational permission check');
 
 $stateG11 = $grantItem($service, $ids['administrator'], 'USER', $ids['history_user'], $capabilities[0]);
 $g11Count = (int) $db->table('op_rh_v2_m11_configuration_audit')->where('entity_type', 'CHECADOR_PERMISSION')->count();
@@ -459,10 +548,10 @@ $db->statement('ALTER TABLE op_rh_v2_permission_grants MODIFY valid_until_utc DA
 $assert(($g13Precision['code'] ?? '') === 'grant_validity_unavailable'
     && !(bool) $db->table('op_rh_v2_permission_grants')->where('principal_type', 'USER')->where('principal_id', $ids['history_user'])->where('permission_key', $capabilities[0])->exists(),
     'G13 DATETIME precision other than six fractional digits fails closed');
-
 $g14Allow = $update($service, $ids['administrator'], 'USER', $ids['revoke_user'], $capabilities[0], 'allow', 'Concesión previa que se revocará', $windowStart, $windowEnd);
 $expectPass($g14Allow, 'G14 grant exists before revocation');
-$g14Revoke = $update($service, $ids['administrator'], 'USER', $ids['revoke_user'], $capabilities[0], 'revoke', 'Revocación administrativa', $windowStart, $windowEnd);
+$g14Item = $grantItem($service, $ids['administrator'], 'USER', $ids['revoke_user'], $capabilities[0]);
+$g14Revoke = $service->update($ids['administrator'], 'USER', $ids['revoke_user'], $capabilities[0], 'revoke', 'Revocación administrativa', (string) $g14Item['expected_state']);
 $expectPass($g14Revoke, 'G14 revocation is persisted');
 $revokedRow = $db->table('op_rh_v2_permission_grants')->where('permission_key', $capabilities[0])->where('principal_type', 'USER')->where('principal_id', $ids['revoke_user'])->first();
 $revocationHistory = $service->auditHistory($ids['administrator'], 'USER', $ids['revoke_user']);
@@ -550,7 +639,7 @@ $assert($legacyEffectiveBefore && !empty($legacyAllow['ok']) && !empty($legacyDe
 // Complete six-key AUTH grant -> responsibility publication -> real Portal3 M06 write.
 $loginAs($ids['administrator']);
 $g20GrantResults = [];
-$g20GrantResults[] = $update($service, $ids['administrator'], 'USER', $ids['creator'], $capabilities[0], 'allow', 'Crear incidencias para operador autorizado', $windowStart, $windowEnd);
+$g20GrantResults[] = $update($service, $ids['administrator'], 'USER', $ids['creator'], $capabilities[0], 'allow', 'Crear incidencias para operador autorizado', $windowStart, null, 'permanent');
 $g20GrantResults[] = $update($service, $ids['administrator'], 'POSITION', 6, $capabilities[1], 'allow', 'Corregir incidencias en puesto autorizado', $windowStart, $windowEnd);
 $g20GrantResults[] = $update($service, $ids['administrator'], 'USER', $ids['configurator'], $capabilities[5], 'allow', 'Publicar responsabilidades autorizadas', $windowStart, $windowEnd);
 $g20GrantResults[] = $update($service, $ids['administrator'], 'USER', $ids['approver'], $capabilities[2], 'allow', 'Autorizar responsabilidades asignadas', $windowStart, $windowEnd);
@@ -567,10 +656,12 @@ foreach ([[$capabilities[0], 'USER', $ids['creator']], [$capabilities[1], 'POSIT
     [$capabilities[5], 'USER', $ids['configurator']]] as [$permission, $type, $principal]) {
     $row = $db->table('op_rh_v2_permission_grants')->where('permission_key', $permission)
         ->where('principal_type', $type)->where('principal_id', $principal)->first();
+    $isPermanentCreation = $permission === $capabilities[0];
     $g20Effective[$permission] = $row !== null && (int) $row->active === 1 && (int) $row->granted === 1
-        && $row->valid_from_utc !== null && $row->valid_until_utc !== null;
+        && $row->valid_from_utc !== null
+        && ($isPermanentCreation ? $row->valid_until_utc === null : $row->valid_until_utc !== null);
 }
-$assert(count(array_filter($g20Effective)) === 6, 'G20 all six issued capabilities have active and explicit validity evidence');
+$assert(count(array_filter($g20Effective)) === 6, 'G20 all six issued capabilities have active validity evidence, including one permanent NULL-end grant');
 if (count(array_filter($g20Effective)) !== 6) echo 'G20_EFFECTIVE_DIAGNOSTIC ' . json_encode($g20Effective) . PHP_EOL;
 
 // Add a dedicated, isolated station, policy and worker for the actual M06 write.

@@ -41,6 +41,17 @@ final class ChecadorV2PermissionService
     public const COMODINES_APPROVE = 'checador.comodines.aprobar';
     public const COMODINES_CANCEL = 'checador.comodines.cancelar';
 
+    /** Capabilities whose grants are evaluated against their UTC validity window. */
+    public const TEMPORAL_CAPABILITIES = [
+        self::INCIDENCE_CREATE,
+        self::INCIDENCE_REVISE,
+        self::INCIDENCE_APPROVE,
+        self::INCIDENCE_REJECT,
+        self::INCIDENCE_REVOKE,
+        self::INCIDENCE_CONFIGURE,
+        self::INCIDENCE_AUTHORIZATION_EDIT,
+    ];
+
     private const PERMISSIONS = [
         self::SCHEDULE_READ, self::SCHEDULE_EDIT, self::TEMPLATE_ADMIN, self::STATION_TEMPLATE_ADMIN, self::JOURNEY_READ,
         self::ATTENDANCE_POLICY_READ, self::ATTENDANCE_POLICY_EDIT, self::INCIDENCE_AUTHORIZATION_EDIT,
@@ -57,6 +68,11 @@ final class ChecadorV2PermissionService
     {
         if ($userId < 1 || $positionId < 1 || !in_array($permission, self::PERMISSIONS, true)) {
             return false;
+        }
+
+        if (in_array($permission, self::TEMPORAL_CAPABILITIES, true)) {
+            $now = new DateTimeImmutable('now', new DateTimeZone('UTC'));
+            return !empty(self::resolveEffectiveGrantAt($userId, $positionId, $permission, $now)['allowed']);
         }
 
         try {

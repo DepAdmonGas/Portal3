@@ -16,12 +16,7 @@ final class ChecadorPermissionGrantAdminService
     private const AUDIT_TABLE = 'op_rh_v2_m11_configuration_audit';
     private const AUDIT_COLUMN = 'permission_change_json';
     private const SOURCE = 'PORTAL3_CHECADOR_CAPABILITY_ADMIN_V1';
-    private const AUTH_CAPABILITIES = [
-        'checador.incidencias.crear', 'checador.incidencias.corregir',
-        'checador.incidencias.autorizar', 'checador.incidencias.rechazar',
-        'checador.incidencias.revocar', 'checador.incidencias.configurar',
-        'checador.configuracion.incidencias_autorizacion.editar',
-    ];
+    private const AUTH_CAPABILITIES = ChecadorV2PermissionService::TEMPORAL_CAPABILITIES;
 
     /** @var array<string,array{label:string,description:string,positions:list<int>}> */
     private const CATALOG = [
@@ -197,6 +192,7 @@ final class ChecadorPermissionGrantAdminService
                     'principal_type' => $type,
                     'principal_id' => $id,
                     'reason' => (string) ($change['reason'] ?? ''),
+                    'validity_mode' => isset($change['validity_mode']) ? (string) $change['validity_mode'] : null,
                     'before' => is_array($change['before'] ?? null) ? $change['before'] : [],
                     'after' => is_array($change['after'] ?? null) ? $change['after'] : [],
                     'created_at_utc' => (string) $row->created_at_utc,
@@ -239,7 +235,8 @@ final class ChecadorPermissionGrantAdminService
         string $reason,
         string $expectedState,
         ?string $validFromUtc = null,
-        ?string $validUntilUtc = null
+        ?string $validUntilUtc = null,
+        ?string $validityMode = null
     ): array {
         $principalType = strtoupper(trim($principalType));
         $permissionKey = trim($permissionKey);
@@ -247,8 +244,12 @@ final class ChecadorPermissionGrantAdminService
         $reason = trim($reason);
 
         $isAuth = in_array($permissionKey, self::AUTH_CAPABILITIES, true);
-        $validity = $isAuth ? self::parseValidity($validFromUtc, $validUntilUtc) : null;
-        if ($isAuth && $validity === null) return ['ok' => false, 'code' => 'invalid_validity'];
+        $requiresNewWindow = $isAuth && in_array($decision, ['allow', 'deny'], true);
+        $validityMode = $validityMode === null
+            ? ($validUntilUtc !== null ? 'temporary' : null)
+            : strtolower(trim($validityMode));
+        $validity = $requiresNewWindow ? self::parseValidity($validFromUtc, $validUntilUtc, $validityMode) : null;
+        if ($requiresNewWindow && $validity === null) return ['ok' => false, 'code' => 'invalid_validity'];
 
         if (!in_array($principalType, ['POSITION', 'USER'], true)
             || $principalId < 1
@@ -281,6 +282,9 @@ final class ChecadorPermissionGrantAdminService
             if (!$schema['grant_ready']) return ['ok' => false, 'code' => 'grant_schema_unavailable'];
             if (!$schema['audit_ready']) return ['ok' => false, 'code' => 'audit_schema_pending'];
             if ($isAuth && !$schema['validity_ready']) return ['ok' => false, 'code' => 'grant_validity_unavailable'];
+            if ($requiresNewWindow && $validityMode === 'permanent' && !$schema['permanent_ready']) {
+                return ['ok' => false, 'code' => 'permanent_validity_unavailable'];
+            }
 
             Capsule::connection('default')->transaction(function () use (
                 $actorId,
@@ -292,7 +296,9 @@ final class ChecadorPermissionGrantAdminService
                 $expectedState,
                 $target,
                 $isAuth,
-                $validity
+                $validity,
+                $validityMode,
+                $requiresNewWindow
             ): void {
                 // AUTH grant mutations share the same ACL serialization point
                 // as responsibility publication. Keep the five pre-existing
@@ -337,7 +343,8 @@ final class ChecadorPermissionGrantAdminService
                 // A pre-validity AUTH row is historical evidence. Never turn it
                 // into a newly managed grant by inventing or applying a window.
                 if ($isAuth && $direct !== null
-                    && ($direct->valid_from_utc === null || $direct->valid_until_utc === null)) {
+                    && ($direct->valid_from_utc === null
+                        || ($direct->valid_until_utc === null && (string) ($direct->source_task ?? '') !== self::SOURCE))) {
                     throw new \DomainException('historical_auth_grant_immutable');
                 }
 
@@ -363,7 +370,7 @@ final class ChecadorPermissionGrantAdminService
                         'updated_by_user_id' => $actorId,
                         'updated_at_utc' => $this->utcTimestampExpression($db),
                     ];
-                    if ($isAuth) $values += ['valid_from_utc' => $validity[0], 'valid_until_utc' => $validity[1]];
+                    if ($requiresNewWindow) $values += ['valid_from_utc' => $validity[0], 'valid_until_utc' => $validity[1]];
                     $db->table(self::GRANT_TABLE)->where('id', (int) $direct->id)->update($values);
                     $grantId = (int) $direct->id;
                     $action = $decision === 'revoke' ? 'REVOKE' : ($decision === 'allow' ? 'SET_ALLOW' : 'SET_DENY');
@@ -380,7 +387,7 @@ final class ChecadorPermissionGrantAdminService
                         'created_at_utc' => $this->utcTimestampExpression($db),
                         'updated_at_utc' => $this->utcTimestampExpression($db),
                     ];
-                    if ($isAuth) $values += ['valid_from_utc' => $validity[0], 'valid_until_utc' => $validity[1]];
+                    if ($requiresNewWindow) $values += ['valid_from_utc' => $validity[0], 'valid_until_utc' => $validity[1]];
                     $grantId = (int) $db->table(self::GRANT_TABLE)->insertGetId($values);
                     $action = $decision === 'revoke' ? 'REVOKE' : ($decision === 'allow' ? 'SET_ALLOW' : 'SET_DENY');
                 }
@@ -396,8 +403,8 @@ final class ChecadorPermissionGrantAdminService
                         || (string) $afterRow->reason !== $reason
                         || (string) $afterRow->source_task !== self::SOURCE
                         || (int) $afterRow->updated_by_user_id !== $actorId
-                        || ($isAuth && ((string) $afterRow->valid_from_utc !== $validity[0]
-                            || (string) $afterRow->valid_until_utc !== $validity[1])))) {
+                        || ($requiresNewWindow && ((string) $afterRow->valid_from_utc !== $validity[0]
+                            || ($afterRow->valid_until_utc === null ? null : (string) $afterRow->valid_until_utc) !== $validity[1])))) {
                     throw new \RuntimeException('permission_readback_failed');
                 }
                 $after = $decision === 'inherit' ? ['assigned' => false] : self::auditSnapshot($afterRow);
@@ -410,6 +417,9 @@ final class ChecadorPermissionGrantAdminService
                     'before' => $before,
                     'after' => $after,
                     'reason' => $reason,
+                    'validity_mode' => $decision === 'inherit'
+                        ? null
+                        : ($decision === 'revoke' ? 'unchanged' : ($isAuth ? $validityMode : null)),
                 ];
                 $changeJson = json_encode($change, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
                 $auditId = $db->table(self::AUDIT_TABLE)->insertGetId([
@@ -448,7 +458,7 @@ final class ChecadorPermissionGrantAdminService
         }
     }
 
-    /** @return array{visible:bool,principal_type:string,principal_id:int,position_id:int,items:array,grant_ready:bool,audit_ready:bool,can_write:bool,blocker:?string} */
+    /** @return array{visible:bool,principal_type:string,principal_id:int,position_id:int,principal_name:string,position_name:string,items:array,grant_ready:bool,audit_ready:bool,can_write:bool,blocker:?string} */
     private function panel(int $actorId, string $principalType, int $principalId): array
     {
         $base = [
@@ -456,10 +466,13 @@ final class ChecadorPermissionGrantAdminService
             'principal_type' => $principalType,
             'principal_id' => $principalId,
             'position_id' => 0,
+            'principal_name' => '',
+            'position_name' => '',
             'items' => [],
             'grant_ready' => false,
             'audit_ready' => false,
             'validity_ready' => false,
+            'permanent_ready' => false,
             'can_write' => false,
             'read_only_reason' => null,
             'auth_write_blocker' => null,
@@ -562,6 +575,7 @@ final class ChecadorPermissionGrantAdminService
                         && $schema['audit_ready']
                         && $schema['validity_ready']
                     ),
+                    'auth_permanent_write_ready' => !$isAuth || $schema['permanent_ready'],
                     'applicable' => in_array($target['position_id'], $definition['positions'], true),
                     'position_state' => $positionState,
                     'individual_state' => $individualState,
@@ -584,10 +598,13 @@ final class ChecadorPermissionGrantAdminService
             }
             $base['visible'] = true;
             $base['position_id'] = $target['position_id'];
+            $base['principal_name'] = $target['principal_name'];
+            $base['position_name'] = $target['position_name'];
             $base['items'] = $items;
             $base['grant_ready'] = $schema['grant_ready'];
             $base['audit_ready'] = $schema['audit_ready'];
             $base['validity_ready'] = $schema['validity_ready'];
+            $base['permanent_ready'] = $schema['permanent_ready'];
             $base['can_write'] = $canManageTarget && $schema['grant_ready'] && $schema['audit_ready'];
             $base['read_only_reason'] = $isOwnPositionReadOnly
                 ? 'own_position'
@@ -617,21 +634,30 @@ final class ChecadorPermissionGrantAdminService
         return !empty($this->actorAccess($actorId)['can_write']);
     }
 
-    /** @return array{position_id:int}|null */
+    /** @return array{position_id:int,position_name:string,principal_name:string}|null */
     private function resolveTarget(string $principalType, int $principalId): ?array
     {
         if ($principalType === 'POSITION') {
             $target = Capsule::connection('default')->table('tb_puestos')
-                ->where('id', $principalId)->where('estatus', 0)->first(['id']);
-            return $target === null ? null : ['position_id' => (int) $target->id];
+                ->where('id', $principalId)->where('estatus', 0)->first(['id', 'tipo_puesto']);
+            return $target === null ? null : [
+                'position_id' => (int) $target->id,
+                'position_name' => (string) $target->tipo_puesto,
+                'principal_name' => (string) $target->tipo_puesto,
+            ];
         }
         if ($principalType === 'USER') {
-            $target = Usuario::query()->where('id', $principalId)->where('estatus', 0)->first(['id', 'id_puesto']);
-            if ($target === null || !Capsule::connection('default')->table('tb_puestos')
-                ->where('id', (int) $target->id_puesto)->where('estatus', 0)->exists()) {
+            $target = Usuario::query()->where('id', $principalId)->where('estatus', 0)->first(['id', 'nombre', 'id_puesto']);
+            $position = $target === null ? null : Capsule::connection('default')->table('tb_puestos')
+                ->where('id', (int) $target->id_puesto)->where('estatus', 0)->first(['tipo_puesto']);
+            if ($target === null || $position === null) {
                 return null;
             }
-            return ['position_id' => (int) $target->id_puesto];
+            return [
+                'position_id' => (int) $target->id_puesto,
+                'position_name' => (string) $position->tipo_puesto,
+                'principal_name' => trim((string) $target->nombre),
+            ];
         }
         return null;
     }
@@ -720,7 +746,7 @@ final class ChecadorPermissionGrantAdminService
             ->lockForUpdate()->first();
     }
 
-    /** @return array{grant_ready:bool,audit_ready:bool,validity_ready:bool} */
+    /** @return array{grant_ready:bool,audit_ready:bool,validity_ready:bool,permanent_ready:bool} */
     private function schemaStatus(): array
     {
         try {
@@ -741,11 +767,12 @@ final class ChecadorPermissionGrantAdminService
                 }
             }
             $validityReady = $schema->hasColumns(self::GRANT_TABLE, ['valid_from_utc','valid_until_utc']);
+            $permanentReady = false;
             if ($validityReady && Capsule::connection('default')->getDriverName() === 'mysql') {
                 // Illuminate's MySQL schema grammar does not select
                 // DATETIME_PRECISION, so getColumns() cannot prove DATETIME(6).
                 $validityColumns = Capsule::connection('default')->select(
-                    'SELECT COLUMN_NAME AS name, DATA_TYPE AS type_name, DATETIME_PRECISION AS fractional_digits '
+                    'SELECT COLUMN_NAME AS name, DATA_TYPE AS type_name, DATETIME_PRECISION AS fractional_digits, IS_NULLABLE AS is_nullable '
                     . 'FROM information_schema.COLUMNS '
                     . 'WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? '
                     . 'AND COLUMN_NAME IN (?, ?)',
@@ -761,14 +788,21 @@ final class ChecadorPermissionGrantAdminService
                         break;
                     }
                 }
+                $permanentReady = $validityReady
+                    && strtoupper((string) ($validityByName['valid_until_utc']->is_nullable ?? 'NO')) === 'YES';
             } elseif ($validityReady) {
                 // AUTH grant windows are required to be MariaDB/MySQL DATETIME(6).
                 // Other drivers cannot attest that production precision safely.
                 $validityReady = false;
             }
-            return ['grant_ready' => $grantColumnsReady && $uniqueReady, 'audit_ready' => $auditColumnsReady, 'validity_ready' => $validityReady];
+            return [
+                'grant_ready' => $grantColumnsReady && $uniqueReady,
+                'audit_ready' => $auditColumnsReady,
+                'validity_ready' => $validityReady,
+                'permanent_ready' => $permanentReady,
+            ];
         } catch (Throwable) {
-            return ['grant_ready' => false, 'audit_ready' => false, 'validity_ready' => false];
+            return ['grant_ready' => false, 'audit_ready' => false, 'validity_ready' => false, 'permanent_ready' => false];
         }
     }
 
@@ -806,25 +840,32 @@ final class ChecadorPermissionGrantAdminService
         ];
     }
 
-    /** Strict UTC datetime-local contract; end is exclusive. */
-    private static function parseValidity(?string $from, ?string $until): ?array
+    /** Strict UTC local-input contract; temporary end is exclusive, permanent end is NULL. */
+    private static function parseValidity(?string $from, ?string $until, ?string $mode): ?array
     {
-        foreach ([$from,$until] as $value) {
-            if (!is_string($value) || !preg_match('/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\z/D', $value)) return null;
-        }
+        if (!in_array($mode, ['permanent', 'temporary'], true)
+            || !is_string($from)
+            || !preg_match('/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\z/D', $from)) return null;
+        if ($mode === 'temporary'
+            && (!is_string($until) || !preg_match('/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\z/D', $until))) return null;
+        if ($mode === 'permanent' && $until !== null && trim($until) !== '') return null;
+
         try {
             $utc = new \DateTimeZone('UTC');
             $start = \DateTimeImmutable::createFromFormat('!Y-m-d\\TH:i:s\\Z', $from, $utc);
             $startErrors = \DateTimeImmutable::getLastErrors();
-            $end = \DateTimeImmutable::createFromFormat('!Y-m-d\\TH:i:s\\Z', $until, $utc);
-            $endErrors = \DateTimeImmutable::getLastErrors();
-            if ($start === false || $end === false
+            if ($start === false
                 || (is_array($startErrors) && ($startErrors['warning_count'] > 0 || $startErrors['error_count'] > 0))
+                || $start->format('Y-m-d\\TH:i:s\\Z') !== $from) return null;
+            if ($mode === 'permanent') return [$start->format('Y-m-d H:i:s.u'), null];
+
+            $end = \DateTimeImmutable::createFromFormat('!Y-m-d\\TH:i:s\\Z', (string) $until, $utc);
+            $endErrors = \DateTimeImmutable::getLastErrors();
+            if ($end === false
                 || (is_array($endErrors) && ($endErrors['warning_count'] > 0 || $endErrors['error_count'] > 0))
-                || $start->format('Y-m-d\\TH:i:s\\Z') !== $from
-                || $end->format('Y-m-d\\TH:i:s\\Z') !== $until) return null;
-            if ($end <= $start) return null;
-            return [$start->format('Y-m-d H:i:s.u'),$end->format('Y-m-d H:i:s.u')];
+                || $end->format('Y-m-d\\TH:i:s\\Z') !== $until
+                || $end <= $start) return null;
+            return [$start->format('Y-m-d H:i:s.u'), $end->format('Y-m-d H:i:s.u')];
         } catch (Throwable) { return null; }
     }
 

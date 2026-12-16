@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-16 — CONFIG-03 (Vigencias permanentes y temporales de capacidades del Checador)
+
+- El administrador de capacidades permite asignaciones AUTH permanentes, con fecha/hora inicial obligatoria y término `NULL`, o temporales, con inicio obligatorio y término exclusivo obligatorio. Las fechas locales se convierten a UTC en servidor; las asignaciones temporales existentes no se convierten automáticamente.
+- La resolución operativa de las capacidades AUTH usa el resolvedor efectivo canónico para aplicar inicios futuros, vencimientos, herencia y precedencia de denegaciones individuales. Las cinco capacidades anteriores de dispositivos y PIN conservan su flujo.
+- La revocación conserva las fechas registradas y añade auditoría del cambio; la interfaz muestra «Permitido vigente · Sin vencimiento» para concesiones permanentes verificables, identifica el puesto o usuario configurado y presenta una sola confirmación de guardado.
+- La persistencia permanente exige que `valid_until_utc` admita `NULL`. No se añadió ni ejecutó ninguna migración; aplica el esquema de grants nullable ya certificado en CONFIG-02B. El API acepta el término nulo en la validación de la evidencia M06; no se modificó.
+- Validación local: formulario/controlador 21/21; permisos 41/41; regresión UX-01-FIX-04 16/16; MariaDB 10.11.19 / PHP 8.3.37 aislados 49/49, incluido recorrido Portal3→MariaDB→API para una concesión permanente. PHP lint, JavaScript syntax check y `git diff --check`: PASS. Aceptación visual manual en Chrome: PASS reportado por el propietario. Sin escrituras operativas ni despliegue en Plesk.
+
 ## 2026-12-09 — PER-01 (Periodos de nómina en Programación y Asistencia)
 
 - Reutilizada la resolución y numeración de periodos vigente en `RecibosNominaService`: semana institucional jueves–miércoles y quincena día 1–15 / 16–fin de mes.

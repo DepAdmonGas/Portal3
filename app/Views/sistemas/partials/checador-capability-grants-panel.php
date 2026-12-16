@@ -24,7 +24,8 @@ $capFeedbackMessages = [
     'grant_not_found' => 'No existe un permiso individual que pueda revocarse.',
     'grant_already_revoked' => 'El permiso ya está revocado.',
     'historical_auth_grant_immutable' => 'El permiso histórico permanece intacto y no puede modificarse.',
-    'invalid_validity' => 'Indica fechas y horas válidas en hora de Ciudad de México; la fecha final debe ser posterior a la inicial.',
+    'invalid_validity' => 'Selecciona si el permiso será permanente o temporal e indica un inicio válido. Para permisos temporales, el término debe ser posterior al inicio.',
+    'permanent_validity_unavailable' => 'No se puede guardar un permiso permanente porque la columna de término no admite NULL.',
     'grant_validity_unavailable' => 'La configuración de vigencias aún no está disponible en este entorno; no se guardaron cambios.',
 ];
 $capPanelTz = is_string($workplaceTimezone ?? null) && $workplaceTimezone !== '' ? $workplaceTimezone : 'America/Mexico_City';
@@ -43,10 +44,15 @@ $capFormatLocal = static function (mixed $raw) use ($capPanelTz): string {
 $capFormatWindow = static function (mixed $from, mixed $until) use ($capFormatLocal): string {
     $fromValue = trim((string) $from);
     $untilValue = trim((string) $until);
-    if ($fromValue === '' && $untilValue === '') return 'Sin límites de vigencia registrados';
+    if ($fromValue === '' && $untilValue === '') return 'Vigencia histórica sin límites registrados';
+    if ($fromValue !== '' && $untilValue === '') return 'Desde ' . $capFormatLocal($fromValue) . ' · Sin vencimiento';
     return 'Desde ' . ($fromValue === '' ? 'sin inicio' : $capFormatLocal($fromValue))
-        . ' · hasta ' . ($untilValue === '' ? 'sin término' : $capFormatLocal($untilValue))
-        . ' (exclusiva)';
+        . ' · hasta ' . $capFormatLocal($untilValue) . ' (exclusiva)';
+};
+$capFormatAuthState = static function (string $state, mixed $from, mixed $until): string {
+    return $state === 'Permitido vigente' && trim((string) $from) !== '' && ($until === null || trim((string) $until) === '')
+        ? 'Permitido vigente · Sin vencimiento'
+        : $state;
 };
 $capActionLabel = static fn(string $action): string => match (strtoupper(trim($action))) {
     'ALLOW', 'GRANT', 'GRANTED', 'PERMIT', 'CREATED' => 'Permitido',
@@ -102,6 +108,12 @@ foreach ($capItems as $capCheck) {
                 <div>
                     <h2 class="h5 mb-0 text-white" id="checador-capabilities-heading">Capacidades del Checador</h2>
                     <span class="small text-white-50"><?= $capPost ? 'Permisos asignados al puesto' : 'Permisos individuales y herencia del puesto' ?></span>
+                    <span class="small text-white d-block" data-cap-target-context>
+                        Configurando: <?= $capEsc($capabilitiesPanel['principal_name'] ?? '') ?>
+                        <?php if (!$capPost && trim((string) ($capabilitiesPanel['position_name'] ?? '')) !== ''): ?>
+                            · <?= $capEsc($capabilitiesPanel['position_name']) ?>
+                        <?php endif; ?>
+                    </span>
                 </div>
             </div>
             <span class="badge rounded-pill <?= $capAnyWritable ? 'bg-white text-primary' : 'bg-white bg-opacity-25 text-white' ?> fw-semibold">
@@ -164,6 +176,11 @@ foreach ($capItems as $capCheck) {
                             $capPosState = (string) ($capItem['position_state'] ?? '');
                             $capIndState = (string) ($capItem['individual_state'] ?? '');
                             $capEffState = (string) ($capItem['effective_state'] ?? '');
+                            if ($capIsAuth) {
+                                $capPosState = $capFormatAuthState($capPosState, $capItem['position_valid_from_utc'] ?? null, $capItem['position_valid_until_utc'] ?? null);
+                                $capIndState = $capFormatAuthState($capIndState, $capItem['individual_valid_from_utc'] ?? null, $capItem['individual_valid_until_utc'] ?? null);
+                                $capEffState = $capFormatAuthState($capEffState, $capItem['effective_valid_from_utc'] ?? null, $capItem['effective_valid_until_utc'] ?? null);
+                            }
                             $capEffSource = (string) ($capItem['effective_source'] ?? '');
                             $capEffectiveWindow = $capFormatWindow(
                                 $capItem['effective_valid_from_utc'] ?? null,
@@ -180,6 +197,7 @@ foreach ($capItems as $capCheck) {
                                     'auth_capability' => $capIsAuth,
                                     'direct_exists' => $capDirectExists,
                                     'can_write' => $capRowCanWrite,
+                                    'permanent_write_ready' => !empty($capItem['auth_permanent_write_ready']),
                                     'position_state' => $capPosState,
                                     'individual_state' => $capIndState,
                                     'effective_state' => $capEffState,
@@ -187,6 +205,8 @@ foreach ($capItems as $capCheck) {
                                     'effective_label' => $capPost ? 'Base del puesto' : 'Efectivo',
                                     'effective_window' => $capEffectiveWindow,
                                     'effective_scope' => $capEffectiveScope,
+                                    'target_name' => (string) ($capabilitiesPanel['principal_name'] ?? ''),
+                                    'target_position_name' => (string) ($capabilitiesPanel['position_name'] ?? ''),
                                 ], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '{}',
                                 ENT_QUOTES,
                                 'UTF-8'
@@ -348,6 +368,7 @@ foreach ($capItems as $capCheck) {
 
                 <div class="modal-body">
                     <div class="border rounded-3 bg-body-tertiary p-3 mb-3">
+                        <p class="fw-semibold text-body mb-2" data-cap-modal-target>Configurando: <?= $capEsc($capabilitiesPanel['principal_name'] ?? '') ?></p>
                         <p class="small text-body-secondary mb-2" data-cap-modal-description>Selecciona una capacidad de la tabla para registrar una decisión administrativa.</p>
                         <div class="row g-2 small">
                             <div class="col-4">
@@ -380,12 +401,23 @@ foreach ($capItems as $capCheck) {
                         </select>
                     </div>
 
-                    <div class="border rounded-3 p-3 mb-3 bg-body-tertiary" data-cap-validity-section>
+                    <div class="border rounded-3 p-3 mb-3 bg-body-tertiary d-none" data-cap-validity-section>
                         <div class="d-flex align-items-center gap-2 mb-2">
                             <i class="ti ti-calendar-clock text-primary" aria-hidden="true"></i>
                             <span class="small fw-semibold text-body">Vigencia del permiso (hora de Ciudad de México)</span>
                         </div>
                         <div class="row g-3">
+                            <div class="col-12">
+                                <label class="form-label small mb-1" for="cap-modal-validity-mode">Tipo de vigencia</label>
+                                <select class="form-select form-select-sm" id="cap-modal-validity-mode" name="validity_mode" required disabled>
+                                    <option value="" selected disabled>Selecciona una vigencia</option>
+                                    <option value="permanent" data-cap-permanent-option <?= empty($capabilitiesPanel['permanent_ready']) ? 'disabled' : '' ?>>Permanente (sin vencimiento)</option>
+                                    <option value="temporary">Temporal</option>
+                                </select>
+                                <?php if (empty($capabilitiesPanel['permanent_ready'])): ?>
+                                    <div class="form-text">La base de datos aún no permite guardar un término indefinido.</div>
+                                <?php endif; ?>
+                            </div>
                             <div class="col-12 col-sm-6">
                                 <label class="form-label small mb-1" for="cap-modal-valid-from">Vigente desde</label>
                                 <input class="form-control form-control-sm"
@@ -393,7 +425,6 @@ foreach ($capItems as $capCheck) {
                                        type="datetime-local"
                                        name="valid_from_local"
                                        step="60"
-                                       required
                                        <?= !$capAnyWritable ? 'disabled' : '' ?>>
                             </div>
                             <div class="col-12 col-sm-6">
@@ -403,11 +434,11 @@ foreach ($capItems as $capCheck) {
                                        type="datetime-local"
                                        name="valid_until_local"
                                        step="60"
-                                       required
+                                       disabled
                                        <?= !$capAnyWritable ? 'disabled' : '' ?>>
                             </div>
                         </div>
-                        <div class="form-text mt-2 mb-0">El permiso deja de estar activo al llegar a la fecha y hora de término.</div>
+                        <div class="form-text mt-2 mb-0" data-cap-validity-help>La vigencia empieza en la fecha indicada. El término es obligatorio para permisos temporales y exclusivo.</div>
                     </div>
 
                     <div class="mb-0">
@@ -514,9 +545,12 @@ foreach ($capItems as $capCheck) {
         const effLabelEl = modalEl.querySelector('[data-cap-modal-effective-label]');
         const originEl = modalEl.querySelector('[data-cap-modal-origin]');
         const scopeEl = modalEl.querySelector('[data-cap-modal-scope]');
+        const targetEl = modalEl.querySelector('[data-cap-modal-target]');
         const keyInput = form.querySelector('[data-cap-field="permission_key"]');
         const stateInput = form.querySelector('[data-cap-field="expected_state"]');
         const decisionSelect = form.querySelector('#cap-modal-decision');
+        const validityModeSelect = form.querySelector('#cap-modal-validity-mode');
+        const validityHelp = form.querySelector('[data-cap-validity-help]');
         const revokeOption = form.querySelector('[data-cap-option-revoke]');
         const inheritOption = form.querySelector('[data-cap-option-inherit]');
         const validitySection = form.querySelector('[data-cap-validity-section]');
@@ -524,12 +558,36 @@ foreach ($capItems as $capCheck) {
         const validUntilInput = form.querySelector('#cap-modal-valid-until');
         const reasonInput = form.querySelector('#cap-modal-reason');
         const submitBtn = form.querySelector('[data-cap-submit]');
+        let activeWritable = false;
+        let activeIsAuth = false;
+
+        const syncValidityControls = (writable, isAuth) => {
+            if (!validitySection || !validFromInput || !validUntilInput || !validityModeSelect || !decisionSelect) return;
+            const needsNewWindow = isAuth && ['allow', 'deny'].includes(decisionSelect.value);
+            const mode = validityModeSelect.value;
+            validitySection.classList.toggle('d-none', !needsNewWindow);
+            validityModeSelect.disabled = !needsNewWindow || !writable;
+            validityModeSelect.required = needsNewWindow && writable;
+            validFromInput.disabled = !needsNewWindow || !writable;
+            validFromInput.required = needsNewWindow && writable;
+            const temporary = needsNewWindow && mode === 'temporary';
+            validUntilInput.disabled = !temporary || !writable;
+            validUntilInput.required = temporary && writable;
+            if (mode === 'permanent' && validUntilInput.value !== '') validUntilInput.value = '';
+            if (validityHelp) {
+                validityHelp.textContent = mode === 'permanent'
+                    ? 'El permiso inicia en la fecha indicada y no tiene vencimiento; el término se guarda como NULL.'
+                    : 'El término es obligatorio para permisos temporales, exclusivo y se interpreta en hora de Ciudad de México.';
+            }
+        };
 
         const openForPayload = (payload, presetDecision) => {
             if (!payload || !payload.key) return;
             const writable = Boolean(payload.can_write);
             const isAuth = Boolean(payload.auth_capability);
             const directExists = Boolean(payload.direct_exists);
+            activeWritable = writable;
+            activeIsAuth = isAuth;
 
             if (labelEl) labelEl.textContent = payload.label || 'Administrar capacidad';
             if (descEl) descEl.textContent = payload.description || '';
@@ -539,6 +597,11 @@ foreach ($capItems as $capCheck) {
             if (effLabelEl) effLabelEl.textContent = payload.effective_label || 'Efectivo';
             if (originEl) originEl.textContent = 'Origen: ' + (payload.effective_source || '—') + ' · Vigencia: ' + (payload.effective_window || '—');
             if (scopeEl) scopeEl.textContent = 'Alcance: ' + (payload.effective_scope || '—');
+            if (targetEl) {
+                const targetName = String(payload.target_name || '');
+                const targetPosition = String(payload.target_position_name || '');
+                targetEl.textContent = 'Configurando: ' + targetName + (targetPosition && targetPosition !== targetName ? ' · Puesto: ' + targetPosition : '');
+            }
 
             if (keyInput) keyInput.value = String(payload.key);
             if (stateInput) stateInput.value = String(payload.expected_state || '');
@@ -557,20 +620,21 @@ foreach ($capItems as $capCheck) {
             if (inheritOption) {
                 inheritOption.disabled = !directExists;
             }
-            if (validitySection && validFromInput && validUntilInput) {
-                validitySection.classList.toggle('d-none', !isAuth);
-                validFromInput.value = '';
-                validUntilInput.value = '';
-                validFromInput.disabled = !isAuth || !writable;
-                validUntilInput.disabled = !isAuth || !writable;
-                validFromInput.required = isAuth && writable;
-                validUntilInput.required = isAuth && writable;
-            }
+            if (validityModeSelect) validityModeSelect.value = '';
+            if (validFromInput) validFromInput.value = '';
+            if (validUntilInput) validUntilInput.value = '';
             if (decisionSelect) {
                 const validPreset = presetDecision
                     && Array.from(decisionSelect.options).some((opt) => opt.value === presetDecision && !opt.disabled && !opt.hidden);
                 decisionSelect.value = validPreset ? presetDecision : '';
             }
+            if (validityModeSelect) {
+                const permanentOption = validityModeSelect.querySelector('[data-cap-permanent-option]');
+                if (permanentOption) {
+                    permanentOption.disabled = !Boolean(payload.permanent_write_ready);
+                }
+            }
+            syncValidityControls(writable, isAuth);
             if (submitBtn) submitBtn.disabled = !writable;
 
             if (window.bootstrap?.Modal) {
@@ -588,8 +652,14 @@ foreach ($capItems as $capCheck) {
             } catch (_) {}
         });
 
+        decisionSelect?.addEventListener('change', () => syncValidityControls(activeWritable, activeIsAuth));
+        validityModeSelect?.addEventListener('change', () => syncValidityControls(activeWritable, activeIsAuth));
+
         modalEl.addEventListener('hidden.bs.modal', () => {
             form.reset();
+            activeWritable = false;
+            activeIsAuth = false;
+            syncValidityControls(false, false);
         });
     };
 

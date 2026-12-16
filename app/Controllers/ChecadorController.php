@@ -4222,11 +4222,21 @@ final class ChecadorController extends BaseController
         ];
         $validFromUtc = null;
         $validUntilUtc = null;
-        if (in_array($permissionKey, $authKeys, true)) {
+        $validityMode = null;
+        $decision = strtolower(trim((string) ($_POST['decision'] ?? '')));
+        if (in_array($permissionKey, $authKeys, true) && in_array($decision, ['allow', 'deny'], true)) {
+            $validityMode = strtolower(trim((string) ($_POST['validity_mode'] ?? '')));
             $validFromUtc = self::grantLocalDateTimeToUtc((string) ($_POST['valid_from_local'] ?? ''));
-            $validUntilUtc = self::grantLocalDateTimeToUtc((string) ($_POST['valid_until_local'] ?? ''));
-            if ($validFromUtc === null || $validUntilUtc === null
-                || new \DateTimeImmutable($validUntilUtc) <= new \DateTimeImmutable($validFromUtc)) {
+            $rawUntil = trim((string) ($_POST['valid_until_local'] ?? ''));
+            $validUntilUtc = $validityMode === 'temporary' && $rawUntil !== ''
+                ? self::grantLocalDateTimeToUtc($rawUntil)
+                : null;
+            $invalidMode = !in_array($validityMode, ['permanent', 'temporary'], true);
+            $invalidStart = $validFromUtc === null;
+            $invalidEnd = $validityMode === 'temporary'
+                ? ($validUntilUtc === null || new \DateTimeImmutable($validUntilUtc) <= new \DateTimeImmutable($validFromUtc ?? 'now'))
+                : ($validityMode === 'permanent' && $rawUntil !== '');
+            if ($invalidMode || $invalidStart || $invalidEnd) {
                 Session::set('checador_capability_admin_feedback', [
                     'actor_id' => (int) $actor->id, 'principal_type' => $principalType,
                     'principal_id' => $principalId, 'code' => 'invalid_validity', 'ok' => false,
@@ -4246,7 +4256,8 @@ final class ChecadorController extends BaseController
             (string) ($_POST['reason'] ?? ''),
             (string) ($_POST['expected_state'] ?? ''),
             $validFromUtc,
-            $validUntilUtc
+            $validUntilUtc,
+            $validityMode
         );
         Session::set('checador_capability_admin_feedback', [
             'actor_id' => (int) $actor->id,
