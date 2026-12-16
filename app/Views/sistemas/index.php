@@ -104,7 +104,7 @@
 
     <!-- 4. Cursos -->
     <div class="col-xl-4 col-lg-6 mb-4 d-flex align-items-stretch">
-        <a href="/cursos" 
+        <a href="/sistemas/cursos"
            class="card h-100 w-100 text-decoration-none card-hover overflow-hidden position-relative">
             <div class="card-body p-4 pb-0 mb-0 d-flex flex-column justify-content-between">
                 <div class="d-flex align-items-start gap-3">

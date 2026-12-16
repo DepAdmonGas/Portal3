@@ -20,6 +20,20 @@ columns: [
 { title: '#', data: 'id', width: '60px', className: 'text-center' },
 { title: 'Nombre del puesto', data: 'tipo_puesto' },
 {
+title: 'No. Módulos',
+data: 'no_modulos_operativo_activos',
+defaultContent: 0,
+width: '110px',
+className: 'text-center',
+render: function (data, type, row) {
+const activos = Number(data) || 0;
+const total = Number(row.no_modulos_operativo_total) || 0;
+return type === 'display'
+? '<span class="badge rounded-pill text-bg-primary">' + activos + '/' + total + '</span>'
+: activos;
+}
+},
+{
 title: 'Estatus',
 data: 'estatus',
 width: '80px',

@@ -31,6 +31,14 @@ render: function (data) {
 return `<i class="${data} fs-8"></i>`;
 }
 },
+{ title: 'No. Submódulos', data: 'no_submodulos', width: '120px', className: 'text-center align-middle',
+render: function (data, type) {
+const count = Number(data) || 0;
+return type === 'display'
+? `<span class="badge rounded-pill text-bg-primary">${count.toLocaleString('es-MX')}</span>`
+: count;
+}
+},
 { title: 'Estatus', data: 'estatus', width: '140px', className: 'text-center align-middle',
 render: function (data) {
 const estatus = Number(data);
@@ -45,7 +53,7 @@ ${data.titulo}
 
 },
 {
-title: '<a class="text-muted"><i class="ti ti-dots-vertical fs-6"></i></a>',
+title: '<i class="ti ti-dots-vertical fs-6" aria-hidden="true"></i>',
 data: null,
 width: '1%',
 orderable: false, 
@@ -62,7 +70,7 @@ return `
 <div x-data="actions()" class="d-flex gap-1 justify-content-center">
 <div class="dropdown dropstart">
 
-<a class="text-muted" data-bs-toggle="dropdown pointer" data-bs-display="static"><i class="ti ti-dots-vertical fs-6"></i></a> 
+<button type="button" class="btn btn-sm p-0 border-0 bg-transparent text-muted text-decoration-none shadow-none" aria-label="Acciones del módulo" data-bs-toggle="dropdown" data-bs-display="static"><i class="ti ti-dots-vertical fs-6" aria-hidden="true"></i></button>
 
 <ul class="dropdown-menu">
 
