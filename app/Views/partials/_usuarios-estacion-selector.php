@@ -25,9 +25,12 @@ if (!empty($idestacion)) {
             <option value="" <?= empty($idestacion) ? 'selected' : '' ?>>Todas las estaciones</option>
             <optgroup label="Estaciones">
                 <?php foreach ($estaciones as $estacion): ?>
+                    <?php $sinAcceso = isset($estacionesPermitidasSelector)
+                        && !in_array((int)$estacion->id, $estacionesPermitidasSelector, true); ?>
                     <option
                         value="<?= (int) $estacion->id ?>"
-                        <?= (int) $estacion->id === (int) $idestacion ? 'selected' : '' ?>>
+                        <?= $sinAcceso ? 'disabled' : '' ?>
+                        <?= !$sinAcceso && (int) $estacion->id === (int) $idestacion ? 'selected' : '' ?>>
                         <?= htmlspecialchars(
                             $estacion->nombre ?: $estacion->razonsocial,
                             ENT_QUOTES,

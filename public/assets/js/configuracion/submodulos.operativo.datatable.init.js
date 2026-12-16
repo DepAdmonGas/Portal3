@@ -45,7 +45,7 @@ ${data.titulo}
 }
 },
 {
-title: '<a class="text-muted"><i class="ti ti-dots-vertical fs-6"></i></a>',
+title: '<i class="ti ti-dots-vertical fs-6" aria-hidden="true"></i>',
 data: null,
 width: '1%',
 orderable: false,
@@ -61,7 +61,7 @@ return `
 <div x-data="actions()" class="d-flex gap-1 justify-content-center">
 <div class="dropdown dropstart">
 
-<a class="text-muted pointer" data-bs-toggle="dropdown" data-bs-display="static"><i class="ti ti-dots-vertical fs-6"></i></a> 
+<button type="button" class="btn btn-sm p-0 border-0 bg-transparent text-muted text-decoration-none shadow-none" aria-label="Acciones del submódulo" data-bs-toggle="dropdown" data-bs-display="static"><i class="ti ti-dots-vertical fs-6" aria-hidden="true"></i></button>
 
 <ul class="dropdown-menu">
 

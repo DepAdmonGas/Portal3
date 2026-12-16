@@ -4,7 +4,7 @@
 echo !empty($permisos['crear']) ? '
 <div class="row">
 <div class="col-12 mb-4">
-<button class="btn btn-primary float-end" @click="openNuevo()">
+<button class="btn bg-primary-subtle text-primary float-end" @click="openNuevo()">
 <i class="ti ti-plus"></i> Nuevo
 </button>
 </div>
@@ -21,22 +21,22 @@ echo !empty($permisos['crear']) ? '
 </div> 
 
 <!---------- MODAL NUEVO / EDITAR ---------->
-<div class="modal fade" id="nuevo" x-ref="modalNuevo" x-init="getModulos()" tabindex="-1">
-<div class="modal-dialog modal-dialog-scrollable modal-lg">
+<div class="modal fade" id="nuevo" x-ref="modalNuevo" x-init="getModulos()" tabindex="-1" aria-labelledby="cfg-registro-titulo" aria-hidden="true">
+<div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-lg">
 <div class="modal-content">
 
-<div class="modal-header">
-<h4 class="modal-title" x-text="mode === 'edit' ? 'Editar módulo' : 'Agregar módulo'"></h4>
-<button type="button" class="btn-close" data-bs-dismiss="modal" @click="resetModal()"></button>
+<div class="modal-header modal-colored-header bg-primary text-white">
+<h2 id="cfg-registro-titulo" class="modal-title h5 mb-0 text-white"><i class="ti ti-shield-check me-1" aria-hidden="true"></i><span x-text="mode !== 'edit' ? 'Nuevo permiso de módulo' : 'Editar permiso de módulo'"></span></h2>
+<button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Cerrar" @click="resetModal()"></button>
 </div>
 
 <!-- BODY -->
 <div class="modal-body">
 
 <!-- MÓDULO -->
-<label class="form-label">* Nombre del módulo:</label>
+<label class="form-label" for="selectModulo"><span class="text-danger" aria-hidden="true">*</span> Módulo:</label>
 <div class="select2-modal-field is-select2-pending mb-3" x-ref="moduloWrapper" :class="errors.modulo ? 'is-invalid' : ''">
-<select id="selectModulo" x-ref="selectModulo" x-model="modulo_id" data-width="100%">
+<select id="selectModulo" aria-required="true" x-ref="selectModulo" x-model="modulo_id" data-width="100%">
 <option value="">Selecciona una opción...</option>
 <template x-for="m in modulos" :key="m.id">
 <option :value="m.id" x-text="m.nombre"></option>
@@ -89,9 +89,9 @@ echo !empty($permisos['crear']) ? '
 
 <!-- FOOTER -->
 <div class="modal-footer">
-<button type="button" class="btn bg-danger-subtle text-danger"data-bs-dismiss="modal" @click="resetModal()">Cancelar</button>
+<button type="button" class="btn bg-danger-subtle text-danger"data-bs-dismiss="modal" @click="resetModal()"><i class="ti ti-x me-1" aria-hidden="true"></i>Cancelar</button>
 <button type="button" class="btn btn-success" @click="submit()" :disabled="loading">
-<span x-show="!loading">Guardar</span>
+<span x-show="!loading"><i class="ti ti-check me-1" aria-hidden="true"></i>Guardar</span>
 <span x-show="loading">Guardando...</span>
 </button>
 </div>

@@ -7,7 +7,7 @@
 
         <button
             type="button"
-            class="btn btn-primary"
+            class="btn btn-primary mb-3"
             @click="openModalCrear()">
             <i class="ti ti-plus me-1"></i>
             Nuevo

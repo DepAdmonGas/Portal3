@@ -266,7 +266,7 @@
             <div class="body-wrapper">
                 <div class="container-fluid">
 
-                    <?php if (($pageTopControls ?? '') !== 'usuarios-estaciones'): ?>
+                    <?php if (($pageTopControls ?? '') !== 'usuarios-estaciones' && empty($ocultarBadgeGlobal)): ?>
                         <div class="d-flex align-items-center">
                             <?php include __DIR__ . '/../partials/_global-badge.php'; ?>
                         </div>
@@ -277,6 +277,10 @@
                     <?php endif; ?>
 
                     <?= $moduleStationSelector ?? '' ?>
+
+                    <?php if (!empty($pageBadgeText)): ?>
+                        <span class="mb-1 badge rounded-pill text-bg-info"><?= htmlspecialchars((string)$pageBadgeText, ENT_QUOTES, 'UTF-8') ?></span>
+                    <?php endif; ?>
 
                     <div x-data="yearMesComponent()" data-year-mes-template="<?= htmlspecialchars($yearMesTemplate ?? '', ENT_QUOTES, 'UTF-8') ?>">
                         <h4 class="fw-semibold mt-3"<?= !empty($pageTitleId) ? ' id="' . htmlspecialchars($pageTitleId, ENT_QUOTES, 'UTF-8') . '"' : '' ?>><?= $title; ?></h4>

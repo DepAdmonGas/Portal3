@@ -11,6 +11,9 @@ use App\Core\Session;
 use App\Models\Usuario;
 use App\Models\Estacion;
 use App\Models\Puestos;
+use App\Models\ModulosUsuarios;
+use App\Models\ModuloDptoOperativo;
+use App\Models\ModuloUsuarioDptoOperativo;
 use App\Models\Operativo\TokenTelegram;
 use App\Services\AssistedRecoveryService;
 use App\Services\RecoveryEmailService;
@@ -158,6 +161,30 @@ class UsuarioController extends BaseController
                     ->whereColumn('id_usuario', 'tb_usuarios.id')
                     ->where('chat_id', '>', 0)
                     ->limit(1)])
+                ->addSelect(['no_modulos' => ModulosUsuarios::query()
+                    ->selectRaw('COUNT(*)')
+                    ->whereColumn('usuario_id', 'tb_usuarios.id')])
+                ->addSelect(['no_modulos_activos' => ModulosUsuarios::query()
+                    ->join('modulos', 'modulos.id', '=', 'usuarios_modulos.modulo_id')
+                    ->selectRaw('COUNT(DISTINCT modulos.id)')
+                    ->whereColumn('usuarios_modulos.usuario_id', 'tb_usuarios.id')
+                    ->where('usuarios_modulos.leer', 1)
+                    ->where('modulos.activo', 1)])
+                ->addSelect(['no_modulos_total' => \App\Models\Modulo::query()
+                    ->selectRaw('COUNT(*)')
+                    ->where('modulos.activo', 1)])
+                ->addSelect(['no_modulos_operativo' => ModuloUsuarioDptoOperativo::query()
+                    ->selectRaw('COUNT(*)')
+                    ->whereColumn('id_usuario', 'tb_usuarios.id')])
+                ->addSelect(['no_modulos_operativo_activos' => ModuloUsuarioDptoOperativo::query()
+                    ->join('modulos_dpto_operativo', 'modulos_dpto_operativo.id', '=', 'modulos_usuarios_do.id_modulo')
+                    ->selectRaw('COUNT(DISTINCT modulos_dpto_operativo.id)')
+                    ->whereColumn('modulos_usuarios_do.id_usuario', 'tb_usuarios.id')
+                    ->where('modulos_usuarios_do.leer', 1)
+                    ->where('modulos_dpto_operativo.activo', 1)])
+                ->addSelect(['no_modulos_operativo_total' => ModuloDptoOperativo::query()
+                    ->selectRaw('COUNT(*)')
+                    ->where('modulos_dpto_operativo.activo', 1)])
                 ->with([
                     'estacion:id,razonsocial',
                     'puesto:id,tipo_puesto'
@@ -183,6 +210,18 @@ class UsuarioController extends BaseController
                             'id' => $usuario->id,
 
                             'nombre' => $usuario->nombre,
+
+                            'no_modulos' => (int) $usuario->no_modulos,
+
+                            'no_modulos_activos' => (int) $usuario->no_modulos_activos,
+
+                            'no_modulos_total' => (int) $usuario->no_modulos_total,
+
+                            'no_modulos_operativo' => (int) $usuario->no_modulos_operativo,
+
+                            'no_modulos_operativo_activos' => (int) $usuario->no_modulos_operativo_activos,
+
+                            'no_modulos_operativo_total' => (int) $usuario->no_modulos_operativo_total,
 
                             'email' => $usuario->email,
 

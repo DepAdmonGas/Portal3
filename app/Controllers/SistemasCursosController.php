@@ -14,10 +14,32 @@ use App\Models\Sasisopa\CursoTemaPreguntaRespuesta;
 
 use App\Core\View;
 use App\Core\Breadcrumb;
+use App\Core\CsrfToken;
 use App\Core\JsonResponse;
+use App\Core\Request;
+use App\Core\Session;
+use App\Models\Sasisopa\CursoEvaluacion;
+use App\Services\DropdownYearMesService;
+use App\Services\ProgramacionCursosService;
 
 class SistemasCursosController extends BaseController
 {
+    public function apartados(): void
+    {
+        $this->exigirAdministradorCursos();
+
+        $title = 'Cursos';
+        Breadcrumb::add('Home', '/home');
+        Breadcrumb::add('Sistemas', '/sistemas');
+        Breadcrumb::add($title);
+
+        View::render('sistemas/cursos-index', [
+            'title' => $title,
+            'links' => [],
+            'scripts' => ['/js/vendor.min.js'],
+        ], 'main');
+    }
+
     public function index(): void
     {
         $usuario = Usuario::find($this->userId());
@@ -36,9 +58,11 @@ class SistemasCursosController extends BaseController
             ->orderBy('num_modulo')
             ->get();
 
-        $title = 'Cursos (Configuración)';
+        $title = 'Configuración';
 
         Breadcrumb::add('Home', '/home');
+        Breadcrumb::add('Sistemas', '/sistemas');
+        Breadcrumb::add('Cursos', '/sistemas/cursos');
         Breadcrumb::add($title, '');
 
         $data = [
@@ -365,8 +389,64 @@ class SistemasCursosController extends BaseController
         }
     }
 
+    public function guardarConfiguracionTema(int $id): void
+    {
+        $this->exigirAdministradorCursos(true);
+        $entrada = Request::json();
+        $original = $entrada['original'] ?? null;
+        if (!is_array($original)) {
+            JsonResponse::validation('Vuelve a abrir el tema antes de guardar.');
+        }
+        $cambios = [];
+        foreach (['titulo', 'modulo', 'categoria'] as $campo) {
+            if (!is_string($entrada[$campo] ?? null) || !is_string($original[$campo] ?? null)) {
+                JsonResponse::validation('Revisa los campos del tema y su módulo.');
+            }
+            $cambios[$campo] = trim($entrada[$campo]);
+        }
+        if ($cambios['titulo'] === '' || $cambios['modulo'] === '') {
+            JsonResponse::validation('El nombre del tema y el nombre del módulo son obligatorios.');
+        }
+        if (!in_array($cambios['categoria'], ['', 'SASISOPA', 'SGM'], true)) {
+            JsonResponse::validation('Selecciona SASISOPA o SGM como categoría.');
+        }
+
+        try {
+            $resultado = DB::connection()->transaction(static function () use ($id, $cambios, $original): string {
+                $tema = CursoTema::query()->lockForUpdate()->find($id);
+                $modulo = $tema ? CursoModulo::query()->lockForUpdate()->find($tema->id_modulo) : null;
+                if (!$tema || !$modulo) {
+                    return 'no-encontrado';
+                }
+                if ((string)$tema->titulo !== $original['titulo']
+                    || (string)$tema->categoria !== $original['categoria']
+                    || (string)$modulo->titulo !== $original['modulo']) {
+                    return 'conflicto';
+                }
+
+                $tema->titulo = $cambios['titulo'];
+                $tema->categoria = $cambios['categoria'];
+                $modulo->titulo = $cambios['modulo'];
+                $tema->save();
+                $modulo->save();
+                return 'guardado';
+            });
+            if ($resultado === 'no-encontrado') {
+                JsonResponse::notFound('No se encontró el tema o su módulo.');
+            }
+            if ($resultado === 'conflicto') {
+                JsonResponse::conflict('Los datos cambiaron. Vuelve a abrir el tema para revisar la versión actual.');
+            }
+            JsonResponse::success('Configuración del tema actualizada.');
+        } catch (\Throwable $e) {
+            error_log('Sistemas / configuración de curso: ' . $e->getMessage());
+            JsonResponse::error('No se pudo guardar la configuración del tema.', 503);
+        }
+    }
+
     public function cuestionario(int $idTema): void
     {
+        $this->exigirAdministradorCursos();
         $tema = CursoTema::query()
             ->select([
                 'id',
@@ -374,7 +454,11 @@ class SistemasCursosController extends BaseController
             ])
             ->find($idTema);
 
-        $preguntas = CursoTemaPregunta::query()
+        if (!$tema) {
+            http_response_code(404);
+        }
+
+        $preguntas = !$tema ? collect() : CursoTemaPregunta::query()
             ->select([
                 'id',
                 'id_tema',
@@ -415,18 +499,15 @@ class SistemasCursosController extends BaseController
                 'id_pregunta'
             );
 
-        $usuario = Usuario::find($this->userId());
-
-        if (!$usuario || (int) $usuario->id_puesto !== 25) {
-            header('Location: /home');
-            exit;
-        }
-
-        $title = 'Cuestionario';
+        $title = $tema
+            ? 'Cuestionario (' . htmlspecialchars((string)$tema->titulo, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . ')'
+            : 'Cuestionario';
 
         Breadcrumb::add('Home', '/home');
-        Breadcrumb::add('Cursos', '/cursos');
-        Breadcrumb::add($title, '');
+        Breadcrumb::add('Sistemas', '/sistemas');
+        Breadcrumb::add('Cursos', '/sistemas/cursos');
+        Breadcrumb::add('Configuración', '/sistemas/cursos/configuracion');
+        Breadcrumb::add('Cuestionario', '');
 
         $data = [
             'title' => $title,
@@ -763,5 +844,697 @@ class SistemasCursosController extends BaseController
         }
 
         return $_POST ?? [];
+    }
+
+    public function programarIndex(?int $year = null): void
+    {
+        $this->exigirAdministradorCursos();
+        $year ??= (int)date('Y');
+        if (!$this->yearCalificacionValido($year)) {
+            header('Location: /sistemas/cursos/programar', true, 303);
+            return;
+        }
+
+        $title = 'Programación';
+        Breadcrumb::add('Home', '/home');
+        Breadcrumb::add('Sistemas', '/sistemas');
+        Breadcrumb::add('Cursos', '/sistemas/cursos');
+        Breadcrumb::add($title);
+        Breadcrumb::add(DropdownYearMesService::dropdownYearManual($year, 1));
+
+        View::render('sistemas/cursos-programar', [
+            'title' => $title,
+            'year' => $year,
+            'yearMesTemplate' => '/sistemas/cursos/programar/{year}',
+            'pageTopControls' => 'usuarios-estaciones',
+            'idestacion' => null,
+            ...$this->selectorEstacionesCursos($this->estacionesPermitidas()),
+            'links' => ['/libs/datatables.net-bs5/css/dataTables.bootstrap5.min.css'],
+            'scripts' => [
+                '/js/vendor.min.js',
+                '/libs/datatables.net/js/jquery.dataTables.min.js',
+                '/js/sistemas/cursos-programar.init.js',
+            ],
+        ], 'main');
+    }
+
+    public function resumenProgramacion(int $year): void
+    {
+        $this->exigirAdministradorCursos(true);
+        $estacion = $this->validarEstacionProgramacion($year, Request::get('estacion'));
+        try {
+            $datos = (new ProgramacionCursosService())->resumen($year, $estacion);
+            JsonResponse::success('Calendario consultado.', $datos);
+        } catch (\Throwable $e) {
+            error_log('Sistemas / consulta de programación de cursos: ' . $e->getMessage());
+            JsonResponse::error('No se pudo consultar el calendario de cursos.', 503);
+        }
+    }
+
+    public function guardarProgramacion(int $year): void
+    {
+        $administrador = $this->exigirAdministradorCursos(true);
+        $estacion = $this->validarEstacionProgramacion($year, Request::jsonInput('estacion'));
+        $cantidad = filter_var(Request::jsonInput('cantidad'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        $personal = Request::jsonInput('personal');
+        if ($cantidad === false || !is_array($personal) || $personal === []) {
+            JsonResponse::validation('Selecciona el personal para programar los cursos.');
+        }
+        $seleccion = [];
+        foreach ($personal as $valor) {
+            $id = filter_var($valor, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            if ($id === false || isset($seleccion[$id])) {
+                JsonResponse::validation('La selección de personal no es válida.');
+            }
+            $seleccion[$id] = $id;
+        }
+
+        try {
+            $resumen = (new ProgramacionCursosService())->programar($year, $estacion, array_values($seleccion), $cantidad);
+            if ($resumen === null) {
+                JsonResponse::conflict('El calendario cambió desde que lo consultaste. Revisa el resumen actualizado.');
+            }
+            error_log(sprintf('Sistemas / programación de cursos / administrador=%d periodo=%d estacion=%d cursos=%d',
+                (int)$administrador->id, $year, $estacion, $resumen['programables']));
+            JsonResponse::success('Cursos programados.', ['creados' => $resumen['programables']]);
+        } catch (\Throwable $e) {
+            error_log('Sistemas / guardar programación de cursos: ' . $e->getMessage());
+            JsonResponse::error('No se pudieron programar los cursos.', 503);
+        }
+    }
+
+    private function validarEstacionProgramacion(int $year, mixed $valor): int
+    {
+        $estacion = filter_var($valor, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if (!$this->yearCalificacionValido($year) || $estacion === false) {
+            JsonResponse::validation('Selecciona un periodo y una estación válidos.');
+        }
+        $permitidas = $this->estacionesPermitidas();
+        if ($permitidas !== null && !in_array($estacion, $permitidas, true)) {
+            JsonResponse::forbidden('La estación queda fuera de tu alcance.');
+        }
+        if (!Estacion::query()->whereKey($estacion)->exists()) {
+            JsonResponse::notFound('No se encontró la estación seleccionada.');
+        }
+
+        return $estacion;
+    }
+
+    public function calificarIndex(?int $year = null): void
+    {
+        $this->exigirAdministradorCursos();
+        $year ??= (int)date('Y');
+        if (!$this->yearCalificacionValido($year)) {
+            header('Location: /sistemas/cursos/calificar', true, 303);
+            return;
+        }
+
+        $title = 'Calificación';
+        Breadcrumb::add('Home', '/home');
+        Breadcrumb::add('Sistemas', '/sistemas');
+        Breadcrumb::add('Cursos', '/sistemas/cursos');
+        Breadcrumb::add($title);
+        Breadcrumb::add(DropdownYearMesService::dropdownYearManual($year, 1));
+
+        View::render('sistemas/cursos-calificar', [
+            'title' => $title,
+            'year' => $year,
+            'yearMesTemplate' => '/sistemas/cursos/calificar/{year}',
+            'pageTopControls' => 'usuarios-estaciones',
+            'idestacion' => null,
+            ...$this->selectorEstacionesCursos($this->estacionesPermitidas()),
+            'links' => ['/libs/datatables.net-bs5/css/dataTables.bootstrap5.min.css'],
+            'scripts' => [
+                '/js/vendor.min.js',
+                '/libs/datatables.net/js/jquery.dataTables.min.js',
+                '/js/sistemas/cursos-calificar.init.js',
+            ],
+        ], 'main');
+    }
+
+    public function datosCalificaciones(int $year): void
+    {
+        $this->exigirAdministradorCursos(true);
+        $seleccion = Request::get('estaciones', []);
+        if (!$this->yearCalificacionValido($year) || !is_array($seleccion)) {
+            JsonResponse::validation('Selecciona un periodo y estaciones válidos.');
+        }
+
+        $estaciones = [];
+        foreach ($seleccion as $idEstacion) {
+            $id = filter_var($idEstacion, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            if ($id === false) {
+                JsonResponse::validation('La selección de estaciones no es válida.');
+            }
+            $estaciones[] = $id;
+        }
+        $permitidas = $this->estacionesPermitidas();
+        if ($permitidas !== null && array_diff($estaciones, $permitidas)) {
+            JsonResponse::forbidden('Una estación seleccionada queda fuera de tu alcance.');
+        }
+
+        try {
+            $consulta = $this->consultaCalificaciones($year, $permitidas)
+                ->join('tb_usuarios as u', 'u.id', '=', 'c.id_personal')
+                ->join('tb_estaciones as e', 'e.id', '=', 'c.id_estacion')
+                ->leftJoin('tb_cursos_temas as t', 't.id', '=', 'c.id_tema')
+                ->leftJoin('tb_cursos_modulos as m', 'm.id', '=', 't.id_modulo')
+                ->select('c.id', 'u.nombre as personal', 'c.estado', 'c.resultado',
+                    'e.nombre as estacion', 'e.razonsocial', 'm.num_modulo', 'm.titulo as modulo',
+                    't.num_tema', 't.titulo as tema')
+                ->selectRaw('CAST(c.fecha_programada AS CHAR) AS fecha_programada, CAST(c.fecha_real AS CHAR) AS fecha_real')
+                ->orderByDesc('c.fecha_programada')
+                ->orderByDesc('c.id');
+
+            if ($estaciones !== []) {
+                $consulta->whereIn('c.id_estacion', $estaciones);
+            }
+            $filas = $consulta->get()->map(static function ($curso): array {
+                $fechaReal = formatearFecha($curso->fecha_real);
+
+                return [
+                    'id' => (int)$curso->id,
+                    'personal' => (string)$curso->personal,
+                    'estacion' => $curso->estacion ?: $curso->razonsocial,
+                    'modulo' => $curso->num_modulo ? 'No. ' . $curso->num_modulo . ' · ' . $curso->modulo : 'S/I',
+                    'tema' => $curso->num_tema ? 'No. ' . $curso->num_tema . ' · ' . $curso->tema : 'S/I',
+                    'fechaProgramada' => (string)$curso->fecha_programada,
+                    'fechaProgramadaTexto' => formatearFecha($curso->fecha_programada),
+                    'fechaReal' => $fechaReal ? substr($curso->fecha_real, 0, 10) : '',
+                    'fechaRealTexto' => $fechaReal,
+                    'resultado' => $curso->resultado === null ? null : (float)$curso->resultado,
+                    'estado' => (int)$curso->estado,
+                ];
+            });
+            JsonResponse::success('Cursos consultados.', ['data' => $filas]);
+        } catch (\Throwable $e) {
+            error_log('Sistemas / consulta de calificaciones: ' . $e->getMessage());
+            JsonResponse::error('No se pudieron consultar las calificaciones.', 503);
+        }
+    }
+
+    public function calificarLotePorPuntaje(int $year): void
+    {
+        $administrador = $this->exigirAdministradorCursos(true);
+        $datos = Request::json();
+        $estacion = filter_var($datos['estacion'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        $limite = $this->puntajeCalificacion($datos['umbral'] ?? null);
+        $cantidadEsperada = filter_var($datos['cantidad'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if (!$this->yearCalificacionValido($year) || $estacion === false || $limite === null || $cantidadEsperada === false) {
+            JsonResponse::validation('Selecciona el periodo, la estación y un puntaje límite entre 0 y 100.');
+        }
+
+        try {
+            $permitidas = $this->estacionesPermitidas();
+            if ($permitidas !== null && !in_array($estacion, $permitidas, true)) {
+                JsonResponse::forbidden('La estación queda fuera de tu alcance.');
+            }
+            if (!Estacion::query()->whereKey($estacion)->exists()) {
+                JsonResponse::notFound('No se encontró la estación seleccionada.');
+            }
+
+            $actualizados = DB::connection()->transaction(function () use ($year, $estacion, $permitidas, $limite, $cantidadEsperada): ?int {
+                $alcance = $this->consultaCalificaciones($year, $permitidas)
+                    ->where('c.id_estacion', $estacion)
+                    ->whereExists(static function ($consulta) {
+                        $consulta->selectRaw('1')->from('tb_usuarios as u')->whereColumn('u.id', 'c.id_personal');
+                    });
+                $cursos = (clone $alcance)->orderBy('c.id')->lockForUpdate()->get(['c.id', 'c.estado', 'c.resultado']);
+                if ($cursos->isEmpty() || $cursos->every(static fn ($curso) => (int)$curso->estado === 1 && $curso->resultado !== null)) {
+                    return null;
+                }
+
+                $elegibles = $cursos->filter(static fn ($curso) => $curso->resultado !== null && (float)$curso->resultado <= $limite);
+                if ($elegibles->count() !== $cantidadEsperada) {
+                    return null;
+                }
+
+                $grupos = [];
+                $disponibles = [];
+                $anterior = null;
+                foreach ($elegibles as $curso) {
+                    if ($disponibles === []) {
+                        $disponibles = range(85, 100);
+                    }
+                    $opciones = array_filter($disponibles, static fn ($nota) => $nota !== $anterior);
+                    $indice = array_rand($opciones);
+                    $anterior = $opciones[$indice];
+                    unset($disponibles[$indice]);
+                    $grupos[$anterior][] = (int)$curso->id;
+                }
+
+                $actualizados = 0;
+                foreach ($grupos as $nota => $ids) {
+                    foreach (array_chunk($ids, 500) as $bloque) {
+                        $actualizados += (clone $alcance)->whereIn('c.id', $bloque)->update([
+                            'resultado' => $nota,
+                            'fecha_real' => DB::raw('c.fecha_programada'),
+                            'estado' => 1,
+                        ]);
+                    }
+                }
+                return $actualizados;
+            });
+            if ($actualizados === null) {
+                JsonResponse::conflict('El periodo ya está calificado o cambió el número de cursos elegibles. Actualiza la tabla y vuelve a revisar.');
+            }
+
+            error_log(sprintf('Sistemas / calificación administrativa aleatoria / administrador=%d periodo=%d estacion=%d limite=%d cursos=%d',
+                (int)$administrador->id, $year, $estacion, $limite, $actualizados));
+            JsonResponse::success('Calificaciones guardadas.', ['actualizados' => $actualizados]);
+        } catch (\Throwable $e) {
+            error_log('Sistemas / calificar lote por puntaje: ' . $e->getMessage());
+            JsonResponse::error('No se pudo calificar el lote.', 503);
+        }
+    }
+
+    public function guardarCalificacion(int $year, int $id): void
+    {
+        $administrador = $this->exigirAdministradorCursos(true);
+        $datos = Request::json();
+        $puntaje = $this->puntajeCalificacion($datos['resultado'] ?? null);
+        if (!$this->yearCalificacionValido($year) || $puntaje === null) {
+            JsonResponse::validation('Selecciona un periodo válido y captura una calificación entera de 0 a 100.');
+        }
+        if (!isset($datos['estadoAnterior']) || !is_int($datos['estadoAnterior'])
+            || !array_key_exists('resultadoAnterior', $datos)
+            || ($datos['resultadoAnterior'] !== null && !is_numeric($datos['resultadoAnterior']))) {
+            JsonResponse::validation('Vuelve a cargar el registro antes de calificarlo.');
+        }
+
+        try {
+            $permitidas = $this->estacionesPermitidas();
+            $cambio = DB::connection()->transaction(function () use ($year, $id, $puntaje, $datos, $permitidas): array {
+                $consulta = $this->consultaCalificaciones($year, $permitidas)->where('c.id', $id);
+                $curso = (clone $consulta)->lockForUpdate()->first(['c.resultado', 'c.estado', 'c.fecha_real', 'c.fecha_programada']);
+                if (!$curso) {
+                    return ['estado' => 'no-encontrado'];
+                }
+
+                $anterior = $curso->resultado === null ? null : (float)$curso->resultado;
+                $esperado = $datos['resultadoAnterior'] === null ? null : (float)$datos['resultadoAnterior'];
+                $fechaAnterior = formatearFecha($curso->fecha_real) ? substr((string)$curso->fecha_real, 0, 10) : '';
+                if ((int)$curso->estado !== $datos['estadoAnterior'] || $anterior !== $esperado
+                    || $fechaAnterior !== ($datos['fechaAnterior'] ?? null)) {
+                    return ['estado' => 'conflicto'];
+                }
+
+                $consulta->update([
+                    'resultado' => $puntaje,
+                    'fecha_real' => DB::raw('c.fecha_programada'),
+                    'estado' => 1,
+                ]);
+                return ['estado' => 'guardado', 'fecha' => $curso->fecha_programada];
+            });
+            if ($cambio['estado'] === 'no-encontrado') {
+                JsonResponse::notFound('No se encontró ese curso en el año y las estaciones permitidas.');
+            }
+            if ($cambio['estado'] === 'conflicto') {
+                JsonResponse::conflict('El curso cambió desde que lo consultaste. Actualiza la tabla e inténtalo nuevamente.');
+            }
+            error_log(sprintf('Sistemas / calificación manual / administrador=%d curso=%d nota=%d fecha=%s',
+                (int)$administrador->id, $id, $puntaje, $cambio['fecha']));
+            JsonResponse::success('Calificación guardada.');
+        } catch (\Throwable $e) {
+            error_log('Sistemas / guardar calificación: ' . $e->getMessage());
+            JsonResponse::error('No se pudo guardar la calificación.', 503);
+        }
+    }
+
+    private function consultaCalificaciones(int $year, ?array $permitidas): \Illuminate\Database\Query\Builder
+    {
+        $consulta = DB::table('tb_cursos_calendario as c')
+            ->where('c.fecha_programada', '>=', $year . '-01-01')
+            ->where('c.fecha_programada', '<', ($year + 1) . '-01-01');
+
+        return $permitidas === null ? $consulta : $consulta->whereIn('c.id_estacion', $permitidas);
+    }
+
+    private function yearCalificacionValido(int $year): bool
+    {
+        return $year >= 2020 && $year <= (int)date('Y');
+    }
+
+    private function puntajeCalificacion(mixed $valor): ?int
+    {
+        if (!is_string($valor) && !is_int($valor)) {
+            return null;
+        }
+        $puntaje = filter_var($valor, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0, 'max_range' => 100]]);
+        return $puntaje === false ? null : $puntaje;
+    }
+
+    /** Vista independiente para consultar y reabrir cursos finalizados. */
+    public function habilitarIndex(): void
+    {
+        $this->exigirAdministradorCursos();
+
+        $idestacion = Session::get($this->filtroHabilitacionSessionKey());
+        $estacionesPermitidas = $this->estacionesPermitidas();
+        if ($idestacion !== null && (
+            !Estacion::where('id', (int)$idestacion)->exists()
+            || ($estacionesPermitidas !== null && !in_array((int)$idestacion, $estacionesPermitidas, true))
+        )) {
+            Session::set($this->filtroHabilitacionSessionKey(), null);
+            $idestacion = null;
+        }
+
+        $title = 'Habilitar';
+        Breadcrumb::add('Home', '/home');
+        Breadcrumb::add('Sistemas', '/sistemas');
+        Breadcrumb::add('Cursos', '/sistemas/cursos');
+        Breadcrumb::add($title, '');
+
+        View::render('sistemas/cursos-habilitar-index', [
+            'title' => $title,
+            'idestacion' => $idestacion,
+            'pageTopControls' => 'usuarios-estaciones',
+            ...$this->selectorEstacionesCursos($estacionesPermitidas),
+            'links' => [
+                '/libs/datatables.net-bs5/css/dataTables.bootstrap5.min.css',
+            ],
+            'scripts' => [
+                '/js/vendor.min.js',
+                '/libs/datatables.net/js/jquery.dataTables.min.js',
+                '/js/sistemas/cursos-habilitar.datatable.init.js',
+            ],
+        ], 'main');
+    }
+
+    /** Personal activo e inactivo, filtrable por estación sin modificar /usuarios. */
+    public function datosPersonal(): void
+    {
+        $this->exigirAdministradorCursos(true);
+
+        $estacionId = Session::get($this->filtroHabilitacionSessionKey());
+        $estacionId = $estacionId !== null ? (int)$estacionId : null;
+        $estacionesPermitidas = $this->estacionesPermitidas();
+
+        try {
+            $consulta = Usuario::query()
+                ->leftJoin('tb_estaciones', 'tb_estaciones.id', '=', 'tb_usuarios.id_gas')
+                ->leftJoin('tb_puestos', 'tb_puestos.id', '=', 'tb_usuarios.id_puesto')
+                ->where('tb_usuarios.estatus', 0)
+                ->select([
+                    'tb_usuarios.id',
+                    'tb_usuarios.nombre',
+                    'tb_usuarios.id_gas',
+                    'tb_usuarios.estatus',
+                    'tb_estaciones.nombre as nombre_estacion',
+                    'tb_estaciones.razonsocial as razon_social_estacion',
+                    'tb_puestos.tipo_puesto as puesto',
+                ])
+                ->orderByRaw('LOWER(tb_usuarios.nombre) ASC')
+                ->orderBy('tb_usuarios.id');
+
+            if ($estacionId !== null) {
+                $consulta->where('tb_usuarios.id_gas', $estacionId);
+            }
+            if ($estacionesPermitidas !== null) {
+                $consulta->whereIn('tb_usuarios.id_gas', $estacionesPermitidas);
+            }
+
+            $personal = $consulta->get()->map(static function ($usuario): array {
+                $estacion = trim((string)($usuario->nombre_estacion ?: $usuario->razon_social_estacion));
+
+                return [
+                    'id' => (int)$usuario->id,
+                    'nombre' => (string)$usuario->nombre,
+                    'puesto' => (string)($usuario->puesto ?? ''),
+                    'estacion' => $estacion !== '' ? $estacion : 'Sin estación asignada',
+                    'estatus' => (int)$usuario->estatus,
+                ];
+            })->all();
+
+            JsonResponse::success('Personal consultado.', ['data' => $personal]);
+        } catch (\Throwable $e) {
+            error_log('Sistemas / habilitación de cursos / personal: ' . $e->getMessage());
+            JsonResponse::error('No se pudo consultar el personal.', 503, ['data' => []]);
+        }
+    }
+
+    /** Guarda el filtro de estación de esta vista sin modificar el estado de /usuarios. */
+    public function actualizarFiltroHabilitacion(): void
+    {
+        $this->exigirAdministradorCursos(true);
+
+        $valor = Request::jsonInput('idEstacion');
+        if ($valor === null || $valor === '') {
+            Session::set($this->filtroHabilitacionSessionKey(), null);
+            JsonResponse::success('Se muestran todas las estaciones.', ['idEstacion' => null]);
+        }
+
+        if (filter_var($valor, FILTER_VALIDATE_INT) === false || (int)$valor < 1) {
+            JsonResponse::validation('La estación seleccionada no es válida.');
+        }
+
+        $estacionId = (int)$valor;
+        if (!Estacion::where('id', $estacionId)->exists()) {
+            JsonResponse::validation('La estación seleccionada no existe.');
+        }
+
+        $estacionesPermitidas = $this->estacionesPermitidas();
+        if ($estacionesPermitidas !== null && !in_array($estacionId, $estacionesPermitidas, true)) {
+            JsonResponse::forbidden('No tienes acceso a la estación seleccionada.');
+        }
+
+        Session::set($this->filtroHabilitacionSessionKey(), $estacionId);
+        JsonResponse::success('Estación seleccionada.', ['idEstacion' => $estacionId]);
+    }
+
+    /** Consulta el historial del usuario sin hidratar la fecha cero como Carbon. */
+    public function cursosUsuario(int $id): void
+    {
+        $this->exigirAdministradorCursos();
+        $usuario = $this->consultarUsuarioCursosEnAlcance($id);
+
+        $nombrePersonalSeguro = $usuario
+            ? htmlspecialchars((string)$usuario->nombre, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')
+            : '';
+        $title = $usuario ? 'Cursos (' . $nombrePersonalSeguro . ')' : 'Cursos';
+        Breadcrumb::add('Home', '/home');
+        Breadcrumb::add('Sistemas', '/sistemas');
+        Breadcrumb::add('Cursos', '/sistemas/cursos');
+        Breadcrumb::add('Habilitar', '/sistemas/cursos/habilitar');
+        Breadcrumb::add($usuario ? $title : 'Personal no encontrado', '');
+
+        if (!$usuario) {
+            http_response_code(404);
+        }
+
+        View::render('sistemas/cursos-habilitar-usuario', [
+            'title' => $title,
+            'usuarioCurso' => $usuario,
+            'csrfToken' => CsrfToken::generate(),
+            'idUsuarioCurso' => $id,
+            'ocultarBadgeGlobal' => true,
+            'pageBadgeText' => $usuario
+                ? (trim((string)($usuario->nombre_estacion ?: $usuario->razon_social_estacion)) ?: 'Sin estación asignada')
+                : '',
+            'links' => [
+                '/libs/datatables.net-bs5/css/dataTables.bootstrap5.min.css',
+            ],
+            'scripts' => [
+                '/js/vendor.min.js',
+                '/libs/datatables.net/js/jquery.dataTables.min.js',
+                '/js/sistemas/cursos-habilitar.detalle.init.js?v=' . (@filemtime(PUBLIC_PATH . '/assets/js/sistemas/cursos-habilitar.detalle.init.js') ?: 1),
+            ],
+        ], 'main');
+    }
+
+    /** Entrega el historial de cursos a DataTables con el usuario limitado por multiestación. */
+    public function datosCursosUsuario(int $id): void
+    {
+        $this->exigirAdministradorCursos(true);
+
+        try {
+            if (!$this->consultarUsuarioCursosEnAlcance($id)) {
+                JsonResponse::notFound('No se encontró el usuario solicitado.');
+            }
+
+            $consulta = DB::table('tb_cursos_calendario as c')
+                ->leftJoin('tb_cursos_temas as t', 't.id', '=', 'c.id_tema')
+                ->leftJoin('tb_cursos_modulos as m', 'm.id', '=', 't.id_modulo')
+                ->where('c.id_personal', $id)
+                ->select([
+                    'c.id',
+                    'c.resultado',
+                    'c.estado',
+                    't.num_tema',
+                    't.titulo as tema',
+                    'm.num_modulo',
+                    'm.titulo as modulo',
+                ])
+                ->selectRaw('CAST(c.fecha_programada AS CHAR) AS fecha_programada_texto')
+                ->selectRaw('CAST(c.fecha_real AS CHAR) AS fecha_real_texto')
+                ->orderByDesc('c.fecha_programada')
+                ->orderByDesc('c.id');
+
+            $estacionesPermitidas = $this->estacionesPermitidas();
+            if ($estacionesPermitidas !== null) {
+                $consulta->whereIn('c.id_estacion', $estacionesPermitidas);
+            }
+
+            $cursos = $consulta->get()->map(static function ($curso): array {
+                $estado = (int)$curso->estado;
+                $numeroModulo = (int)($curso->num_modulo ?? 0);
+                $numeroTema = (int)($curso->num_tema ?? 0);
+                $nombreModulo = trim((string)($curso->modulo ?? ''));
+                $nombreTema = trim((string)($curso->tema ?? ''));
+
+                return [
+                    'id' => (int)$curso->id,
+                    'fecha_programada' => formatearFecha($curso->fecha_programada_texto) ?: '—',
+                    'fecha_programada_orden' => (string)$curso->fecha_programada_texto,
+                    'modulo' => 'No. ' . ($numeroModulo > 0 ? $numeroModulo : 'S/I') . ' · ' . ($nombreModulo !== '' ? $nombreModulo : 'Módulo sin título'),
+                    'tema' => 'No. ' . ($numeroTema > 0 ? $numeroTema : 'S/I') . ' · ' . ($nombreTema !== '' ? $nombreTema : 'Tema sin título'),
+                    'fecha_real' => formatearFecha($curso->fecha_real_texto) ?: 'S/I',
+                    'fecha_real_orden' => (string)$curso->fecha_real_texto,
+                    'resultado' => $curso->resultado !== null && $estado === 1
+                        ? number_format((float)$curso->resultado, 0) . '%'
+                        : 'S/I',
+                    'resultado_orden' => $curso->resultado !== null && $estado === 1
+                        ? (float)$curso->resultado
+                        : -1,
+                    'estado' => $estado,
+                ];
+            })->all();
+
+            JsonResponse::success('Historial de cursos consultado.', ['data' => $cursos]);
+        } catch (\Throwable $e) {
+            error_log('Sistemas / habilitación de cursos / historial: ' . $e->getMessage());
+            JsonResponse::error('No se pudo consultar el historial de cursos.', 503, ['data' => []]);
+        }
+    }
+
+    /** Redirecciona la ruta anterior del detalle al formato corto vigente. */
+    public function redirigirCursosUsuario(int $id): void
+    {
+        $this->exigirAdministradorCursos();
+        header('Location: /sistemas/cursos/habilitar/' . $id, true, 303);
+        exit;
+    }
+
+    /** Reabre un curso del usuario indicado y reinicia su intento en una transacción. */
+    public function habilitarCurso(int $idUsuario, int $idCalendario): void
+    {
+        $this->exigirAdministradorCursos(true);
+
+        try {
+            $estacionesPermitidas = $this->estacionesPermitidas();
+            DB::connection()->transaction(static function () use ($idUsuario, $idCalendario, $estacionesPermitidas): void {
+                $curso = DB::table('tb_cursos_calendario')
+                    ->where('id', $idCalendario)
+                    ->where('id_personal', $idUsuario)
+                    ->lockForUpdate()
+                    ->first(['id', 'estado', 'id_estacion']);
+
+                if (!$curso) {
+                    throw new \RuntimeException('CURSO_NO_ENCONTRADO', 404);
+                }
+
+                if ($estacionesPermitidas !== null && !in_array((int)$curso->id_estacion, $estacionesPermitidas, true)) {
+                    throw new \RuntimeException('CURSO_NO_ENCONTRADO', 404);
+                }
+
+                if ((int)$curso->estado !== 1) {
+                    throw new \RuntimeException('CURSO_NO_FINALIZADO', 409);
+                }
+
+                CursoEvaluacion::query()
+                    ->where('id_calendario', $idCalendario)
+                    ->delete();
+
+                $actualizados = DB::table('tb_cursos_calendario')
+                    ->where('id', $idCalendario)
+                    ->where('id_personal', $idUsuario)
+                    ->where('estado', 1)
+                    ->update([
+                        'estado' => 0,
+                        'resultado' => 0,
+                        'fecha_real' => '0000-00-00',
+                    ]);
+
+                if ($actualizados !== 1) {
+                    throw new \RuntimeException('No se pudo actualizar el curso.', 503);
+                }
+            });
+
+            JsonResponse::success('Curso habilitado. La próxima evaluación comenzará sin respuestas anteriores.');
+        } catch (\RuntimeException $e) {
+            if ($e->getCode() === 404) {
+                JsonResponse::notFound('No se encontró el curso para este usuario.');
+            }
+            if ($e->getCode() === 409) {
+                JsonResponse::conflict('Solo se pueden habilitar cursos que ya estén finalizados.');
+            }
+
+            error_log('Sistemas / habilitación de cursos / actualización: ' . $e->getMessage());
+            JsonResponse::error('No se pudo habilitar el curso.', 503);
+        } catch (\Throwable $e) {
+            error_log('Sistemas / habilitación de cursos / actualización: ' . $e->getMessage());
+            JsonResponse::error('No se pudo habilitar el curso.', 503);
+        }
+    }
+
+    private function exigirAdministradorCursos(bool $json = false): Usuario
+    {
+        $usuario = Usuario::find($this->userId());
+        if ($usuario && (int)$usuario->id_puesto === 25) {
+            return $usuario;
+        }
+
+        if ($json) {
+            JsonResponse::forbidden('Solo el puesto 25 puede administrar la habilitación de cursos.');
+        }
+
+        header('Location: /home', true, 303);
+        exit;
+    }
+
+    private function filtroHabilitacionSessionKey(): string
+    {
+        return 'sistemas_cursos_habilitar_estacion_' . (int)$this->userId();
+    }
+
+    private function consultarUsuarioCursosEnAlcance(int $id): ?object
+    {
+        $consultaUsuario = DB::table('tb_usuarios as u')
+            ->leftJoin('tb_estaciones as e', 'e.id', '=', 'u.id_gas')
+            ->leftJoin('tb_puestos as p', 'p.id', '=', 'u.id_puesto')
+            ->where('u.id', $id)
+            ->select([
+                'u.id',
+                'u.nombre',
+                'u.id_gas',
+                'u.estatus',
+                'e.nombre as nombre_estacion',
+                'e.razonsocial as razon_social_estacion',
+                'p.tipo_puesto as puesto',
+            ]);
+        $estacionesPermitidas = $this->estacionesPermitidas();
+        if ($estacionesPermitidas !== null) {
+            $consultaUsuario->whereIn('u.id_gas', $estacionesPermitidas);
+        }
+
+        return $consultaUsuario->first();
+    }
+
+    private function selectorEstacionesCursos(?array $permitidas): array
+    {
+        return [
+            'estaciones' => Estacion::select(['id', 'nombre', 'razonsocial'])->orderBy('numlista')->get(),
+            'estacionesPermitidasSelector' => $permitidas,
+        ];
+    }
+
+    private function estacionesPermitidas(): ?array
+    {
+        // Sistemas administra los cursos de todas las estaciones mediante el puesto 25.
+        $this->exigirAdministradorCursos(true);
+
+        return Estacion::query()->pluck('id')
+            ->map(static fn ($id): int => (int)$id)
+            ->all();
     }
 }
