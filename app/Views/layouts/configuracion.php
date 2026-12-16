@@ -113,6 +113,19 @@
                     </li>
 
 
+                    <li class="nav-small-cap"><i class="ti ti-dots nav-small-cap-icon fs-4"></i><span class="hide-menu">Navegación y ubicaciones</span></li>
+                    <?php foreach ([
+                        ['sidebar', 'ti-layout-sidebar', 'Menús laterales'],
+                        ['multiestacion', 'ti-buildings', 'Multiestación'],
+                        ['selectores', 'ti-adjustments', 'Selectores por módulo'],
+                    ] as [$seccionMenu, $iconoMenu, $nombreMenu]): ?>
+                        <li class="sidebar-item">
+                            <a class="sidebar-link" href="/configuracion/administracion/<?= $seccionMenu ?>">
+                                <span><i class="ti <?= $iconoMenu ?>" aria-hidden="true"></i></span>
+                                <span class="hide-menu"><?= $nombreMenu ?></span>
+                            </a>
+                        </li>
+                    <?php endforeach; ?>
                 </ul>
             </nav>
 
@@ -287,7 +300,7 @@
             <script src="<?= $script ?>"></script>
         <?php endforeach; ?>
     <?php endif; ?>
-    <script src="<?= asset('js/core/datatables-scroll-isolation.js') ?>?v=<?= @filemtime(PUBLIC_PATH . '/assets/js/core/datatables-scroll-isolation.js') ?: 1 ?>"></script>
+    <script src="<?= asset('js/core/datatables-scroll-isolation.js') ?>"></script>
     <script src="<?= asset('js/core/table-dropdown-overflow.js') ?>?v=<?= @filemtime(PUBLIC_PATH . '/assets/js/core/table-dropdown-overflow.js') ?: 1 ?>"></script>
     <script src="<?= asset('js/core/portal-table-selection.js') ?>?v=<?= @filemtime(PUBLIC_PATH . '/assets/js/core/portal-table-selection.js') ?: 1 ?>"></script>
 

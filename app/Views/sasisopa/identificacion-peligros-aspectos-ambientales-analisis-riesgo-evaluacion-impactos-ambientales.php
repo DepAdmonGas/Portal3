@@ -1,4 +1,4 @@
-<div id="container" data-elemento="2" data-herramienta="1">
+<div id="container" data-elemento="2" data-herramienta="1" data-arsh-estacion="<?= (int)$estacionId ?>">
 
 <?php if (empty($estacionId)): ?>
  
@@ -80,10 +80,13 @@
 
 <div class="card">
 
-<div class="card-header">
-
-<h4 class="card-title mb-0">Análisis de Riesgo del Sector Hidrocarburos (ARSH)</h4>
-
+<div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+    <h4 class="card-title mb-0">Análisis de Riesgo del Sector Hidrocarburos (ARSH)</h4>
+    <?php if (!empty($permisos['crear'])): ?>
+        <button type="button" id="nuevo-arsh" class="btn bg-primary-subtle text-primary" data-bs-toggle="modal" data-bs-target="#modalArsh">
+            <i class="ti ti-plus" aria-hidden="true"></i> Nuevo
+        </button>
+    <?php endif; ?>
 </div>
 
 
@@ -93,7 +96,7 @@
 
 <div class="datatables">
 <div class="table-responsive overflow-y-hidden overflow-x-auto">
-<table id="table-lista-analisis-riesgo" class="table table-striped table-bordered text-nowrap align-middle">
+<table id="table-lista-analisis-riesgo" class="table table-striped table-bordered text-nowrap align-middle portal-table portal-table--selectable">
 <thead>
 <tr>
 <th>#</th>
@@ -166,6 +169,9 @@ class="col-12 col-md-3 d-grid text-end mt-3 mt-md-0">
 
 </div>
 
+<?php if (!empty($permisos['crear']) || !empty($permisos['editar'])): ?>
+    <?php \App\Core\View::renderPartial('sasisopa/analisis-riesgo-formulario'); ?>
+<?php endif; ?>
     <?php endif; ?>
 
 

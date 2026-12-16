@@ -2,6 +2,8 @@
 namespace App\Controllers;
 use App\Core\View;
 use App\Core\Breadcrumb;
+use App\Core\JsonResponse;
+use App\Core\Logger;
 use App\Services\ModuloService;
 use App\Services\ModuleStationService;
 use App\Models\Estacion;
@@ -168,10 +170,36 @@ class MantenimientoPreventivoController extends BaseController{
     {
         $idEstacion = $this->estacionModulo();
         if (!$idEstacion) {
-            exit('Selecciona una estación para generar el PDF');
+            JsonResponse::validation('Selecciona una estación para generar el PDF.');
         }
-        $service = new MantenimientoPreventivoService($idEstacion);
-        $service->generarPdf();
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            session_write_close();
+        }
+        $limitePhp = (int)ini_get('max_execution_time');
+        if ($limitePhp > 0 && $limitePhp < 180) {
+            set_time_limit(180);
+        }
+
+        try {
+            (new MantenimientoPreventivoService($idEstacion))->generarPdf();
+        } catch (\Throwable $e) {
+            $referencia = bin2hex(random_bytes(6));
+            try {
+                Logger::error('Error al generar PDF de mantenimiento preventivo', [
+                    'referencia' => $referencia,
+                    'estacion_id' => $idEstacion,
+                    'excepcion' => $e::class,
+                    'detalle' => $e->getMessage(),
+                    'archivo' => basename($e->getFile()),
+                    'linea' => $e->getLine(),
+                ]);
+            } catch (\Throwable) {
+                error_log('PDF de mantenimiento preventivo [' . $referencia . ']: ' . $e->getMessage());
+            }
+            JsonResponse::error('No se pudo generar el PDF de mantenimiento preventivo.', 500, [
+                'referencia' => $referencia,
+            ]);
+        }
         exit;
     }   
 

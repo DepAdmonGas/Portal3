@@ -1,471 +1,102 @@
 document.addEventListener('alpine:init', () => {
-
     Alpine.data('cursos', () => ({
-
         nuevoModulo: '',
-
-        nuevoTema: {
-            id_modulo: '',
-            titulo: ''
-        },
-
-
-        init() {
-
-            this.inicializarEdicionTabla();
-        },
-
+        nuevoTema: { id_modulo: '', titulo: '' },
+        edicion: { id: null, titulo: '', modulo: '', categoria: '', original: {} },
+        errores: [],
+        guardando: false,
 
         abrirModalModulo() {
-
             this.nuevoModulo = '';
-
-            bootstrap.Modal
-                .getOrCreateInstance(
-                    document.getElementById('modalModulo')
-                )
-                .show();
+            this.abrir('modalModulo');
         },
-
 
         abrirModalTema() {
-
-            this.nuevoTema = {
-                id_modulo: '',
-                titulo: ''
-            };
-
-            bootstrap.Modal
-                .getOrCreateInstance(
-                    document.getElementById('modalTema')
-                )
-                .show();
+            this.nuevoTema = { id_modulo: '', titulo: '' };
+            this.abrir('modalTema');
         },
 
+        abrir(id) {
+            this.errores = [];
+            bootstrap.Modal.getOrCreateInstance(document.getElementById(id)).show();
+        },
+
+        limpiarError(campo) {
+            this.errores = this.errores.filter(error => error !== campo);
+        },
+
+        editarCurso(evento) {
+            const boton = evento.target.closest('[data-editar-curso]');
+            if (!boton) return;
+            const fila = $('#table-cursos').DataTable().row(boton.closest('tr')).data();
+            if (!fila) return;
+            const original = {
+                titulo: fila.titulo ?? '',
+                modulo: fila.modulo ?? '',
+                categoria: fila.categoria ?? ''
+            };
+            this.edicion = { id: Number(fila.id), ...original, original };
+            this.abrir('modalEditarCurso');
+        },
 
         async guardarModulo() {
-
-            const titulo =
-                this.nuevoModulo.trim();
-
+            const titulo = this.nuevoModulo.trim();
             if (!titulo) {
-
-                this.notify(
-                    'error',
-                    'Ingresa el título del módulo'
-                );
-
+                this.errores = ['modulo'];
+                this.notify('error', 'Ingresa el nombre del módulo.');
                 return;
             }
-
-
-            try {
-
-                const res = await this.createAction({
-
-                    url:
-                        '/cursos/modulos/create',
-
-                    data: {
-                        titulo: titulo
-                    },
-
-                    table:
-                        '#table-cursos'
-                });
-
-
-                if (res.success) {
-
-                    this.nuevoModulo = '';
-
-                    /*
-                     * El nuevo módulo debe aparecer también
-                     * en el select de Nuevo Tema.
-                     *
-                     * Como el listado PHP fue generado en servidor,
-                     * recargamos únicamente en este caso.
-                     */
-                    window.location.reload();
-                }
-
-            } catch (e) {
-
-                console.error(e);
-
-                this.notify(
-                    'error',
-                    'No fue posible agregar el módulo'
-                );
-            }
+            await this.enviar('/cursos/modulos/create', { titulo }, 'modalModulo', true);
         },
-
 
         async guardarTema() {
-
-            if (!this.nuevoTema.id_modulo) {
-
-                this.notify(
-                    'error',
-                    'Selecciona un módulo'
-                );
-
+            const titulo = this.nuevoTema.titulo.trim();
+            this.errores = [];
+            if (!this.nuevoTema.id_modulo) this.errores.push('modulo');
+            if (!titulo) this.errores.push('titulo');
+            if (this.errores.length) {
+                this.notify('error', 'Completa el módulo y el nombre del tema.');
                 return;
             }
+            await this.enviar('/cursos/temas/create', { id_modulo: this.nuevoTema.id_modulo, titulo }, 'modalTema');
+        },
 
-
-            if (!this.nuevoTema.titulo.trim()) {
-
-                this.notify(
-                    'error',
-                    'Ingresa el nombre del tema'
-                );
-
+        async guardarEdicion() {
+            const { id, original } = this.edicion;
+            const titulo = this.edicion.titulo.trim();
+            const modulo = this.edicion.modulo.trim();
+            const categoria = this.edicion.categoria.trim();
+            this.errores = [];
+            if (!titulo) this.errores.push('titulo');
+            if (!modulo) this.errores.push('modulo');
+            if (this.errores.length) {
+                this.notify('error', 'Completa el nombre del tema y del módulo.');
                 return;
             }
-
-
-            try {
-
-                const res = await this.createAction({
-
-                    url:
-                        '/cursos/temas/create',
-
-                    data: {
-                        id_modulo:
-                            this.nuevoTema.id_modulo,
-
-                        titulo:
-                            this.nuevoTema.titulo.trim()
-                    },
-
-                    table:
-                        '#table-cursos'
-                });
-
-
-                if (res.success) {
-
-                    bootstrap.Modal
-                        .getInstance(
-                            document.getElementById('modalTema')
-                        )
-                        ?.hide();
-
-
-                    this.nuevoTema = {
-                        id_modulo: '',
-                        titulo: ''
-                    };
-                }
-
-            } catch (e) {
-
-                console.error(e);
-
-                this.notify(
-                    'error',
-                    'No fue posible agregar el tema'
-                );
-            }
+            await this.enviar('/sistemas/cursos/configuracion/tema/' + id, {
+                titulo, modulo, categoria, original
+            }, 'modalEditarCurso', modulo !== original.modulo);
         },
 
-
-        inicializarEdicionTabla() {
-
-            const table =
-                document.getElementById(
-                    'table-cursos'
-                );
-
-
-            table.addEventListener(
-                'dblclick',
-                event => {
-
-                    const cell =
-                        event.target.closest(
-                            '.editable-curso'
-                        );
-
-
-                    if (!cell) {
-                        return;
-                    }
-
-
-                    cell.dataset.original =
-                        cell.textContent.trim();
-
-
-                    cell.contentEditable =
-                        'true';
-
-
-                    cell.focus();
-
-
-                    const range =
-                        document.createRange();
-
-                    range.selectNodeContents(
-                        cell
-                    );
-
-                    range.collapse(
-                        false
-                    );
-
-
-                    const selection =
-                        window.getSelection();
-
-                    selection.removeAllRanges();
-
-                    selection.addRange(
-                        range
-                    );
-                }
-            );
-
-
-            table.addEventListener(
-                'keydown',
-                event => {
-
-                    const cell =
-                        event.target.closest(
-                            '.editable-curso'
-                        );
-
-
-                    if (!cell) {
-                        return;
-                    }
-
-
-                    if (
-                        event.key === 'Enter'
-                    ) {
-
-                        event.preventDefault();
-
-                        cell.blur();
-                    }
-
-
-                    if (
-                        event.key === 'Escape'
-                    ) {
-
-                        event.preventDefault();
-
-
-                        cell.textContent =
-                            cell.dataset.original
-                            || '';
-
-
-                        cell.contentEditable =
-                            'false';
-                    }
-                }
-            );
-
-
-            table.addEventListener(
-                'focusout',
-                async event => {
-
-                    const cell =
-                        event.target.closest(
-                            '.editable-curso'
-                        );
-
-
-                    if (!cell) {
-                        return;
-                    }
-
-
-                    if (
-                        cell.contentEditable
-                        !== 'true'
-                    ) {
-
-                        return;
-                    }
-
-
-                    cell.contentEditable =
-                        'false';
-
-
-                    const nuevoValor =
-                        cell.textContent.trim();
-
-
-                    const original =
-                        cell.dataset.original
-                        || '';
-
-
-                    if (
-                        nuevoValor === original
-                    ) {
-
-                        return;
-                    }
-
-
-                    if (
-                        cell.dataset.tipo
-                        === 'modulo'
-                    ) {
-
-                        await this.actualizarModulo(
-                            cell,
-                            nuevoValor,
-                            original
-                        );
-
-                        return;
-                    }
-
-
-                    await this.actualizarTema(
-                        cell,
-                        nuevoValor,
-                        original
-                    );
-                },
-                true
-            );
-        },
-
-
-        async actualizarModulo(
-            cell,
-            valor,
-            original
-        ) {
-
+        async enviar(url, payload, idModal, recargarVista = false) {
+            if (this.guardando) return;
+            this.guardando = true;
             try {
-
-                const { data } =
-                    await axios.post(
-                        '/cursos/modulos/update',
-                        {
-                            id:
-                                cell.dataset.id,
-
-                            titulo:
-                                valor
-                        }
-                    );
-
-
-                if (!data.success) {
-
-                    cell.textContent =
-                        original;
-
-
-                    this.notify(
-                        'error',
-                        data.message
-                    );
-
-                    return;
+                const { data } = await axios.post(url, payload);
+                if (!data.success) throw new Error(data.message || 'No se pudo guardar.');
+                this.notify('success', data.message);
+                if (recargarVista) {
+                    window.location.reload();
+                } else {
+                    bootstrap.Modal.getInstance(document.getElementById(idModal))?.hide();
+                    $('#table-cursos').DataTable().ajax.reload(null, false);
                 }
-
-
-                this.notify(
-                    'success',
-                    data.message
-                );
-
-
-                $('#table-cursos')
-                    .DataTable()
-                    .ajax
-                    .reload(
-                        null,
-                        false
-                    );
-
-            } catch (e) {
-
-                cell.textContent =
-                    original;
-
-
-                this.notify(
-                    'error',
-                    'No fue posible actualizar el módulo'
-                );
-            }
-        },
-
-
-        async actualizarTema(
-            cell,
-            valor,
-            original
-        ) {
-
-            try {
-
-                const { data } =
-                    await axios.post(
-                        '/cursos/temas/update',
-                        {
-                            id:
-                                cell.dataset.id,
-
-                            campo:
-                                cell.dataset.campo,
-
-                            valor:
-                                valor
-                        }
-                    );
-
-
-                if (!data.success) {
-
-                    cell.textContent =
-                        original;
-
-
-                    this.notify(
-                        'error',
-                        data.message
-                    );
-
-                    return;
-                }
-
-
-                this.notify(
-                    'success',
-                    data.message
-                );
-
-            } catch (e) {
-
-                cell.textContent =
-                    original;
-
-
-                this.notify(
-                    'error',
-                    'No fue posible actualizar el tema'
-                );
+            } catch (error) {
+                if (error.response?.status === 409) $('#table-cursos').DataTable().ajax.reload(null, false);
+                this.notify('error', error.response?.data?.message || error.message || 'No se pudo guardar.');
+            } finally {
+                this.guardando = false;
             }
         }
-
     }));
-
 });

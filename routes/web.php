@@ -205,6 +205,11 @@ $r->addRoute('GET', '/detalle/{idEstacion}/{noSolicitud}', Route::auth(['Tarjeta
 // ---------------- CONFIGURACION ----------------
 $r->addGroup('/configuracion', function (RouteCollector $r) {
 $r->addRoute('GET', '', Route::auth(['ConfiguracionController', 'index']));
+$r->addRoute('GET', '/administracion/{seccion:sidebar|multiestacion|selectores}', Route::auth(['ConfiguracionAdministracionController', 'apartado']));
+$r->addRoute('GET', '/administracion/sidebar/{vista:home|operativo|usuarios}', Route::auth(['ConfiguracionAdministracionController', 'sidebarVista']));
+$r->addRoute('GET', '/administracion/sidebar/usuarios/{usuario:[0-9]+}', Route::auth(['ConfiguracionAdministracionController', 'sidebarUsuario']));
+$r->addRoute('GET', '/administracion/{seccion:sidebar|multiestacion|selectores}/datos', Route::auth(['ConfiguracionAdministracionController', 'datos']));
+$r->addRoute('POST', '/administracion/{seccion:sidebar|multiestacion|selectores}/guardar', Route::auth(['ConfiguracionAdministracionController', 'guardar']));
 
 //----- Modulos 
 $r->addRoute('GET', '/modulos', Route::auth(['ConfiguracionController', 'modulosIndex']));
@@ -1475,6 +1480,8 @@ $r->addRoute('GET', '/identificacion-peligros-aspectos-ambientales-analisis-ries
 $r->addRoute('GET', '/identificacion-peligros-aspectos-ambientales-analisis-riesgo-evaluacion-impactos-ambientales/aspectos-ambientales-pdf', Route::auth(['SasisopaController', 'pdfAspectosAmbientales']));
 $r->addRoute('GET', '/identificacion-peligros-aspectos-ambientales-analisis-riesgo-evaluacion-impactos-ambientales/riesgos-peligros-pdf', Route::auth(['SasisopaController', 'pdfRiesgosPeligros']));
 $r->addRoute('GET', '/datatable-lista-analisis-riesgo', Route::auth(['SasisopaController', 'datatableListaAnalisisRiesgo']));
+$r->addRoute('POST', '/analisis-riesgo/guardar', Route::auth(['SasisopaAnalisisRiesgoController', 'guardar']));
+$r->addRoute('POST', '/analisis-riesgo/eliminar', Route::auth(['SasisopaAnalisisRiesgoController', 'eliminar']));
 $r->addRoute('GET', '/identificacion-peligros-aspectos-ambientales-analisis-riesgo-evaluacion-impactos-ambientales/analisis-riesgo-anexos/{id:\d+}', Route::auth(['SasisopaController', 'anexosAnalisisRiesgo']));
 
 
@@ -2371,6 +2378,28 @@ $r->addRoute('POST', '/calendario/{id:\d+}/comentarios/create', Route::auth(['Sa
 // ---------------- DEPARTAMENTO DE SISTEMAS ----------------
 $r->addGroup('/sistemas', function (RouteCollector $r) {
 $r->addRoute('GET', '', Route::auth(['SistemasController', 'index']));
+$r->addRoute('GET', '/aguinaldo', Route::auth(['SistemasController', 'aguinaldo']));
+$r->addRoute('POST', '/aguinaldo/consultar', Route::auth(['SistemasController', 'consultarAguinaldo']));
+$r->addRoute('POST', '/aguinaldo', Route::auth(['SistemasController', 'guardarAguinaldo']));
+$r->addRoute('GET', '/cursos', Route::auth(['SistemasCursosController', 'apartados']));
+$r->addRoute('GET', '/cursos/configuracion', Route::auth(['SistemasCursosController', 'index']));
+$r->addRoute('POST', '/cursos/configuracion/tema/{id:\d+}', Route::auth(['SistemasCursosController', 'guardarConfiguracionTema']));
+$r->addRoute('GET', '/cursos/programar', Route::auth(['SistemasCursosController', 'programarIndex']));
+$r->addRoute('GET', '/cursos/programar/{year:\d{4}}', Route::auth(['SistemasCursosController', 'programarIndex']));
+$r->addRoute('GET', '/cursos/programar/{year:\d{4}}/datos', Route::auth(['SistemasCursosController', 'resumenProgramacion']));
+$r->addRoute('POST', '/cursos/programar/{year:\d{4}}', Route::auth(['SistemasCursosController', 'guardarProgramacion']));
+$r->addRoute('GET', '/cursos/calificar', Route::auth(['SistemasCursosController', 'calificarIndex']));
+$r->addRoute('GET', '/cursos/calificar/{year:\d{4}}', Route::auth(['SistemasCursosController', 'calificarIndex']));
+$r->addRoute('GET', '/cursos/calificar/{year:\d{4}}/datos', Route::auth(['SistemasCursosController', 'datosCalificaciones']));
+$r->addRoute('POST', '/cursos/calificar/{year:\d{4}}/lote', Route::auth(['SistemasCursosController', 'calificarLotePorPuntaje']));
+$r->addRoute('POST', '/cursos/calificar/{year:\d{4}}/curso/{id:\d+}', Route::auth(['SistemasCursosController', 'guardarCalificacion']));
+$r->addRoute('GET', '/cursos/habilitar', Route::auth(['SistemasCursosController', 'habilitarIndex']));
+$r->addRoute('GET', '/cursos/habilitar/datos', Route::auth(['SistemasCursosController', 'datosPersonal']));
+$r->addRoute('POST', '/cursos/habilitar/filtro-estacion', Route::auth(['SistemasCursosController', 'actualizarFiltroHabilitacion']));
+$r->addRoute('GET', '/cursos/habilitar/{id:\\d+}/datos', Route::auth(['SistemasCursosController', 'datosCursosUsuario']));
+$r->addRoute('GET', '/cursos/habilitar/{id:\\d+}', Route::auth(['SistemasCursosController', 'cursosUsuario']));
+$r->addRoute('GET', '/cursos/habilitar/usuario/{id:\\d+}', Route::auth(['SistemasCursosController', 'redirigirCursosUsuario']));
+$r->addRoute('POST', '/cursos/habilitar/{idUsuario:\\d+}/curso/{idCalendario:\\d+}', Route::auth(['SistemasCursosController', 'habilitarCurso']));
 $r->addRoute('GET', '/novedades', Route::auth(['NovedadesController', 'sistemas']));
 $r->addRoute('GET', '/novedades/datos', Route::auth(['NovedadesController', 'borradores']));
 $r->addRoute('GET', '/novedades/{id:\d+}', Route::auth(['NovedadesController', 'publicacion']));
