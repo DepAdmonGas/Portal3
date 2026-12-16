@@ -123,6 +123,19 @@ $profileAvatarUrl = trim((string) ($portalIdentity['avatar_url'] ?? $foto_perfil
                     </li>
 
 
+                    <li class="nav-small-cap"><i class="ti ti-dots nav-small-cap-icon fs-4"></i><span class="hide-menu">Navegación y ubicaciones</span></li>
+                    <?php foreach ([
+                        ['sidebar', 'ti-layout-sidebar', 'Menús laterales'],
+                        ['multiestacion', 'ti-buildings', 'Multiestación'],
+                        ['selectores', 'ti-adjustments', 'Selectores por módulo'],
+                    ] as [$seccionMenu, $iconoMenu, $nombreMenu]): ?>
+                        <li class="sidebar-item">
+                            <a class="sidebar-link" href="/configuracion/administracion/<?= $seccionMenu ?>">
+                                <span><i class="ti <?= $iconoMenu ?>" aria-hidden="true"></i></span>
+                                <span class="hide-menu"><?= $nombreMenu ?></span>
+                            </a>
+                        </li>
+                    <?php endforeach; ?>
                 </ul>
             </nav>
 

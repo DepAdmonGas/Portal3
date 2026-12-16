@@ -5,6 +5,9 @@ namespace App\Controllers;
 use App\Core\View;
 use App\Core\Breadcrumb;
 use App\Core\JsonResponse;
+use App\Models\ModuloDptoOperativo;
+use App\Models\ModuloPuestoDptoOperativo;
+use App\Models\ModulosPuestos;
 use App\Models\Puestos;
 
 class PuestoController extends BaseController
@@ -55,6 +58,30 @@ class PuestoController extends BaseController
                 'tipo_puesto',
                 'estatus'
             ])
+                ->addSelect(['no_modulos' => ModulosPuestos::query()
+                    ->selectRaw('COUNT(*)')
+                    ->whereColumn('puesto_id', 'tb_puestos.id')])
+                ->addSelect(['no_modulos_activos' => ModulosPuestos::query()
+                    ->join('modulos', 'modulos.id', '=', 'roles_modulos.modulo_id')
+                    ->selectRaw('COUNT(DISTINCT modulos.id)')
+                    ->whereColumn('roles_modulos.puesto_id', 'tb_puestos.id')
+                    ->where('roles_modulos.leer', 1)
+                    ->where('modulos.activo', 1)])
+                ->addSelect(['no_modulos_total' => \App\Models\Modulo::query()
+                    ->selectRaw('COUNT(*)')
+                    ->where('modulos.activo', 1)])
+                ->addSelect(['no_modulos_operativo' => ModuloPuestoDptoOperativo::query()
+                    ->selectRaw('COUNT(*)')
+                    ->whereColumn('id_puesto', 'tb_puestos.id')])
+                ->addSelect(['no_modulos_operativo_activos' => ModuloPuestoDptoOperativo::query()
+                    ->join('modulos_dpto_operativo', 'modulos_dpto_operativo.id', '=', 'modulos_puestos_do.id_modulo')
+                    ->selectRaw('COUNT(DISTINCT modulos_dpto_operativo.id)')
+                    ->whereColumn('modulos_puestos_do.id_puesto', 'tb_puestos.id')
+                    ->where('modulos_puestos_do.leer', 1)
+                    ->where('modulos_dpto_operativo.activo', 1)])
+                ->addSelect(['no_modulos_operativo_total' => ModuloDptoOperativo::query()
+                    ->selectRaw('COUNT(*)')
+                    ->where('modulos_dpto_operativo.activo', 1)])
                 ->orderByDesc('id')
                 ->get();
 

@@ -18,10 +18,32 @@ use App\Services\ModuloService;
 use App\Services\ChecadorAclSerializationService;
 use App\Core\Session;
 use App\Core\Auth;
+use App\Core\JsonResponse;
 use Illuminate\Database\Capsule\Manager as Capsule;
 
 class ConfiguracionController extends BaseController{
 protected string $modulo = 'configuracion';
+protected array $permisosConfiguracion;
+
+public function __construct()
+{
+    parent::__construct();
+    $usuario = Auth::user();
+    if (!$usuario || (int)$usuario->estatus !== 0) {
+        JsonResponse::unauthorized();
+    }
+
+    $this->permisosConfiguracion = ModuloService::getPermiso((int)$usuario->id, $this->modulo);
+    if (empty($this->permisosConfiguracion['leer'])
+        || !Modulo::query()->where('clave', $this->modulo)->where('activo', 1)->exists()) {
+        JsonResponse::forbidden('No tienes permiso para consultar Configuración.');
+    }
+}
+
+private function tienePermisoConfiguracion(string $accion): bool
+{
+    return !empty($this->permisosConfiguracion[$accion]);
+}
 
 //----- Configuracion de Modulos 
 public function index(){
@@ -31,7 +53,7 @@ Breadcrumb::add('Home', '/home');
 Breadcrumb::add($title, '');
 
 $usuario = Auth::user();
-$permisos = ModuloService::permisosSesion($this->modulo);
+$permisos = $this->permisosConfiguracion;
 
 $data = [
 'title' => $title,
@@ -64,7 +86,7 @@ Breadcrumb::add('Configuración', '/configuracion');
 Breadcrumb::add($title, '');
 
 // Buscar permisos de los modulos
-$permisos = ModuloService::permisosSesion($this->modulo);
+$permisos = $this->permisosConfiguracion;
 
 $data = [
 'title' => $title,
@@ -92,8 +114,8 @@ public function datatableModulos(){
 $filtro_usuario = Session::get('usuario');
 $idEstacion = $filtro_usuario['id_estacion'] ?? null;
 
-$permisoEditar   = ModuloService::validaPermiso($this->modulo, 'editar');
-$permisoEliminar = ModuloService::validaPermiso($this->modulo, 'eliminar');
+$permisoEditar   = $this->tienePermisoConfiguracion('editar');
+$permisoEliminar = $this->tienePermisoConfiguracion('eliminar');
 
 $rows = Modulo::all();
 $data = [];
@@ -163,7 +185,7 @@ public function createModulos()
 header('Content-Type: application/json; charset=utf-8');
 $data = json_decode(file_get_contents('php://input'), true);
 
-if (!ModuloService::validaPermiso($this->modulo, 'crear')) {
+if (!$this->tienePermisoConfiguracion('crear')) {
 echo json_encode([
 'success' => false,
 'message' => 'No tienes permiso para crear'
@@ -234,7 +256,7 @@ public function updateModulos()
 header('Content-Type: application/json');
 $data = json_decode(file_get_contents('php://input'), true);
 
-if (!ModuloService::validaPermiso($this->modulo, 'editar')) {
+if (!$this->tienePermisoConfiguracion('editar')) {
 echo json_encode([
 'success' => false,
 'message' => 'No tienes permiso para crear'
@@ -286,7 +308,7 @@ $data = json_decode(file_get_contents('php://input'), true);
 $idModulo = $data['id'] ?? null;
 $estatus = 0;
 
-if (!ModuloService::validaPermiso($this->modulo, 'eliminar')) {
+if (!$this->tienePermisoConfiguracion('eliminar')) {
 echo json_encode([
 'success' => false,
 'message' => 'No tienes permiso para eliminar'
@@ -335,7 +357,7 @@ Breadcrumb::add('Configuración', '/configuracion');
 Breadcrumb::add($title, '');
 
 // Buscar permisos de los modulos
-$permisos = ModuloService::permisosSesion($this->modulo);
+$permisos = $this->permisosConfiguracion;
 
 $data = [
 'title' => $title,
@@ -369,7 +391,7 @@ Breadcrumb::add('Módulos (Puestos)', '/configuracion/modulos-puestos');
 Breadcrumb::add($title, '');
 
 // Buscar permisos de los modulos
-$permisos = ModuloService::permisosSesion($this->modulo);
+$permisos = $this->permisosConfiguracion;
 
 $data = [
 'title' => $title,
@@ -399,8 +421,8 @@ public function datatableModulosPuestos($idPuesto){
 $filtro_usuario = Session::get('usuario');
 $idEstacion = $filtro_usuario['id_estacion'] ?? null;
 
-$permisoEditar   = ModuloService::validaPermiso($this->modulo, 'editar');
-$permisoEliminar = ModuloService::validaPermiso($this->modulo, 'eliminar');
+$permisoEditar   = $this->tienePermisoConfiguracion('editar');
+$permisoEliminar = $this->tienePermisoConfiguracion('eliminar');
 
 $rows = Modulo::whereHas('roles', function($query) use ($idPuesto) {
 $query->where('puesto_id', $idPuesto);
@@ -527,7 +549,7 @@ public function createModulosPuestos()
 {
 header('Content-Type: application/json; charset=utf-8');
 
-if (!ModuloService::validaPermiso($this->modulo, 'crear')) {
+if (!$this->tienePermisoConfiguracion('crear')) {
 echo json_encode([
 'success' => false,
 'message' => 'No tienes permiso para crear'
@@ -601,7 +623,7 @@ public function updateModulosPuestos($id)
 {
 header('Content-Type: application/json; charset=utf-8');
 
-if (!ModuloService::validaPermiso($this->modulo, 'editar')) {
+if (!$this->tienePermisoConfiguracion('editar')) {
 echo json_encode([
 'success' => false,
 'message' => 'No tienes permiso para editar'
@@ -674,7 +696,7 @@ header('Content-Type: application/json; charset=utf-8');
 $data = json_decode(file_get_contents('php://input'), true);
 $idModuloPuesto = $data['id'] ?? null;
 
-if (!ModuloService::validaPermiso($this->modulo, 'eliminar')) {
+if (!$this->tienePermisoConfiguracion('eliminar')) {
 echo json_encode([
 'success' => false,
 'message' => 'No tienes permiso para eliminar'
@@ -740,7 +762,7 @@ Breadcrumb::add('Configuración', '/configuracion');
 Breadcrumb::add($title, '');
 
 // Buscar permisos de los modulos
-$permisos = ModuloService::permisosSesion($this->modulo);
+$permisos = $this->permisosConfiguracion;
 
 $data = [
 'title' => $title,
@@ -774,7 +796,7 @@ Breadcrumb::add('Módulos (Usuario)', '/configuracion/modulos-usuarios');
 Breadcrumb::add($title, '');
 
 // Buscar permisos de los modulos
-$permisos = ModuloService::permisosSesion($this->modulo);
+$permisos = $this->permisosConfiguracion;
 
 $data = [
 'title' => $title,
@@ -804,8 +826,8 @@ public function datatableModulosUsuarios($idUsuario){
 $filtro_usuario = Session::get('usuario');
 $idEstacion = $filtro_usuario['id_estacion'] ?? null;
 
-$permisoEditar   = ModuloService::validaPermiso($this->modulo, 'editar');
-$permisoEliminar = ModuloService::validaPermiso($this->modulo, 'eliminar');
+$permisoEditar   = $this->tienePermisoConfiguracion('editar');
+$permisoEliminar = $this->tienePermisoConfiguracion('eliminar');
 
 $rows = Modulo::whereHas('usuarios', function($query) use ($idUsuario) {
 $query->where('usuario_id', $idUsuario);
@@ -932,7 +954,7 @@ public function createModulosUsuarios()
 {
 header('Content-Type: application/json; charset=utf-8');
 
-if (!ModuloService::validaPermiso($this->modulo, 'crear')) {
+if (!$this->tienePermisoConfiguracion('crear')) {
 echo json_encode([
 'success' => false,
 'message' => 'No tienes permiso para crear'
@@ -1006,7 +1028,7 @@ public function updateModulosUsuarios($id)
 {
 header('Content-Type: application/json; charset=utf-8');
 
-if (!ModuloService::validaPermiso($this->modulo, 'editar')) {
+if (!$this->tienePermisoConfiguracion('editar')) {
 echo json_encode([
 'success' => false,
 'message' => 'No tienes permiso para editar'
@@ -1079,7 +1101,7 @@ header('Content-Type: application/json; charset=utf-8');
 $data = json_decode(file_get_contents('php://input'), true);
 $idModuloUsuario = $data['id'] ?? null;
 
-if (!ModuloService::validaPermiso($this->modulo, 'eliminar')) {
+if (!$this->tienePermisoConfiguracion('eliminar')) {
 echo json_encode([
 'success' => false,
 'message' => 'No tienes permiso para eliminar'
@@ -1144,7 +1166,7 @@ Breadcrumb::add('Configuración', '/configuracion');
 Breadcrumb::add($title, '');
 
 // Buscar permisos de los modulos
-$permisos = ModuloService::permisosSesion($this->modulo);
+$permisos = $this->permisosConfiguracion;
 
 $data = [
 'title' => $title,
@@ -1172,11 +1194,17 @@ public function datatableModulosDptoOperativo(){
 $filtro_usuario = Session::get('usuario');
 $idEstacion = $filtro_usuario['id_estacion'] ?? null;
 
-$permisoCrear   = ModuloService::validaPermiso($this->modulo, 'crear');
-$permisoEditar   = ModuloService::validaPermiso($this->modulo, 'editar');
-$permisoEliminar = ModuloService::validaPermiso($this->modulo, 'eliminar');
+$permisoCrear   = $this->tienePermisoConfiguracion('crear');
+$permisoEditar   = $this->tienePermisoConfiguracion('editar');
+$permisoEliminar = $this->tienePermisoConfiguracion('eliminar');
 
-$rows = ModuloDptoOperativo::all();
+$rows = ModuloDptoOperativo::query()
+->withCount([
+    'submenus as no_submodulos' => static function ($query) {
+        $query->where('activo', 1);
+    }
+])
+->get();
 $data = [];
 
 $estatus = [
@@ -1222,6 +1250,7 @@ $data[] = [
 "clave" => $clave,
 "ruta" => $ruta,
 "icono" => $icono,
+"no_submodulos" => (int) $row->no_submodulos,
 "estatus" =>$estatus,
 
 "permisos" => [
@@ -1246,7 +1275,7 @@ public function createModulosDptoOperativo()
 header('Content-Type: application/json; charset=utf-8');
 $data = json_decode(file_get_contents('php://input'), true);
 
-if (!ModuloService::validaPermiso($this->modulo, 'crear')) {
+if (!$this->tienePermisoConfiguracion('crear')) {
 echo json_encode([
 'success' => false,
 'message' => 'No tienes permiso para crear'
@@ -1319,7 +1348,7 @@ public function updateModulosDptoOperativo()
 header('Content-Type: application/json');
 $data = json_decode(file_get_contents('php://input'), true);
 
-if (!ModuloService::validaPermiso($this->modulo, 'editar')) {
+if (!$this->tienePermisoConfiguracion('editar')) {
 echo json_encode([
 'success' => false,
 'message' => 'No tienes permiso para crear'
@@ -1381,7 +1410,7 @@ $data = json_decode(file_get_contents('php://input'), true);
 $idModulo = $data['id'] ?? null;
 $estatus = 0;
 
-if (!ModuloService::validaPermiso($this->modulo, 'eliminar')) {
+if (!$this->tienePermisoConfiguracion('eliminar')) {
 echo json_encode([
 'success' => false,
 'message' => 'No tienes permiso para eliminar'
@@ -1454,7 +1483,7 @@ Breadcrumb::add('Módulos (Departamento Operativo)', '/configuracion/modulos-ope
 Breadcrumb::add($title, '');
 
 // Buscar permisos de los modulos
-$permisos = ModuloService::permisosSesion($this->modulo);
+$permisos = $this->permisosConfiguracion;
 
 $data = [
 'title' => $title,
@@ -1484,8 +1513,8 @@ public function datatableSubmodulosDptoOperativo($idModulo)
 $filtro_usuario = Session::get('usuario');
 $idEstacion = $filtro_usuario['id_estacion'] ?? null;
 
-$permisoEditar   = ModuloService::validaPermiso($this->modulo, 'editar');
-$permisoEliminar = ModuloService::validaPermiso($this->modulo, 'eliminar');
+$permisoEditar   = $this->tienePermisoConfiguracion('editar');
+$permisoEliminar = $this->tienePermisoConfiguracion('eliminar');
 
 // Obtener todos los submódulos donde id_modulo = $idModulo
 $rows = ModuloSubDptoOperativo::where('id_modulo', $idModulo)->get()->toArray();
@@ -1557,7 +1586,7 @@ public function createSubmodulosDptoOperativo()
 header('Content-Type: application/json; charset=utf-8');
 $data = json_decode(file_get_contents('php://input'), true);
 
-if (!ModuloService::validaPermiso($this->modulo, 'crear')) {
+if (!$this->tienePermisoConfiguracion('crear')) {
 echo json_encode([
 'success' => false,
 'message' => 'No tienes permiso para crear'
@@ -1645,7 +1674,7 @@ public function updateSubmodulosDptoOperativo()
 header('Content-Type: application/json');
 $data = json_decode(file_get_contents('php://input'), true);
 
-if (!ModuloService::validaPermiso($this->modulo, 'editar')) {
+if (!$this->tienePermisoConfiguracion('editar')) {
 echo json_encode([
 'success' => false,
 'message' => 'No tienes permiso para crear'
@@ -1707,7 +1736,7 @@ $data = json_decode(file_get_contents('php://input'), true);
 $idSubmodulo = $data['id'] ?? null;
 $estatus = 0;
 
-if (!ModuloService::validaPermiso($this->modulo, 'eliminar')) {
+if (!$this->tienePermisoConfiguracion('eliminar')) {
 echo json_encode([
 'success' => false,
 'message' => 'No tienes permiso para eliminar'
@@ -1765,7 +1794,7 @@ Breadcrumb::add('Configuración', '/configuracion');
 Breadcrumb::add($title, '');
 
 // Buscar permisos de los modulos
-$permisos = ModuloService::permisosSesion($this->modulo);
+$permisos = $this->permisosConfiguracion;
 
 $data = [
 'title' => $title,
@@ -1799,7 +1828,7 @@ Breadcrumb::add('Módulos Departamento Operativo (Puestos)', '/configuracion/mod
 Breadcrumb::add($title, '');
 
 // Buscar permisos de los modulos
-$permisos = ModuloService::permisosSesion($this->modulo);
+$permisos = $this->permisosConfiguracion;
 
 $data = [
 'title' => $title,
@@ -1826,9 +1855,9 @@ View::render('configuracion/modulos-operativo-puestos-configuracion', $data,'con
 
 public function datatableModulosPuestosDptoOperativo($idPuesto)
 {
-$permisoCrear   = ModuloService::validaPermiso($this->modulo, 'crear');
-$permisoEditar   = ModuloService::validaPermiso($this->modulo, 'editar');
-$permisoEliminar = ModuloService::validaPermiso($this->modulo, 'eliminar');
+$permisoCrear   = $this->tienePermisoConfiguracion('crear');
+$permisoEditar   = $this->tienePermisoConfiguracion('editar');
+$permisoEliminar = $this->tienePermisoConfiguracion('eliminar');
 
 
 $modulos = ModuloDptoOperativo::whereHas(
@@ -1990,7 +2019,7 @@ public function createModulosDptoOperativoPuestos()
 {
 header('Content-Type: application/json; charset=utf-8');
 
-if (!ModuloService::validaPermiso($this->modulo, 'crear')) {
+if (!$this->tienePermisoConfiguracion('crear')) {
 echo json_encode([
 'success' => false,
 'message' => 'No tienes permiso para crear'
@@ -2082,7 +2111,7 @@ public function updateModulosDptoOperativoPuestos($id)
 {
 header('Content-Type: application/json; charset=utf-8');
 
-if (!ModuloService::validaPermiso($this->modulo, 'editar')) {
+if (!$this->tienePermisoConfiguracion('editar')) {
 echo json_encode([
 'success' => false,
 'message' => 'No tienes permiso para editar'
@@ -2190,7 +2219,7 @@ header('Content-Type: application/json');
 $data = json_decode(file_get_contents('php://input'), true);
 $idModuloPuesto = $data['id'] ?? null;
 
-if (!ModuloService::validaPermiso($this->modulo, 'eliminar')) {
+if (!$this->tienePermisoConfiguracion('eliminar')) {
 echo json_encode([
 'success' => false,
 'message' => 'No tienes permiso para eliminar'
@@ -2265,7 +2294,7 @@ Breadcrumb::add('Configuración', '/configuracion');
 Breadcrumb::add($title, '');
 
 // Buscar permisos de los modulos
-$permisos = ModuloService::permisosSesion($this->modulo);
+$permisos = $this->permisosConfiguracion;
 
 $data = [
 'title' => $title,
@@ -2299,7 +2328,7 @@ Breadcrumb::add('Módulos Departamento Operativo (Puestos)', '/configuracion/mod
 Breadcrumb::add($title, '');
 
 // Buscar permisos de los modulos
-$permisos = ModuloService::permisosSesion($this->modulo);
+$permisos = $this->permisosConfiguracion;
 
 $data = [
 'title' => $title,
@@ -2326,9 +2355,9 @@ View::render('configuracion/modulos-operativo-usuarios-configuracion', $data,'co
 
 public function datatableModulosUsuariosDptoOperativo($idUsuario)
 {
-$permisoCrear   = ModuloService::validaPermiso($this->modulo, 'crear');
-$permisoEditar   = ModuloService::validaPermiso($this->modulo, 'editar');
-$permisoEliminar = ModuloService::validaPermiso($this->modulo, 'eliminar');
+$permisoCrear   = $this->tienePermisoConfiguracion('crear');
+$permisoEditar   = $this->tienePermisoConfiguracion('editar');
+$permisoEliminar = $this->tienePermisoConfiguracion('eliminar');
 
 
 $modulos = ModuloDptoOperativo::whereHas(
@@ -2497,7 +2526,7 @@ public function createModulosDptoOperativoUsuarios()
 {
 header('Content-Type: application/json; charset=utf-8');
 
-if (!ModuloService::validaPermiso($this->modulo, 'crear')) {
+if (!$this->tienePermisoConfiguracion('crear')) {
 echo json_encode([
 'success' => false,
 'message' => 'No tienes permiso para crear'
@@ -2607,7 +2636,7 @@ public function updateModulosDptoOperativoUsuarios($id)
 {
 header('Content-Type: application/json; charset=utf-8');
 
-if (!ModuloService::validaPermiso($this->modulo, 'editar')) {
+if (!$this->tienePermisoConfiguracion('editar')) {
 echo json_encode([
 'success' => false,
 'message' => 'No tienes permiso para editar'
@@ -2778,7 +2807,7 @@ header('Content-Type: application/json');
 $data = json_decode(file_get_contents('php://input'), true);
 $idModuloUsuario = $data['id'] ?? null;
 
-if (!ModuloService::validaPermiso($this->modulo, 'eliminar')) {
+if (!$this->tienePermisoConfiguracion('eliminar')) {
 echo json_encode([
 'success' => false,
 'message' => 'No tienes permiso para eliminar'

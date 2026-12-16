@@ -1,165 +1,46 @@
-<div id="container" class="mt-4">
-
-<!-- ================== CONFIGURACIÓN GENERAL ================== -->
-<div class="mb-4">
-<h5 class="mb-3">Configuración General</h5>
-
-<div class="row">
-
-<!---------- MODULOS ---------->
-<div class="col-lg-4 col-md-6 col-12">
-<a href="/configuracion/modulos" class="text-decoration-none">
-<div class="card body-container-do overflow-hidden card-hover shadow-sm">
-<div class="d-flex flex-row align-items-center">
-
-<div class="icon-container-do">
-<h3 class="text-white mb-0"><i class="ti ti-box fs-9"></i></h3>
-</div>
-
-<div class="p-4 flex-grow-1">
-<h5 class="text-white mb-0">Módulos</h5>
-<small class="text-white-50">Portal Admongas</small>
-</div>
-
-<div class="align-self-center me-4 ms-auto text-end">
-<i class="ti ti-arrow-right fs-6 text-white"></i>
-</div>
-
-</div>
-</div>
-</a>
-</div>
-
-<!---------- MODULOS (PUESTOS) ---------->
-<div class="col-lg-4 col-md-6 col-12">
-<a href="/configuracion/modulos-puestos" class="text-decoration-none">
-<div class="card body-container-do overflow-hidden card-hover shadow-sm">
-<div class="d-flex flex-row align-items-center">
-
-<div class="icon-container-do">
-<h3 class="text-white mb-0"><i class="ti ti-users fs-9"></i></h3>
-</div>
-
-<div class="p-4 flex-grow-1">
-<h5 class="text-white mb-0">Módulos (Puestos)</h5>
-<small class="text-white-50">Asignación por rol</small>
-</div>
-
-<div class="align-self-center me-4 ms-auto text-end">
-<i class="ti ti-arrow-right fs-6 text-white"></i>
-</div>
-
-</div>
-</div>
-</a>
-</div>
-
-<!---------- MODULOS (USUARIOS) ---------->
-<div class="col-lg-4 col-md-6 col-12">
-<a href="/configuracion/modulos-usuarios" class="text-decoration-none">
-<div class="card body-container-do overflow-hidden card-hover shadow-sm">
-<div class="d-flex flex-row align-items-center">
-
-<div class="icon-container-do">
-<h3 class="text-white mb-0"><i class="ti ti-user fs-9"></i></h3>
-</div>
-
-<div class="p-4 flex-grow-1">
-<h5 class="text-white mb-0">Módulos (Usuarios)</h5>
-<small class="text-white-50">Asignación individual</small>
-</div>
-
-<div class="align-self-center me-4 ms-auto text-end">
-<i class="ti ti-arrow-right fs-6 text-white"></i>
-</div>
-
-</div>
-</div>
-</a>
-</div>
-
-</div>
-</div>
-
-<!-- ================== DEPARTAMENTO OPERATIVO ================== -->
-<div class="">
-<h5 class="mb-3">Departamento Operativo</h5>
-
-<div class="row">
-
-<!---------- MODULOS OPERATIVOS ---------->
-<div class="col-lg-4 col-md-6 col-12">
-<a href="/configuracion/modulos-operativo" class="text-decoration-none">
-<div class="card body-container-do overflow-hidden card-hover shadow-sm">
-<div class="d-flex flex-row align-items-center">
-
-<div class="icon-container-do">
-<h3 class="text-white mb-0"><i class="ti ti-box fs-9"></i></h3>
-</div>
-
-<div class="p-4 flex-grow-1">
-<h5 class="text-white mb-0">Módulos</h5>
-<small class="text-white-50">Departamento Operativo</small>
-</div>
-
-<div class="align-self-center me-4 ms-auto text-end">
-<i class="ti ti-arrow-right fs-6 text-white"></i>
-</div>
-
-</div>
-</div>
-</a>
-</div>
-
-<!---------- OPERATIVO (PUESTOS) ---------->
-<div class="col-lg-4 col-md-6 col-12">
-<a href="/configuracion/modulos-operativo-puestos" class="text-decoration-none">
-<div class="card body-container-do overflow-hidden card-hover shadow-sm">
-<div class="d-flex flex-row align-items-center">
-
-<div class="icon-container-do">
-<h3 class="text-white mb-0"><i class="ti ti-users fs-9"></i></h3>
-</div>
-
-<div class="p-4 flex-grow-1">
-<h5 class="text-white mb-0">Módulos (Puestos)</h5>
-<small class="text-white-50">Asignación por rol</small>
-</div>
-
-<div class="align-self-center me-4 ms-auto text-end">
-<i class="ti ti-arrow-right fs-6 text-white"></i>
-</div>
-
-</div>
-</div>
-</a>
-</div>
-
-<!---------- OPERATIVO (USUARIOS) ---------->
-<div class="col-lg-4 col-md-6 col-12">
-<a href="/configuracion/modulos-operativo-usuarios" class="text-decoration-none">
-<div class="card body-container-do overflow-hidden card-hover shadow-sm">
-<div class="d-flex flex-row align-items-center">
-
-<div class="icon-container-do">
-<h3 class="text-white mb-0"><i class="ti ti-user fs-9"></i></h3>
-</div>
-
-<div class="p-4 flex-grow-1">
-<h5 class="text-white mb-0">Módulos (Usuarios)</h5>
-<small class="text-white-50">Asignación individual</small>
-</div>
-
-<div class="align-self-center me-4 ms-auto text-end">
-<i class="ti ti-arrow-right fs-6 text-white"></i>
-</div>
-
-</div>
-</div>
-</a>
-</div>
-
-</div>
-</div>
-
+<?php
+$grupos = [
+    'Portal AdmonGas' => [
+        ['/configuracion/modulos', 'ti-box', 'Módulos de Home', 'Da de alta y edita los módulos del portal.'],
+        ['/configuracion/modulos-puestos', 'ti-users', 'Permisos por puesto', 'Define qué puede hacer cada puesto en Home.'],
+        ['/configuracion/modulos-usuarios', 'ti-user', 'Permisos por usuario', 'Ajusta el acceso individual a los módulos de Home.'],
+    ],
+    'Departamento Operativo' => [
+        ['/configuracion/modulos-operativo', 'ti-sitemap', 'Módulos y submódulos', 'Administra la estructura de Departamento Operativo.'],
+        ['/configuracion/modulos-operativo-puestos', 'ti-users', 'Permisos por puesto', 'Asigna módulos y submódulos a los puestos.'],
+        ['/configuracion/modulos-operativo-usuarios', 'ti-user', 'Permisos por usuario', 'Configura accesos individuales y submódulos heredados.'],
+    ],
+    'Navegación y ubicaciones' => [
+        ['/configuracion/administracion/sidebar', 'ti-layout-sidebar', 'Menús laterales', 'Edita el menú de Home, el sidebar operativo y sus excepciones.'],
+        ['/configuracion/administracion/multiestacion', 'ti-buildings', 'Multiestación', 'Define el alcance de puestos y usuarios por ubicación.'],
+        ['/configuracion/administracion/selectores', 'ti-adjustments', 'Selectores por módulo', 'Elige las estaciones y departamentos que ofrece cada módulo.'],
+    ],
+];
+?>
+<div id="container" class="mt-4 mb-4">
+    <?php foreach ($grupos as $grupo => $opciones): ?>
+        <section class="mb-4">
+            <h2 class="h5 mb-3"><?= $grupo ?></h2>
+            <div class="row">
+                <?php foreach ($opciones as [$ruta, $icono, $titulo, $descripcion]): ?>
+                    <div class="col-lg-4 col-md-6 col-12 d-flex">
+                        <a href="<?= $ruta ?>" class="text-decoration-none d-flex flex-column w-100">
+                            <div class="card body-container-do overflow-hidden card-hover shadow-sm flex-grow-1">
+                                <div class="d-flex align-items-center flex-grow-1">
+                                    <div class="icon-container-do">
+                                        <span class="h3 text-white mb-0"><i class="ti <?= $icono ?> fs-9" aria-hidden="true"></i></span>
+                                    </div>
+                                    <div class="p-3 p-xl-4 flex-grow-1">
+                                        <h3 class="h5 text-white mb-0"><?= $titulo ?></h3>
+                                        <p class="text-white small mt-1 mb-0"><?= $descripcion ?></p>
+                                    </div>
+                                    <i class="ti ti-arrow-right fs-8 text-white me-3" aria-hidden="true"></i>
+                                </div>
+                            </div>
+                        </a>
+                    </div>
+                <?php endforeach; ?>
+            </div>
+        </section>
+    <?php endforeach; ?>
 </div>
