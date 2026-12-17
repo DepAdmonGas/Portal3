@@ -70,9 +70,10 @@ $scope = static function (int $actorId, int $localityId) use (&$scopeMode): arra
 };
 $legacy = static function (int $actorId, int $positionId, int $localityId, string $action) use (&$legacyDeniedLocality): array {
     if ($legacyDeniedLocality === $localityId) return ['allowed' => false, 'reason' => 'fixture_legacy_denial'];
-    $required = in_array($action, ['create', 'correct'], true) ? 6
-        : (in_array($action, ['authorize', 'reject', 'revoke'], true) ? 13 : 0);
-    return ['allowed' => $required > 0 && $positionId === $required, 'reason' => 'fixture_legacy_matrix'];
+    $allowed = in_array($action, ['create', 'correct', 'resolve'], true)
+        ? $positionId === 6
+        : (in_array($action, ['authorize', 'reject', 'revoke'], true) && in_array($positionId, [6, 13], true));
+    return ['allowed' => $allowed, 'reason' => 'fixture_legacy_matrix'];
 };
 $clock = static function () use (&$testNow): DateTimeImmutable { return $testNow; };
 $persistence = new Auth02CTestPublicationHarness(
@@ -122,7 +123,7 @@ $specificRules = static function () use ($rule, $generalRules): array {
     $rules[] = $rule('REVISE', 'POSITION_AND_USER', [6], [8], 'VACATION');
     $rules[] = $rule('REVOKE', 'POSITION', [6, 13], [], 'DISABILITY');
     $rules[] = $rule('CREATE', 'USER', [], [8, 10], 'DISABILITY');
-    $rules[] = $rule('APPROVE', 'POSITION_AND_USER', [8], [11], 'DISABILITY');
+    $rules[] = $rule('APPROVE', 'POSITION_AND_USER', [13], [11], 'DISABILITY');
     return $rules;
 };
 $publish = static function (int $locality, array $rules, string $from, string $key, int $expected = 0, ?string $until = null) use ($persistence): array {
@@ -134,6 +135,12 @@ $publish = static function (int $locality, array $rules, string $from, string $k
 };
 
 $v5 = $publish(5, $interlomasRules(), '2026-01-01T00:00:00Z', 'auth02c-interlomas');
+$db->table('tb_usuarios')->where('id', 11)->update(['id_puesto' => 13]);
+$db->table('op_rh_v2_permission_grants')->insert([
+    'permission_key' => 'checador.incidencias.autorizar', 'principal_type' => 'USER', 'principal_id' => 11,
+    'granted' => 0, 'active' => 1, 'reason' => 'Synthetic explicit denial for AUTH-02C eligibility fixture',
+    'source_task' => 'AUTH02C_TEST',
+]);
 $v6 = $publish(6, $specificRules(), '2026-01-01T00:00:00Z', 'auth02c-specific');
 $v7 = $publish(7, $interlomasRules(), '2025-01-01T00:00:00Z', 'auth02c-expired', 0, '2025-12-31T00:00:00Z');
 $v8 = $publish(8, $interlomasRules(), '2027-01-01T00:00:00Z', 'auth02c-future');
@@ -226,8 +233,8 @@ $r = $resolveAs(2, 'CORRECT', 5, 'DISABILITY');
 $assert(($r['decision'] ?? '') === 'ALLOW' && ($r['permission_source'] ?? '') === 'POSITION',
     'R19', 'valid selected substitute under an active rule remains subject to the same effective capability');
 $r = $resolveAs(11, 'AUTHORIZE', 6, 'DISABILITY');
-$assert(($r['decision'] ?? '') === 'DENY' && ($r['permission_reason'] ?? '') === 'grant_missing',
-    'R20', 'selected substitute without an effective grant is rejected');
+$assert(($r['decision'] ?? '') === 'DENY' && ($r['permission_reason'] ?? '') === 'grant_denied',
+    'R20', 'eligible selected substitute with an explicit denial is rejected despite inherited role capability');
 
 // R21–R24: general/specific and temporal configuration states.
 $r = $resolveAs(6, 'CREATE', 6, 'PERMISSION');
@@ -281,6 +288,24 @@ $r = $resolveAs(6, 'CREATE', 9, 'PERMISSION');
 $legacyDeniedLocality = null;
 $assert(($r['decision'] ?? '') === 'DENY' && ($r['state'] ?? '') === 'LEGACY_NOT_MIGRATED',
     'R30', 'responsibility published at one locality is not inherited by another');
+
+$r = $resolveAs(6, 'RESOLVE', 2, 'PERMISSION');
+$assert(($r['decision'] ?? '') === 'ALLOW' && ($r['state'] ?? '') === 'LEGACY_NOT_MIGRATED'
+    && ($r['legacy_reason'] ?? '') === 'fixture_legacy_matrix',
+    'R48', 'legacy-only RESOLVE preserves the V1.1 role-6 path after the shared M06 role guard');
+$r = $resolveAs(2, 'AUTHORIZE', 2, 'PERMISSION');
+$assert(($r['decision'] ?? '') === 'ALLOW' && ($r['state'] ?? '') === 'LEGACY_NOT_MIGRATED',
+    'R49', 'legacy fallback permits Encargado lifecycle authorization only through the explicit V1.2 matrix');
+
+$db->table('tb_usuarios')->where('id', 6)->update(['id_puesto' => 7]);
+$assistantCannotAuthorize = $resolveAs(6, 'AUTHORIZE', 5, 'PERMISSION');
+$db->table('tb_usuarios')->where('id', 6)->update(['id_puesto' => 6]);
+$directorCannotCreate = $resolveAs(7, 'CREATE', 5, 'PERMISSION');
+$assert(($assistantCannotAuthorize['decision'] ?? '') === 'DENY'
+    && ($assistantCannotAuthorize['reason'] ?? '') === 'position_not_eligible_for_action'
+    && ($directorCannotCreate['decision'] ?? '') === 'DENY'
+    && ($directorCannotCreate['reason'] ?? '') === 'position_not_eligible_for_action',
+    'R50', 'role eligibility is enforced by the resolver before either legacy fallback or active responsibility rules');
 
 // R31–R39: current account changes, worker scope, canonical context and revalidation.
 $rBeforePositionChange = $resolveAs(6, 'CREATE', 5, 'PERMISSION');

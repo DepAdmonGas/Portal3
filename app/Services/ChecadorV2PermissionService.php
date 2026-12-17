@@ -21,6 +21,7 @@ final class ChecadorV2PermissionService
     public const ATTENDANCE_POLICY_READ = 'checador.configuracion.leer';
     public const ATTENDANCE_POLICY_EDIT = 'checador.configuracion.retardo_incidencias.editar';
     public const INCIDENCE_AUTHORIZATION_EDIT = 'checador.configuracion.incidencias_autorizacion.editar';
+    public const INCIDENCE_READ = 'checador.incidencias.leer';
     public const INCIDENCE_CREATE = 'checador.incidencias.crear';
     public const INCIDENCE_REVISE = 'checador.incidencias.corregir';
     public const INCIDENCE_APPROVE = 'checador.incidencias.autorizar';
@@ -43,6 +44,7 @@ final class ChecadorV2PermissionService
 
     /** Capabilities whose grants are evaluated against their UTC validity window. */
     public const TEMPORAL_CAPABILITIES = [
+        self::INCIDENCE_READ,
         self::INCIDENCE_CREATE,
         self::INCIDENCE_REVISE,
         self::INCIDENCE_APPROVE,
@@ -55,6 +57,7 @@ final class ChecadorV2PermissionService
     private const PERMISSIONS = [
         self::SCHEDULE_READ, self::SCHEDULE_EDIT, self::TEMPLATE_ADMIN, self::STATION_TEMPLATE_ADMIN, self::JOURNEY_READ,
         self::ATTENDANCE_POLICY_READ, self::ATTENDANCE_POLICY_EDIT, self::INCIDENCE_AUTHORIZATION_EDIT,
+        self::INCIDENCE_READ,
         self::INCIDENCE_CREATE, self::INCIDENCE_REVISE, self::INCIDENCE_APPROVE,
         self::INCIDENCE_REJECT, self::INCIDENCE_REVOKE, self::INCIDENCE_CONFIGURE,
         self::READER_PROFILE_READ, self::READER_PROFILE_EDIT,

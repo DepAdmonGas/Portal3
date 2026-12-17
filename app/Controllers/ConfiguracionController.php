@@ -54,10 +54,17 @@ Breadcrumb::add($title, '');
 
 $usuario = Auth::user();
 $permisos = $this->permisosConfiguracion;
+$checadorCapabilityAdminAccess = $usuario !== null
+    ? (new \App\Services\ChecadorPermissionGrantAdminService())->actorAccess(
+        (int) $usuario->id,
+        \App\Services\ChecadorPermissionGrantAdminService::CONTEXT_SYSTEMS
+    )
+    : ['can_read' => false, 'can_write' => false];
 
 $data = [
 'title' => $title,
 'permisos' => $permisos,
+    'checadorCapabilityAdminAccess' => $checadorCapabilityAdminAccess,
 'modulo' => $this->modulo,
 'links' =>[],
 'scripts' => [
@@ -204,6 +211,15 @@ if (!$nombre_modulo || !$clave || !$ruta) {
 echo json_encode([
 'success' => false,
 'message' => 'Completa todos los campos obligatorios'
+]);
+return;
+}
+
+if ((string) $clave === \App\Services\ChecadorSystemsCapabilityBootstrapService::MODULE_KEY) {
+http_response_code(409);
+echo json_encode([
+'success' => false,
+'message' => 'Este módulo institucional se habilita únicamente mediante el proceso local autorizado.'
 ]);
 return;
 }
@@ -554,7 +570,7 @@ echo json_encode([
 'success' => false,
 'message' => 'No tienes permiso para crear'
 ]);
-exit;
+return;
 }
 
 $idPuesto   = $_POST['idPuesto'] ?? null;
@@ -571,50 +587,71 @@ echo json_encode([
 'success' => false,
 'message' => 'Completa todos los campos obligatorios'
 ]);
-exit;
+return;
+}
+
+$connection = Capsule::connection('default');
+$bootstrapLockHeld = false;
+if ((int) $idPuesto === \App\Services\ChecadorSystemsCapabilityBootstrapService::TARGET_POSITION_ID) {
+    try {
+        $lock = $connection->selectOne('SELECT GET_LOCK(?, 12) AS acquired', [
+            \App\Services\ChecadorSystemsCapabilityBootstrapService::LOCK_NAME,
+        ]);
+        $bootstrapLockHeld = (int) ($lock->acquired ?? 0) === 1;
+    } catch (\Throwable) {
+        $bootstrapLockHeld = false;
+    }
+    if (!$bootstrapLockHeld) {
+        http_response_code(503);
+        echo json_encode(['success' => false, 'message' => 'No fue posible reservar el cambio de permisos del puesto.']);
+        return;
+    }
 }
 
 try {
+    $targetModule = Modulo::query()->where('id', (int) $modulo_id)->first(['id', 'clave']);
+    if ((int) $idPuesto === \App\Services\ChecadorSystemsCapabilityBootstrapService::TARGET_POSITION_ID
+        && $targetModule !== null
+        && (string) $targetModule->clave === \App\Services\ChecadorSystemsCapabilityBootstrapService::MODULE_KEY) {
+        http_response_code(409);
+        echo json_encode(['success' => false, 'message' => 'La habilitación inicial de este módulo no se administra desde el alta genérica.']);
+        return;
+    }
 
-$exists = ModulosPuestos::where('puesto_id', $idPuesto)
-->where('modulo_id', $modulo_id)
-->exists();
+    $exists = ModulosPuestos::where('puesto_id', $idPuesto)->where('modulo_id', $modulo_id)->exists();
+    if ($exists) {
+        http_response_code(409);
+        echo json_encode(['success' => false, 'message' => 'Este módulo ya se encuentra registrado']);
+        return;
+    }
 
-if ($exists) {
-echo json_encode([
-'success' => false,
-'message' => 'Este módulo ya se encuentra registrado'
-]);
-exit;
-}
+    $connection->beginTransaction();
+    ModulosPuestos::create([
+        'puesto_id' => $idPuesto,
+        'modulo_id' => $modulo_id,
+        'leer' => $leer,
+        'crear' => $crear,
+        'editar' => $editar,
+        'eliminar' => $eliminar,
+        'descargar' => $descargar,
+    ]);
+    $connection->commit();
 
-Capsule::beginTransaction();
-
-ModulosPuestos::create([
-'puesto_id' => $idPuesto,
-'modulo_id' => $modulo_id,
-'leer' => $leer,
-'crear' => $crear,
-'editar' => $editar,
-'eliminar' => $eliminar,
-'descargar' => $descargar
-]);
-
-Capsule::commit();
-
-echo json_encode([
-'success' => true,
-'message' => 'Módulo asignado correctamente'
-]);
-
+    echo json_encode(['success' => true, 'message' => 'Módulo asignado correctamente']);
 } catch (\Throwable $e) {
-
-Capsule::rollBack();
-
-echo json_encode([
-'success' => false,
-'message' => $e->getMessage()
-]);
+    if ($connection->transactionLevel() > 0) $connection->rollBack();
+    http_response_code(500);
+    echo json_encode(['success' => false, 'message' => $e->getMessage()]);
+} finally {
+    if ($bootstrapLockHeld) {
+        try {
+            $connection->selectOne('SELECT RELEASE_LOCK(?) AS released', [
+                \App\Services\ChecadorSystemsCapabilityBootstrapService::LOCK_NAME,
+            ]);
+        } catch (\Throwable) {
+            // The connection releases advisory locks when it closes.
+        }
+    }
 }
 
 }

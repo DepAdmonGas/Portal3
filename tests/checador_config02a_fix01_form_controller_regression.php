@@ -18,6 +18,7 @@ $servicePath = dirname(__DIR__) . '/app/Services/ChecadorPermissionGrantAdminSer
 $view = (string) file_get_contents($viewPath);
 $controller = (string) file_get_contents($controllerPath);
 $service = (string) file_get_contents($servicePath);
+$permissionService = (string) file_get_contents(dirname(__DIR__) . '/app/Services/ChecadorV2PermissionService.php');
 
 $panel = [
     'visible' => true, 'principal_type' => 'USER', 'principal_id' => 9,
@@ -68,6 +69,9 @@ $emptyReason = $grantService->update(1, 'USER', 2, 'checador.incidencias.crear',
 $assert(($emptyReason['code'] ?? '') === 'invalid_input', 'service rejects an empty administrative reason before persistence');
 $assert(str_contains($controller, '$validFromUtc,') && str_contains($controller, '$validUntilUtc')
     && str_contains($controller, '$validityMode') && str_contains($controller, 'grantLocalDateTimeToUtc'), 'controller forwards server-converted mode and values to the grant service');
+$assert(str_contains($controller, '$authKeys = ChecadorV2PermissionService::TEMPORAL_CAPABILITIES;')
+    && str_contains($permissionService, 'self::INCIDENCE_READ'),
+    'Consultar incidencias is included in the controller validity payload through the canonical temporal capability catalog');
 $assert(str_contains($controller, 'CsrfToken::validate') && str_contains($controller, 'reason'), 'controller retains CSRF and reason validation path');
 $assert(!str_contains($service, 'auth_grant_flow_unavailable') && str_contains($service, 'historical_auth_grant_immutable'), 'AUTH persistence is enabled only with complete security checks and leaves unverifiable historical grants immutable');
 $assert(str_contains($service, 'validity_ready') && str_contains($service, 'REVOKE'), 'AUTH writes require compatible DATETIME(6) columns and record revocation as inactive');
@@ -75,7 +79,6 @@ $assert(str_contains($service, 'permanent_ready') && str_contains($service, "'va
     && str_contains($service, "'validity_mode' =>"), 'permanent mode verifies nullable storage and audits the selected validity mode');
 $assert(str_contains($service, "'source_task' => self::SOURCE") && str_contains($service, 'historical_auth_grant_immutable'),
     'existing unverified historical grants remain immutable while newly managed permanent grants are identifiable');
-$permissionService = file_get_contents(__DIR__ . '/../app/Services/ChecadorV2PermissionService.php');
 $assert(str_contains($permissionService, 'TEMPORAL_CAPABILITIES')
     && str_contains($permissionService, 'resolveEffectiveGrantAt($userId, $positionId, $permission, $now)'),
     'operational AUTH checks resolve future starts, expiry, individual denial, and permanent NULL ends canonically');

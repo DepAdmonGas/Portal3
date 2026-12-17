@@ -205,6 +205,11 @@ $r->addRoute('GET', '/detalle/{idEstacion}/{noSolicitud}', Route::auth(['Tarjeta
 // ---------------- CONFIGURACION ----------------
 $r->addGroup('/configuracion', function (RouteCollector $r) {
 $r->addRoute('GET', '', Route::auth(['ConfiguracionController', 'index']));
+$r->addRoute('GET', '/checador/permisos-capacidades', Route::auth(['ChecadorController', 'systemsCapabilityGrantIndex']));
+$r->addRoute('GET', '/checador/permisos-capacidades/puestos/{positionId:\\d+}', Route::auth(['ChecadorController', 'systemsCapabilityGrantPosition']));
+$r->addRoute('GET', '/checador/permisos-capacidades/usuarios/{userId:\\d+}', Route::auth(['ChecadorController', 'systemsCapabilityGrantUser']));
+$r->addRoute('POST', '/checador/permisos-capacidades/puestos/{positionId:\\d+}', Route::auth(['ChecadorController', 'updateSystemsPositionCapabilityGrant']));
+$r->addRoute('POST', '/checador/permisos-capacidades/usuarios/{userId:\\d+}', Route::auth(['ChecadorController', 'updateSystemsUserCapabilityGrant']));
 $r->addRoute('GET', '/administracion/{seccion:sidebar|multiestacion|selectores}', Route::auth(['ConfiguracionAdministracionController', 'apartado']));
 $r->addRoute('GET', '/administracion/sidebar/{vista:home|operativo|usuarios}', Route::auth(['ConfiguracionAdministracionController', 'sidebarVista']));
 $r->addRoute('GET', '/administracion/sidebar/usuarios/{usuario:[0-9]+}', Route::auth(['ConfiguracionAdministracionController', 'sidebarUsuario']));

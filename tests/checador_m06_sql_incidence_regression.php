@@ -10,6 +10,7 @@ use App\Core\Session;
 use App\Services\ChecadorAdministrativeIncidenceWriterGate;
 use App\Services\ChecadorAdministrativeIncidenceSqlService;
 use App\Services\ChecadorAccessService;
+use App\Services\ChecadorV2PermissionService;
 use Illuminate\Database\Capsule\Manager as Capsule;
 use Illuminate\Database\Schema\Blueprint;
 
@@ -934,19 +935,29 @@ $assert($lifecycleControllerSource !== ''
     && !str_contains($lifecycleControllerSource, 'lifecycleAction('),
     'M06 revision and lifecycle controller paths use the Portal3 SQL writer without HTTP API calls');
 $access = file_get_contents(dirname(__DIR__) . '/app/Services/ChecadorAccessService.php') ?: '';
+$responsibilityResolver = file_get_contents(dirname(__DIR__) . '/app/Services/ChecadorStationIncidenceResponsibilityResolver.php') ?: '';
 $readAuthStart = strpos($access, 'public static function authorizeIncidenceRead(');
 $revisionAuthStart = strpos($access, 'public static function authorizeIncidenceRevision(');
 $evaluationAuthStart = strpos($access, 'public static function authorizeEvaluation(');
 $readCreateSource = $readAuthStart !== false && $evaluationAuthStart !== false
     ? substr($access, $readAuthStart, $evaluationAuthStart - $readAuthStart)
     : '';
-$assert(str_contains($readCreateSource, '[self::ENCARGADO_PUESTO_ID, self::DIRECCION_OPERACIONES_PUESTO_ID]')
-    && str_contains($readCreateSource, 'self::ENCARGADO_PUESTO_ID')
-    && !str_contains($readCreateSource, 'ModuloDptoOperativoService::getPermiso')
-    && str_contains($readCreateSource, "'capability' => 'M06_CREATE'")
+$readCreateChecks = [
+    'read_role_matrix' => str_contains($readCreateSource, 'incidencePositionAllows($positionId, ChecadorV2PermissionService::INCIDENCE_READ)'),
+    'read_effective_grant' => str_contains($readCreateSource, 'ChecadorV2PermissionService::allows((int) $user->id, $positionId, ChecadorV2PermissionService::INCIDENCE_READ)'),
+    'create_role_matrix' => str_contains($readCreateSource, 'incidencePositionAllows($positionId, ChecadorV2PermissionService::INCIDENCE_CREATE)'),
+    'create_effective_grant' => str_contains($readCreateSource, 'ChecadorV2PermissionService::INCIDENCE_CREATE)'),
+    'correct_effective_grant' => str_contains($readCreateSource, 'ChecadorV2PermissionService::INCIDENCE_REVISE)'),
+    'no_physical_rh_grant' => !str_contains($readCreateSource, 'ModuloDptoOperativoService::getPermiso'),
+    'create_capability' => str_contains($readCreateSource, "'capability' => 'M06_CREATE'"),
+    'correct_capability' => str_contains($readCreateSource, "'capability' => 'M06_CORRECT'"),
+];
+$assert(!in_array(false, $readCreateChecks, true)
     && $revisionAuthStart !== false
-    && str_contains(substr($access, $revisionAuthStart, $evaluationAuthStart - $revisionAuthStart), 'return self::authorizeIncidenceCreate('),
-    'M06 read is Checador-scope plus active roles 6/13; create and revision are Encargado-only without physical M06 ACL rows');
+    && str_contains(substr($access, $revisionAuthStart, $evaluationAuthStart - $revisionAuthStart), 'incidencePositionAllows($positionId, ChecadorV2PermissionService::INCIDENCE_REVISE)')
+    && str_contains(substr($access, $revisionAuthStart, $evaluationAuthStart - $revisionAuthStart), 'ChecadorV2PermissionService::INCIDENCE_REVISE)'),
+    'M06 read/create/correct use explicit effective grants, the approved role allowlists, and canonical Checador scope');
+if (in_array(false, $readCreateChecks, true)) echo 'M06_READ_CREATE_SOURCE_DIAGNOSTIC ' . json_encode($readCreateChecks) . PHP_EOL;
 $lifecycleStart = strpos($access, 'public static function authorizeLifecycle(');
 $lifecycleEnd = $lifecycleStart === false ? false : strpos($access, 'private static function lifecyclePositionAllows(', $lifecycleStart);
 $lifecycleSource = $lifecycleStart !== false && $lifecycleEnd !== false
@@ -954,7 +965,7 @@ $lifecycleSource = $lifecycleStart !== false && $lifecycleEnd !== false
 $positionCapability = new ReflectionMethod(ChecadorAccessService::class, 'lifecyclePositionAllows');
 $positionCapability->setAccessible(true);
 $functionalAclCases = [
-    [6, 'resolve', true], [6, 'authorize', false], [6, 'reject', false], [6, 'revoke', false],
+    [6, 'resolve', true], [6, 'authorize', true], [6, 'reject', true], [6, 'revoke', true],
     [13, 'resolve', false], [13, 'authorize', true], [13, 'reject', true], [13, 'revoke', true],
     [14, 'authorize', false], [13, 'unknown', false],
 ];
@@ -962,14 +973,36 @@ $functionalAclCasesPass = true;
 foreach ($functionalAclCases as [$position, $action, $expected]) {
     if ($positionCapability->invoke(null, $position, $action) !== $expected) { $functionalAclCasesPass = false; break; }
 }
-$assert($functionalAclCasesPass
+$incidencePositionAllows = new ReflectionMethod(ChecadorAccessService::class, 'incidencePositionAllows');
+$incidencePositionAllows->setAccessible(true);
+$functionalEligibilityCases = [
+    [6, ChecadorV2PermissionService::INCIDENCE_READ, true],
+    [7, ChecadorV2PermissionService::INCIDENCE_READ, true],
+    [13, ChecadorV2PermissionService::INCIDENCE_READ, true],
+    [6, ChecadorV2PermissionService::INCIDENCE_CREATE, true],
+    [7, ChecadorV2PermissionService::INCIDENCE_CREATE, true],
+    [13, ChecadorV2PermissionService::INCIDENCE_CREATE, false],
+    [6, ChecadorV2PermissionService::INCIDENCE_REVISE, true],
+    [7, ChecadorV2PermissionService::INCIDENCE_REVISE, true],
+    [13, ChecadorV2PermissionService::INCIDENCE_REVISE, false],
+    [7, ChecadorV2PermissionService::INCIDENCE_APPROVE, false],
+];
+$functionalEligibilityPass = true;
+foreach ($functionalEligibilityCases as [$position, $permission, $expected]) {
+    if ($incidencePositionAllows->invoke(null, $position, $permission) !== $expected) { $functionalEligibilityPass = false; break; }
+}
+$assert($functionalAclCasesPass && $functionalEligibilityPass
+    && str_contains($responsibilityResolver, 'ChecadorAccessService::incidenceActionPositionEligible')
+    && str_contains($responsibilityResolver, 'position_not_eligible_for_action')
     && str_contains($lifecycleSource, 'self::authorize($requestedLocalityId)')
     && str_contains($lifecycleSource, "where('estatus', 0)")
-    && str_contains($lifecycleSource, 'lifecyclePositionAllows($positionId, $action)')
+    && str_contains($lifecycleSource, 'incidenceActionPositionEligible($positionId, strtoupper($action))')
+    && str_contains($lifecycleSource, 'ChecadorV2PermissionService::INCIDENCE_READ')
+    && str_contains($lifecycleSource, 'ChecadorV2PermissionService::allows((int) $user->id, $positionId, $permission)')
     && !str_contains($lifecycleSource, 'ModuloDptoOperativoService::getPermiso')
     && str_contains($access, 'authorizeEvaluation(')
     && str_contains($access, 'authorizeFalta('),
-    'M06 lifecycle follows the approved position matrix after active-user and Checador-scope checks; evaluation and FALTA remain separate');
+    'M06 position 7 is blocked from lifecycle resolution even if a rule or stale grant exists; posts 6/13 retain eligible lifecycle actions and locality checks');
 $assert(str_contains($controller, 'CsrfToken::validate($csrf)')
     && str_contains($controller, 'authorizeIncidenceCreate($workplaceId)')
     && str_contains($controller, '->create('),

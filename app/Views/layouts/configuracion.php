@@ -7,6 +7,14 @@ $profilePositionDisplay = $profilePosition !== '' ? $profilePosition : 'Puesto n
 $profileEmail = trim((string) ($portalIdentity['email'] ?? ''));
 $profileEmailDisplay = $profileEmail !== '' ? $profileEmail : 'Correo no registrado';
 $profileAvatarUrl = trim((string) ($portalIdentity['avatar_url'] ?? $foto_perfil_url ?? ''));
+$checadorCapabilityAdminAccess = is_array($checadorCapabilityAdminAccess ?? null)
+    ? $checadorCapabilityAdminAccess
+    : (($user ?? null) !== null
+        ? (new \App\Services\ChecadorPermissionGrantAdminService())->actorAccess(
+            (int) $user->id,
+            \App\Services\ChecadorPermissionGrantAdminService::CONTEXT_SYSTEMS
+        )
+        : ['can_read' => false, 'can_write' => false]);
 ?>
 <!DOCTYPE html>
 <html lang="es" dir="ltr" data-bs-theme="light" data-color-theme="Blue_Theme" data-layout="vertical">
@@ -136,6 +144,16 @@ $profileAvatarUrl = trim((string) ($portalIdentity['avatar_url'] ?? $foto_perfil
                             </a>
                         </li>
                     <?php endforeach; ?>
+
+                    <?php if (!empty($checadorCapabilityAdminAccess['can_read'])): ?>
+                        <li class="nav-small-cap"><i class="ti ti-dots nav-small-cap-icon fs-4"></i><span class="hide-menu">Checador</span></li>
+                        <li class="sidebar-item">
+                            <a class="sidebar-link" href="/configuracion/checador/permisos-capacidades" aria-expanded="false">
+                                <span><i class="ti ti-shield-lock" aria-hidden="true"></i></span>
+                                <span class="hide-menu">Permisos y capacidades</span>
+                            </a>
+                        </li>
+                    <?php endif; ?>
                 </ul>
             </nav>
 

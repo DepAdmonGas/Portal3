@@ -4,7 +4,10 @@ $capEsc = static fn($value): string => htmlspecialchars((string) $value, ENT_QUO
 $capPrincipalType = (string) $capabilitiesPanel['principal_type'];
 $capPrincipalId = (int) $capabilitiesPanel['principal_id'];
 $capPost = $capPrincipalType === 'POSITION';
-$capAction = '/departamento-operativo/recursos-humanos/checador/configuracion/permisos-capacidades/'
+$capabilityActionBase = is_string($capabilityActionBase ?? null) && $capabilityActionBase !== ''
+    ? $capabilityActionBase
+    : '/departamento-operativo/recursos-humanos/checador/configuracion/permisos-capacidades';
+$capAction = rtrim($capabilityActionBase, '/') . '/'
     . ($capPost ? 'puestos/' : 'usuarios/') . $capPrincipalId;
 $capFeedbackMessages = [
     'saved' => 'El permiso se guardó correctamente.',
@@ -55,10 +58,10 @@ $capFormatAuthState = static function (string $state, mixed $from, mixed $until)
         : $state;
 };
 $capActionLabel = static fn(string $action): string => match (strtoupper(trim($action))) {
-    'ALLOW', 'GRANT', 'GRANTED', 'PERMIT', 'CREATED' => 'Permitido',
-    'DENY', 'DENIED' => 'Denegado',
+    'ALLOW', 'GRANT', 'GRANTED', 'PERMIT', 'CREATED', 'SET_ALLOW' => 'Permitido',
+    'DENY', 'DENIED', 'SET_DENY' => 'Denegado',
     'REVOKE', 'REVOKED' => 'Revocado',
-    'INHERIT', 'INHERITED', 'DELETE', 'DELETED', 'RESET' => 'Heredar del puesto',
+    'INHERIT', 'INHERITED', 'SET_INHERIT', 'RESTORE_INHERITANCE', 'DELETE', 'DELETED', 'RESET' => 'Heredar del puesto',
     'UPDATED' => 'Actualizado',
     default => $action !== '' ? ucfirst(mb_strtolower(str_replace('_', ' ', $action), 'UTF-8')) : '—',
 };
@@ -212,7 +215,7 @@ foreach ($capItems as $capCheck) {
                                 'UTF-8'
                             );
                             ?>
-                            <?php if ($capKey === 'checador.incidencias.crear'): ?>
+                            <?php if ($capKey === 'checador.incidencias.leer'): ?>
                                 <tr class="bg-body-tertiary">
                                     <th colspan="5" scope="colgroup" class="py-2 px-3 small text-uppercase fw-bold text-body-secondary">
                                         <i class="ti ti-file-check me-1 text-primary" aria-hidden="true"></i>Incidencias administrativas

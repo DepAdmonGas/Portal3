@@ -375,6 +375,9 @@ final class ChecadorStationIncidenceResponsibilityResolver
         if (isset($scope['position_id']) && (int) $scope['position_id'] !== (int) $actor['position_id']) {
             return $this->deny('identity_context_changed', $action, $localityId, $incidenceType, $at, $base);
         }
+        if (!ChecadorAccessService::incidenceActionPositionEligible((int) $actor['position_id'], $action)) {
+            return $this->deny('position_not_eligible_for_action', $action, $localityId, $incidenceType, $at, $base);
+        }
 
         try {
             if ($providedConfiguration !== null) {
@@ -543,6 +546,7 @@ final class ChecadorStationIncidenceResponsibilityResolver
             $result = match ($action) {
                 'CREATE' => ChecadorAccessService::authorizeIncidenceCreate($localityId),
                 'CORRECT' => ChecadorAccessService::authorizeIncidenceRevision($localityId),
+                'RESOLVE' => ChecadorAccessService::authorizeLifecycle($localityId, 'resolve'),
                 'AUTHORIZE', 'REJECT', 'REVOKE' => ChecadorAccessService::authorizeLifecycle(
                     $localityId, self::ACTION_MAP[$action]['legacy_action']
                 ),

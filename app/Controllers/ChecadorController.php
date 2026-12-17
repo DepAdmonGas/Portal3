@@ -4113,14 +4113,33 @@ final class ChecadorController extends BaseController
         $this->renderCapabilityGrantAdmin('USER', $userId);
     }
 
-    private function renderCapabilityGrantAdmin(?string $principalType, ?string $rawPrincipalId): void
+    public function systemsCapabilityGrantIndex(): void
+    {
+        $this->renderCapabilityGrantAdmin(null, null, ChecadorPermissionGrantAdminService::CONTEXT_SYSTEMS);
+    }
+
+    public function systemsCapabilityGrantPosition(string $positionId): void
+    {
+        $this->renderCapabilityGrantAdmin('POSITION', $positionId, ChecadorPermissionGrantAdminService::CONTEXT_SYSTEMS);
+    }
+
+    public function systemsCapabilityGrantUser(string $userId): void
+    {
+        $this->renderCapabilityGrantAdmin('USER', $userId, ChecadorPermissionGrantAdminService::CONTEXT_SYSTEMS);
+    }
+
+    private function renderCapabilityGrantAdmin(
+        ?string $principalType,
+        ?string $rawPrincipalId,
+        string $authorizationContext = ChecadorPermissionGrantAdminService::CONTEXT_OPERATIONAL
+    ): void
     {
         $actor = Auth::user();
         if (!$actor || !Auth::check()) {
             self::redirect('/login');
         }
         $service = new ChecadorPermissionGrantAdminService();
-        $actorAccess = $service->actorAccess((int) $actor->id);
+        $actorAccess = $service->actorAccess((int) $actor->id, $authorizationContext);
         if (empty($actorAccess['can_read'])) {
             self::renderAccessDenied((string) ($actorAccess['reason'] ?? 'permission_denied'), null);
             return;
@@ -4136,19 +4155,26 @@ final class ChecadorController extends BaseController
                 return;
             }
             $panel = $principalType === 'POSITION'
-                ? $service->positionPanel((int) $actor->id, $principalId)
-                : $service->userPanel((int) $actor->id, $principalId);
+                ? $service->positionPanel((int) $actor->id, $principalId, $authorizationContext)
+                : $service->userPanel((int) $actor->id, $principalId, $authorizationContext);
             if (empty($panel['visible'])) {
                 self::renderAccessDenied('capability_target_denied', null);
                 return;
             }
         }
 
-        $directory = $service->targetDirectory((int) $actor->id);
-        $directory['history'] = $service->auditHistory((int) $actor->id);
-        // The shared selector stores an authorized Checador-locality context.
-        // Capability grants remain global and are never scoped by this value.
-        $stationContext = ModuleStationService::getContext(ChecadorAccessService::MODULE_KEY);
+        $directory = $service->targetDirectory((int) $actor->id, $authorizationContext);
+        $directory['history'] = $service->auditHistory((int) $actor->id, null, null, $authorizationContext);
+        $systemsSurface = $authorizationContext === ChecadorPermissionGrantAdminService::CONTEXT_SYSTEMS;
+        // Operational capability grants remain global; their locality context
+        // is informational only. The Systems surface has no station selector.
+        $stationContext = $systemsSurface ? [] : ModuleStationService::getContext(ChecadorAccessService::MODULE_KEY);
+        $capabilityBaseUrl = $systemsSurface
+            ? '/configuracion/checador/permisos-capacidades'
+            : '/departamento-operativo/recursos-humanos/checador/configuracion/permisos-capacidades';
+        $capabilityReturnUrl = $systemsSurface
+            ? '/configuracion'
+            : '/departamento-operativo/recursos-humanos/checador/configuracion';
         $feedback = Session::pull('checador_capability_admin_feedback', null);
         if (!is_array($feedback)
             || (int) ($feedback['actor_id'] ?? 0) !== (int) $actor->id
@@ -4158,12 +4184,17 @@ final class ChecadorController extends BaseController
         }
 
         Breadcrumb::add('Home', '/home');
-        Breadcrumb::add('Dirección de Operaciones', '/departamento-operativo');
-        Breadcrumb::add('Recursos Humanos', '/departamento-operativo/recursos-humanos');
-        Breadcrumb::add('Checador', '/departamento-operativo/recursos-humanos/checador');
-        Breadcrumb::add('Configuración', '/departamento-operativo/recursos-humanos/checador/configuracion');
+        if ($systemsSurface) {
+            Breadcrumb::add('Configuración', '/configuracion');
+            Breadcrumb::add('Checador', '');
+        } else {
+            Breadcrumb::add('Dirección de Operaciones', '/departamento-operativo');
+            Breadcrumb::add('Recursos Humanos', '/departamento-operativo/recursos-humanos');
+            Breadcrumb::add('Checador', '/departamento-operativo/recursos-humanos/checador');
+            Breadcrumb::add('Configuración', '/departamento-operativo/recursos-humanos/checador/configuracion');
+        }
         if ($principalType !== null && $principalId !== null) {
-            Breadcrumb::add('Permisos y capacidades', '/departamento-operativo/recursos-humanos/checador/configuracion/permisos-capacidades');
+            Breadcrumb::add('Permisos y capacidades', $capabilityBaseUrl);
             Breadcrumb::add($principalType === 'POSITION' ? 'Detalle por puesto' : 'Detalle por usuario', '');
         } else {
             Breadcrumb::add('Permisos y capacidades', '');
@@ -4178,15 +4209,19 @@ final class ChecadorController extends BaseController
                 'principalType' => $principalType,
                 'principalId' => $principalId,
                 'capabilitiesPanel' => $panel,
+                'capabilityBaseUrl' => $capabilityBaseUrl,
+                'capabilityActionBase' => $capabilityBaseUrl,
+                'capabilityReturnUrl' => $capabilityReturnUrl,
+                'capabilitiesAdminSurface' => $systemsSurface ? 'SYSTEMS' : 'OPERATIONAL',
                 'selectedWorkplaceId' => $stationContext['id_depto'] ?? $stationContext['id_estacion'] ?? null,
                 'selectedWorkplaceName' => (string) ($stationContext['nombre'] ?? ''),
-                'moduleStationKey' => ChecadorAccessService::MODULE_KEY,
-                'scripts' => [asset('js/core/module-station-selector.js')],
+                'moduleStationKey' => $systemsSurface ? null : ChecadorAccessService::MODULE_KEY,
+                'scripts' => $systemsSurface ? [] : [asset('js/core/module-station-selector.js')],
                 'capabilitiesCsrfToken' => CsrfToken::token(),
                 'capabilitiesFeedback' => $feedback,
                 'help' => false,
             ],
-            'departamento-operativo'
+            $systemsSurface ? 'configuracion' : 'departamento-operativo'
         );
     }
 
@@ -4200,7 +4235,30 @@ final class ChecadorController extends BaseController
         $this->updateCapabilityGrant('USER', $userId);
     }
 
-    private function updateCapabilityGrant(string $principalType, string $rawPrincipalId): void
+    public function updateSystemsPositionCapabilityGrant(string $positionId): void
+    {
+        $this->updateCapabilityGrant(
+            'POSITION', $positionId,
+            ChecadorPermissionGrantAdminService::CONTEXT_SYSTEMS,
+            '/configuracion/checador/permisos-capacidades'
+        );
+    }
+
+    public function updateSystemsUserCapabilityGrant(string $userId): void
+    {
+        $this->updateCapabilityGrant(
+            'USER', $userId,
+            ChecadorPermissionGrantAdminService::CONTEXT_SYSTEMS,
+            '/configuracion/checador/permisos-capacidades'
+        );
+    }
+
+    private function updateCapabilityGrant(
+        string $principalType,
+        string $rawPrincipalId,
+        string $authorizationContext = ChecadorPermissionGrantAdminService::CONTEXT_OPERATIONAL,
+        string $returnBase = '/departamento-operativo/recursos-humanos/checador/configuracion/permisos-capacidades'
+    ): void
     {
         $actor = Auth::user();
         $principalId = self::positiveInteger($rawPrincipalId);
@@ -4212,14 +4270,9 @@ final class ChecadorController extends BaseController
         }
 
         $permissionKey = (string) ($_POST['permission_key'] ?? '');
-        $authKeys = [
-            ChecadorV2PermissionService::INCIDENCE_CREATE,
-            ChecadorV2PermissionService::INCIDENCE_REVISE,
-            ChecadorV2PermissionService::INCIDENCE_APPROVE,
-            ChecadorV2PermissionService::INCIDENCE_REJECT,
-            ChecadorV2PermissionService::INCIDENCE_REVOKE,
-            ChecadorV2PermissionService::INCIDENCE_CONFIGURE,
-        ];
+        // Keep grant form validation aligned with the canonical capabilities
+        // whose effective decisions are governed by an explicit validity window.
+        $authKeys = ChecadorV2PermissionService::TEMPORAL_CAPABILITIES;
         $validFromUtc = null;
         $validUntilUtc = null;
         $validityMode = null;
@@ -4242,7 +4295,7 @@ final class ChecadorController extends BaseController
                     'principal_id' => $principalId, 'code' => 'invalid_validity', 'ok' => false,
                 ]);
                 $segment = $principalType === 'POSITION' ? 'puestos' : 'usuarios';
-                self::redirect('/departamento-operativo/recursos-humanos/checador/configuracion/permisos-capacidades/' . $segment . '/' . $principalId);
+                self::redirect($returnBase . '/' . $segment . '/' . $principalId);
                 return;
             }
         }
@@ -4257,7 +4310,8 @@ final class ChecadorController extends BaseController
             (string) ($_POST['expected_state'] ?? ''),
             $validFromUtc,
             $validUntilUtc,
-            $validityMode
+            $validityMode,
+            $authorizationContext
         );
         Session::set('checador_capability_admin_feedback', [
             'actor_id' => (int) $actor->id,
@@ -4267,7 +4321,7 @@ final class ChecadorController extends BaseController
             'ok' => $result['ok'],
         ]);
         $segment = $principalType === 'POSITION' ? 'puestos' : 'usuarios';
-        self::redirect('/departamento-operativo/recursos-humanos/checador/configuracion/permisos-capacidades/' . $segment . '/' . $principalId);
+        self::redirect($returnBase . '/' . $segment . '/' . $principalId);
     }
 
     /** Convert an institutional local datetime to UTC, rejecting gaps and folds. */

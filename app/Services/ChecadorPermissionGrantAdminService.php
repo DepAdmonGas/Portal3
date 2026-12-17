@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Core\Auth;
+use App\Models\Modulo;
 use App\Models\Usuario;
 use Illuminate\Database\Capsule\Manager as Capsule;
 use Throwable;
@@ -16,16 +17,20 @@ final class ChecadorPermissionGrantAdminService
     private const AUDIT_TABLE = 'op_rh_v2_m11_configuration_audit';
     private const AUDIT_COLUMN = 'permission_change_json';
     private const SOURCE = 'PORTAL3_CHECADOR_CAPABILITY_ADMIN_V1';
+    public const CONTEXT_OPERATIONAL = 'OPERATIONAL';
+    public const CONTEXT_SYSTEMS = 'SYSTEMS';
+    public const SYSTEMS_PERMISSION_KEY = 'configuracion-checador-capacidades';
     private const AUTH_CAPABILITIES = ChecadorV2PermissionService::TEMPORAL_CAPABILITIES;
 
     /** @var array<string,array{label:string,description:string,positions:list<int>}> */
     private const CATALOG = [
-        'checador.incidencias.crear' => ['label' => 'Crear incidencias', 'description' => 'Registrar solicitudes de incidencia.', 'positions' => [6, 13]],
-        'checador.incidencias.corregir' => ['label' => 'Corregir incidencias', 'description' => 'Corregir solicitudes de incidencia.', 'positions' => [6, 13]],
-        'checador.incidencias.autorizar' => ['label' => 'Autorizar incidencias', 'description' => 'Autorizar solicitudes de incidencia.', 'positions' => [6, 13]],
-        'checador.incidencias.rechazar' => ['label' => 'Rechazar incidencias', 'description' => 'Rechazar solicitudes de incidencia.', 'positions' => [6, 13]],
-        'checador.incidencias.revocar' => ['label' => 'Revocar incidencias', 'description' => 'Revocar incidencias autorizadas.', 'positions' => [6, 13]],
-        'checador.incidencias.configurar' => ['label' => 'Configurar responsabilidades', 'description' => 'Publicar responsabilidades administrativas.', 'positions' => [6, 13]],
+        'checador.incidencias.leer' => ['label' => 'Consultar incidencias', 'description' => 'Consultar incidencias dentro del alcance Checador autorizado.', 'positions' => [6, 7, 13]],
+        'checador.incidencias.crear' => ['label' => 'Crear incidencias', 'description' => 'Registrar solicitudes de incidencia.', 'positions' => [6, 7]],
+        'checador.incidencias.corregir' => ['label' => 'Corregir incidencias', 'description' => 'Corregir solicitudes de incidencia.', 'positions' => [6, 7]],
+        'checador.incidencias.autorizar' => ['label' => 'Autorizar incidencias', 'description' => 'Autorizar solicitudes de incidencia conforme a M11 y las responsabilidades vigentes.', 'positions' => [6, 13]],
+        'checador.incidencias.rechazar' => ['label' => 'Rechazar incidencias', 'description' => 'Rechazar solicitudes de incidencia conforme a las responsabilidades vigentes.', 'positions' => [6, 13]],
+        'checador.incidencias.revocar' => ['label' => 'Revocar incidencias', 'description' => 'Revocar incidencias autorizadas conforme a las responsabilidades vigentes.', 'positions' => [6, 13]],
+        'checador.incidencias.configurar' => ['label' => 'Configurar responsabilidades', 'description' => 'Publicar responsabilidades administrativas.', 'positions' => [13]],
         'checador.configuracion.incidencias_autorizacion.editar' => [
             'label' => 'Configurar autorización de incidencias',
             'description' => 'Editar la política M11 de autorización de incidencias exclusivamente para Dirección.',
@@ -58,8 +63,8 @@ final class ChecadorPermissionGrantAdminService
         ],
     ];
 
-    /** Effective institutional ACL plus full Checador scope for global grants. */
-    public function actorAccess(int $actorId): array
+    /** Effective ACL for the selected surface plus complete locality scope for global grants. */
+    public function actorAccess(int $actorId, string $context = self::CONTEXT_OPERATIONAL): array
     {
         $denied = ['show_entry' => false, 'can_read' => false, 'can_write' => false, 'reason' => 'permission_denied', 'workplaces' => []];
         try {
@@ -71,6 +76,35 @@ final class ChecadorPermissionGrantAdminService
             $actor = Usuario::query()->where('id', $actorId)->where('estatus', 0)->first(['id']);
             if ($actor === null) {
                 $denied['reason'] = 'inactive_user';
+                return $denied;
+            }
+
+            if ($context === self::CONTEXT_SYSTEMS) {
+                if (!Modulo::query()->where('clave', self::SYSTEMS_PERMISSION_KEY)->where('activo', 1)->exists()) {
+                    $denied['reason'] = 'systems_capability_admin_unconfigured';
+                    return $denied;
+                }
+                $permissions = ModuloService::getPermiso($actorId, self::SYSTEMS_PERMISSION_KEY);
+                if ((int) ($permissions['leer'] ?? 0) !== 1) {
+                    $denied['reason'] = 'systems_capability_admin_denied';
+                    return $denied;
+                }
+                $scope = ChecadorAccessService::configuredWorkplaceScope();
+                if (empty($scope['allowed'])) {
+                    $denied['reason'] = 'global_scope_required';
+                    return $denied;
+                }
+
+                return [
+                    'show_entry' => true,
+                    'can_read' => true,
+                    'can_write' => (int) ($permissions['editar'] ?? 0) === 1,
+                    'reason' => (int) ($permissions['editar'] ?? 0) === 1 ? 'authorized' : 'read_only',
+                    'workplaces' => $scope['workplaces'],
+                ];
+            }
+            if ($context !== self::CONTEXT_OPERATIONAL) {
+                $denied['reason'] = 'authorization_context_invalid';
                 return $denied;
             }
 
@@ -115,9 +149,9 @@ final class ChecadorPermissionGrantAdminService
     }
 
     /** Active principal directory limited to positions covered by the closed capability catalog. */
-    public function targetDirectory(int $actorId): array
+    public function targetDirectory(int $actorId, string $context = self::CONTEXT_OPERATIONAL): array
     {
-        $actorAccess = $this->actorAccess($actorId);
+        $actorAccess = $this->actorAccess($actorId, $context);
         if (empty($actorAccess['can_read'])) {
             return ['ok' => false, 'positions' => [], 'users' => [], 'error' => 'permission_denied'];
         }
@@ -160,9 +194,14 @@ final class ChecadorPermissionGrantAdminService
     }
 
     /** Recent append-only permission audit entries, optionally for one principal. */
-    public function auditHistory(int $actorId, ?string $principalType = null, ?int $principalId = null): array
+    public function auditHistory(
+        int $actorId,
+        ?string $principalType = null,
+        ?int $principalId = null,
+        string $context = self::CONTEXT_OPERATIONAL
+    ): array
     {
-        if (empty($this->actorAccess($actorId)['can_read'])) {
+        if (empty($this->actorAccess($actorId, $context)['can_read'])) {
             return ['status' => 'permission_denied', 'items' => []];
         }
         try {
@@ -209,15 +248,15 @@ final class ChecadorPermissionGrantAdminService
     }
 
     /** Read-only projection. Missing audit DDL does not block viewing grants. */
-    public function positionPanel(int $actorId, int $positionId): array
+    public function positionPanel(int $actorId, int $positionId, string $context = self::CONTEXT_OPERATIONAL): array
     {
-        return $this->panel($actorId, 'POSITION', $positionId);
+        return $this->panel($actorId, 'POSITION', $positionId, $context);
     }
 
     /** Read-only projection. Missing audit DDL does not block viewing grants. */
-    public function userPanel(int $actorId, int $userId): array
+    public function userPanel(int $actorId, int $userId, string $context = self::CONTEXT_OPERATIONAL): array
     {
-        return $this->panel($actorId, 'USER', $userId);
+        return $this->panel($actorId, 'USER', $userId, $context);
     }
 
     /**
@@ -236,7 +275,8 @@ final class ChecadorPermissionGrantAdminService
         string $expectedState,
         ?string $validFromUtc = null,
         ?string $validUntilUtc = null,
-        ?string $validityMode = null
+        ?string $validityMode = null,
+        string $authorizationContext = self::CONTEXT_OPERATIONAL
     ): array {
         $principalType = strtoupper(trim($principalType));
         $permissionKey = trim($permissionKey);
@@ -267,7 +307,7 @@ final class ChecadorPermissionGrantAdminService
         try {
             $target = $this->resolveTarget($principalType, $principalId);
             if ($target === null) return ['ok' => false, 'code' => 'principal_unavailable'];
-            if (!$this->isManager($actorId)) return ['ok' => false, 'code' => 'administrator_permission_denied'];
+            if (!$this->isManager($actorId, $authorizationContext)) return ['ok' => false, 'code' => 'administrator_permission_denied'];
             if (!$this->targetIsInScope($actorId, $principalType, $principalId, $target['position_id'])) {
                 return ['ok' => false, 'code' => 'principal_out_of_scope'];
             }
@@ -298,14 +338,15 @@ final class ChecadorPermissionGrantAdminService
                 $isAuth,
                 $validity,
                 $validityMode,
-                $requiresNewWindow
+                $requiresNewWindow,
+                $authorizationContext
             ): void {
                 // AUTH grant mutations share the same ACL serialization point
                 // as responsibility publication. Keep the five pre-existing
                 // device/PIN capabilities on their established write path.
                 if ($isAuth) ChecadorAclSerializationService::lockForPublication();
                 $this->lockTarget($principalType, $principalId, $target['position_id']);
-                if (!$this->isManager($actorId)) {
+                if (!$this->isManager($actorId, $authorizationContext)) {
                     throw new \DomainException('administrator_permission_denied');
                 }
                 if (!$this->targetIsInScope($actorId, $principalType, $principalId, $target['position_id'])) {
@@ -459,7 +500,12 @@ final class ChecadorPermissionGrantAdminService
     }
 
     /** @return array{visible:bool,principal_type:string,principal_id:int,position_id:int,principal_name:string,position_name:string,items:array,grant_ready:bool,audit_ready:bool,can_write:bool,blocker:?string} */
-    private function panel(int $actorId, string $principalType, int $principalId): array
+    private function panel(
+        int $actorId,
+        string $principalType,
+        int $principalId,
+        string $context = self::CONTEXT_OPERATIONAL
+    ): array
     {
         $base = [
             'visible' => false,
@@ -481,10 +527,9 @@ final class ChecadorPermissionGrantAdminService
         ];
         try {
             $target = $this->resolveTarget($principalType, $principalId);
-            $actorAccess = $this->actorAccess($actorId);
+            $actorAccess = $this->actorAccess($actorId, $context);
             $actorPosition = Usuario::query()->where('id', $actorId)->where('estatus', 0)->value('id_puesto');
             $isOwnPositionReadOnly = $principalType === 'POSITION'
-                && in_array($principalId, [6, 13], true)
                 && $actorPosition !== null
                 && (int) $actorPosition === $principalId;
             if ($target === null
@@ -612,7 +657,7 @@ final class ChecadorPermissionGrantAdminService
             $base['auth_write_blocker'] = !$schema['validity_ready']
                 ? 'Las capacidades de incidencias requieren columnas de vigencia UTC DATETIME(6).'
                 : null;
-            $base['history'] = $this->auditHistory($actorId, $principalType, $principalId);
+            $base['history'] = $this->auditHistory($actorId, $principalType, $principalId, $context);
             $base['blocker'] = !$schema['grant_ready']
                 ? 'La tabla de capacidades no cumple el preflight requerido.'
                 : (!$schema['audit_ready']
@@ -629,9 +674,9 @@ final class ChecadorPermissionGrantAdminService
         }
     }
 
-    private function isManager(int $actorId): bool
+    private function isManager(int $actorId, string $context = self::CONTEXT_OPERATIONAL): bool
     {
-        return !empty($this->actorAccess($actorId)['can_write']);
+        return !empty($this->actorAccess($actorId, $context)['can_write']);
     }
 
     /** @return array{position_id:int,position_name:string,principal_name:string}|null */
@@ -665,7 +710,7 @@ final class ChecadorPermissionGrantAdminService
     private function targetIsInScope(int $actorId, string $principalType, int $principalId, int $targetPositionId): bool
     {
         $actor = Usuario::query()->where('id', $actorId)->where('estatus', 0)->first(['id', 'id_puesto']);
-        if ($actor === null || !in_array($targetPositionId, [6, 13], true)) return false;
+        if ($actor === null || !in_array($targetPositionId, [6, 7, 13], true)) return false;
         if ($principalType === 'USER') return $principalId !== $actorId;
         // A position grant also affects its administrator; prohibit indirect self-grant.
         return $principalId !== (int) $actor->id_puesto;

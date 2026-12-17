@@ -9,7 +9,13 @@ $selectedWorkplaceName = trim((string) ($selectedWorkplaceName ?? ''));
 $principalType = is_string($principalType ?? null) ? $principalType : null;
 $principalId = is_int($principalId ?? null) ? $principalId : null;
 $esc = static fn(mixed $value): string => htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
-$capabilityBase = '/departamento-operativo/recursos-humanos/checador/configuracion/permisos-capacidades';
+$capabilityBase = is_string($capabilityBaseUrl ?? null) && $capabilityBaseUrl !== ''
+    ? $capabilityBaseUrl
+    : '/departamento-operativo/recursos-humanos/checador/configuracion/permisos-capacidades';
+$capabilityReturnUrl = is_string($capabilityReturnUrl ?? null) && $capabilityReturnUrl !== ''
+    ? $capabilityReturnUrl
+    : '/departamento-operativo/recursos-humanos/checador/configuracion';
+$systemsCapabilitySurface = strtoupper((string) ($capabilitiesAdminSurface ?? 'OPERATIONAL')) === 'SYSTEMS';
 $currentPanel = is_array($capabilitiesPanel ?? null) ? $capabilitiesPanel : null;
 $screenCanWrite = $currentPanel !== null
     ? !empty($currentPanel['can_write'])
@@ -67,10 +73,10 @@ $formatPermissionKey = static function (string $key) use ($permissionKeyLabels):
     return $clean !== '' ? ucfirst(mb_strtolower($clean, 'UTF-8')) : 'Capacidad';
 };
 $formatCapabilityAction = static fn(string $action): string => match (strtoupper(trim($action))) {
-    'ALLOW', 'GRANT', 'GRANTED', 'PERMIT', 'CREATED' => 'Permitido',
-    'DENY', 'DENIED' => 'Denegado',
+    'ALLOW', 'GRANT', 'GRANTED', 'PERMIT', 'CREATED', 'SET_ALLOW' => 'Permitido',
+    'DENY', 'DENIED', 'SET_DENY' => 'Denegado',
     'REVOKE', 'REVOKED' => 'Revocado',
-    'INHERIT', 'INHERITED', 'DELETE', 'DELETED', 'RESET' => 'Heredar del puesto',
+    'INHERIT', 'INHERITED', 'SET_INHERIT', 'RESTORE_INHERITANCE', 'DELETE', 'DELETED', 'RESET' => 'Heredar del puesto',
     'UPDATED' => 'Actualizado',
     default => $action !== '' ? ucfirst(mb_strtolower(str_replace('_', ' ', $action), 'UTF-8')) : '—',
 };
@@ -118,19 +124,26 @@ $formatPrincipal = static function (string $type, mixed $id) use ($positionNameB
                         <i class="ti ti-list me-1" aria-hidden="true"></i>Ver directorio de capacidades
                     </a>
                 <?php endif; ?>
-                <a href="/departamento-operativo/recursos-humanos/checador/configuracion" class="btn btn-sm btn-light border text-body fw-semibold">
+                <a href="<?= $esc($capabilityReturnUrl) ?>" class="btn btn-sm btn-light border text-body fw-semibold">
                     <i class="ti ti-arrow-left me-1" aria-hidden="true"></i>Volver a Configuración
                 </a>
             </div>
         </div>
     </section>
 
-    <section class="card border shadow-sm mb-3" aria-label="Contexto de estación y alcance de permisos">
+    <section class="card border shadow-sm mb-3" aria-label="Contexto y alcance de permisos">
         <div class="card-body py-3 px-3 px-lg-4">
-            <p class="mb-1">Estación seleccionada para consulta:
-                <strong><?= $selectedWorkplaceName !== '' ? $esc($selectedWorkplaceName) : 'Sin estación seleccionada' ?></strong>
-            </p>
-            <p class="small text-body-secondary mb-0">Las concesiones de capacidades se administran globalmente. Cambiar la estación no crea ni modifica permisos; cada operación vuelve a validar el acceso y el alcance autorizado de la localidad.</p>
+            <?php if ($systemsCapabilitySurface): ?>
+                <p class="mb-1">Alcance administrativo:
+                    <strong>Completo sobre las localidades configuradas del Checador</strong>
+                </p>
+                <p class="small text-body-secondary mb-0">Esta pantalla administra permisos y capacidades globales; no autoriza incidencias laborales. Cada operación valida nuevamente el permiso administrativo, el alcance completo y el destino.</p>
+            <?php else: ?>
+                <p class="mb-1">Estación seleccionada para consulta:
+                    <strong><?= $selectedWorkplaceName !== '' ? $esc($selectedWorkplaceName) : 'Sin estación seleccionada' ?></strong>
+                </p>
+                <p class="small text-body-secondary mb-0">Las concesiones de capacidades se administran globalmente. Cambiar la estación no crea ni modifica permisos; cada operación vuelve a validar el acceso y el alcance autorizado de la localidad.</p>
+            <?php endif; ?>
         </div>
     </section>
 

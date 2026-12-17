@@ -12,6 +12,7 @@ use App\Services\ChecadorAccessService;
 use App\Services\ChecadorAdministrativeIncidenceSqlService;
 use App\Services\ChecadorPermissionGrantAdminService;
 use App\Services\ChecadorStationIncidenceResponsibilityPublicationService;
+use App\Services\ChecadorStationIncidenceResponsibilityResolver;
 use App\Services\ChecadorV2PermissionService;
 use Illuminate\Database\Capsule\Manager as Capsule;
 
@@ -60,6 +61,9 @@ foreach ([
     'CREATE TABLE IF NOT EXISTS modulos_sub_puestos_do (id INT(11) NOT NULL AUTO_INCREMENT, id_sub_modulo INT(11) NOT NULL, id_puesto INT(11) NOT NULL, PRIMARY KEY(id), KEY idx_cfg02a_sub_role(id_puesto,id_sub_modulo)) ENGINE=InnoDB',
     'CREATE TABLE IF NOT EXISTS modulos_sub_usuarios_do (id INT(11) NOT NULL AUTO_INCREMENT, id_sub_modulo INT(11) NOT NULL, id_usuario INT(11) NOT NULL, PRIMARY KEY(id), KEY idx_cfg02a_sub_user(id_usuario,id_sub_modulo)) ENGINE=InnoDB',
     'CREATE TABLE IF NOT EXISTS modulos_sub_usuarios_config_do (id INT(11) NOT NULL AUTO_INCREMENT, id_usuario INT(11) NOT NULL, id_modulo INT(11) NOT NULL, modo VARCHAR(20) NOT NULL, PRIMARY KEY(id), UNIQUE KEY uk_cfg02a_user_module(id_usuario,id_modulo)) ENGINE=InnoDB',
+    'CREATE TABLE IF NOT EXISTS modulos (id INT(11) NOT NULL AUTO_INCREMENT, nombre VARCHAR(120) NOT NULL, clave VARCHAR(100) NOT NULL, ruta VARCHAR(255) NOT NULL DEFAULT \'\', icono VARCHAR(80) NULL, activo TINYINT(1) NOT NULL DEFAULT 1, PRIMARY KEY(id), UNIQUE KEY uk_cfg02a_module_key(clave)) ENGINE=InnoDB',
+    'CREATE TABLE IF NOT EXISTS roles_modulos (id INT(11) NOT NULL AUTO_INCREMENT, modulo_id INT(11) NOT NULL, puesto_id INT(11) NOT NULL, leer TINYINT(1) NOT NULL DEFAULT 0, crear TINYINT(1) NOT NULL DEFAULT 0, editar TINYINT(1) NOT NULL DEFAULT 0, eliminar TINYINT(1) NOT NULL DEFAULT 0, descargar TINYINT(1) NOT NULL DEFAULT 0, PRIMARY KEY(id), UNIQUE KEY uk_cfg02a_role_module(puesto_id,modulo_id)) ENGINE=InnoDB',
+    'CREATE TABLE IF NOT EXISTS usuarios_modulos (id INT(11) NOT NULL AUTO_INCREMENT, modulo_id INT(11) NOT NULL, usuario_id INT(11) NOT NULL, leer TINYINT(1) NOT NULL DEFAULT 0, crear TINYINT(1) NOT NULL DEFAULT 0, editar TINYINT(1) NOT NULL DEFAULT 0, eliminar TINYINT(1) NOT NULL DEFAULT 0, descargar TINYINT(1) NOT NULL DEFAULT 0, PRIMARY KEY(id), UNIQUE KEY uk_cfg02a_user_module(usuario_id,modulo_id)) ENGINE=InnoDB',
 ] as $ddl) $db->statement($ddl);
 
 if (!$schema->hasColumn('op_rh_v2_permission_grants', 'valid_from_utc')) {
@@ -91,13 +95,16 @@ $ids = [
     'administrator' => 991100, 'creator' => 991101, 'configurator' => 991102,
     'approver' => 991103, 'without_configure' => 991104, 'read_only' => 991105,
     'out_of_scope' => 991106, 'director_admin' => 991107,
+    'assistant' => 991108,
     'grant_user' => 991120, 'deny_user' => 991121, 'future_user' => 991122,
     'expired_user' => 991123, 'revoke_user' => 991124, 'rollback_user' => 991125,
     'history_user' => 991126, 'legacy_user' => 991127,
+    'systems_admin' => 991130, 'systems_read_only' => 991131,
 ];
 $users = [
     [$ids['administrator'], 13, 'AUTH capability administrator'],
     [$ids['creator'], 6, 'M06 creator'], [$ids['configurator'], 13, 'M06 configurator'],
+    [$ids['assistant'], 7, 'M06 Asistente Administrativo'],
     [$ids['approver'], 13, 'M06 approver'], [$ids['without_configure'], 13, 'No configure grant'],
     [$ids['read_only'], 9, 'Read only administrator'], [$ids['out_of_scope'], 9, 'Out of scope administrator'],
     [$ids['director_admin'], 13, 'Director capability administrator'],
@@ -105,21 +112,52 @@ $users = [
     [$ids['future_user'], 6, 'Future fixture user'], [$ids['expired_user'], 6, 'Expired fixture user'],
     [$ids['revoke_user'], 6, 'Revocation fixture user'], [$ids['rollback_user'], 6, 'Rollback fixture user'],
     [$ids['history_user'], 6, 'Historical fixture user'], [$ids['legacy_user'], 6, 'Legacy capability fixture user'],
+    [$ids['systems_admin'], 25, 'Systems capability administrator'],
+    [$ids['systems_read_only'], 25, 'Systems capability read-only user'],
 ];
-foreach ([6, 9, 13] as $positionId) {
+foreach ([6, 7, 9, 13] as $positionId) {
     $db->table('op_rh_puestos')->updateOrInsert(['id' => $positionId], ['puesto' => 'CONFIG-02A position ' . $positionId, 'status' => 1]);
     $db->table('tb_puestos')->updateOrInsert(['id' => $positionId], ['tipo_puesto' => 'CONFIG-02A position ' . $positionId, 'estatus' => 0]);
-    $db->table('tb_multiestacion_puesto')->insert([
-        'id_puesto' => $positionId, 'estaciones' => '[1,2,880001]', 'activo' => 1,
-    ]);
+    if ($positionId !== 7) {
+        $db->table('tb_multiestacion_puesto')->insert([
+            'id_puesto' => $positionId, 'estaciones' => '[1,2,880001]', 'activo' => 1,
+        ]);
+    }
 }
+$db->table('tb_multiestacion_puesto')->where('id_puesto', 7)->delete();
+$db->table('tb_puestos')->updateOrInsert(['id' => 25], [
+    'tipo_puesto' => 'CONFIG-02A Systems fixture', 'estatus' => 0,
+]);
 foreach ($users as [$id, $position, $name]) {
     $db->table('tb_usuarios')->updateOrInsert(['id' => $id], [
         'usuario' => 'cfg02a-' . $id, 'nombre' => $name,
-        'id_gas' => $id === $ids['creator'] ? 880001 : 1,
+        'id_gas' => in_array($id, [$ids['creator'], $ids['assistant']], true) ? 880001 : 1,
         'id_puesto' => $position, 'estatus' => 0,
     ]);
 }
+
+// G18 protects a representative existing grant across the full E2E flow.
+// Seed it in this disposable fixture: the shared baseline migration does not
+// seed grant 25 (or any grants), and grant IDs are not a stable test contract.
+$g18ProtectedIdentity = [
+    'permission_key' => 'checador.admin_pin.emitir',
+    'principal_type' => 'USER',
+    'principal_id' => $ids['history_user'],
+];
+$db->table('op_rh_v2_permission_grants')->insert($g18ProtectedIdentity + [
+    'granted' => 1,
+    'active' => 1,
+    'reason' => 'Synthetic G18 baseline grant',
+    'source_task' => 'CONFIG04D_FIX02_G18_FIXTURE',
+    'updated_by_user_id' => $ids['administrator'],
+    'created_at_utc' => $db->raw('UTC_TIMESTAMP()'),
+    'updated_at_utc' => $db->raw('UTC_TIMESTAMP()'),
+]);
+$g18ProtectedRowBefore = $db->table('op_rh_v2_permission_grants')->where($g18ProtectedIdentity)->first();
+$g18ProtectedBefore = $g18ProtectedRowBefore === null
+    ? null
+    : hash('sha256', json_encode((array) $g18ProtectedRowBefore, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+
 $db->table('tb_multiestacion_usuario')->insert([
     'id_usuario' => $ids['out_of_scope'], 'estaciones' => '[1,2]', 'activo' => 1,
 ]);
@@ -142,15 +180,17 @@ if ($submodule === null) {
     $submoduleId = (int) $submodule->id;
     $db->table('modulos_sub_dpto_operativo')->where('id', $submoduleId)->update(['activo' => 1]);
 }
-foreach ([6, 9, 13] as $positionId) {
+foreach ([6, 7, 9, 13] as $positionId) {
     $manager = $positionId === 9 || $positionId === 13;
     $db->table('modulos_puestos_do')->updateOrInsert(
         ['id_modulo' => $parentId, 'id_puesto' => $positionId],
         ['leer' => 1, 'crear' => 0, 'editar' => $manager ? 1 : 0, 'eliminar' => 0, 'descargar' => 0]
     );
-    $db->table('modulos_sub_puestos_do')->updateOrInsert(
-        ['id_sub_modulo' => $submoduleId, 'id_puesto' => $positionId], []
-    );
+    if ($positionId !== 7) {
+        $db->table('modulos_sub_puestos_do')->updateOrInsert(
+            ['id_sub_modulo' => $submoduleId, 'id_puesto' => $positionId], []
+        );
+    }
 }
 $db->table('modulos_usuarios_do')->updateOrInsert(
     ['id_modulo' => $parentId, 'id_usuario' => $ids['read_only']],
@@ -172,6 +212,22 @@ foreach ([[1, 1], [2, 2]] as [$stationId, $numlista]) {
     ]);
 }
 $db->table('tb_estaciones')->where('id', 880001)->update(['estatus' => 0]);
+$systemsModuleId = $db->table('modulos')->where('clave', ChecadorPermissionGrantAdminService::SYSTEMS_PERMISSION_KEY)->value('id');
+if ($systemsModuleId === null) {
+    $systemsModuleId = $db->table('modulos')->insertGetId([
+        'nombre' => 'Administración de capacidades del Checador',
+        'clave' => ChecadorPermissionGrantAdminService::SYSTEMS_PERMISSION_KEY,
+        'ruta' => '/configuracion/checador/permisos-capacidades',
+        'icono' => 'ti ti-shield-lock', 'activo' => 1,
+    ]);
+}
+$systemsModuleId = (int) $systemsModuleId;
+$db->table('roles_modulos')->updateOrInsert([
+    'modulo_id' => $systemsModuleId, 'puesto_id' => 25,
+], ['leer' => 1, 'editar' => 1, 'crear' => 0, 'eliminar' => 0, 'descargar' => 0]);
+$db->table('usuarios_modulos')->updateOrInsert([
+    'modulo_id' => $systemsModuleId, 'usuario_id' => $ids['systems_read_only'],
+], ['leer' => 1, 'editar' => 0, 'crear' => 0, 'eliminar' => 0, 'descargar' => 0]);
 
 $capabilities = [
     'checador.incidencias.crear', 'checador.incidencias.corregir',
@@ -214,21 +270,60 @@ $update = static function (
     string $reason,
     string $from,
     ?string $until,
-    string $validityMode = 'temporary'
+    string $validityMode = 'temporary',
+    string $authorizationContext = ChecadorPermissionGrantAdminService::CONTEXT_OPERATIONAL
 ) use ($grantItem): array {
-    $item = $grantItem($service, $actor, $type, $target, $key);
-    return $service->update($actor, $type, $target, $key, $decision, $reason, (string) $item['expected_state'], $from, $until, $validityMode);
+    $panel = $type === 'USER'
+        ? $service->userPanel($actor, $target, $authorizationContext)
+        : $service->positionPanel($actor, $target, $authorizationContext);
+    $item = null;
+    foreach ($panel['items'] ?? [] as $candidate) if (($candidate['key'] ?? '') === $key) { $item = $candidate; break; }
+    if (!is_array($item)) throw new RuntimeException('grant item unavailable in context: ' . $authorizationContext);
+    return $service->update(
+        $actor, $type, $target, $key, $decision, $reason, (string) $item['expected_state'],
+        $from, $until, $validityMode, $authorizationContext
+    );
 };
 $service = new ChecadorPermissionGrantAdminService();
 $loginAs($ids['administrator']);
 $managerAccess = $service->actorAccess($ids['administrator']);
 $assert(!empty($managerAccess['can_write']), 'bootstrap administrator is active, has institutional RH edit, Checador access, and complete locality scope without an AUTH grant');
 
+$loginAs($ids['assistant']);
+$assistantWithoutSubmodule = ChecadorAccessService::authorize($localityId);
+$assert(empty($assistantWithoutSubmodule['allowed']) && ($assistantWithoutSubmodule['reason'] ?? '') === 'submodule_denied',
+    'position 7 with no tb_multiestacion_puesto row remains blocked when its explicit Checador submodule ACL is absent');
+$db->table('modulos_sub_puestos_do')->insert(['id_sub_modulo' => $submoduleId, 'id_puesto' => 7]);
+$assistantScopedAccess = ChecadorAccessService::authorize($localityId);
+$assistantScopedIds = array_values(array_unique(array_map(
+    static fn(array $workplace): int => (int) ($workplace['id'] ?? 0),
+    $assistantScopedAccess['workplaces'] ?? []
+)));
+$assert(!empty($assistantScopedAccess['allowed']) && $assistantScopedIds === [$localityId]
+    && array_column($assistantScopedAccess['station_workplaces'] ?? [], 'id') === [$localityId],
+    'position 7 without multi-station configuration is restricted to the single supported id_gas locality after explicit ACL');
+$loginAs($ids['administrator']);
+
 $catalogPanel = $service->userPanel($ids['administrator'], $ids['grant_user']);
 $assert(!empty($catalogPanel['grant_ready']) && !empty($catalogPanel['audit_ready']) && !empty($catalogPanel['validity_ready']),
     'AUTH write preflight accepts the existing grant/audit schema and exact DATETIME(6) validity columns');
 $catalogKeys = array_column($catalogPanel['items'] ?? [], 'key');
 $assert(count(array_intersect($capabilities, $catalogKeys)) === 6, 'G01 all six AUTH capabilities appear in the existing catalog');
+$m06ReadKey = ChecadorV2PermissionService::INCIDENCE_READ;
+$position7Panel = $service->positionPanel($ids['administrator'], 7);
+$position7Items = [];
+foreach ($position7Panel['items'] ?? [] as $item) $position7Items[$item['key']] = $item;
+$assert(in_array($m06ReadKey, $catalogKeys, true)
+    && !empty($position7Items[$m06ReadKey]['applicable'])
+    && !empty($position7Items['checador.incidencias.crear']['applicable'])
+    && !empty($position7Items['checador.incidencias.corregir']['applicable'])
+    && empty($position7Items['checador.incidencias.autorizar']['applicable'])
+    && empty($position7Items['checador.incidencias.rechazar']['applicable'])
+    && empty($position7Items['checador.incidencias.revocar']['applicable'])
+    && empty($position7Items['checador.incidencias.configurar']['applicable'])
+    && empty($position7Items['checador.configuracion.incidencias_autorizacion.editar']['applicable'])
+    && empty($position7Items['checador-v2-dispositivos.leer']['applicable']),
+    'CONFIG-04D position 7 is eligible for read/create/correct only, without automatic grants or administrative/device capabilities');
 $legacyKeys = ['checador-v2-dispositivos.leer','checador.dispositivos.vincular','checador.dispositivos.biometria.administrar','checador.admin_pin.emitir','checador.admin_pin.revocar'];
 $assert(count(array_intersect($legacyKeys, $catalogKeys)) === 5, 'G02 all five existing device and PIN capabilities remain available');
 
@@ -369,6 +464,67 @@ $assert(!empty($permanentGrant['ok']) && $permanentRow !== null
     && $permanentEvent['after']['valid_until_utc'] === null
     && ($permanentEvent['after']['valid_from_utc'] ?? null) === $isoSql($permanentStart),
     'G03 permanent grant stores NULL end, resolves as effective without expiry, and audits exact UTC validity');
+
+// CONFIG-04D-FIX01: exercise the real isolated grant service for the read
+// capability. The focused controller regression checks that its POST path
+// routes this capability through the canonical validity payload.
+$readCapabilityKey = ChecadorV2PermissionService::INCIDENCE_READ;
+$readLocalStart = $now->modify('-30 minutes')->setTimezone(new DateTimeZone('America/Mexico_City'))->format('Y-m-d\\TH:i');
+$readStartUtc = ChecadorController::grantLocalDateTimeToUtc($readLocalStart);
+$readPanelItem = $grantItem($service, $ids['administrator'], 'USER', $ids['assistant'], $readCapabilityKey);
+$loginAs($ids['administrator']);
+$readPermanentGrant = $service->update(
+    $ids['administrator'], 'USER', $ids['assistant'], $readCapabilityKey, 'allow',
+    'Consulta M06 permanente aprobada', (string) $readPanelItem['expected_state'],
+    $readStartUtc, null, 'permanent'
+);
+$readPermanentRow = $db->table('op_rh_v2_permission_grants')->where('permission_key', $readCapabilityKey)
+    ->where('principal_type', 'USER')->where('principal_id', $ids['assistant'])->first();
+$readPermanentHistory = $service->auditHistory($ids['administrator'], 'USER', $ids['assistant']);
+$readPermanentEvent = $readPermanentHistory['items'][0] ?? [];
+$readPermanentPassed = !empty($readPermanentGrant['ok']) && $readStartUtc !== null && $readPermanentRow !== null
+    && (string) $readPermanentRow->valid_from_utc === $isoSql($readStartUtc)
+    && $readPermanentRow->valid_until_utc === null
+    && !empty(ChecadorV2PermissionService::resolveEffectiveGrantAt(
+        $ids['assistant'], 7, $readCapabilityKey, new DateTimeImmutable('now', new DateTimeZone('UTC'))
+    )['allowed'])
+    && ($readPermanentEvent['reason'] ?? '') === 'Consulta M06 permanente aprobada'
+    && ($readPermanentEvent['validity_mode'] ?? null) === 'permanent'
+    && array_key_exists('valid_until_utc', $readPermanentEvent['after'] ?? [])
+    && $readPermanentEvent['after']['valid_until_utc'] === null;
+$assert($readPermanentPassed,
+    'CONFIG-04D-FIX01 permanent Consultar incidencias persists, resolves, and audits a NULL end');
+fwrite(STDERR, 'CONFIG-04D-FIX01_PERMANENT=' . ($readPermanentPassed ? 'PASS' : 'FAIL') . PHP_EOL);
+
+$readTemporaryLocalStart = $now->modify('-10 minutes')->setTimezone(new DateTimeZone('America/Mexico_City'))->format('Y-m-d\\TH:i');
+$readTemporaryLocalEnd = $now->modify('+2 days')->setTimezone(new DateTimeZone('America/Mexico_City'))->format('Y-m-d\\TH:i');
+$readTemporaryStartUtc = ChecadorController::grantLocalDateTimeToUtc($readTemporaryLocalStart);
+$readTemporaryEndUtc = ChecadorController::grantLocalDateTimeToUtc($readTemporaryLocalEnd);
+$readPanelItem = $grantItem($service, $ids['administrator'], 'USER', $ids['assistant'], $readCapabilityKey);
+$readTemporaryGrant = $service->update(
+    $ids['administrator'], 'USER', $ids['assistant'], $readCapabilityKey, 'allow',
+    'Consulta M06 temporal aprobada', (string) $readPanelItem['expected_state'],
+    $readTemporaryStartUtc, $readTemporaryEndUtc, 'temporary'
+);
+$readTemporaryRow = $db->table('op_rh_v2_permission_grants')->where('permission_key', $readCapabilityKey)
+    ->where('principal_type', 'USER')->where('principal_id', $ids['assistant'])->first();
+$readTemporaryHistory = $service->auditHistory($ids['administrator'], 'USER', $ids['assistant']);
+$readTemporaryEvent = $readTemporaryHistory['items'][0] ?? [];
+$readTemporaryPassed = !empty($readTemporaryGrant['ok']) && $readTemporaryStartUtc !== null
+    && $readTemporaryEndUtc !== null && $readTemporaryRow !== null
+    && (string) $readTemporaryRow->valid_from_utc === $isoSql($readTemporaryStartUtc)
+    && (string) $readTemporaryRow->valid_until_utc === $isoSql($readTemporaryEndUtc)
+    && !empty(ChecadorV2PermissionService::resolveEffectiveGrantAt(
+        $ids['assistant'], 7, $readCapabilityKey, new DateTimeImmutable('now', new DateTimeZone('UTC'))
+    )['allowed'])
+    && ($readTemporaryEvent['reason'] ?? '') === 'Consulta M06 temporal aprobada'
+    && ($readTemporaryEvent['validity_mode'] ?? null) === 'temporary'
+    && ($readTemporaryEvent['after']['valid_from_utc'] ?? null) === $isoSql($readTemporaryStartUtc)
+    && ($readTemporaryEvent['after']['valid_until_utc'] ?? null) === $isoSql($readTemporaryEndUtc);
+$assert($readTemporaryPassed,
+    'CONFIG-04D-FIX01 temporary Consultar incidencias persists, resolves, and audits its exclusive end');
+fwrite(STDERR, 'CONFIG-04D-FIX01_TEMPORARY=' . ($readTemporaryPassed ? 'PASS' : 'FAIL') . PHP_EOL);
+
 $missingPermanentStart = $service->update(
     $ids['administrator'], 'USER', $ids['history_user'], $capabilities[0], 'allow',
     'Inicio permanente requerido', str_repeat('a', 64), null, null, 'permanent'
@@ -605,9 +761,7 @@ $historicAfter = hash('sha256', json_encode((array) $db->table('op_rh_v2_permiss
     ->where('permission_key', $capabilities[0])->where('principal_type', 'USER')->where('principal_id', $ids['history_user'])->first(), JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
 $assert(($g17['code'] ?? '') === 'historical_auth_grant_immutable' && hash_equals($historicBefore, $historicAfter), 'G17 NULL/NULL historical AUTH grant remains byte-for-byte unchanged');
 
-$grant25RowBefore = $db->table('op_rh_v2_permission_grants')->where('id', 25)->first();
-$grant25Before = $grant25RowBefore === null ? null : hash('sha256', json_encode((array) $grant25RowBefore, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
-$assert($grant25Before !== null, 'G18 isolated baseline contains grant ID 25 for integrity comparison');
+$assert($g18ProtectedBefore !== null, 'G18 fixture provides a valid baseline grant identified by its natural key');
 
 $pinKey = 'checador.admin_pin.emitir';
 $db->table('op_rh_v2_permission_grants')->insert([
@@ -664,6 +818,49 @@ foreach ([[$capabilities[0], 'USER', $ids['creator']], [$capabilities[1], 'POSIT
 $assert(count(array_filter($g20Effective)) === 6, 'G20 all six issued capabilities have active validity evidence, including one permanent NULL-end grant');
 if (count(array_filter($g20Effective)) !== 6) echo 'G20_EFFECTIVE_DIAGNOSTIC ' . json_encode($g20Effective) . PHP_EOL;
 
+$m06AdditionalGrants = [];
+$m06AdditionalGrants[] = $update($service, $ids['administrator'], 'POSITION', 6, $m06ReadKey, 'allow', 'Lectura M06 para puesto autorizado', $windowStart, $windowEnd);
+$m06AdditionalGrants[] = $update($service, $ids['administrator'], 'USER', $ids['approver'], $m06ReadKey, 'allow', 'Lectura M06 para Dirección', $windowStart, $windowEnd);
+$m06AdditionalGrants[] = $update($service, $ids['administrator'], 'POSITION', 6, $capabilities[2], 'allow', 'Autorizar conforme a responsabilidades M06', $windowStart, $windowEnd);
+$m06AdditionalGrants[] = $update($service, $ids['administrator'], 'POSITION', 6, $capabilities[3], 'allow', 'Rechazar conforme a responsabilidades M06', $windowStart, $windowEnd);
+$m06AdditionalGrants[] = $update($service, $ids['administrator'], 'POSITION', 6, $capabilities[4], 'allow', 'Revocar conforme a responsabilidades M06', $windowStart, $windowEnd);
+$m06AdditionalGrants[] = $update($service, $ids['administrator'], 'POSITION', 7, $m06ReadKey, 'allow', 'Consultar M06 para Asistente elegible', $windowStart, $windowEnd);
+$m06AdditionalGrants[] = $update($service, $ids['administrator'], 'POSITION', 7, $capabilities[0], 'allow', 'Crear M06 para Asistente elegible', $windowStart, $windowEnd);
+$m06AdditionalGrants[] = $update($service, $ids['administrator'], 'POSITION', 7, $capabilities[1], 'allow', 'Corregir M06 para Asistente elegible', $windowStart, $windowEnd);
+$assert(count(array_filter($m06AdditionalGrants, static fn(array $item): bool => !empty($item['ok']))) === 8,
+    'CONFIG-04D disposable administrator fixture grants role 6 lifecycle plus role 7 read/create/correct only through the existing audited grant service');
+
+$loginAs($ids['creator']);
+$m06Resolver = new ChecadorStationIncidenceResponsibilityResolver();
+$legacyResolve = $m06Resolver->resolve('RESOLVE', $localityId, 'PERMISSION');
+$legacyRole6Create = $m06Resolver->resolve('CREATE', $localityId, 'PERMISSION');
+$legacyRole6Correct = $m06Resolver->resolve('CORRECT', $localityId, 'PERMISSION');
+$legacyRole6Authorize = $m06Resolver->resolve('AUTHORIZE', $localityId, 'PERMISSION');
+$assert(($legacyResolve['decision'] ?? '') === 'ALLOW'
+    && ($legacyResolve['state'] ?? '') === 'LEGACY_NOT_MIGRATED'
+    && ($legacyResolve['path'] ?? '') === 'LEGACY'
+    && ($legacyResolve['legacy_reason'] ?? '') === 'authorized'
+    && ($legacyRole6Create['decision'] ?? '') === 'ALLOW'
+    && ($legacyRole6Correct['decision'] ?? '') === 'ALLOW'
+    && ($legacyRole6Authorize['decision'] ?? '') === 'ALLOW',
+    'CONFIG-04D production AUTH-02C fallback requires effective grant and scope for role-6 CREATE/CORRECT/AUTHORIZE and preserves V1.1 RESOLVE');
+$loginAs($ids['assistant']);
+$legacyRole7Create = $m06Resolver->resolve('CREATE', $localityId, 'PERMISSION');
+$legacyRole7Correct = $m06Resolver->resolve('CORRECT', $localityId, 'PERMISSION');
+$legacyRole7Authorize = $m06Resolver->resolve('AUTHORIZE', $localityId, 'PERMISSION');
+$assert(($legacyRole7Create['decision'] ?? '') === 'ALLOW'
+    && ($legacyRole7Correct['decision'] ?? '') === 'ALLOW'
+    && ($legacyRole7Authorize['decision'] ?? '') === 'DENY'
+    && ($legacyRole7Authorize['reason'] ?? '') === 'position_not_eligible_for_action',
+    'CONFIG-04D AUTH-02C fallback grants no lifecycle action to position 7 and remains bounded to its explicit station ACL');
+$loginAs($ids['approver']);
+$legacyDirectionCreate = $m06Resolver->resolve('CREATE', $localityId, 'PERMISSION');
+$legacyDirectionAuthorize = $m06Resolver->resolve('AUTHORIZE', $localityId, 'PERMISSION');
+$assert(($legacyDirectionCreate['decision'] ?? '') === 'DENY'
+    && ($legacyDirectionCreate['reason'] ?? '') === 'position_not_eligible_for_action'
+    && ($legacyDirectionAuthorize['decision'] ?? '') === 'ALLOW',
+    'CONFIG-04D AUTH-02C fallback keeps Dirección read/approval eligible while denying creation');
+
 // Add a dedicated, isolated station, policy and worker for the actual M06 write.
 $db->table('op_rh_personal')->insert([
     'id' => 880001, 'no_colaborador' => 880001, 'id_estacion' => 880001,
@@ -687,11 +884,11 @@ $db->table('op_rh_v2_attendance_policy_versions')->insert([
     'exit_priority_window_minutes' => 60, 'incidence_authorization_rules_json' => $m11Rules,
 ]);
 $rules = [
-    ['action' => 'CREATE', 'incidence_type' => '*', 'mode' => 'USER', 'position_ids' => [], 'user_ids' => [$ids['creator']]],
-    ['action' => 'REVISE', 'incidence_type' => '*', 'mode' => 'POSITION', 'position_ids' => [6], 'user_ids' => []],
-    ['action' => 'APPROVE', 'incidence_type' => '*', 'mode' => 'USER', 'position_ids' => [], 'user_ids' => [$ids['approver']]],
-    ['action' => 'REJECT', 'incidence_type' => '*', 'mode' => 'USER', 'position_ids' => [], 'user_ids' => [$ids['approver']]],
-    ['action' => 'REVOKE', 'incidence_type' => '*', 'mode' => 'USER', 'position_ids' => [], 'user_ids' => [$ids['approver']]],
+    ['action' => 'CREATE', 'incidence_type' => '*', 'mode' => 'POSITION', 'position_ids' => [6, 7], 'user_ids' => []],
+    ['action' => 'REVISE', 'incidence_type' => '*', 'mode' => 'POSITION', 'position_ids' => [6, 7], 'user_ids' => []],
+    ['action' => 'APPROVE', 'incidence_type' => '*', 'mode' => 'POSITION', 'position_ids' => [6, 13], 'user_ids' => []],
+    ['action' => 'REJECT', 'incidence_type' => '*', 'mode' => 'POSITION', 'position_ids' => [6, 13], 'user_ids' => []],
+    ['action' => 'REVOKE', 'incidence_type' => '*', 'mode' => 'POSITION', 'position_ids' => [6, 13], 'user_ids' => []],
 ];
 $publishAt = (new DateTimeImmutable('now', new DateTimeZone('UTC')))->modify('+5 seconds');
 $loginAs($ids['configurator']);
@@ -704,6 +901,8 @@ $assert(!empty($published['ok']) && (int) ($published['version'] ?? 0) === 1, 'G
 if (empty($published['ok'])) echo 'G20_PUBLISH_DIAGNOSTIC ' . json_encode($published, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . PHP_EOL;
 sleep(6);
 $loginAs($ids['creator']);
+$role6Read = ChecadorAccessService::authorizeIncidenceRead($localityId);
+$role6Lifecycle = ChecadorAccessService::authorizeLifecycle($localityId, 'authorize');
 $today = (new DateTimeImmutable('now', new DateTimeZone('America/Mexico_City')))->format('Y-m-d');
 $created = (new ChecadorAdministrativeIncidenceSqlService())->create(
     App\Models\Usuario::query()->findOrFail($ids['creator']), $localityId, 880001, 'PERMISSION', $today, $today,
@@ -719,6 +918,102 @@ $assert(!empty($created['ok']) && (int) ($createdIncidence['worker_id'] ?? 0) ==
     'G20 granted operator executes a real M06 incidence write with responsibility and policy provenance');
 if (empty($created['ok'])) echo 'G20_CREATE_DIAGNOSTIC ' . json_encode($created, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . PHP_EOL;
 
+$createdUuid = (string) ($createdIncidence['uuid_incidencia'] ?? '');
+$m06Service = new ChecadorAdministrativeIncidenceSqlService();
+$beforeSelfApproval = (int) $db->table('op_rh_v2_incidencias_revisiones')
+    ->where('id_incidencia_maestro', (int) ($createdIncidence['id'] ?? 0))->count();
+$selfApproval = $createdUuid === '' ? ['ok' => false, 'error' => 'fixture_uuid_missing'] : $m06Service->transition(
+    App\Models\Usuario::query()->findOrFail($ids['creator']), $localityId, $createdUuid,
+    'authorize', 1, null
+);
+$afterSelfApproval = (int) $db->table('op_rh_v2_incidencias_revisiones')
+    ->where('id_incidencia_maestro', (int) ($createdIncidence['id'] ?? 0))->count();
+$assert(!empty($role6Read['allowed']) && !empty($role6Lifecycle['allowed'])
+    && empty($selfApproval['ok']) && ($selfApproval['error'] ?? '') === 'invalid_lifecycle_transition'
+    && $beforeSelfApproval === 1 && $afterSelfApproval === 1,
+    'CONFIG-04D Encargado has effective review capability but cannot approve their own request and no revision is written');
+if (!empty($selfApproval['ok']) || $beforeSelfApproval !== $afterSelfApproval) {
+    echo 'CONFIG04D_SELF_APPROVAL_DIAGNOSTIC ' . json_encode($selfApproval, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . PHP_EOL;
+}
+
+$loginAs($ids['assistant']);
+$assistantRead = ChecadorAccessService::authorizeIncidenceRead($localityId);
+$assistantCreate = ChecadorAccessService::authorizeIncidenceCreate($localityId);
+$assistantCorrect = ChecadorAccessService::authorizeIncidenceRevision($localityId);
+$assistantApprove = ChecadorAccessService::authorizeLifecycle($localityId, 'authorize');
+$assistantResolverApproval = (new ChecadorStationIncidenceResponsibilityResolver())->resolve('AUTHORIZE', $localityId, 'PERMISSION');
+$assistantCreated = (new ChecadorAdministrativeIncidenceSqlService())->create(
+    App\Models\Usuario::query()->findOrFail($ids['assistant']), $localityId, 880001, 'PERMISSION', $today, $today,
+    'Solicitud creada por Asistente Administrativo', null, 'cfg02a-assistant-' . bin2hex(random_bytes(8))
+);
+$assistantIncidence = $assistantCreated['data']['incidence'] ?? [];
+$assistantUuid = (string) ($assistantIncidence['uuid_incidencia'] ?? '');
+$assistantCorrected = $assistantUuid === '' ? ['ok' => false, 'error' => 'fixture_uuid_missing'] : $m06Service->appendRevision(
+    App\Models\Usuario::query()->findOrFail($ids['assistant']), $localityId, $assistantUuid, 1,
+    'Corrección realizada por Asistente Administrativo'
+);
+$assistantAfterCorrection = $assistantCorrected['data']['incidence'] ?? [];
+$assistantRevisionTwo = $assistantAfterCorrection['revisions'][1] ?? [];
+$assert(!empty($assistantRead['allowed']) && !empty($assistantCreate['allowed']) && !empty($assistantCorrect['allowed'])
+    && ($assistantCreate['workplaces'][0]['id'] ?? 0) === $localityId
+    && !$assistantApprove['allowed'] && ($assistantApprove['reason'] ?? '') === 'direction_position_required'
+    && ($assistantResolverApproval['decision'] ?? '') === 'DENY'
+    && ($assistantResolverApproval['reason'] ?? '') === 'position_not_eligible_for_action'
+    && !empty($assistantCreated['ok']) && !empty($assistantCorrected['ok'])
+    && (int) ($assistantRevisionTwo['created_by_user_id'] ?? 0) === $ids['assistant']
+    && (int) ($assistantAfterCorrection['current_revision'] ?? 0) === 2,
+    'CONFIG-04D Asistente Administrativo has one-locality read/create/correct only; real M06 create/correction is traced and lifecycle approval is denied');
+if (empty($assistantCreated['ok']) || empty($assistantCorrected['ok'])) {
+    echo 'CONFIG04D_ASSISTANT_DIAGNOSTIC ' . json_encode([
+        'create' => $assistantCreated, 'correct' => $assistantCorrected,
+        'read' => $assistantRead, 'create_acl' => $assistantCreate, 'correct_acl' => $assistantCorrect,
+    ], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . PHP_EOL;
+}
+$assistantSelfApproval = $assistantUuid === '' ? ['ok' => false] : $m06Service->transition(
+    App\Models\Usuario::query()->findOrFail($ids['assistant']), $localityId, $assistantUuid,
+    'authorize', 2, null
+);
+$rowsAfterAssistantSelfApproval = (int) $db->table('op_rh_v2_incidencias_revisiones')
+    ->where('id_incidencia_maestro', (int) ($assistantAfterCorrection['id'] ?? 0))->count();
+$assert(empty($assistantSelfApproval['ok'])
+    && in_array(($assistantSelfApproval['error'] ?? ''), ['permission_denied', 'invalid_lifecycle_transition'], true)
+    && $rowsAfterAssistantSelfApproval === 2,
+    'CONFIG-04D Asistente cannot self-authorize an M06 request and negative lifecycle attempt creates no revision');
+
+$loginAs($ids['creator']);
+$encargadoAuthorized = $assistantUuid === '' ? ['ok' => false, 'error' => 'fixture_uuid_missing'] : $m06Service->transition(
+    App\Models\Usuario::query()->findOrFail($ids['creator']), $localityId, $assistantUuid,
+    'authorize', 2, null
+);
+$encargadoAuthorizationDetail = $assistantUuid === '' ? ['ok' => false] : $m06Service->detail(
+    App\Models\Usuario::query()->findOrFail($ids['creator']), $localityId, $assistantUuid
+);
+$encargadoLatestRevision = $encargadoAuthorizationDetail['data']['revisions'][2] ?? [];
+$assert(!empty($encargadoAuthorized['ok'])
+    && (string) ($encargadoAuthorizationDetail['data']['current_status'] ?? '') === 'ACTIVE'
+    && (int) ($encargadoLatestRevision['approved_by_user_id'] ?? 0) === $ids['creator']
+    && (int) ($encargadoLatestRevision['created_by_user_id'] ?? 0) === $ids['creator'],
+    'CONFIG-04D Encargado authorizes another user’s corrected request with actor and decision provenance');
+if (empty($encargadoAuthorized['ok'])) echo 'CONFIG04D_ENCARGADO_APPROVAL_DIAGNOSTIC ' . json_encode($encargadoAuthorized) . PHP_EOL;
+
+$loginAs($ids['approver']);
+$directionRead = ChecadorAccessService::authorizeIncidenceRead($localityId);
+$directionCreate = ChecadorAccessService::authorizeIncidenceCreate($localityId);
+$directionResolverCreate = (new ChecadorStationIncidenceResponsibilityResolver())->resolve('CREATE', $localityId, 'PERMISSION');
+$directionMastersBefore = (int) $db->table('op_rh_v2_incidencias_maestro')->count();
+$directionWriterCreate = $m06Service->create(
+    App\Models\Usuario::query()->findOrFail($ids['approver']), $localityId, 880001, 'PERMISSION', $today, $today,
+    'La Dirección no debe crear incidencias', null, 'cfg02a-direction-create-denied-' . bin2hex(random_bytes(8))
+);
+$directionMastersAfter = (int) $db->table('op_rh_v2_incidencias_maestro')->count();
+$assert(!empty($directionRead['allowed']) && empty($directionCreate['allowed'])
+    && ($directionCreate['reason'] ?? '') === 'incidence_create_role_denied'
+    && ($directionResolverCreate['decision'] ?? '') === 'DENY'
+    && ($directionResolverCreate['reason'] ?? '') === 'position_not_eligible_for_action'
+    && empty($directionWriterCreate['ok']) && ($directionWriterCreate['error'] ?? '') === 'permission_denied'
+    && $directionMastersBefore === $directionMastersAfter,
+    'CONFIG-04D Dirección may read M06 but an actual M06 create POST is denied by the resolver without a master write');
+
 $loginAs($ids['without_configure']);
 $beforeUnauthorizedPublish = (int) $db->table('op_rh_v2_m06_responsibility_versions')->where('id_localidad', $localityId)->count();
 $unauthorizedPublish = $publisher->publish(
@@ -729,9 +1024,90 @@ $afterUnauthorizedPublish = (int) $db->table('op_rh_v2_m06_responsibility_versio
 $assert(empty($unauthorizedPublish['ok']) && $beforeUnauthorizedPublish === 1 && $afterUnauthorizedPublish === 1,
     'G21 actor without effective configure capability cannot publish and produces no version write');
 
-$grant25RowAfter = $db->table('op_rh_v2_permission_grants')->where('id', 25)->first();
-$grant25After = $grant25RowAfter === null ? null : hash('sha256', json_encode((array) $grant25RowAfter, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
-$assert($grant25After !== null && hash_equals((string) $grant25Before, $grant25After), 'G18 grant ID 25 remains byte-for-byte unchanged from the isolated baseline');
+$g18ProtectedRowAfter = $db->table('op_rh_v2_permission_grants')->where($g18ProtectedIdentity)->first();
+$g18ProtectedAfter = $g18ProtectedRowAfter === null
+    ? null
+    : hash('sha256', json_encode((array) $g18ProtectedRowAfter, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+$assert($g18ProtectedAfter !== null && hash_equals((string) $g18ProtectedBefore, $g18ProtectedAfter),
+    'G18 pre-existing AUTH grant remains byte-for-byte unchanged when read back by its natural key');
+
+$loginAs($ids['systems_admin']);
+$systemsAccess = $service->actorAccess($ids['systems_admin'], ChecadorPermissionGrantAdminService::CONTEXT_SYSTEMS);
+$systemsOperationalAccess = $service->actorAccess($ids['systems_admin']);
+$systemsScopeIds = array_values(array_unique(array_map(static fn(array $item): int => (int) $item['id'], $systemsAccess['workplaces'] ?? [])));
+sort($systemsScopeIds);
+$expectedSystemsScopeIds = [1, 2, $localityId];
+sort($expectedSystemsScopeIds);
+$assert(!empty($systemsAccess['can_read']) && !empty($systemsAccess['can_write'])
+    && empty($systemsOperationalAccess['can_read']) && $systemsScopeIds === $expectedSystemsScopeIds,
+    'Systems explicit module ACL grants complete configured locality scope without operational RH/ACL access');
+$loginAs($ids['without_configure']);
+$systemsNoGrantAccess = $service->actorAccess($ids['without_configure'], ChecadorPermissionGrantAdminService::CONTEXT_SYSTEMS);
+$assert(empty($systemsNoGrantAccess['can_read']) && empty($systemsNoGrantAccess['show_entry']),
+    'Systems capability surface is denied and hidden when no explicit module grant exists');
+$loginAs($ids['systems_read_only']);
+$systemsReadOnly = $service->actorAccess($ids['systems_read_only'], ChecadorPermissionGrantAdminService::CONTEXT_SYSTEMS);
+$assert(!empty($systemsReadOnly['can_read']) && empty($systemsReadOnly['can_write']),
+    'Systems individual ACL override can restrict inherited administrative access to read-only');
+$loginAs($ids['systems_admin']);
+$systemsTarget = $service->userPanel(
+    $ids['systems_admin'], $ids['grant_user'], ChecadorPermissionGrantAdminService::CONTEXT_SYSTEMS
+);
+$systemsInitialAuditCount = (int) $db->table('op_rh_v2_m11_configuration_audit')
+    ->where('entity_type', 'CHECADOR_PERMISSION')->count();
+$systemsGrant = $update(
+    $service, $ids['systems_admin'], 'USER', $ids['grant_user'], 'checador-v2-dispositivos.leer',
+    'allow', 'Consulta de lector por Sistemas', '', null, 'temporary', ChecadorPermissionGrantAdminService::CONTEXT_SYSTEMS
+);
+$systemsGrantRow = $db->table('op_rh_v2_permission_grants')->where('permission_key', 'checador-v2-dispositivos.leer')
+    ->where('principal_type', 'USER')->where('principal_id', $ids['grant_user'])->first();
+$systemsHistory = $service->auditHistory(
+    $ids['systems_admin'], 'USER', $ids['grant_user'], ChecadorPermissionGrantAdminService::CONTEXT_SYSTEMS
+);
+$systemsAuditEvent = $systemsHistory['items'][0] ?? [];
+$assert(!empty($systemsTarget['visible']) && !empty($systemsTarget['can_write'])
+    && !empty($systemsGrant['ok']) && $systemsGrantRow !== null
+    && (int) $systemsGrantRow->updated_by_user_id === $ids['systems_admin']
+    && (int) $db->table('op_rh_v2_m11_configuration_audit')->where('entity_type', 'CHECADOR_PERMISSION')->count() === $systemsInitialAuditCount + 1
+    && (int) ($systemsAuditEvent['actor_id'] ?? 0) === $ids['systems_admin'],
+    'Systems uses existing grant persistence and append-only audit while recording the authenticated actor');
+$systemsSelfUser = $service->update(
+    $ids['systems_admin'], 'USER', $ids['systems_admin'], 'checador.admin_pin.emitir', 'allow',
+    'Intento de autoasignación en Sistemas', str_repeat('0', 64), null, null, null,
+    ChecadorPermissionGrantAdminService::CONTEXT_SYSTEMS
+);
+$systemsSelfPosition = $service->update(
+    $ids['systems_admin'], 'POSITION', 25, 'checador.admin_pin.emitir', 'allow',
+    'Intento de autoasignación indirecta en Sistemas', str_repeat('0', 64), null, null, null,
+    ChecadorPermissionGrantAdminService::CONTEXT_SYSTEMS
+);
+$assert(($systemsSelfUser['code'] ?? '') === 'principal_out_of_scope'
+    && ($systemsSelfPosition['code'] ?? '') === 'principal_out_of_scope'
+    && !(bool) $db->table('op_rh_v2_permission_grants')->where('principal_type', 'USER')->where('principal_id', $ids['systems_admin'])->exists()
+    && !(bool) $db->table('op_rh_v2_permission_grants')->where('principal_type', 'POSITION')->where('principal_id', 25)->exists(),
+    'Systems direct and position-mediated self-escalation attempts are rejected without grant writes');
+$assert(!(bool) $db->table('op_rh_v2_permission_grants')->where('principal_type', 'USER')->where('principal_id', $ids['systems_admin'])
+    ->whereIn('permission_key', $capabilities)->exists()
+    && !(bool) $db->table('op_rh_v2_permission_grants')->where('principal_type', 'POSITION')->where('principal_id', 25)
+        ->whereIn('permission_key', $capabilities)->exists(),
+    'Systems administration permission never creates or implies operational incidence permissions');
+$systemsCsrfAuditBefore = (int) $db->table('op_rh_v2_m11_configuration_audit')->where('entity_type', 'CHECADOR_PERMISSION')->count();
+$systemsCsrfGrantBefore = $db->table('op_rh_v2_permission_grants')->where('permission_key', 'checador-v2-dispositivos.leer')
+    ->where('principal_type', 'USER')->where('principal_id', $ids['grant_user'])->first();
+$_POST = ['_csrf_token' => 'invalid', 'permission_key' => 'checador-v2-dispositivos.leer', 'decision' => 'deny', 'reason' => 'CSRF inválido en Sistemas'];
+http_response_code(200);
+ob_start();
+(new ChecadorController())->updateSystemsUserCapabilityGrant((string) $ids['grant_user']);
+ob_end_clean();
+$systemsCsrfStatus = http_response_code();
+$_POST = [];
+$systemsCsrfGrantAfter = $db->table('op_rh_v2_permission_grants')->where('permission_key', 'checador-v2-dispositivos.leer')
+    ->where('principal_type', 'USER')->where('principal_id', $ids['grant_user'])->first();
+$assert($systemsCsrfStatus === 403
+    && (int) $db->table('op_rh_v2_m11_configuration_audit')->where('entity_type', 'CHECADOR_PERMISSION')->count() === $systemsCsrfAuditBefore
+    && json_encode((array) $systemsCsrfGrantAfter, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)
+        === json_encode((array) $systemsCsrfGrantBefore, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
+    'Systems real controller rejects invalid CSRF before grant or audit writes');
 
 echo 'RUNTIME PHP=' . $phpVersion . ' MARIADB=' . $version . ' LOCALITY=' . $localityId . PHP_EOL;
 echo 'SUMMARY ' . ($asserts - count($failures)) . ' PASS / ' . count($failures) . ' FAIL (disposable MariaDB only)' . PHP_EOL;

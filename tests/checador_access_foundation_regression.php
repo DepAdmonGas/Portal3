@@ -7,6 +7,7 @@ require_once __DIR__ . '/../vendor/autoload.php';
 use App\Core\Auth;
 use App\Core\Session;
 use App\Services\ChecadorAccessService;
+use App\Services\ChecadorV2PermissionService;
 use App\Services\ModuleStationService;
 use App\Services\ModuloDptoOperativoService;
 use Illuminate\Database\Capsule\Manager as Capsule;
@@ -441,26 +442,54 @@ $assert(array_column(ChecadorAccessService::authorize()['station_workplaces'], '
     && !ChecadorAccessService::authorizeScheduling(2, 'leer')['allowed'],
     'M03 direct Autolavado authorization works independently of Palo Solo and does not widen the selector ACL');
 
-// M06 uses the existing institutional Checador capability and canonical scope;
-// no physical M06 module or per-user/per-position ACL rows are required.
+// SQLite does not emulate the required MariaDB DATETIME(6) grant schema. M06
+// capability checks therefore remain fail-closed here; eligibility is tested
+// as a pure role matrix and positive grant flows run in the isolated MariaDB suite.
+$incidenceEligibility = new ReflectionMethod(ChecadorAccessService::class, 'incidencePositionAllows');
+$incidenceEligibility->setAccessible(true);
+$eligibilityCases = [
+    [6, ChecadorV2PermissionService::INCIDENCE_READ, true], [7, ChecadorV2PermissionService::INCIDENCE_READ, true],
+    [13, ChecadorV2PermissionService::INCIDENCE_READ, true], [6, ChecadorV2PermissionService::INCIDENCE_CREATE, true],
+    [7, ChecadorV2PermissionService::INCIDENCE_CREATE, true], [13, ChecadorV2PermissionService::INCIDENCE_CREATE, false],
+    [6, ChecadorV2PermissionService::INCIDENCE_REVISE, true], [7, ChecadorV2PermissionService::INCIDENCE_REVISE, true],
+    [13, ChecadorV2PermissionService::INCIDENCE_REVISE, false],
+];
+$eligibilityPass = true;
+foreach ($eligibilityCases as [$position, $permission, $expected]) {
+    if ($incidenceEligibility->invoke(null, $position, $permission) !== $expected) { $eligibilityPass = false; break; }
+}
+$actionEligibilityCases = [
+    [6, 'CREATE', true], [7, 'CREATE', true], [13, 'CREATE', false],
+    [6, 'CORRECT', true], [7, 'REVISE', true], [13, 'CORRECT', false],
+    [6, 'RESOLVE', true], [7, 'RESOLVE', false],
+    [6, 'AUTHORIZE', true], [7, 'AUTHORIZE', false], [13, 'AUTHORIZE', true],
+    [6, 'REJECT', true], [7, 'REJECT', false], [13, 'REJECT', true],
+    [6, 'REVOKE', true], [7, 'REVOKE', false], [13, 'REVOKE', true],
+];
+$actionEligibilityPass = true;
+foreach ($actionEligibilityCases as [$position, $action, $expected]) {
+    if (ChecadorAccessService::incidenceActionPositionEligible($position, $action) !== $expected) {
+        $actionEligibilityPass = false;
+        break;
+    }
+}
+$assert($eligibilityPass && $actionEligibilityPass, 'M06 eligibility matrix restricts actions to posts 6, 7, and 13; legacy RESOLVE remains Encargado-only');
+
 $login(1300);
 $directionRead = ChecadorAccessService::authorizeIncidenceRead(201);
 $directionCreate = ChecadorAccessService::authorizeIncidenceCreate(201);
-$assert($directionRead['allowed'] && array_column($directionRead['workplaces'], 'id') === [201],
-    'M06 Dirección reads its Checador-authorized locality without a physical M06 ACL row');
-$assert(!$directionCreate['allowed'] && $directionCreate['reason'] === 'incidence_create_role_denied',
-    'M06 Dirección remains read-only without a physical M06 ACL row');
+$assert(!$directionRead['allowed'] && $directionRead['reason'] === 'effective_capability_denied'
+    && !$directionCreate['allowed'],
+    'M06 SQLite fixture without effective time-valid grants fails closed for Dirección');
 
 $login(600);
 $encargadoRead = ChecadorAccessService::authorizeIncidenceRead(201);
 $encargadoRevision = ChecadorAccessService::authorizeIncidenceRevision(201);
 $createAllowed = ChecadorAccessService::authorizeIncidenceCreate(201);
-$assert($createAllowed['allowed']
-    && ($createAllowed['capability'] ?? '') === 'M06_CREATE'
-    && $encargadoRead['allowed'] && $encargadoRevision['allowed']
-    && array_column($createAllowed['workplaces'], 'id') === [201]
+$assert(!$createAllowed['allowed'] && !$encargadoRead['allowed'] && !$encargadoRevision['allowed']
+    && $createAllowed['reason'] === 'effective_capability_denied'
     && !\App\Models\ModuloDptoOperativo::query()->where('clave', ChecadorAccessService::INCIDENCE_MODULE_KEY)->exists(),
-    'M06 Encargado reads, creates and revises within canonical scope without a physical M06 module or ACL row');
+    'M06 SQLite fixture without MariaDB DATETIME(6) grant verification fails closed for Encargado');
 $foreignLocality = ChecadorAccessService::authorizeIncidenceCreate(204);
 $assert(!$foreignLocality['allowed'] && $foreignLocality['reason'] === 'requested_station_out_of_scope',
     'M06 Encargado cannot create for a locality outside the institutional Checador scope');
@@ -474,17 +503,17 @@ $resolutionDenied = ChecadorAccessService::authorizeLifecycle(201, 'resolve');
 $approvalDenied = ChecadorAccessService::authorizeLifecycle(201, 'authorize');
 $evaluationDenied = ChecadorAccessService::authorizeEvaluation(201);
 $faltaDenied = ChecadorAccessService::authorizeFalta(201);
-$assert($resolutionDenied['allowed'] && !$approvalDenied['allowed']
+$assert(!$resolutionDenied['allowed'] && !$approvalDenied['allowed']
     && !$evaluationDenied['allowed'] && !$faltaDenied['allowed'],
-    'M06 Encargado may resolve for review while final approval, evaluations and FALTA remain separately denied');
+    'M06 legacy actions fail closed without verified effective grants; evaluations and FALTA remain separate');
 $login(1300);
 $directionResolve = ChecadorAccessService::authorizeLifecycle(201, 'resolve');
 $directionAuthorize = ChecadorAccessService::authorizeLifecycle(201, 'authorize');
 $directionReject = ChecadorAccessService::authorizeLifecycle(201, 'reject');
 $directionRevoke = ChecadorAccessService::authorizeLifecycle(201, 'revoke');
-$assert(!$directionResolve['allowed'] && $directionAuthorize['allowed']
-    && $directionReject['allowed'] && $directionRevoke['allowed'],
-    'M06 Dirección may authorize, reject and revoke but cannot resolve for review');
+$assert(!$directionResolve['allowed'] && !$directionAuthorize['allowed']
+    && !$directionReject['allowed'] && !$directionRevoke['allowed'],
+    'M06 lifecycle actions fail closed without verified effective grants in the SQLite fixture');
 
 $controllerSource = file_get_contents(__DIR__ . '/../app/Controllers/ChecadorController.php') ?: '';
 $diagnosticStart = strpos($controllerSource, 'private static function logM06IncidenceAccessDenial(');
