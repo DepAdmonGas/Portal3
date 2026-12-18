@@ -45,7 +45,7 @@ class LoginController
             'recoveryCompleted' => $recoveryCompleted,
             'loginWait' => $this->loginWait(),
             'scripts' => [
-                '/js/login/actions-login.init.js?v=3.4.0',
+                '/js/login/actions-login.init.js?v=3.4.1',
             ]
         ];
 
@@ -111,11 +111,15 @@ class LoginController
                 return;
             }
 
-            JsonResponse::error(
-                '¡Usuario o contraseña Incorrectos!',
-                400,
-                ['next_request_after' => $nextRequest]
-            );
+            // Las credenciales incorrectas son un resultado esperado del
+            // formulario. Responder con 200 permite mostrar el aviso en la
+            // página sin registrarlo como error HTTP en la consola.
+            JsonResponse::custom([
+                'success' => false,
+                'type' => JsonResponse::TYPE_ERROR,
+                'message' => '¡Usuario o contraseña Incorrectos!',
+                'next_request_after' => $nextRequest,
+            ]);
         } catch (Throwable $e) {
 
             Logger::critical($e);

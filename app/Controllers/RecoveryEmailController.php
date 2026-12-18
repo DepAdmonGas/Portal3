@@ -37,7 +37,15 @@ final class RecoveryEmailController
             Session::set(self::PENDING, $pending);
             JsonResponse::success('Revisa tu correo e ingresa el código de verificación.', ['next_request_after' => $nextRequest]);
         } catch (DomainException $exception) {
-            JsonResponse::error($exception->getMessage(), 422);
+            // La operación contiene validaciones esperadas (por ejemplo,
+            // contraseña incorrecta o correo no disponible). Se devuelve como
+            // resultado de la petición para que la interfaz lo muestre sin
+            // generar un error HTTP en la consola del navegador.
+            JsonResponse::custom([
+                'success' => false,
+                'type' => JsonResponse::TYPE_VALIDATION,
+                'message' => $exception->getMessage(),
+            ]);
         } catch (Throwable) {
             Logger::error('No se pudo iniciar la verificación del correo de recuperación.');
             JsonResponse::serverError('No fue posible enviar el código de verificación.');

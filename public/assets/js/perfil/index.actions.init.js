@@ -1,6 +1,6 @@
 document.addEventListener('alpine:init', () => {
 
-    Alpine.data('twoFactorSettings', (activo) => ({
+    Alpine.data('twoFactorSettings', (activo, requierePasswordInicial = false) => ({
         activo,
         configuracion: null,
         password: '',
@@ -11,7 +11,8 @@ document.addEventListener('alpine:init', () => {
         ocupado: false,
         renovando: false,
         completa: false,
-        requierePassword: false,
+        requierePasswordInicial,
+        requierePassword: !activo && requierePasswordInicial,
         metodosRevocacion: [],
         canalRevocacion: '',
         codigoEnviado: false,
@@ -29,7 +30,12 @@ document.addEventListener('alpine:init', () => {
 
         init() {
             this.$refs.twoFactorModal?.addEventListener('shown.bs.modal', () => {
-                if (!this.activo && this.configuracion) this.$refs.setupCode?.focus();
+                if (!this.activo && this.requierePassword) this.$refs.setupPassword?.focus();
+                else if (!this.activo && this.configuracion) this.$refs.setupCode?.focus();
+            });
+            this.$refs.twoFactorModal?.addEventListener('hide.bs.modal', (event) => {
+                const modal = event.currentTarget;
+                if (modal.contains(document.activeElement)) document.activeElement.blur();
             });
             this.$refs.twoFactorModal?.addEventListener('hidden.bs.modal', () => {
                 this.configuracion = null;
@@ -37,10 +43,11 @@ document.addEventListener('alpine:init', () => {
                 this.erroresCampos = {};
                 this.respaldo = [];
                 this.completa = false;
-                this.requierePassword = false;
+                this.requierePassword = !this.activo && this.requierePasswordInicial;
                 this.metodosRevocacion = [];
                 this.canalRevocacion = '';
                 this.codigoEnviado = false;
+                this.$nextTick(() => this.$refs.twoFactorTrigger?.focus());
             });
         },
 
@@ -50,6 +57,8 @@ document.addEventListener('alpine:init', () => {
             bootstrap.Modal.getOrCreateInstance(this.$refs.twoFactorModal, { backdrop: 'static', keyboard: false }).show();
             if (this.activo) {
                 await this.cargarRevocacion();
+            } else if (this.requierePassword) {
+                this.$nextTick(() => this.$refs.setupPassword?.focus());
             } else if (!this.configuracion) {
                 await this.preparar();
             }
@@ -124,12 +133,6 @@ document.addEventListener('alpine:init', () => {
             this.erroresCampos = {};
             try {
                 const { data } = await axios.post('/perfil/2fa/preparar', { password_actual: password, renovar });
-                this.esperaClave.iniciar(data.next_request_after);
-                this.configuracion = data;
-                this.requierePassword = false;
-                this.$nextTick(() => this.$refs.setupCode?.focus());
-            } catch (error) {
-                const data = error.response?.data;
                 if (data?.requiere_password) {
                     this.configuracion = null;
                     this.requierePassword = true;
@@ -138,7 +141,17 @@ document.addEventListener('alpine:init', () => {
                         this.mostrarError(data.message || 'La contraseña actual es incorrecta.');
                     }
                     this.$nextTick(() => this.$refs.setupPassword?.focus());
-                } else if (!(error.response?.status === 429 && this.esperaClave.iniciar(data?.retry_after) && this.configuracion)) {
+                    return;
+                }
+
+                this.esperaClave.iniciar(data.next_request_after);
+                this.configuracion = data;
+                this.requierePasswordInicial = false;
+                this.requierePassword = false;
+                this.$nextTick(() => this.$refs.setupCode?.focus());
+            } catch (error) {
+                const data = error.response?.data;
+                if (!(error.response?.status === 429 && this.esperaClave.iniciar(data?.retry_after) && this.configuracion)) {
                     this.mostrarError(data?.message || 'No se pudo preparar la configuración.');
                 }
             } finally {
@@ -356,6 +369,17 @@ document.addEventListener('alpine:init', () => {
             try {
                 const { data } = await axios.post('/perfil/correo-recuperacion/' + accion,
                     accion === 'verificar' ? { codigo: this.codigo } : datos);
+                if (data?.success === false) {
+                    this.mensaje = '';
+                    this.error = data.message || 'No fue posible completar la operación. Inténtalo de nuevo.';
+                    const aviso = document.createElement('span');
+                    aviso.textContent = this.error;
+                    Notify.error(aviso.innerHTML);
+                    this.$nextTick(() => {
+                        if (accion === 'enviar') this.$refs.recoveryEmailPassword?.focus();
+                    });
+                    return;
+                }
                 if (accion === 'enviar') {
                     this.esperaEnvio.iniciar(data.next_request_after);
                     this.mensaje = data.message;

@@ -86,6 +86,11 @@
                     </div>
                     <label class="form-label" for="nombreNuevoTema"><span class="text-danger">*</span> Nombre del tema:</label>
                     <input id="nombreNuevoTema" class="form-control" x-model="nuevoTema.titulo" :class="{ 'is-invalid': errores.includes('titulo') }" @input="limpiarError('titulo')" required>
+                    <div class="mt-3">
+                        <label class="form-label" for="archivoNuevoTema">Curso en PDF:</label>
+                        <input id="archivoNuevoTema" type="file" class="form-control" accept="application/pdf,.pdf" @change="nuevoTema.archivo = $event.target.files?.[0] || null">
+                        <div class="form-text">Archivo PDF de hasta 10 MB. Opcional.</div>
+                    </div>
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn bg-danger-subtle text-danger" data-bs-dismiss="modal" :disabled="guardando"><i class="ti ti-x"></i> Cancelar</button>
@@ -118,6 +123,16 @@
                         <option value="SASISOPA">SASISOPA</option>
                         <option value="SGM">SGM</option>
                     </select>
+                    <div class="mt-3">
+                        <label class="form-label" for="archivoEditarTema">Curso en PDF:</label>
+                        <input id="archivoEditarTema" type="file" class="form-control" accept="application/pdf,.pdf" @change="edicion.archivoNuevo = $event.target.files?.[0] || null">
+                        <div class="form-text">Archivo PDF de hasta 10 MB. Si eliges uno, reemplazará el actual.</div>
+                        <div class="form-text mt-2" x-show="edicion.archivo">
+                            Archivo actual:
+                            <a x-show="edicion.archivoDisponible" :href="edicion.archivoUrl" target="_blank" rel="noopener" x-text="edicion.archivo"></a>
+                            <span x-show="!edicion.archivoDisponible" class="text-muted"><i class="ti ti-file-off fs-6 text-muted" aria-hidden="true"></i> No disponible</span>
+                        </div>
+                    </div>
                 </div>
                 <div class="modal-footer">
                     <button type="button" class="btn bg-danger-subtle text-danger" data-bs-dismiss="modal" :disabled="guardando"><i class="ti ti-x"></i> Cancelar</button>

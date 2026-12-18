@@ -208,25 +208,32 @@ document.addEventListener('alpine:init', () => {
         },
         periodoBuscado: '',
 
+        crearModalSiExiste(id) {
+            const elemento = document.getElementById(id);
+            return elemento ? bootstrap.Modal.getOrCreateInstance(elemento) : null;
+        },
+
         init() {
              const currentYear = new Date().getFullYear();
 
-            this.obtenerProtocolos();
             window.preparacionEmergencias = this;
-
-            this.protocoloModal = new bootstrap.Modal(document.getElementById('modalProtocolo'));
-            this.modalTelefonos = new bootstrap.Modal(document.getElementById('modalTelefonosEmergencia'));
-            this.anexoModal = new bootstrap.Modal(document.getElementById('modalAnexos'));
-            this.programaModal = new bootstrap.Modal(document.getElementById('modalPrograma'));
-            this.personalModal = new bootstrap.Modal(document.getElementById('modalPersonal')); 
-            this.resumenModal = new bootstrap.Modal(document.getElementById('modalResumen'));
-            this.evaluacionModal = new bootstrap.Modal(document.getElementById('modalEvaluacion'));     
-             this.modalBuscar = new bootstrap.Modal(document.getElementById('ModalBuscar'));
+            this.protocoloModal = this.crearModalSiExiste('modalProtocolo');
+            this.modalTelefonos = this.crearModalSiExiste('modalTelefonosEmergencia');
+            this.anexoModal = this.crearModalSiExiste('modalAnexos');
+            this.programaModal = this.crearModalSiExiste('modalPrograma');
+            this.personalModal = this.crearModalSiExiste('modalPersonal');
+            this.resumenModal = this.crearModalSiExiste('modalResumen');
+            this.evaluacionModal = this.crearModalSiExiste('modalEvaluacion');
+            this.modalBuscar = this.crearModalSiExiste('ModalBuscar');
             
              this.pdfUrl = '/sasisopa/preparacion-emergencias/simulacro/pdf';
 
             for(let i = 2020; i <= currentYear; i++){
                 this.years.push(i);
+            }
+
+            if (this.protocoloModal) {
+                this.obtenerProtocolos();
             }
 
         },
@@ -235,6 +242,8 @@ document.addEventListener('alpine:init', () => {
 
     async obtenerProtocolos()
     {
+        if (!this.protocoloModal) return;
+
         try {
 
             const response = await axios.get(
@@ -262,6 +271,8 @@ document.addEventListener('alpine:init', () => {
 
     nuevoProtocolo()
     {
+        if (!this.protocoloModal) return;
+
         this.limpiarProtocolo();
         this.modoProtocolo = 'create';
 
@@ -334,6 +345,8 @@ document.addEventListener('alpine:init', () => {
 
     editarProtocolo(item)
     {
+        if (!this.protocoloModal) return;
+
         this.modoProtocolo = 'edit';
 
         this.editIdProtocolo = item.id;
@@ -404,7 +417,7 @@ document.addEventListener('alpine:init', () => {
             if (res && res.success) {
 
             await this.obtenerProtocolos();
-            this.protocoloModal.hide();
+            this.protocoloModal?.hide();
             this.limpiarProtocolo();
 
             }
@@ -436,6 +449,8 @@ document.addEventListener('alpine:init', () => {
 
     async abrirAnexos(idProtocolo)
     {
+        if (!this.anexoModal) return;
+
         this.limpiarAnexo();
         this.protocoloAnexoId = idProtocolo;
 
@@ -600,9 +615,11 @@ document.addEventListener('alpine:init', () => {
         //---- Telefonos de emergencia
         async abrirModalTelefonos() {
 
+            if (!this.modalTelefonos) return;
+
             await this.obtenerTelefonos();
 
-            this.modalTelefonos.show();
+            this.modalTelefonos?.show();
 
         },
 
@@ -753,6 +770,8 @@ document.addEventListener('alpine:init', () => {
 
     nuevoPrograma()
     {
+        if (!this.programaModal) return;
+
         this.modoPrograma = 'create';
 
         this.limpiarPrograma();
@@ -805,6 +824,8 @@ document.addEventListener('alpine:init', () => {
 
     editarPrograma(item)
     {
+        if (!this.programaModal) return;
+
         this.limpiarPrograma();
 
         this.modoPrograma = 'edit';
@@ -874,7 +895,7 @@ document.addEventListener('alpine:init', () => {
             return;
         }
 
-        this.programaModal.hide();
+        this.programaModal?.hide();
 
     },
 
@@ -893,6 +914,8 @@ document.addEventListener('alpine:init', () => {
 
     async abrirPersonal(idPrograma)
     {
+        if (!this.personalModal) return;
+
         this.idProgramaPersonal =
             idPrograma;
 
@@ -1059,6 +1082,8 @@ document.addEventListener('alpine:init', () => {
 
     async abrirResumen(idPrograma)
     {
+        if (!this.resumenModal) return;
+
         this.idProgramaResumen =
             idPrograma;
 
@@ -1152,11 +1177,13 @@ document.addEventListener('alpine:init', () => {
             return;
         }
 
-        this.resumenModal.hide();
+        this.resumenModal?.hide();
     },
 
     abrirEvaluacion(idPrograma)
     {
+        if (!this.evaluacionModal) return;
+
         this.idProgramaEvaluacion =
             idPrograma;
 
@@ -1245,7 +1272,7 @@ document.addEventListener('alpine:init', () => {
                 return;
             }
 
-            this.evaluacionModal.hide();
+            this.evaluacionModal?.hide();
 
             this.evaluacion.archivo =
                 null;
@@ -1269,7 +1296,7 @@ document.addEventListener('alpine:init', () => {
     },
 
     openBuscarModal(){
-        this.modalBuscar.show();
+        this.modalBuscar?.show();
     },
 
     validateBuscar() {
@@ -1285,6 +1312,8 @@ document.addEventListener('alpine:init', () => {
     },
 
      async buscar(){
+
+        if (!this.modalBuscar) return;
 
         if (!this.validateBuscar()) {
             this.notify('error', 'Completa todos los campos obligatorios');
@@ -1305,9 +1334,7 @@ document.addEventListener('alpine:init', () => {
             .url(url)
             .load();
 
-            bootstrap.Modal
-            .getInstance(document.getElementById('ModalBuscar'))
-            .hide();
+            this.modalBuscar?.hide();
 
             this.pdfUrl = '/sasisopa/preparacion-emergencias/simulacro/pdf?year=' + this.filtro.year + '&mes=' + this.filtro.mes;
 

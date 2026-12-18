@@ -209,13 +209,25 @@ class RecibosNominaController extends BaseController
                 JsonResponse::forbidden('No tienes permiso para consultar la información');
             }
 
+            $periodo = (int)Request::input('periodo', 0);
+
+            // DataTables solicita la tabla al inicializar, antes de que el
+            // selector termine de resolver localidad y periodo. Esa consulta
+            // incompleta no debe validar un contexto anterior de sesión ni
+            // responder 403; no contiene una petición de datos todavía.
+            if ($periodo <= 0) {
+                return JsonResponse::success('Sin estación o periodo', [
+                    'data'    => [],
+                    'resumen' => null
+                ]);
+            }
+
             $idEstacion = self::resolverLocalidad(
                 (int)Request::input('id_estacion', 0),
                 $permisos
             );
-            $periodo = (int)Request::input('periodo', 0);
 
-            if (!$idEstacion || !$periodo) {
+            if (!$idEstacion) {
                 return JsonResponse::success('Sin estación o periodo', [
                     'data'    => [],
                     'resumen' => null

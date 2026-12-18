@@ -39,10 +39,22 @@ document.addEventListener('alpine:init', () => {
 
     init() {
 
-        this.modalAgregar = new bootstrap.Modal(document.getElementById('modalAgregar'));
-        this.modal024 = new bootstrap.Modal(document.getElementById('modal024'));
-        this.modal025 = new bootstrap.Modal(document.getElementById('modal025'));
-        this.modalAnexos = new bootstrap.Modal(document.getElementById('modalAnexos'));
+        const modalAgregarEl = document.getElementById('modalAgregar');
+        const modal024El = document.getElementById('modal024');
+        const modal025El = document.getElementById('modal025');
+        const modalAnexosEl = document.getElementById('modalAnexos');
+        this.modalAgregar = modalAgregarEl
+            ? bootstrap.Modal.getOrCreateInstance(modalAgregarEl)
+            : null;
+        this.modal024 = modal024El
+            ? bootstrap.Modal.getOrCreateInstance(modal024El)
+            : null;
+        this.modal025 = modal025El
+            ? bootstrap.Modal.getOrCreateInstance(modal025El)
+            : null;
+        this.modalAnexos = modalAnexosEl
+            ? bootstrap.Modal.getOrCreateInstance(modalAnexosEl)
+            : null;
 
         window.auditoriasInterna = this;
 
@@ -57,6 +69,7 @@ document.addEventListener('alpine:init', () => {
     },
 
     abrirModalAgregar() {
+        if (!this.modalAgregar) return;
         this.auditor = '';
         this.modalAgregar.show();
     },
@@ -104,7 +117,7 @@ document.addEventListener('alpine:init', () => {
 
         if (res && res.success) {
 
-            this.modalAgregar.hide();
+            this.modalAgregar?.hide();
 
             this.auditor = '';
 
@@ -137,6 +150,7 @@ document.addEventListener('alpine:init', () => {
     //-------------------------------------
 
     subir024(id) {
+    if (!this.modal024) return;
     this.auditoriaSeleccionada = id;
     this.archivo024 = null;
     this.errors.archivo024 = false;
@@ -175,7 +189,7 @@ document.addEventListener('alpine:init', () => {
 
     if (res.success) {
 
-        this.modal024.hide();
+        this.modal024?.hide();
 
         await this.listar();
     }
@@ -184,6 +198,7 @@ document.addEventListener('alpine:init', () => {
     //-------------------------------------
 
     subir025(id) {
+    if (!this.modal025) return;
     this.hallazgoSeleccionada = id;
     this.archivo025 = null;
     this.errors.archivo025 = false;
@@ -222,7 +237,7 @@ document.addEventListener('alpine:init', () => {
 
     if (res.success) {
 
-        this.modal025.hide();
+        this.modal025?.hide();
 
         await this.listar();
     }
@@ -231,6 +246,7 @@ document.addEventListener('alpine:init', () => {
     //-------------------------------------
 
     abrirAnexos(id, formato) {
+    if (!this.modalAnexos) return;
     this.anexoAuditoriaId = id;
     this.anexoFormato = formato;
 

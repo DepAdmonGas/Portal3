@@ -52,7 +52,14 @@ final class TwoFactorController extends BaseController
                     $message = is_string($password) && $password !== ''
                         ? 'La contraseña actual es incorrecta.'
                         : 'Confirma tu contraseña actual antes de vincular la aplicación.';
-                    JsonResponse::error($message, 422, ['requiere_password' => true]);
+                    // Es una validación esperada del flujo: devolver 200 evita que
+                    // el navegador la registre como error HTTP en la consola.
+                    JsonResponse::custom([
+                        'success' => false,
+                        'type' => JsonResponse::TYPE_VALIDATION,
+                        'message' => $message,
+                        'requiere_password' => true,
+                    ]);
                 }
             }
 

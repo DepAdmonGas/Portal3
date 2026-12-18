@@ -49,12 +49,18 @@ document.addEventListener('alpine:init', () => {
             this.filtrosAplicados.year = String(currentYear);
             this.actualizarPeriodo();
 
-            this.modalBuscar = new bootstrap.Modal(
-                this.$refs.ModalBuscar
-            );
-
-            this.modalDetalle = new bootstrap.Modal(document.getElementById('ModalDetalle'));
-            this.modalEvidencia = new bootstrap.Modal(document.getElementById('ModalEvidencia'));
+            const modalBuscarEl = this.$refs.ModalBuscar || document.getElementById('ModalBuscar');
+            const modalDetalleEl = document.getElementById('ModalDetalle');
+            const modalEvidenciaEl = document.getElementById('ModalEvidencia');
+            this.modalBuscar = modalBuscarEl
+                ? bootstrap.Modal.getOrCreateInstance(modalBuscarEl)
+                : null;
+            this.modalDetalle = modalDetalleEl
+                ? bootstrap.Modal.getOrCreateInstance(modalDetalleEl)
+                : null;
+            this.modalEvidencia = modalEvidenciaEl
+                ? bootstrap.Modal.getOrCreateInstance(modalEvidenciaEl)
+                : null;
 
             // YEARS
             for (let i = 2020; i <= currentYear; i++) {
@@ -65,7 +71,9 @@ document.addEventListener('alpine:init', () => {
             this.updatePdfUrl();
 
             // EQUIPOS
-            this.getEquipos();
+            if (modalBuscarEl) {
+                this.getEquipos();
+            }
 
         },
 
@@ -74,6 +82,7 @@ document.addEventListener('alpine:init', () => {
         // =====================================================
 
         openBuscarModal() {
+            if (!this.modalBuscar) return;
             this.limpiarBuscar();
             this.modalBuscar.show();
         },
@@ -193,7 +202,7 @@ document.addEventListener('alpine:init', () => {
                     this.updatePdfUrl();
                 });
 
-            this.modalBuscar.hide();
+            this.modalBuscar?.hide();
         },
 
         // =====================================================
@@ -302,6 +311,8 @@ document.addEventListener('alpine:init', () => {
 
         async openModalDetalle(row){
 
+             if (!this.modalDetalle) return;
+
              try {
                 const response = await fetch(
                     `/sasisopa/control-actividades-procesos/mantenimiento-preventivo/evidencias/${row.id}`
@@ -321,6 +332,8 @@ document.addEventListener('alpine:init', () => {
         },
 
         async evidencia(row){
+
+            if (!this.modalEvidencia) return;
 
             this.idMantenimiento = row.id;
 

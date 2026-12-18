@@ -25,11 +25,10 @@ document.addEventListener('alpine:init', () => {
 
             window.mantenimiento = this;
 
-            this.modalCrear = new bootstrap.Modal(
-                document.getElementById(
-                    'ModalCrearMantenimiento'
-                )
-            );
+            const modalCrearEl = document.getElementById('ModalCrearMantenimiento');
+            this.modalCrear = modalCrearEl
+                ? bootstrap.Modal.getOrCreateInstance(modalCrearEl)
+                : null;
 
             const container = document.getElementById('container');
             this.carpeta = container.dataset.carpeta || '';
@@ -101,6 +100,7 @@ document.addEventListener('alpine:init', () => {
         },
 
         openNuevoModal() {
+            if (!this.modalCrear) return;
 
              this.limpiar();
 
@@ -117,6 +117,7 @@ document.addEventListener('alpine:init', () => {
         },
 
         openModalEditar(row) {
+            if (!this.modalCrear) return;
 
             this.resetFiles();
 

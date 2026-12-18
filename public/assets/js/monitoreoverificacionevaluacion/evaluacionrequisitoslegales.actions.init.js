@@ -18,7 +18,10 @@ document.addEventListener('alpine:init', () => {
 
             window.evaluacionRequisitosLegales = this;
             this.inicializarTabla();
-            this.modalNuevo = new bootstrap.Modal(document.getElementById('modalNuevo'));
+            const modalNuevoEl = document.getElementById('modalNuevo');
+            this.modalNuevo = modalNuevoEl
+                ? bootstrap.Modal.getOrCreateInstance(modalNuevoEl)
+                : null;
 
         },
 
@@ -101,6 +104,7 @@ document.addEventListener('alpine:init', () => {
         //----------------------------------------------------------
 
         openNuevo(){
+        if (!this.modalNuevo) return;
         this.limpiar();
         this.modalNuevo.show();
         },
@@ -168,7 +172,7 @@ document.addEventListener('alpine:init', () => {
             if (res && res.success) {
 
             await this.buscar();
-            this.modalNuevo.hide();
+            this.modalNuevo?.hide();
             this.limpiar();
 
             }

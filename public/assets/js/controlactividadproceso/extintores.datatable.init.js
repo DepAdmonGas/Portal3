@@ -1,5 +1,7 @@
 document.addEventListener('DOMContentLoaded', () => {
 
+    if (!document.getElementById('table-extintores')) return;
+
     table1 = $('#table-extintores').DataTable({
         processing: true,
         serverSide: false,

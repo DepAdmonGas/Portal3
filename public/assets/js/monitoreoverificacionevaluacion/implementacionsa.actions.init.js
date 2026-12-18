@@ -19,9 +19,18 @@ document.addEventListener('alpine:init', () => {
         init(){
 
             window.implementacionsa = this;
-            this.modalNuevo = new bootstrap.Modal(document.getElementById('modalImplementacion'));
-            this.modalDetalle = new bootstrap.Modal(document.getElementById('modalDetalleImplementacion'));
-            this.cargarPreguntas();
+            const modalNuevoEl = document.getElementById('modalImplementacion');
+            const modalDetalleEl = document.getElementById('modalDetalleImplementacion');
+            this.modalNuevo = modalNuevoEl
+                ? bootstrap.Modal.getOrCreateInstance(modalNuevoEl)
+                : null;
+            this.modalDetalle = modalDetalleEl
+                ? bootstrap.Modal.getOrCreateInstance(modalDetalleEl)
+                : null;
+
+            if (this.modalNuevo) {
+                this.cargarPreguntas();
+            }
 
         },
 
@@ -315,6 +324,8 @@ document.addEventListener('alpine:init', () => {
 
     openModalNuevo() {
 
+        if (!this.modalNuevo) return;
+
         this.mode = 'create';
         this.editId = null;
         this.mostrarPendientes = false;
@@ -397,7 +408,7 @@ document.addEventListener('alpine:init', () => {
                     return;
                 }
 
-                this.modalNuevo.hide();
+                this.modalNuevo?.hide();
 
             } catch (error) {
 
@@ -430,6 +441,8 @@ document.addEventListener('alpine:init', () => {
     },
 
     async abrirEditar(id) {
+
+        if (!this.modalNuevo) return;
 
         try {
 
@@ -475,6 +488,8 @@ document.addEventListener('alpine:init', () => {
     },
 
     async abrirDetalle(id) {
+
+    if (!this.modalDetalle) return;
 
     try {
 

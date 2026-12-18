@@ -1,5 +1,7 @@
 document.addEventListener('DOMContentLoaded', () => {
 
+   if (!document.getElementById('table-revision-sgm')) return;
+
    table1 = $('#table-revision-sgm').DataTable({
         processing: true,
         serverSide: false,

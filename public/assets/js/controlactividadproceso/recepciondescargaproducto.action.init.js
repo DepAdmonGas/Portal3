@@ -17,6 +17,7 @@ document.addEventListener('alpine:init', () => {
         periodoTexto: '',
 
         modalDetalle: null,
+        modalTrigger: null,
        detalle: {
             tanques: {
                 items: [],
@@ -33,8 +34,33 @@ document.addEventListener('alpine:init', () => {
         init() {
             const currentYear = new Date().getFullYear();
             window.recepcionDescargaProducto = this;
-            this.modalBuscar = new bootstrap.Modal(document.getElementById('ModalBuscar'));
-            this.modalDetalle = new bootstrap.Modal(document.getElementById('modalDetalle'));
+            const modalBuscarEl = document.getElementById('ModalBuscar');
+            const modalDetalleEl = document.getElementById('modalDetalle');
+            this.modalBuscar = modalBuscarEl
+                ? bootstrap.Modal.getOrCreateInstance(modalBuscarEl)
+                : null;
+            this.modalDetalle = modalDetalleEl
+                ? bootstrap.Modal.getOrCreateInstance(modalDetalleEl)
+                : null;
+            if (modalDetalleEl) {
+                modalDetalleEl.addEventListener('hide.bs.modal', () => {
+                    if (modalDetalleEl.contains(document.activeElement)) {
+                        document.activeElement.blur();
+                    }
+                });
+                modalDetalleEl.addEventListener('hidden.bs.modal', () => {
+                    const trigger = this.modalTrigger;
+                    this.modalTrigger = null;
+                    if (!(trigger instanceof HTMLElement) || !trigger.isConnected) return;
+
+                    const addTemporaryTabIndex = !trigger.hasAttribute('tabindex');
+                    if (addTemporaryTabIndex) trigger.setAttribute('tabindex', '-1');
+                    trigger.focus({ preventScroll: true });
+                    if (addTemporaryTabIndex) {
+                        trigger.addEventListener('blur', () => trigger.removeAttribute('tabindex'), { once: true });
+                    }
+                });
+            }
             this.pdfUrl = '/sasisopa/control-actividades-procesos/recepcion-descarga-producto/pdf?year=' + currentYear;
             this.actualizarPeriodo(currentYear, '');
             
@@ -45,7 +71,7 @@ document.addEventListener('alpine:init', () => {
         },
 
         openBuscarModal() {
-            this.modalBuscar.show();
+            this.modalBuscar?.show();
         },
 
         validate() {
@@ -87,18 +113,18 @@ document.addEventListener('alpine:init', () => {
                     .url(url)
                     .load();
 
-                bootstrap.Modal
-                .getInstance(document.getElementById('ModalBuscar'))
-                .hide();
+                this.modalBuscar?.hide();
 
                 this.pdfUrl = '/sasisopa/control-actividades-procesos/recepcion-descarga-producto/pdf?year=' + this.filtros.year + '&mes=' + this.filtros.mes;
             
         },
 
-        openModal(data) {
+        openModal(data, trigger = null) {
+
+            if (!this.modalDetalle) return;
 
             this.detalle = data;
-            console.log(this.detalle);
+            this.modalTrigger = trigger instanceof HTMLElement ? trigger : document.activeElement;
             this.modalDetalle.show();
             
         }

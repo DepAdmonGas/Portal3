@@ -23,7 +23,10 @@ document.addEventListener('alpine:init', () => {
 
         init(){
             window.equipoCritico = this;
-             this.modalEquipo = new bootstrap.Modal(document.getElementById('modalEquipo'));
+            const modalEquipoEl = document.getElementById('modalEquipo');
+            this.modalEquipo = modalEquipoEl
+                ? bootstrap.Modal.getOrCreateInstance(modalEquipoEl)
+                : null;
         },
 
          validate(){
@@ -89,11 +92,14 @@ document.addEventListener('alpine:init', () => {
         },
 
          openModal(){
+            if (!this.modalEquipo) return;
             this.limpiar();
             this.modalEquipo.show();
         },
 
         async guardar(){
+
+             if (!this.modalEquipo) return;
 
              if(!this.validate()){
                 this.notify(
@@ -123,7 +129,7 @@ document.addEventListener('alpine:init', () => {
 
             if (res && res.success) {
                 
-                this.modalEquipo.hide();
+                this.modalEquipo?.hide();
                 this.limpiar();
             }
 

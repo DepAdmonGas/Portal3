@@ -58,6 +58,8 @@ class PerfilController extends BaseController
                 && (TwoFactorAuth::hasEncryptionKey() || $usuarioActual?->hasTwoFactorEnabled()),
             'authenticatorActive' => $usuarioActual?->hasAuthenticator() ?? false,
             'twoFactorActive' => $usuarioActual?->hasTwoFactorEnabled() ?? false,
+            'twoFactorRequiresPassword' => !($usuarioActual?->hasAuthenticator() ?? false)
+                && !SessionService::hasRecentPasswordVerification(),
             'fotoPerfilUrl' => PerfilFotoService::url($usuarioActual),
             'links' => ['css/login-verificar.css?v=10'],
             'scripts' => [

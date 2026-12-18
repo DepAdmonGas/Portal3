@@ -25,7 +25,10 @@ document.addEventListener('alpine:init', () => {
         init() {
 
             window.dispensario = this;
-            this.modalNuevo = new bootstrap.Modal(document.getElementById('modalNuevo'));
+            const modalNuevoEl = document.getElementById('modalNuevo');
+            this.modalNuevo = modalNuevoEl
+                ? bootstrap.Modal.getOrCreateInstance(modalNuevoEl)
+                : null;
            
         },
 
@@ -80,6 +83,7 @@ document.addEventListener('alpine:init', () => {
         },
 
         modalopen(){
+            if (!this.modalNuevo) return;
 
             this.limpiar();
             this.modalNuevo.show();

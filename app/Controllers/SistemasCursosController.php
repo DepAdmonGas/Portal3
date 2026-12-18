@@ -24,6 +24,8 @@ use App\Services\ProgramacionCursosService;
 
 class SistemasCursosController extends BaseController
 {
+    private const MAX_CURSO_PDF_BYTES = 10485760;
+
     public function apartados(): void
     {
         $this->exigirAdministradorCursos();
@@ -114,6 +116,12 @@ class SistemasCursosController extends BaseController
                 )
                 ->orderBy('tb_cursos_temas.num_tema')
                 ->get();
+
+            $temas->each(static function ($tema): void {
+                $url = self::urlPdfTema($tema->archivo ?? null);
+                $tema->archivo_disponible = $url !== null;
+                $tema->archivo_url = $url ?? '';
+            });
 
             JsonResponse::custom([
                 'success' => true,
@@ -239,6 +247,8 @@ class SistemasCursosController extends BaseController
 
     public function crearTema(): void
     {
+        $this->exigirAdministradorCursos(true);
+        $archivoGuardado = null;
         try {
 
             $data = $this->requestData();
@@ -281,6 +291,8 @@ class SistemasCursosController extends BaseController
                 return;
             }
 
+            $archivoGuardado = $this->guardarPdfTema($_FILES['archivo'] ?? null);
+
             $ultimoTema = CursoTema::query()
                 ->where(
                     'id_modulo',
@@ -294,7 +306,7 @@ class SistemasCursosController extends BaseController
                 'id_modulo' => $idModulo,
                 'num_tema' => $numTema,
                 'titulo' => $titulo,
-                'archivo' => '',
+                'archivo' => $archivoGuardado ?? '',
                 'confi_mes' => 0,
                 'confi_lista' => 0,
                 'categoria' => '',
@@ -309,6 +321,9 @@ class SistemasCursosController extends BaseController
                 ],
             ]);
         } catch (\Throwable $e) {
+
+            $this->eliminarPdfTema($archivoGuardado);
+            error_log('Sistemas / creación de tema: ' . $e->getMessage());
 
             JsonResponse::custom([
                 'success' => false,
@@ -392,7 +407,14 @@ class SistemasCursosController extends BaseController
     public function guardarConfiguracionTema(int $id): void
     {
         $this->exigirAdministradorCursos(true);
-        $entrada = Request::json();
+        $entrada = $_POST ?? [];
+        if ($entrada === []) {
+            $entrada = Request::json();
+        }
+        if (is_string($entrada['original'] ?? null)) {
+            $originalDecodificado = json_decode($entrada['original'], true);
+            $entrada['original'] = is_array($originalDecodificado) ? $originalDecodificado : null;
+        }
         $original = $entrada['original'] ?? null;
         if (!is_array($original)) {
             JsonResponse::validation('Vuelve a abrir el tema antes de guardar.');
@@ -411,34 +433,46 @@ class SistemasCursosController extends BaseController
             JsonResponse::validation('Selecciona SASISOPA o SGM como categoría.');
         }
 
+        $archivoGuardado = $this->guardarPdfTema($_FILES['archivo'] ?? null);
         try {
-            $resultado = DB::connection()->transaction(static function () use ($id, $cambios, $original): string {
+            $resultado = DB::connection()->transaction(static function () use ($id, $cambios, $original, $archivoGuardado): array {
                 $tema = CursoTema::query()->lockForUpdate()->find($id);
                 $modulo = $tema ? CursoModulo::query()->lockForUpdate()->find($tema->id_modulo) : null;
                 if (!$tema || !$modulo) {
-                    return 'no-encontrado';
+                    return ['estado' => 'no-encontrado'];
                 }
                 if ((string)$tema->titulo !== $original['titulo']
                     || (string)$tema->categoria !== $original['categoria']
-                    || (string)$modulo->titulo !== $original['modulo']) {
-                    return 'conflicto';
+                    || (string)$modulo->titulo !== $original['modulo']
+                    || (array_key_exists('archivo', $original) && (string)$tema->archivo !== (string)$original['archivo'])) {
+                    return ['estado' => 'conflicto'];
                 }
 
+                $archivoAnterior = (string)($tema->archivo ?? '');
                 $tema->titulo = $cambios['titulo'];
                 $tema->categoria = $cambios['categoria'];
+                if ($archivoGuardado !== null) {
+                    $tema->archivo = $archivoGuardado;
+                }
                 $modulo->titulo = $cambios['modulo'];
                 $tema->save();
                 $modulo->save();
-                return 'guardado';
+                return ['estado' => 'guardado', 'archivo_anterior' => $archivoAnterior];
             });
-            if ($resultado === 'no-encontrado') {
+            if ($resultado['estado'] === 'no-encontrado') {
+                $this->eliminarPdfTema($archivoGuardado);
                 JsonResponse::notFound('No se encontró el tema o su módulo.');
             }
-            if ($resultado === 'conflicto') {
+            if ($resultado['estado'] === 'conflicto') {
+                $this->eliminarPdfTema($archivoGuardado);
                 JsonResponse::conflict('Los datos cambiaron. Vuelve a abrir el tema para revisar la versión actual.');
+            }
+            if ($archivoGuardado !== null && $resultado['archivo_anterior'] !== $archivoGuardado) {
+                $this->eliminarPdfTema($resultado['archivo_anterior']);
             }
             JsonResponse::success('Configuración del tema actualizada.');
         } catch (\Throwable $e) {
+            $this->eliminarPdfTema($archivoGuardado);
             error_log('Sistemas / configuración de curso: ' . $e->getMessage());
             JsonResponse::error('No se pudo guardar la configuración del tema.', 503);
         }
@@ -844,6 +878,98 @@ class SistemasCursosController extends BaseController
         }
 
         return $_POST ?? [];
+    }
+
+    /** Construye la misma ruta pública del visor e impide salir del directorio de cursos. */
+    private static function urlPdfTema(?string $archivo): ?string
+    {
+        $relativo = trim(str_replace('\\', '/', (string)$archivo));
+        if ($relativo === '' || str_starts_with($relativo, '/') || str_contains($relativo, "\0")) {
+            return null;
+        }
+
+        $segmentos = explode('/', $relativo);
+        foreach ($segmentos as $segmento) {
+            if ($segmento === '' || $segmento === '.' || $segmento === '..') {
+                return null;
+            }
+        }
+
+        $directorio = realpath(rtrim(PUBLIC_PATH, '/\\') . '/uploads/archivos/cursos');
+        if ($directorio === false) {
+            return null;
+        }
+
+        $ruta = realpath($directorio . DIRECTORY_SEPARATOR . implode(DIRECTORY_SEPARATOR, $segmentos));
+        $prefijo = rtrim($directorio, '/\\') . DIRECTORY_SEPARATOR;
+        if ($ruta === false || !str_starts_with($ruta, $prefijo) || !is_file($ruta) || !is_readable($ruta)) {
+            return null;
+        }
+
+        return '/uploads/archivos/cursos/' . implode('/', array_map('rawurlencode', $segmentos));
+    }
+
+    /** Guarda un PDF opcional del material del curso y devuelve su nombre seguro. */
+    private function guardarPdfTema(?array $archivo): ?string
+    {
+        if ($archivo === null || (int)($archivo['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_NO_FILE) {
+            return null;
+        }
+
+        $error = (int)($archivo['error'] ?? UPLOAD_ERR_NO_FILE);
+        $temporal = (string)($archivo['tmp_name'] ?? '');
+        $tamano = (int)($archivo['size'] ?? 0);
+        $nombreOriginal = (string)($archivo['name'] ?? '');
+        if ($error !== UPLOAD_ERR_OK || $temporal === '' || !is_uploaded_file($temporal)) {
+            JsonResponse::validation('No se pudo recibir el archivo PDF. Intenta nuevamente.');
+        }
+        if ($tamano <= 0 || $tamano > self::MAX_CURSO_PDF_BYTES) {
+            JsonResponse::validation('El archivo PDF debe pesar máximo 10 MB.');
+        }
+        if (strtolower((string)pathinfo($nombreOriginal, PATHINFO_EXTENSION)) !== 'pdf') {
+            JsonResponse::validation('Solo se permiten archivos PDF.');
+        }
+
+        try {
+            $mime = (new \finfo(FILEINFO_MIME_TYPE))->file($temporal);
+        } catch (\Throwable $e) {
+            $mime = false;
+        }
+        $firma = @file_get_contents($temporal, false, null, 0, 5);
+        if ($mime !== 'application/pdf' || $firma !== '%PDF-') {
+            JsonResponse::validation('El archivo seleccionado no es un PDF válido.');
+        }
+
+        $directorio = rtrim(PUBLIC_PATH, '/\\') . '/uploads/archivos/cursos';
+        if (!is_dir($directorio) && !@mkdir($directorio, 0775, true) && !is_dir($directorio)) {
+            JsonResponse::error('No fue posible preparar el almacenamiento de cursos.', 503);
+        }
+        $nombreSeguro = 'curso-' . bin2hex(random_bytes(16)) . '.pdf';
+        if (!move_uploaded_file($temporal, $directorio . DIRECTORY_SEPARATOR . $nombreSeguro)) {
+            JsonResponse::error('No fue posible guardar el archivo PDF.', 503);
+        }
+
+        return $nombreSeguro;
+    }
+
+    /** Elimina únicamente un archivo dentro del directorio de materiales de cursos. */
+    private function eliminarPdfTema(?string $nombre): void
+    {
+        if ($nombre === null || $nombre === '' || basename($nombre) !== $nombre) {
+            return;
+        }
+        $directorio = realpath(rtrim(PUBLIC_PATH, '/\\') . '/uploads/archivos/cursos');
+        if ($directorio === false) {
+            return;
+        }
+        $ruta = realpath($directorio . DIRECTORY_SEPARATOR . $nombre);
+        if ($ruta === false || !is_file($ruta)) {
+            return;
+        }
+        $prefijo = rtrim($directorio, '/\\') . DIRECTORY_SEPARATOR;
+        if (str_starts_with($ruta, $prefijo)) {
+            @unlink($ruta);
+        }
     }
 
     public function programarIndex(?int $year = null): void
@@ -1362,6 +1488,7 @@ class SistemasCursosController extends BaseController
                     'c.estado',
                     't.num_tema',
                     't.titulo as tema',
+                    't.archivo',
                     'm.num_modulo',
                     'm.titulo as modulo',
                 ])
@@ -1381,6 +1508,7 @@ class SistemasCursosController extends BaseController
                 $numeroTema = (int)($curso->num_tema ?? 0);
                 $nombreModulo = trim((string)($curso->modulo ?? ''));
                 $nombreTema = trim((string)($curso->tema ?? ''));
+                $archivoUrl = self::urlPdfTema($curso->archivo ?? null);
 
                 return [
                     'id' => (int)$curso->id,
@@ -1397,6 +1525,8 @@ class SistemasCursosController extends BaseController
                         ? (float)$curso->resultado
                         : -1,
                     'estado' => $estado,
+                    'archivo_disponible' => $archivoUrl !== null,
+                    'archivo_url' => $archivoUrl ?? '',
                 ];
             })->all();
 

@@ -27,8 +27,14 @@ document.addEventListener('alpine:init', () => {
 
         init(){
             window.configuracionBitacora = this;
-            this.modalNuevo = new bootstrap.Modal(document.getElementById('modalNuevo')); 
-            this.modalEliminar = new bootstrap.Modal(document.getElementById('modalEliminar'));    
+            const modalNuevoEl = document.getElementById('modalNuevo');
+            const modalEliminarEl = document.getElementById('modalEliminar');
+            this.modalNuevo = modalNuevoEl
+                ? bootstrap.Modal.getOrCreateInstance(modalNuevoEl)
+                : null;
+            this.modalEliminar = modalEliminarEl
+                ? bootstrap.Modal.getOrCreateInstance(modalEliminarEl)
+                : null;
         },
 
         //---------- Nuevo
@@ -58,6 +64,8 @@ document.addEventListener('alpine:init', () => {
         },
 
         async modalNuevoOpen(){
+
+            if (!this.modalNuevo) return;
 
             this.limpiarNuevo();
             const response = await fetch('/sasisopa/control-actividades-procesos/get-trabajador-autorizado');
@@ -94,7 +102,7 @@ document.addEventListener('alpine:init', () => {
 
                 if (res && res.success) {
                     this.limpiarNuevo();
-                    this.modalNuevo.hide();
+                    this.modalNuevo?.hide();
                 }
 
             } catch (e) {
@@ -133,6 +141,8 @@ document.addEventListener('alpine:init', () => {
         },
 
         modalEliminarOpen(id, name, categoria){
+
+            if (!this.modalEliminar) return;
 
             this.limpiarEliminar();
             this.modalEliminar.show();
@@ -179,7 +189,7 @@ document.addEventListener('alpine:init', () => {
 
             if (res && res.success) {
                 this.limpiarEliminar();
-                this.modalEliminar.hide();
+                this.modalEliminar?.hide();
             }
 
     }       

@@ -16,6 +16,7 @@ document.addEventListener('alpine:init', () => {
         historialTitle: '',
         historialVigencia: '',
         historialCalendarioId: null,
+        historialTrigger: null,
         historialForm: {
             id: null,
             fecha_emision: '',
@@ -562,6 +563,10 @@ document.addEventListener('alpine:init', () => {
         },
 
         async openHistorial(id, title, vigencia) {
+            const modalEl = document.getElementById('modalHistorial');
+            this.historialTrigger = document.activeElement instanceof HTMLElement
+                ? document.activeElement
+                : null;
             this.historialCalendarioId = id;
             this.historialTitle = title || 'Historial';
             this.historialVigencia = vigencia;
@@ -571,18 +576,31 @@ document.addEventListener('alpine:init', () => {
                 const res = await fetch(this.buildUrl(`/sasisopa/requisitos-legales/historial/${id}`));
                 const data = await res.json();
 
-                console.log(res)
-
                 if (!data.success) {
+                    this.historialTrigger = null;
                     this.notify('error', data.message || 'No se pudo cargar el historial');
                     return;
                 }
 
                 this.historialRows = data.rows || [];
 
-                const modal = new bootstrap.Modal(document.getElementById('modalHistorial'));
-                modal.show();
+                modalEl.addEventListener('hide.bs.modal', () => {
+                    if (modalEl.contains(document.activeElement)) {
+                        document.activeElement.blur();
+                    }
+                }, { once: true });
+
+                modalEl.addEventListener('hidden.bs.modal', () => {
+                    const trigger = this.historialTrigger;
+                    this.historialTrigger = null;
+                    if (trigger instanceof HTMLElement && trigger.isConnected) {
+                        trigger.focus({ preventScroll: true });
+                    }
+                }, { once: true });
+
+                bootstrap.Modal.getOrCreateInstance(modalEl).show();
             } catch (e) {
+                this.historialTrigger = null;
                 this.notify('error', 'Error al cargar historial');
             }
         },
