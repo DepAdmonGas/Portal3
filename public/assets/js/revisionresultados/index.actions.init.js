@@ -70,12 +70,10 @@ document.addEventListener('alpine:init', () => {
             await this.buscar();
             this.cargarRevisionResultados();
 
-             this.modalRevisionResultado =
-        new bootstrap.Modal(
-            document.getElementById(
-                'modalRevisionResultado'
-            )
-        );
+            const modalRevisionResultadoEl = document.getElementById('modalRevisionResultado');
+            this.modalRevisionResultado = modalRevisionResultadoEl
+                ? bootstrap.Modal.getOrCreateInstance(modalRevisionResultadoEl)
+                : null;
 
 
         },
@@ -242,6 +240,8 @@ document.addEventListener('alpine:init', () => {
 
     openModalRevisionResultado(){
 
+        if (!this.modalRevisionResultado) return;
+
         this.modoRevision = 'create';
 
         this.limpiarRevisionResultado();
@@ -255,6 +255,8 @@ document.addEventListener('alpine:init', () => {
     },
 
     editarRevision(item){
+
+        if (!this.modalRevisionResultado) return;
 
         this.modoRevision = 'edit';
         this.revision.id = item.id;

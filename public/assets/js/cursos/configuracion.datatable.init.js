@@ -23,12 +23,13 @@ document.addEventListener('DOMContentLoaded', () => {
             { data: 'titulo', render: texto },
             { data: 'categoria', className: 'text-center', defaultContent: '', render: texto },
             {
-                data: 'archivo', width: '48px', className: 'text-center px-0', orderable: false, searchable: false,
-                render: (archivo, tipo) => {
+                data: 'archivo_url', width: '48px', className: 'text-center px-0', orderable: false, searchable: false,
+                render: (url, tipo, fila) => {
                     if (tipo !== 'display') return '';
-                    return archivo
-                        ? '<i class="ti ti-file-type-pdf text-danger fs-7 pointer" title="PDF registrado" aria-label="PDF registrado" role="img"></i>'
-                        : '<i class="ti ti-file-off text-muted fs-7" title="Sin PDF registrado" aria-label="Sin PDF registrado" role="img"></i>';
+                    if (!url || !fila.archivo_disponible) {
+                        return '<i class="ti ti-file-off text-muted fs-7" title="Archivo PDF no disponible" aria-label="Archivo PDF no disponible" role="img"></i>';
+                    }
+                    return `<a href="${url}" download title="Descargar curso PDF" aria-label="Descargar curso PDF"><i class="ti ti-file-type-pdf text-danger fs-7"></i></a>`;
                 }
             },
             {

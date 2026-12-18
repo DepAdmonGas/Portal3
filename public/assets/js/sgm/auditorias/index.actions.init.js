@@ -1,4 +1,6 @@
 document.addEventListener('DOMContentLoaded', () => {
+    if (!document.getElementById('table-auditorias-sgm')) return;
+
     const base = '/sgm/auditorias-internas-externas-atencion-hallazgos';
     const pdfLink = (url, available) => available
         ? `<a class="pointer" aria-label="Descargar PDF" title="Descargar PDF" href="${url}" download><i class="ti ti-file-type-pdf fs-6 text-danger"></i></a>`

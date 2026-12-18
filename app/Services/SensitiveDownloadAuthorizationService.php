@@ -92,7 +92,12 @@ class SensitiveDownloadAuthorizationService
 
     private static function isAuthorizedForPersonal(int $idEstacion): bool
     {
-        if (!ModuloDptoOperativoService::validaPermiso('recursos-humanos', 'descargar')) return false;
+        // Los documentos de la ficha siguen el permiso de lectura del módulo:
+        // la tabla ofrece la descarga a quienes ya pueden consultar ese personal.
+        // Los adjuntos de bajas e incidencias conservan además su permiso explícito
+        // de descarga en sus validaciones específicas.
+        $permissions = ControlDocumentosPersonalService::getPermisos();
+        if (empty($permissions['puedeLeer'])) return false;
 
         $allowedStations = ControlDocumentosPersonalService::getAllowedEstacionIds();
         return !empty($allowedStations) && in_array($idEstacion, $allowedStations, true);

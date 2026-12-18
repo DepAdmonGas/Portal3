@@ -956,7 +956,7 @@ Actualizar
 
 <div
 class="d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-3 py-2"
-x-data="twoFactorSettings(<?= json_encode($authenticatorActive ?? false) ?>)">
+x-data="twoFactorSettings(<?= json_encode($authenticatorActive ?? false) ?>, <?= json_encode($twoFactorRequiresPassword ?? false) ?>)">
 
 <div class="d-flex align-items-center gap-3">
 
@@ -1003,7 +1003,7 @@ Agrega una capa adicional de seguridad.
 
 
 <?php if (!empty($twoFactorAvailable)): ?>
-    <button type="button" class="btn btn-outline-primary" @click="abrir()">
+    <button type="button" class="btn btn-outline-primary" x-ref="twoFactorTrigger" @click="abrir()">
        <i class="ti ti-password-mobile-phone"></i> <?= !empty($authenticatorActive) ? 'Revocar autenticador' : 'Configurar autenticador' ?>
     </button>
     <?php require __DIR__ . '/_two-factor.php'; ?>

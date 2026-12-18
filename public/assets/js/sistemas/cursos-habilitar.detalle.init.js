@@ -15,7 +15,7 @@ document.addEventListener('DOMContentLoaded', () => {
             autoWidth: false,
             stateSave: false,
             order: [[0, 'desc']],
-            columnDefs: [{ targets: 6, orderable: false, searchable: false }],
+            columnDefs: [{ targets: [6, 7], orderable: false, searchable: false }],
             language: { url: '/assets/libs/datatables.net/js/es-ES.json' },
             ajax: {
                 url: `/sistemas/cursos/habilitar/${usuarioId}/datos`,
@@ -59,6 +59,19 @@ document.addEventListener('DOMContentLoaded', () => {
                         const etiqueta = finalizado ? 'Finalizado' : 'Pendiente';
                         if (tipo !== 'display') return etiqueta;
                         return `<span class="badge ${finalizado ? 'text-bg-success' : 'text-bg-danger'}">${etiqueta}</span>`;
+                    }
+                },
+                {
+                    data: 'archivo_url',
+                    className: 'text-center',
+                    orderable: false,
+                    searchable: false,
+                    render: (url, tipo, fila) => {
+                        if (tipo !== 'display') return '';
+                        if (!fila.archivo_disponible || !url) {
+                            return '<i class="ti ti-file-off text-muted" title="PDF no disponible" aria-label="PDF no disponible"></i>';
+                        }
+                        return `<a href="${escaparHtml(url)}" download title="Descargar material del curso" aria-label="Descargar material del curso"><i class="ti ti-file-type-pdf text-danger fs-6"></i></a>`;
                     }
                 },
                 {

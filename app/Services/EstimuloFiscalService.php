@@ -200,15 +200,13 @@ private static function getExistingArchivoPath(string $filename): ?string
 $filename = basename(str_replace('\\', '/', $filename));
 if ($filename === '' || $filename === '.' || $filename === '..') return null;
 
-$root = dirname(__DIR__, 2) . '/public/uploads/archivos';
-$candidates = [
-$root . '/estimulo-fiscal/' . $filename,
-$root . '/' . $filename,
-];
-foreach ($candidates as $candidate) {
-$realPath = realpath($candidate);
-$realRoot = realpath($root);
-if ($realPath && $realRoot && is_file($realPath) && str_starts_with($realPath, $realRoot . DIRECTORY_SEPARATOR)) return $realPath;
+$directory = realpath(dirname(__DIR__, 2) . '/public/uploads/archivos/estimulo-fiscal');
+if ($directory === false) return null;
+
+$realPath = realpath($directory . DIRECTORY_SEPARATOR . $filename);
+$directoryPrefix = rtrim($directory, '/\\') . DIRECTORY_SEPARATOR;
+if ($realPath && is_file($realPath) && is_readable($realPath) && str_starts_with($realPath, $directoryPrefix)) {
+return $realPath;
 }
 return null;
 }

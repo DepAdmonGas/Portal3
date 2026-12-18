@@ -22,10 +22,14 @@ document.addEventListener('alpine:init', () => {
             const currentYear = new Date().getFullYear();
 
             window.bitacoraResiduos = this;
-            this.modalBuscar = new bootstrap.Modal(document.getElementById('ModalBuscar'));
-            this.modalDetalle = new bootstrap.Modal(
-                document.getElementById('ModalDetalle')
-            );
+            const modalBuscarEl = document.getElementById('ModalBuscar');
+            const modalDetalleEl = document.getElementById('ModalDetalle');
+            this.modalBuscar = modalBuscarEl
+                ? bootstrap.Modal.getOrCreateInstance(modalBuscarEl)
+                : null;
+            this.modalDetalle = modalDetalleEl
+                ? bootstrap.Modal.getOrCreateInstance(modalDetalleEl)
+                : null;
 
             this.filtro.year = currentYear;
             this.actualizarPeriodo(currentYear, '');
@@ -39,6 +43,8 @@ document.addEventListener('alpine:init', () => {
 
        detalle(row){
 
+            if (!this.modalDetalle) return;
+
             this.detalleRegistro = row;
 
             this.modalDetalle.show();
@@ -50,6 +56,7 @@ document.addEventListener('alpine:init', () => {
     },
 
     openBuscarModal(){
+        if (!this.modalBuscar) return;
         this.modalBuscar.show();
     },
 
@@ -67,6 +74,8 @@ document.addEventListener('alpine:init', () => {
 
     async buscar(){
 
+        if (!this.modalBuscar) return;
+
         if (!this.validateBuscar()) {
             this.notify('error', 'Completa todos los campos obligatorios');
             return;
@@ -81,9 +90,7 @@ document.addEventListener('alpine:init', () => {
             .url(url)
             .load();
 
-            bootstrap.Modal
-            .getInstance(document.getElementById('ModalBuscar'))
-            .hide();
+            this.modalBuscar?.hide();
 
             this.pdfUrl = '/sasisopa/control-actividades-procesos/bitacora-residuos-peligrosos/pdf?year=' + this.filtro.year + '&mes=' + this.filtro.mes;
             this.actualizarPeriodo(this.filtro.year, this.filtro.mes);

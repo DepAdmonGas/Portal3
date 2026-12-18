@@ -376,6 +376,26 @@ class ListaAsistenciaController extends BaseController{
         $moduleKey = self::moduleKeyPorPunto((int) $asistencia->punto_sasisopa);
         $idEstacion = ModuleStationService::getContext($moduleKey)['id_estacion'] ?? null;
 
+        // Las listas enlazadas desde Comunicación pertenecen al contexto SASISOPA,
+        // aunque algunos registros históricos tengan un punto de otro módulo.
+        $estacionSasisopa = ModuleStationService::getContext('sasisopa')['id_estacion'] ?? null;
+        $estaVinculadaAComunicacion = $estacionSasisopa
+            && ComunicacionIE::query()
+                ->where('id_estacion', $estacionSasisopa)
+                ->where('asistencia', $asistencia->id)
+                ->exists();
+
+        if ($estaVinculadaAComunicacion) {
+            if ((int) $asistencia->id_estacion !== (int) $estacionSasisopa
+                || !ModuloService::validaPermiso('sasisopa', 'descargar')) {
+                http_response_code(404);
+                exit;
+            }
+
+            $moduleKey = 'sasisopa';
+            $idEstacion = $estacionSasisopa;
+        }
+
         if (!$idEstacion || (int) $asistencia->id_estacion !== (int) $idEstacion
             || !ModuloService::validaPermiso($moduleKey, 'descargar')) {
             http_response_code(404);

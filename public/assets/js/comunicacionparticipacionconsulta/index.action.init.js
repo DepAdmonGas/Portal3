@@ -98,12 +98,16 @@ document.addEventListener('alpine:init', () => {
         init(){
 
             window.comunicacionParticipacionConsulta = this;
-            this.modalComunicacion = new bootstrap.Modal(document.getElementById('modalComunicacion'));
-            this.modalEvidencia = new bootstrap.Modal(document.getElementById('modalEvidencia'));
-            this.modalQuejas = new bootstrap.Modal(document.getElementById('modalQS'));
-            this.modalDetalleComunicacion = new bootstrap.Modal(document.getElementById('modalDetalleComunicacion'));
+            const modal = id => {
+                const element = document.getElementById(id);
+                return element ? bootstrap.Modal.getOrCreateInstance(element) : null;
+            };
+            this.modalComunicacion = modal('modalComunicacion');
+            this.modalEvidencia = modal('modalEvidencia');
+            this.modalQuejas = modal('modalQS');
+            this.modalDetalleComunicacion = modal('modalDetalleComunicacion');
 
-            this.bindModalSelect2({
+            if (this.modalComunicacion) this.bindModalSelect2({
                 modalRef: 'modalComunicacion',
                 selectRef: 'selectDirigidoa',
                 model: 'comie.dirigidoa',
@@ -205,6 +209,7 @@ document.addEventListener('alpine:init', () => {
         },
 
        openModalComunicacion(){
+            if (!this.modalComunicacion) return;
             this.mode = 'create';
             this.id = null;
 
@@ -318,6 +323,7 @@ document.addEventListener('alpine:init', () => {
     },
 
     async editarComunicacion(row) {
+        if (!this.modalComunicacion) return;
 
         this.mode = 'edit';
         this.idComunicacion = row.id;
@@ -411,6 +417,7 @@ document.addEventListener('alpine:init', () => {
     //------------ Evidencia
 
     async openModalEvidencia(id, tema) {
+        if (!this.modalEvidencia) return;
 
         this.evidencia.id_comunicacion = id;
         this.evidencia.tema = tema;
@@ -550,6 +557,7 @@ limpiarDetalle() {
 },
 
 async openModalDetalle(id) {
+    if (!this.modalDetalleComunicacion) return;
 
     try {
 
@@ -645,6 +653,7 @@ async openModalDetalle(id) {
        //---- Quejas y Sugerenias
 
         openModalQS(){
+            if (!this.modalQuejas) return;
             this.mode = 'create';
             this.id = null;
 

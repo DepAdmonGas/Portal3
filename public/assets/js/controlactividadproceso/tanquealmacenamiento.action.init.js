@@ -17,9 +17,10 @@ document.addEventListener('alpine:init', () => {
         init() {
 
             window.tanqueAlmacenamiento = this;
-            this.modalNuevo = new bootstrap.Modal(
-                document.getElementById('modalNuevo')
-            );
+            const modalNuevoEl = document.getElementById('modalNuevo');
+            this.modalNuevo = modalNuevoEl
+                ? bootstrap.Modal.getOrCreateInstance(modalNuevoEl)
+                : null;
 
         },
 
@@ -70,12 +71,14 @@ document.addEventListener('alpine:init', () => {
         },
 
          modalopen() {
+            if (!this.modalNuevo) return;
 
             this.limpiar();
             this.modalNuevo.show();
         },
 
         openModalEditar(row) {
+            if (!this.modalNuevo) return;
 
             this.limpiar();
             this.mode = 'edit';

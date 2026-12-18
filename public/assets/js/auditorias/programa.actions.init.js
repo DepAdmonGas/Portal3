@@ -15,24 +15,28 @@ document.addEventListener('alpine:init', () => {
 
         init() {
 
-            this.modalBuscar =
-                new bootstrap.Modal(
-                    document.getElementById('modalBuscar')
-                );
+            const modalBuscarEl = document.getElementById('modalBuscar');
+            this.modalBuscar = modalBuscarEl
+                ? bootstrap.Modal.getOrCreateInstance(modalBuscarEl)
+                : null;
 
             const year = new Date().getFullYear();
 
             this.fechaInicio = `${year}-01-01`;
             this.fechaFin = `${year + 1}-12-31`;
             
-            this.buscar();
+            if (modalBuscarEl) {
+                this.buscar();
+            }
         },
 
         abrirModalBuscar() {
-            this.modalBuscar.show();
+            this.modalBuscar?.show();
         },
 
         async buscar() {
+
+            if (!this.modalBuscar) return;
 
             this.loading = true;
 
@@ -74,7 +78,7 @@ document.addEventListener('alpine:init', () => {
                 this.loading = false;
             }
 
-            this.modalBuscar.hide();
+            this.modalBuscar?.hide();
         },
 
         inicializarTabla() {

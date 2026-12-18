@@ -46,10 +46,14 @@ document.addEventListener('alpine:init', () => {
                 ? requestedYear
                 : currentYear;
         window.bitacoraCalibracionEquipos = this;
-        this.modalNuevo = new bootstrap.Modal(document.getElementById('modalNuevo'));
-        this.modalResultados = new bootstrap.Modal(document.getElementById('modalResultados'));
-        this.modalDetalle = new bootstrap.Modal(document.getElementById('modalDetalle'));
-        this.modalBuscar = new bootstrap.Modal(document.getElementById('ModalBuscar'));
+        const modal = id => {
+            const element = document.getElementById(id);
+            return element ? bootstrap.Modal.getOrCreateInstance(element) : null;
+        };
+        this.modalNuevo = modal('modalNuevo');
+        this.modalResultados = modal('modalResultados');
+        this.modalDetalle = modal('modalDetalle');
+        this.modalBuscar = modal('ModalBuscar');
 
         this.filtro.year = selectedYear;
         this.actualizarPeriodo(selectedYear, '');
@@ -101,6 +105,7 @@ document.addEventListener('alpine:init', () => {
         },
 
         modalNuevoOpen(){
+            if (!this.modalNuevo) return;
 
             this.limpiarNuevo();
             this.modalNuevo.show();
@@ -142,6 +147,7 @@ document.addEventListener('alpine:init', () => {
 
         abrirModalResultados(item)
         {
+            if (!this.modalResultados) return;
             this.limpiarResultados();
             this.resultadoSeleccionado = {
                 id: item.id,
@@ -243,6 +249,7 @@ document.addEventListener('alpine:init', () => {
 
     async abrirDetalle(id)
     {
+        if (!this.modalDetalle) return;
         try {
 
             const response =
@@ -532,6 +539,7 @@ document.addEventListener('alpine:init', () => {
         },
 
         openBuscarModal(){
+            if (!this.modalBuscar) return;
             this.modalBuscar.show();
         },
 

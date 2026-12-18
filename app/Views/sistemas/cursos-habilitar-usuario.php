@@ -12,6 +12,7 @@
                         <th class="text-center">Fecha real</th>
                         <th class="text-center">Resultado</th>
                         <th class="text-center">Estatus</th>
+                        <th class="text-center">PDF</th>
                         <th class="text-center">Acción</th>
                     </tr>
                 </thead>

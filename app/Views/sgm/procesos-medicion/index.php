@@ -55,8 +55,6 @@
 
 
     <!------------card de bitracora para la calibracion de equipos-------->
-<?php if ($pendientesCalibracion > 0): ?>
-
 <div class="col-md-6 d-flex align-items-stretch mb-4">
     <a href="/sgm/procesos-medicion/bitacora-calibracion-equipos" 
        class="card h-100 w-100 text-decoration-none card-hover overflow-hidden position-relative">
@@ -91,12 +89,13 @@
         <!-- Pie de la tarjeta: Acción -->
         <div class="card-footer bg-transparent border-top border-light px-4 py-3 d-flex align-items-center justify-content-between text-primary fw-semibold mt-auto">
             <span class="small">Ver detalle</span>
+            <?php if ($pendientesCalibracion > 0): ?>
             <span class="badge-historico badge-solicitud-home"><?= (int) $pendientesCalibracion ?></span>
+            <?php endif; ?>
         </div>
 
     </a>
 </div>
-<?php endif; ?>
     
 
 
@@ -138,8 +137,6 @@
 
 
 <!--------card de vitacora para la verificacion------->
- <?php if ($pendientesVerificacion > 0): ?>
-
 <div class="col-md-6 d-flex align-items-stretch mb-4">
     <a href="/sgm/procesos-medicion/bitacora-verificacion-equipo-medicion" 
       class="card h-100 w-100 text-decoration-none card-hover overflow-hidden position-relative">
@@ -173,12 +170,13 @@
         <!-- Pie de la tarjeta: Acción -->
         <div class="card-footer bg-transparent border-top border-light px-4 py-3 d-flex align-items-center justify-content-between text-primary fw-semibold mt-auto">
             <span class="small">Ver detalle</span>
+            <?php if ($pendientesVerificacion > 0): ?>
             <span class="badge-historico badge-solicitud-home"><?= (int) $pendientesVerificacion ?></span>
+            <?php endif; ?>
         </div>
 
     </a>
 </div>
-<?php endif; ?>
 </div>
 
 <!-- ------------------------- -->

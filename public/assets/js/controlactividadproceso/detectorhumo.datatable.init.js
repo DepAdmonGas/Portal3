@@ -1,5 +1,7 @@
 document.addEventListener('DOMContentLoaded', () => {
 
+    if (!document.getElementById('table-detector-humo')) return;
+
     table1 = $('#table-detector-humo').DataTable({
         processing: true,
         serverSide: false,

@@ -40,8 +40,14 @@ document.addEventListener('alpine:init', () => {
         this.cargarEvaluacion();
         this.cargarImplementacion();
 
-        this.modalEvaluacion = new bootstrap.Modal(document.getElementById('modalEvaluacion'));
-        this.modalDetalleImplementacion = new bootstrap.Modal(document.getElementById('modalDetalleImplementacion'));
+        const modalEvaluacionEl = document.getElementById('modalEvaluacion');
+        const modalDetalleImplementacionEl = document.getElementById('modalDetalleImplementacion');
+        this.modalEvaluacion = modalEvaluacionEl
+            ? bootstrap.Modal.getOrCreateInstance(modalEvaluacionEl)
+            : null;
+        this.modalDetalleImplementacion = modalDetalleImplementacionEl
+            ? bootstrap.Modal.getOrCreateInstance(modalDetalleImplementacionEl)
+            : null;
 
         },
 
@@ -192,6 +198,8 @@ document.addEventListener('alpine:init', () => {
         },
 
         openModalEvaluacion(){
+        if (!this.modalEvaluacion) return;
+
         this.modoEvaluacion = 'create';
 
         this.limpiarEvaluacion();
@@ -224,6 +232,7 @@ document.addEventListener('alpine:init', () => {
         },
 
         editarEvaluacion(item){
+        if (!this.modalEvaluacion) return;
 
         this.modoEvaluacion = 'edit';
         this.evaluacion.id = item.id;
@@ -394,7 +403,7 @@ document.addEventListener('alpine:init', () => {
                     this.detalleImplementacion =
                         data.procedimientos;
 
-                    this.modalDetalleImplementacion.show();
+                    this.modalDetalleImplementacion?.show();
 
                 }
 

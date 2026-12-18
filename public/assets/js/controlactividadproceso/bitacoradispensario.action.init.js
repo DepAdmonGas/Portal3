@@ -47,9 +47,18 @@ document.addEventListener('alpine:init', () => {
         const currentYear = new Date().getFullYear();
        
         window.bitacoraDispensario = this;
-        this.modalNuevo = new bootstrap.Modal(document.getElementById('ModalNuevo'));
-        this.modalBuscar = new bootstrap.Modal(document.getElementById('ModalBuscar'));
-        this.modalDetalle = new bootstrap.Modal(document.getElementById('ModalDetalle'));
+       const modalNuevoEl = document.getElementById('ModalNuevo');
+       const modalBuscarEl = document.getElementById('ModalBuscar');
+       const modalDetalleEl = document.getElementById('ModalDetalle');
+       this.modalNuevo = modalNuevoEl
+           ? bootstrap.Modal.getOrCreateInstance(modalNuevoEl)
+           : null;
+       this.modalBuscar = modalBuscarEl
+           ? bootstrap.Modal.getOrCreateInstance(modalBuscarEl)
+           : null;
+       this.modalDetalle = modalDetalleEl
+           ? bootstrap.Modal.getOrCreateInstance(modalDetalleEl)
+           : null;
 
         this.excelUrl = '/sasisopa/control-actividades-procesos/bitacora-dispensario/excel?year=' + currentYear;
         this.periodoTexto = String(currentYear);
@@ -62,7 +71,9 @@ document.addEventListener('alpine:init', () => {
             this.filtro.year = currentYear;
         });
 
-        this.loadCatalogos();
+       if (modalNuevoEl) {
+           this.loadCatalogos();
+       }
     },
 
      validateNuevo(){
@@ -146,6 +157,8 @@ document.addEventListener('alpine:init', () => {
 
     openNuevoModal(){
 
+    if (!this.modalNuevo) return;
+
     this.limpiarNuevo();
     this.modalNuevo.show();
     },
@@ -177,7 +190,7 @@ document.addEventListener('alpine:init', () => {
         });
 
                 if (res && res.success) {
-                   this.modalNuevo.hide();
+                   this.modalNuevo?.hide();
                    this.limpiarNuevo();
                 }
 
@@ -191,6 +204,7 @@ document.addEventListener('alpine:init', () => {
     //-----------------------------------------------------------------------------------------
 
     detalle(row) {
+        if (!this.modalDetalle) return;
         this.detalleRegistro = row;
         this.modalDetalle.show();
     },
@@ -213,7 +227,7 @@ document.addEventListener('alpine:init', () => {
             '/sasisopa/control-actividades-procesos/bitacora-dispensario/excel?year=' + year;
         this.periodoTexto = String(year);
 
-        this.modalBuscar.hide();
+        this.modalBuscar?.hide();
     },
 
     limpiarBuscar(){
@@ -221,6 +235,7 @@ document.addEventListener('alpine:init', () => {
     },
 
     openBuscarModal(){
+        if (!this.modalBuscar) return;
         this.modalBuscar.show();
     },
 
@@ -238,6 +253,8 @@ document.addEventListener('alpine:init', () => {
 
     async buscar(){
 
+        if (!this.modalBuscar) return;
+
         if (!this.validateBuscar()) {
             this.notify('error', 'Completa todos los campos obligatorios');
             return;
@@ -252,9 +269,7 @@ document.addEventListener('alpine:init', () => {
             .url(url)
             .load();
 
-            bootstrap.Modal
-            .getInstance(document.getElementById('ModalBuscar'))
-            .hide();
+            this.modalBuscar?.hide();
 
             this.excelUrl = '/sasisopa/control-actividades-procesos/bitacora-dispensario/excel?year=' + this.filtro.year + '&mes=' + this.filtro.mes;
             this.actualizarPeriodo(this.filtro.year, this.filtro.mes);

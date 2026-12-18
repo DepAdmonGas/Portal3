@@ -4,6 +4,7 @@ document.addEventListener('alpine:init', () => {
         idPrograma: '',
         modalNuevo: null,
         modalEditar: null,
+        editarTrigger: null,
         equipos: [],
         year: '',
 
@@ -40,7 +41,25 @@ document.addEventListener('alpine:init', () => {
             window.programaMantenimiento = this;
             this.idPrograma = document.getElementById('container').dataset.idprograma;      
             this.modalNuevo = new bootstrap.Modal(document.getElementById('modalNuevo'));
-            this.modalEditar = new bootstrap.Modal(document.getElementById('modalEditar'));
+            const modalEditarEl = document.getElementById('modalEditar');
+            this.modalEditar = new bootstrap.Modal(modalEditarEl);
+            modalEditarEl.addEventListener('hide.bs.modal', () => {
+                if (modalEditarEl.contains(document.activeElement)) {
+                    document.activeElement.blur();
+                }
+            });
+            modalEditarEl.addEventListener('hidden.bs.modal', () => {
+                const trigger = this.editarTrigger;
+                this.editarTrigger = null;
+                if (!(trigger instanceof HTMLElement) || !trigger.isConnected) return;
+
+                const addTemporaryTabIndex = !trigger.hasAttribute('tabindex');
+                if (addTemporaryTabIndex) trigger.setAttribute('tabindex', '-1');
+                trigger.focus({ preventScroll: true });
+                if (addTemporaryTabIndex) {
+                    trigger.addEventListener('blur', () => trigger.removeAttribute('tabindex'), { once: true });
+                }
+            });
         },
 
         validate(){
@@ -187,6 +206,10 @@ document.addEventListener('alpine:init', () => {
 
         async openModalEditar(id){
 
+        this.editarTrigger = document.activeElement instanceof HTMLElement
+            ? document.activeElement
+            : null;
+
         try {
 
             this.limpiarEditar();
@@ -197,6 +220,8 @@ document.addEventListener('alpine:init', () => {
 
             if (!res.data.success) {
 
+                this.editarTrigger = null;
+
                 this.notify(
                     'error',
                     res.data.message || 'Registro no encontrado'
@@ -206,11 +231,12 @@ document.addEventListener('alpine:init', () => {
             }
 
             this.editarData = res.data.data;
-            console.log(res.data.data)
 
             this.modalEditar.show();
 
         } catch (e) {
+
+            this.editarTrigger = null;
 
             this.notify(
                 'error',

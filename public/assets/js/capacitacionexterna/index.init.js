@@ -28,8 +28,14 @@ document.addEventListener('alpine:init', () => {
 
         init(){
             window.capacitacionExterna = this;
-            this.modal = new bootstrap.Modal(document.getElementById('modal'));
-            this.modalPersonal = new bootstrap.Modal(document.getElementById('modal-personal'));
+            const modalEl = document.getElementById('modal');
+            const modalPersonalEl = document.getElementById('modal-personal');
+            this.modal = modalEl
+                ? bootstrap.Modal.getOrCreateInstance(modalEl)
+                : null;
+            this.modalPersonal = modalPersonalEl
+                ? bootstrap.Modal.getOrCreateInstance(modalPersonalEl)
+                : null;
         },
 
         formatearCantidad(event, campo) {
@@ -93,7 +99,7 @@ document.addEventListener('alpine:init', () => {
         },
 
         closeModal() {
-            this.modal.hide();
+            this.modal?.hide();
         },
 
         resetModal() {
@@ -110,6 +116,8 @@ document.addEventListener('alpine:init', () => {
         },
 
         openModalNuevo() {
+            if (!this.modal) return;
+
             this.mode = 'create';
             this.id = null;
 
@@ -159,6 +167,8 @@ document.addEventListener('alpine:init', () => {
 
         openModalEditar(data) {
 
+            if (!this.modal) return;
+
             this.mode = 'edit';
 
             Object.keys(this.errors).forEach(k => this.errors[k] = false);
@@ -185,10 +195,12 @@ document.addEventListener('alpine:init', () => {
         //---------------------------------------------------------
 
         closeModalPersonal(){
-            this.modalPersonal.hide();
+            this.modalPersonal?.hide();
         },
 
         async openModalPersonal(id) {
+
+            if (!this.modalPersonal) return;
 
             this.capacitacionId = id;
             this.selectedEmpleado = '';
