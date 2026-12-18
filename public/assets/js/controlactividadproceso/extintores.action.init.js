@@ -25,9 +25,10 @@ document.addEventListener('alpine:init', () => {
 
             window.extintores = this;
 
-            this.modalNuevo = new bootstrap.Modal(
-                document.getElementById('modalNuevo')
-            );
+            const modalNuevoEl = document.getElementById('modalNuevo');
+            this.modalNuevo = modalNuevoEl
+                ? bootstrap.Modal.getOrCreateInstance(modalNuevoEl)
+                : null;
         },
 
         validate() {
@@ -88,6 +89,7 @@ document.addEventListener('alpine:init', () => {
         },
 
         modalopen() {
+            if (!this.modalNuevo) return;
 
             this.limpiar();
 
@@ -95,6 +97,7 @@ document.addEventListener('alpine:init', () => {
         },
 
         openModalEditar(row) {
+            if (!this.modalNuevo) return;
 
             this.limpiar();
             this.mode = 'edit';

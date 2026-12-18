@@ -3,6 +3,13 @@
     data-estacion-id="<?= (int) ($estacionId ?? 0) ?>"
 x-data="{ ...actions(), ...extintores()}">
 
+<?php if (empty($estacionId)): ?>
+    <div id="sasisopa-empty-message"
+         class="alert alert-secondary border-0 text-center text-muted py-4 mt-4">
+        Debes de seleccionar una estación del menú superior para poder visualizar los elementos de SASISOPA.
+    </div>
+<?php else: ?>
+
 <div class="row g-0 ms-auto w-100 justify-content-end">
                     <div class="col-12 col-md-auto d-grid mb-3 mt-3">
                        <?= 
@@ -102,5 +109,7 @@ x-data="{ ...actions(), ...extintores()}">
     </div>
     </div>
     </div>
+
+<?php endif; ?>
 
 </div>

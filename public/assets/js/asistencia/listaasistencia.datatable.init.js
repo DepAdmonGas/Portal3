@@ -1,5 +1,7 @@
 document.addEventListener('DOMContentLoaded', () => {
 
+    if (!document.getElementById('table-lista-asistencia')) return;
+
     const idElemento = document
     .getElementById('container')
     .dataset.elemento;

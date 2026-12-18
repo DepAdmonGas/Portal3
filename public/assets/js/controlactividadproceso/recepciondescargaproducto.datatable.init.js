@@ -191,7 +191,7 @@ tablaFirmas?.addEventListener('error', (event) => {
         return;
     }
     
-    window.recepcionDescargaProducto.openModal(data);
+    window.recepcionDescargaProducto.openModal(data, this);
 
     if ($(this).hasClass("selected")) {
     } else {

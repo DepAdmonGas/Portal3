@@ -95,23 +95,27 @@ document.addEventListener('alpine:init', () => {
         },
 
         init(){
-           
-           this.modalInvestigacion = new bootstrap.Modal(document.getElementById('modalInvestigacion'));
-           this.modalGrupo = new bootstrap.Modal(document.getElementById('modalGrupo'));
-           this.modal026 = new bootstrap.Modal(document.getElementById('modal026'));
-           this.modalTercero = new bootstrap.Modal(document.getElementById('modalTercero'));
+           const modal = id => {
+               const element = document.getElementById(id);
+               return element ? bootstrap.Modal.getOrCreateInstance(element) : null;
+           };
 
-           this.modalNoAccidentes = new bootstrap.Modal(document.getElementById('modalNoAccidentes'));
+           this.modalInvestigacion = modal('modalInvestigacion');
+           this.modalGrupo = modal('modalGrupo');
+           this.modal026 = modal('modal026');
+           this.modalTercero = modal('modalTercero');
+           this.modalNoAccidentes = modal('modalNoAccidentes');
 
            window.incidentesAccidentes = this;
            this.inicializarTablas();
-           this.incidentesAccidentes();
-           this.noAccidentes();
+           if (document.getElementById('table-investigaciones-incidentes')) this.incidentesAccidentes();
+           if (document.getElementById('table-sin-accidentes')) this.noAccidentes();
 
         },
 
         inicializarTablas() {
             if (!window.jQuery?.fn?.DataTable) return;
+            if (!document.getElementById('table-investigaciones-incidentes') || !document.getElementById('table-sin-accidentes')) return;
 
             const opcionesComunes = {
                 processing: true,
@@ -288,6 +292,8 @@ document.addEventListener('alpine:init', () => {
     //---- Crear investigación de incidentes y accidentes
     async incidentesAccidentes(){
 
+    if (!document.getElementById('table-investigaciones-incidentes')) return;
+
     this.loading = true;
 
     try {
@@ -390,6 +396,8 @@ document.addEventListener('alpine:init', () => {
     },
 
     openModalInvestigacion(){
+
+    if (!this.modalInvestigacion) return;
     this.limpiarInvestigacion();
     this.modalInvestigacion.show();   
     },
@@ -480,6 +488,8 @@ document.addEventListener('alpine:init', () => {
     },
 
     grupoInterdisciplinario(id){
+
+    if (!this.modalGrupo) return;
     this.limpiarGrupo();
     this.idInvestigacion = id;
     this.cargarGrupo();
@@ -586,6 +596,8 @@ document.addEventListener('alpine:init', () => {
     },
 
     subir026(id){
+
+    if (!this.modal026) return;
         this.idInvestigacion = id;
         this.archivo026 = null;
         this.errors.archivo026 = false;
@@ -630,6 +642,8 @@ document.addEventListener('alpine:init', () => {
     },
 
     openModalTercero(item){
+
+    if (!this.modalTercero) return;
     this.idInvestigacion = item.id;
     
     this.idTercer = item.tercer_autorizado_detalle.id;
@@ -696,6 +710,8 @@ document.addEventListener('alpine:init', () => {
 
     async noAccidentes() {
 
+        if (!document.getElementById('table-sin-accidentes')) return;
+
         this.loading = true;
 
         try {
@@ -731,6 +747,8 @@ document.addEventListener('alpine:init', () => {
 
     openModalNoAccidentes() {
 
+    if (!this.modalNoAccidentes) return;
+
     this.modoModal = 'create';
 
     this.idNoAccidentes = null;
@@ -744,6 +762,8 @@ document.addEventListener('alpine:init', () => {
     },
 
     editarNoAccidentes(item) {
+
+        if (!this.modalNoAccidentes) return;
 
     this.modoModal = 'edit';
 

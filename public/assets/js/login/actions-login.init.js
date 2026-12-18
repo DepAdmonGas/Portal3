@@ -41,6 +41,7 @@ function loginForm(esperaInicial = 0) {
                     return;
                 }
 
+                this.espera.iniciar(data.next_request_after);
                 this.message = data.message || 'No fue posible iniciar sesión.';
             } catch (error) {
                 const respuesta = error.response;

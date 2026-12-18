@@ -31,8 +31,10 @@ document.addEventListener('alpine:init', () => {
         init(){
 
             window.mejoresPracticasEstandares = this;
-            this.modalDC = new bootstrap.Modal(document.getElementById('modalDC'));
-            this.modalOM = new bootstrap.Modal(document.getElementById('modalOM'));
+            const modalDCEl = document.getElementById('modalDC');
+            const modalOMEl = document.getElementById('modalOM');
+            this.modalDC = modalDCEl ? bootstrap.Modal.getOrCreateInstance(modalDCEl) : null;
+            this.modalOM = modalOMEl ? bootstrap.Modal.getOrCreateInstance(modalOMEl) : null;
             
         },
 
@@ -79,6 +81,7 @@ document.addEventListener('alpine:init', () => {
         },
 
          openModalDC(){
+            if (!this.modalDC) return;
 
             this.limpiarDC();
             this.modalDC.show();
@@ -179,6 +182,7 @@ document.addEventListener('alpine:init', () => {
         },
 
         openModalOM(){
+            if (!this.modalOM) return;
 
             this.limpiarOM();
             this.modalOM.show();

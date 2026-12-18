@@ -133,15 +133,34 @@ document.addEventListener('alpine:init', () => {
     init(){
 
         window.seguridadContratistas = this;
-        this.modalRequisicion = new bootstrap.Modal(document.getElementById('ModalRequisicionObra'));
-        this.modalFormato12 = new bootstrap.Modal(document.getElementById('ModalFormato12'));
-        this.formato14Modal = new bootstrap.Modal(document.getElementById('modalFormato14'));
-        this.formato15Modal = new bootstrap.Modal(document.getElementById('modalFormato15'));
-        this.modalCartaResponsiva = new bootstrap.Modal(document.getElementById('ModalCartaResponsiva'));
+        const modales = {
+            requisicion: document.getElementById('ModalRequisicionObra'),
+            formato12: document.getElementById('ModalFormato12'),
+            formato14: document.getElementById('modalFormato14'),
+            formato15: document.getElementById('modalFormato15'),
+            cartaResponsiva: document.getElementById('ModalCartaResponsiva')
+        };
+        this.modalRequisicion = modales.requisicion
+            ? bootstrap.Modal.getOrCreateInstance(modales.requisicion)
+            : null;
+        this.modalFormato12 = modales.formato12
+            ? bootstrap.Modal.getOrCreateInstance(modales.formato12)
+            : null;
+        this.formato14Modal = modales.formato14
+            ? bootstrap.Modal.getOrCreateInstance(modales.formato14)
+            : null;
+        this.formato15Modal = modales.formato15
+            ? bootstrap.Modal.getOrCreateInstance(modales.formato15)
+            : null;
+        this.modalCartaResponsiva = modales.cartaResponsiva
+            ? bootstrap.Modal.getOrCreateInstance(modales.cartaResponsiva)
+            : null;
 
     },
 
     openModalRequisicion() {
+
+    if (!this.modalRequisicion) return;
 
     this.mode = 'create';
 
@@ -153,6 +172,8 @@ document.addEventListener('alpine:init', () => {
     },
 
     openModalEditar(row) {
+
+        if (!this.modalRequisicion) return;
 
         this.mode = 'edit';
 
@@ -257,7 +278,7 @@ document.addEventListener('alpine:init', () => {
             }
 
             this.limpiarRequisicion();
-            this.modalRequisicion.hide();
+            this.modalRequisicion?.hide();
 
         } catch (error) {
 
@@ -279,6 +300,7 @@ document.addEventListener('alpine:init', () => {
     //----- Formato12 ----------------------
 
     async openModalFormato12(row) {
+        if (!this.modalFormato12) return;
         try {
             const res = await fetch(`/sasisopa/seguridad-contratistas/formato12/${row.id}`);
             const json = await res.json();
@@ -388,7 +410,7 @@ document.addEventListener('alpine:init', () => {
 
             if (!res || !res.success) return;
 
-            this.modalFormato12.hide();
+            this.modalFormato12?.hide();
 
         } catch (e) {
             this.notify('error', 'Error al guardar formato 12');
@@ -413,6 +435,7 @@ document.addEventListener('alpine:init', () => {
 
     async modalFormato14(id)
     {
+        if (!this.formato14Modal) return;
         try {
 
             const response = await fetch(
@@ -462,7 +485,7 @@ document.addEventListener('alpine:init', () => {
             }
 
             this.formato14Archivo = null;
-            this.formato14Modal.hide();
+            this.formato14Modal?.hide();
 
 
         } catch (error) {
@@ -480,6 +503,7 @@ document.addEventListener('alpine:init', () => {
 
     async modalFormato15(id)
     {
+        if (!this.formato15Modal) return;
         try {
 
             const response = await fetch(
@@ -543,7 +567,7 @@ document.addEventListener('alpine:init', () => {
                 return;
             }
 
-            this.formato15Modal.hide();
+            this.formato15Modal?.hide();
 
 
         } catch (error) {
@@ -560,6 +584,8 @@ document.addEventListener('alpine:init', () => {
     //------------ Carta Responsiva
 
     async openCartaResponsiva(id) {
+
+        if (!this.modalCartaResponsiva) return;
 
         try {
 
@@ -592,7 +618,7 @@ document.addEventListener('alpine:init', () => {
                 return;
             }
 
-            this.modalCartaResponsiva.hide();
+            this.modalCartaResponsiva?.hide();
 
         } catch (error) {
 

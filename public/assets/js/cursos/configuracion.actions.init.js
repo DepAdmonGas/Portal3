@@ -1,8 +1,18 @@
 document.addEventListener('alpine:init', () => {
     Alpine.data('cursos', () => ({
         nuevoModulo: '',
-        nuevoTema: { id_modulo: '', titulo: '' },
-        edicion: { id: null, titulo: '', modulo: '', categoria: '', original: {} },
+        nuevoTema: { id_modulo: '', titulo: '', archivo: null },
+        edicion: {
+            id: null,
+            titulo: '',
+            modulo: '',
+            categoria: '',
+            archivo: '',
+            archivoDisponible: false,
+            archivoUrl: '',
+            archivoNuevo: null,
+            original: {}
+        },
         errores: [],
         guardando: false,
 
@@ -12,7 +22,9 @@ document.addEventListener('alpine:init', () => {
         },
 
         abrirModalTema() {
-            this.nuevoTema = { id_modulo: '', titulo: '' };
+            this.nuevoTema = { id_modulo: '', titulo: '', archivo: null };
+            const input = document.getElementById('archivoNuevoTema');
+            if (input) input.value = '';
             this.abrir('modalTema');
         },
 
@@ -25,6 +37,15 @@ document.addEventListener('alpine:init', () => {
             this.errores = this.errores.filter(error => error !== campo);
         },
 
+        validarArchivoPdf(archivo) {
+            if (!archivo) return true;
+            if (!/\.pdf$/i.test(archivo.name) || archivo.size > 10 * 1024 * 1024) {
+                this.notify('error', 'Selecciona un archivo PDF de hasta 10 MB.');
+                return false;
+            }
+            return true;
+        },
+
         editarCurso(evento) {
             const boton = evento.target.closest('[data-editar-curso]');
             if (!boton) return;
@@ -33,9 +54,19 @@ document.addEventListener('alpine:init', () => {
             const original = {
                 titulo: fila.titulo ?? '',
                 modulo: fila.modulo ?? '',
-                categoria: fila.categoria ?? ''
+                categoria: fila.categoria ?? '',
+                archivo: fila.archivo ?? ''
             };
-            this.edicion = { id: Number(fila.id), ...original, original };
+            this.edicion = {
+                id: Number(fila.id),
+                ...original,
+                archivoDisponible: fila.archivo_disponible === true,
+                archivoUrl: fila.archivo_url ?? '',
+                archivoNuevo: null,
+                original
+            };
+            const input = document.getElementById('archivoEditarTema');
+            if (input) input.value = '';
             this.abrir('modalEditarCurso');
         },
 
@@ -58,7 +89,12 @@ document.addEventListener('alpine:init', () => {
                 this.notify('error', 'Completa el módulo y el nombre del tema.');
                 return;
             }
-            await this.enviar('/cursos/temas/create', { id_modulo: this.nuevoTema.id_modulo, titulo }, 'modalTema');
+            if (!this.validarArchivoPdf(this.nuevoTema.archivo)) return;
+            const payload = new FormData();
+            payload.append('id_modulo', this.nuevoTema.id_modulo);
+            payload.append('titulo', titulo);
+            if (this.nuevoTema.archivo) payload.append('archivo', this.nuevoTema.archivo);
+            await this.enviar('/cursos/temas/create', payload, 'modalTema');
         },
 
         async guardarEdicion() {
@@ -73,16 +109,24 @@ document.addEventListener('alpine:init', () => {
                 this.notify('error', 'Completa el nombre del tema y del módulo.');
                 return;
             }
-            await this.enviar('/sistemas/cursos/configuracion/tema/' + id, {
-                titulo, modulo, categoria, original
-            }, 'modalEditarCurso', modulo !== original.modulo);
+            if (!this.validarArchivoPdf(this.edicion.archivoNuevo)) return;
+            const payload = new FormData();
+            payload.append('titulo', titulo);
+            payload.append('modulo', modulo);
+            payload.append('categoria', categoria);
+            payload.append('original', JSON.stringify(original));
+            if (this.edicion.archivoNuevo) payload.append('archivo', this.edicion.archivoNuevo);
+            await this.enviar('/sistemas/cursos/configuracion/tema/' + id, payload, 'modalEditarCurso', modulo !== original.modulo);
         },
 
         async enviar(url, payload, idModal, recargarVista = false) {
             if (this.guardando) return;
             this.guardando = true;
             try {
-                const { data } = await axios.post(url, payload);
+                const opciones = payload instanceof FormData
+                    ? { headers: { 'Content-Type': 'multipart/form-data' } }
+                    : {};
+                const { data } = await axios.post(url, payload, opciones);
                 if (!data.success) throw new Error(data.message || 'No se pudo guardar.');
                 this.notify('success', data.message);
                 if (recargarVista) {

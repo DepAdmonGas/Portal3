@@ -49,10 +49,29 @@ document.addEventListener('alpine:init', () => {
         init() {
             const currentYear = new Date().getFullYear();
             window.mantenimientoCorrectivo = this;
-            this.modalBuscar = new bootstrap.Modal(document.getElementById('ModalBuscar'));
-            this.modalDetalle = new bootstrap.Modal(document.getElementById('ModalDetalle'));
-            this.modalEditar = new bootstrap.Modal(document.getElementById('ModalEditar'));
-            this.modalEvidencia = new bootstrap.Modal(document.getElementById('ModalEvidencia'));
+            const modalBuscarEl = document.getElementById('ModalBuscar');
+            const modalDetalleEl = document.getElementById('ModalDetalle');
+            const modalEditarEl = document.getElementById('ModalEditar');
+            const modalEvidenciaEl = document.getElementById('ModalEvidencia');
+            this.modalBuscar = modalBuscarEl
+                ? bootstrap.Modal.getOrCreateInstance(modalBuscarEl)
+                : null;
+            this.modalDetalle = modalDetalleEl
+                ? bootstrap.Modal.getOrCreateInstance(modalDetalleEl)
+                : null;
+            this.modalEditar = modalEditarEl
+                ? bootstrap.Modal.getOrCreateInstance(modalEditarEl)
+                : null;
+            this.modalEvidencia = modalEvidenciaEl
+                ? bootstrap.Modal.getOrCreateInstance(modalEvidenciaEl)
+                : null;
+            if (modalDetalleEl) {
+                modalDetalleEl.addEventListener('hide.bs.modal', () => {
+                    if (modalDetalleEl.contains(document.activeElement)) {
+                        document.activeElement.blur();
+                    }
+                });
+            }
 
             this.pdfUrl = '/sasisopa/control-actividades-procesos/mantenimiento-correctivo/pdf';
 
@@ -67,6 +86,7 @@ document.addEventListener('alpine:init', () => {
         },
 
         openBuscarModal(){
+            if (!this.modalBuscar) return;
             this.modalBuscar.show();
         },
 
@@ -112,13 +132,13 @@ document.addEventListener('alpine:init', () => {
                             + '&mes=' + encodeURIComponent(this.filtro.mes || '');
                     });
 
-                bootstrap.Modal
-                .getInstance(document.getElementById('ModalBuscar'))
-                .hide();
+                this.modalBuscar?.hide();
 
         },
 
         async openModalDetalle(row){
+
+    if (!this.modalDetalle) return;
 
     try{
 
@@ -167,6 +187,8 @@ document.addEventListener('alpine:init', () => {
 
         openModalEditar(row){
 
+            if (!this.modalEditar) return;
+
             this.form = {
 
                 id: row.id,
@@ -209,7 +231,7 @@ document.addEventListener('alpine:init', () => {
             });
 
             if (res && res.success) {
-                this.modalEditar.hide();
+                this.modalEditar?.hide();
             }
 
         }catch(e){
@@ -218,6 +240,8 @@ document.addEventListener('alpine:init', () => {
     },
 
         async evidencia(row){
+
+        if (!this.modalEvidencia) return;
 
         this.idMantenimiento = row.id;
 

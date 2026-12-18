@@ -5,6 +5,8 @@ document.addEventListener('alpine:init', () => {
          chart: null,
 
        async init() {
+            await this.$nextTick();
+            if (!document.getElementById('chart')) return;
             await this.getExperienciaCliente();
         },
 
@@ -22,6 +24,8 @@ document.addEventListener('alpine:init', () => {
 
         },
         renderChart(chartData) {
+            const chartElement = document.getElementById('chart');
+            if (!chartElement || !window.ApexCharts) return;
 
             if (this.chart) {
                 this.chart.updateOptions({ labels: chartData.labels, series: chartData.series });
@@ -71,7 +75,7 @@ document.addEventListener('alpine:init', () => {
                 }
             };
 
-            this.chart = new ApexCharts(document.querySelector("#chart"), options);
+            this.chart = new ApexCharts(chartElement, options);
             this.chart.render();
         },
         dataLabels: {
