@@ -21,20 +21,22 @@ Debes de seleccionar una estación o departamento del menú superior para poder 
 <div class="row">
 
 <!---------- BOTON DE ACCION ---------->
-<template x-if="puedeCrear">
+<?php if ($puedeCrear || $puedeVerExcelKpi): ?>
 <div class="col-12 mb-3">
 <div class="dropdown float-end">
 <button type="button" class="btn btn-light dropdown-toggle text-dark" data-bs-toggle="dropdown" aria-expanded="false">
 <i class="ti ti-dots-vertical"></i>
 </button>
 <ul class="dropdown-menu">
-<li><a class="dropdown-item pointer" @click="abrirModalAgregar()"><i class="ti ti-plus me-1"></i> Nuevo Personal</a></li>
+<template x-if="puedeCrear"><li><a class="dropdown-item pointer" @click="abrirModalAgregar()"><i class="ti ti-plus me-1"></i> Nuevo Personal</a></li></template>
+<?php if ($puedeVerExcelKpi): ?>
 <li><a class="dropdown-item pointer" href="/departamento-operativo/recursos-humanos/control-documentos-personal-excel"><i class="ti ti-file-spreadsheet me-1"></i> Descargar Excel</a></li>
 <li><a class="dropdown-item pointer" href="/departamento-operativo/recursos-humanos/control-documentos-personal-kpi/<?= date('Y') ?>"><i class="ti ti-chart-column me-1"></i> Evaluacion Personal (KPIs)</a></li>
+<?php endif; ?>
 </ul>
 </div>
 </div>
-</template>
+<?php endif; ?>
 
 <!---------- ABREVIATURAS DE DOCUMENTACION ---------->
 <div class="col-12 mb-3">
@@ -278,7 +280,7 @@ style="width:28px;height:28px;">11</span>
 </div>
 
 <div class="col-lg-4 mb-0" x-show="puedeCrear || esMultiestacion || modoForm === 'editar'">
-<label class="form-label">* No. Colaborador:</label>
+<label class="form-label">No. Colaborador:</label>
 <input type="text" inputmode="numeric" autocomplete="off" class="form-control" :value="formatInputNumber(form.no_colaborador, false)" @input="formatNumericInput($event, 'no_colaborador', false); errors.no_colaborador = false" :class="errors.no_colaborador ? 'is-invalid' : ''" :style="errors.no_colaborador ? 'border:2px solid #A52525' : ''">
 </div>
 

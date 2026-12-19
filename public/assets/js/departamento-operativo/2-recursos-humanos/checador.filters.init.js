@@ -9,6 +9,35 @@ document.addEventListener('DOMContentLoaded', function () {
         var appliedDate = dateInput ? dateInput.value : '';
         var appliedWorker = workerInput ? workerInput.value : '';
         var busy = false;
+        var workerSelectWrapper = form.querySelector('#checador-worker-select-wrapper');
+
+        function setWorkerValue(value) {
+            if (!workerInput) return;
+            workerInput.value = value;
+            if (window.jQuery && jQuery.fn && jQuery.fn.select2
+                && jQuery(workerInput).hasClass('select2-hidden-accessible')) {
+                jQuery(workerInput).trigger('change.select2');
+            }
+        }
+
+        function restoreDataTableScrollStructure(table) {
+            if (!table || !table.closest) return;
+
+            var wrapper = table.closest('.dataTables_wrapper[data-scroll-isolated="true"]');
+            var scrollContainer = table.closest('.table-responsive');
+            if (!wrapper || !scrollContainer || !wrapper.contains(scrollContainer)) return;
+
+            var scrollContent = table.closest('.dt-row');
+            if (!scrollContent || !wrapper.contains(scrollContent)) scrollContent = table;
+            if (!scrollContainer.contains(scrollContent) || !wrapper.parentElement) return;
+
+            // datatables-scroll-isolation nests the responsive container inside
+            // the wrapper. Restore the original parent chain before DataTables
+            // uses its saved reinsertion anchor during destroy().
+            wrapper.insertBefore(scrollContent, scrollContainer);
+            wrapper.parentElement.insertBefore(scrollContainer, wrapper.nextSibling);
+            scrollContainer.appendChild(wrapper);
+        }
 
         function showError(message) {
             if (!errorElement) return;
@@ -16,9 +45,18 @@ document.addEventListener('DOMContentLoaded', function () {
             errorElement.classList.remove('d-none');
         }
 
+        function showDetailError(message) {
+            if (!root) return;
+            var notice = document.createElement('div');
+            notice.className = 'alert alert-warning py-2';
+            notice.setAttribute('role', 'status');
+            notice.textContent = message;
+            root.prepend(notice);
+        }
+
         function resetDraft() {
             if (dateInput) dateInput.value = appliedDate;
-            if (workerInput) workerInput.value = appliedWorker;
+            setWorkerValue(appliedWorker);
             if (errorElement) {
                 errorElement.textContent = '';
                 errorElement.classList.add('d-none');
@@ -47,13 +85,13 @@ document.addEventListener('DOMContentLoaded', function () {
                 allOption.value = '';
                 allOption.textContent = 'Todos los colaboradores';
                 workerInput.replaceChildren(allOption);
-                workerInput.value = '';
+                setWorkerValue('');
                 workerInput.disabled = true;
                 appliedWorker = '';
             }
         }
 
-        async function search(clearRequested) {
+        async function search(clearRequested, detailRequest) {
             if (busy || !root) return;
             if (!clearRequested && (!dateInput || !dateInput.value || !dateInput.checkValidity())) {
                 if (dateInput && typeof dateInput.reportValidity === 'function') dateInput.reportValidity();
@@ -79,7 +117,7 @@ document.addEventListener('DOMContentLoaded', function () {
             try {
                 var response = await window.axios.post(form.action, {
                     date: clearRequested ? null : dateInput.value,
-                    worker_id: clearRequested || !workerInput || workerInput.value === '' ? null : workerInput.value
+                    worker_id: detailRequest ? detailRequest.worker : (clearRequested || !workerInput || workerInput.value === '' ? null : workerInput.value)
                 }, {
                     headers: {
                         'Accept': 'application/json',
@@ -102,6 +140,8 @@ document.addEventListener('DOMContentLoaded', function () {
                 var currentTable = currentResults && currentResults.querySelector('#checador-daily-attendance-table');
                 var nextDate = nextRoot && nextRoot.querySelector('[data-checador-filter-controls] input[name="date"]');
                 var nextWorker = nextRoot && nextRoot.querySelector('[data-checador-filter-controls] [name="worker_id"]');
+                var nextContextWorkplace = nextRoot && nextRoot.querySelector('[data-checador-context-workplace]');
+                var nextContextDate = nextRoot && nextRoot.querySelector('[data-checador-context-date]');
                 if (!nextResults || !currentResults) {
                     throw new Error('invalid_fragment');
                 }
@@ -109,13 +149,15 @@ document.addEventListener('DOMContentLoaded', function () {
                     clearResultsForUnverifiedContext('Cambió el centro autorizado. Recarga la página para confirmar el contexto antes de consultar nuevamente.');
                     throw new Error('attendance_context_changed');
                 }
-                if (nextResults.dataset.attendanceState !== 'success'
+                var nextRosterFallback = nextResults.dataset.attendanceRosterFallback === 'true';
+                if ((nextResults.dataset.attendanceState !== 'success' && !nextRosterFallback)
                     || !nextTable || !nextDate || !nextWorker) {
                     throw new Error('invalid_fragment');
                 }
 
                 if (currentTable && window.jQuery && jQuery.fn && jQuery.fn.DataTable
                     && jQuery.fn.DataTable.isDataTable(currentTable)) {
+                    restoreDataTableScrollStructure(currentTable);
                     jQuery(currentTable).DataTable().destroy();
                 }
                 currentResults.replaceWith(nextResults);
@@ -139,6 +181,14 @@ document.addEventListener('DOMContentLoaded', function () {
                     throw new Error('table_update_failed');
                 }
 
+                var currentContextWorkplace = root.querySelector('[data-checador-context-workplace]');
+                var currentContextDate = root.querySelector('[data-checador-context-date]');
+                if (currentContextWorkplace && nextContextWorkplace) {
+                    currentContextWorkplace.textContent = nextContextWorkplace.textContent;
+                }
+                if (currentContextDate && nextContextDate) {
+                    currentContextDate.textContent = nextContextDate.textContent;
+                }
                 appliedDate = nextDate.value;
                 appliedWorker = nextWorker.value;
                 if (dateInput) dateInput.value = appliedDate;
@@ -149,11 +199,19 @@ document.addEventListener('DOMContentLoaded', function () {
                         }));
                         workerInput.disabled = nextWorker.disabled;
                     }
-                    workerInput.value = appliedWorker;
+                    setWorkerValue(appliedWorker);
                 }
                 if (modal && window.bootstrap && window.bootstrap.Modal) {
                     var modalInstance = window.bootstrap.Modal.getInstance(modal);
                     if (modalInstance) modalInstance.hide();
+                }
+                if (detailRequest && window.bootstrap && window.bootstrap.Modal) {
+                    var detailRow = nextResults.querySelector('tr[data-worker-id="' + detailRequest.worker + '"]');
+                    var detailTrigger = detailRow && detailRow.querySelector('button[data-bs-target^="#daily-attendance-detail-"]');
+                    var detailTarget = detailTrigger && detailTrigger.getAttribute('data-bs-target');
+                    var detailModal = detailTarget && nextResults.querySelector(detailTarget);
+                    if (detailModal) window.bootstrap.Modal.getOrCreateInstance(detailModal).show();
+                    else showDetailError('No se pudo confirmar el detalle para ese colaborador y fecha.');
                 }
             } catch (error) {
                 var status = error && error.response ? Number(error.response.status || 0) : 0;
@@ -168,6 +226,7 @@ document.addEventListener('DOMContentLoaded', function () {
                     message = 'No se pudo confirmar la sesión. Recarga la página antes de volver a consultar.';
                 }
                 showError(message);
+                if (detailRequest) showDetailError(message);
             } finally {
                 buttons.forEach(function (button) { button.disabled = false; });
                 busy = false;
@@ -175,6 +234,16 @@ document.addEventListener('DOMContentLoaded', function () {
         }
 
         if (modal) {
+            if (workerInput && window.jQuery && jQuery.fn && jQuery.fn.select2
+                && !jQuery(workerInput).hasClass('select2-hidden-accessible')) {
+                jQuery(workerInput).select2({
+                    dropdownParent: jQuery(modal),
+                    width: '100%',
+                    placeholder: 'Todos los colaboradores',
+                    minimumResultsForSearch: 0
+                });
+                if (workerSelectWrapper) workerSelectWrapper.classList.remove('is-select2-pending');
+            }
             modal.addEventListener('show.bs.modal', resetDraft);
             modal.addEventListener('hidden.bs.modal', resetDraft);
         }
@@ -184,6 +253,19 @@ document.addEventListener('DOMContentLoaded', function () {
                 search(button.getAttribute('data-checador-search-action') === 'clear');
             });
         });
+        var detailParams = new URLSearchParams(window.location.hash.slice(1));
+        var detailWorker = detailParams.get('detalle');
+        var detailDate = detailParams.get('fecha');
+        var detailWorkplace = detailParams.get('centro');
+        var currentResults = root && root.querySelector('[data-checador-attendance-results]');
+        if (detailWorker && /^[1-9]\d*$/.test(detailWorker) && /^\d{4}-\d{2}-\d{2}$/.test(detailDate || '')
+            && /^[1-9]\d*$/.test(detailWorkplace || '') && currentResults
+            && currentResults.dataset.workplaceId === detailWorkplace && dateInput) {
+            dateInput.value = detailDate;
+            search(false, {worker: detailWorker});
+        } else if (detailWorker) {
+            showDetailError('El centro seleccionado cambió o la información del enlace no es válida.');
+        }
     }
 
     var punchReportFilterModal = document.getElementById('punch-report-filter-modal');
