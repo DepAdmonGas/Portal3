@@ -139,6 +139,20 @@ class View
         $globalData = self::globals();
         $viewData = array_merge($globalData, $data);
 
+        if ($layout === 'sgm') {
+            $contextoSgm = ModuleStationService::getContext('sgm');
+            $idEstacionSgm = (int) ($viewData['estacionId'] ?? $contextoSgm['id_estacion'] ?? 0);
+
+            $viewData['doc_sgm'] = DocumentoController::validaDocumento(
+                'Sistema de Gestion de Medicion',
+                $idEstacionSgm
+            );
+            $viewData['doc_mpsgm'] = DocumentoController::validaDocumento(
+                'Manual de procedimientos del Sistema de Gestión de Medición',
+                $idEstacionSgm
+            );
+        }
+
         $viewPath   = __DIR__ . "/../Views/{$view}.php";
         $layoutPath = __DIR__ . "/../Views/layouts/{$layout}.php";
 

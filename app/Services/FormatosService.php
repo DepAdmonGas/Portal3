@@ -476,6 +476,7 @@ public static function obtenerFirmaImagen(string $archivo): ?string
         $raiz . '/public/uploads/firmas/',
         $raiz . '/public/uploads/archivos/formatos/firmas/',
         $raiz . '/public/uploads/archivos/',
+        $raiz . '/public/uploads/firma-personal/',
         $raiz . '/public/imgs/firma/',
         $raiz . '/imgs/firma/',
     ];

@@ -9,6 +9,10 @@ class DocumentoController
 
     public static function validaDocumento(string $nombre, int $idEstacion): array
     {
+        if ($idEstacion <= 0) {
+            return ['archivo' => ''];
+        }
+
         $documento = ControlDocumental::query()
             ->with('documento')
             ->where('id_estacion', $idEstacion)
@@ -18,8 +22,20 @@ class DocumentoController
             ->latest('fecha')
             ->first();
 
+        $nombreArchivo = basename(rawurldecode(trim((string) ($documento?->archivo ?? ''))));
+        if ($nombreArchivo === '' || $nombreArchivo === '.') {
+            return ['archivo' => ''];
+        }
+
+        $rutaArchivo = dirname(__DIR__, 2)
+            . '/public/uploads/archivos/FormatosSGM/'
+            . $nombreArchivo;
+        if (!is_file($rutaArchivo) || !is_readable($rutaArchivo)) {
+            return ['archivo' => ''];
+        }
+
         return [
-            'archivo' => '/uploads/archivos/FormatosSGM/' . $documento?->archivo ?? '',
+            'archivo' => '/uploads/archivos/FormatosSGM/' . rawurlencode($nombreArchivo),
         ];
     }
 }

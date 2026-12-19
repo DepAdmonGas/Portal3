@@ -109,22 +109,36 @@ $profileAvatarUrl = trim((string) ($portalIdentity['avatar_url'] ?? $foto_perfil
                     </li>
 
                     <li class="sidebar-item">
-                        <a class="sidebar-link" href="<?= $doc_sgm['archivo'] ?>" aria-expanded="false" download data-action-loader="download">
+                        <?php if (!empty($doc_sgm['archivo'])): ?>
+                        <a class="sidebar-link" href="<?= htmlspecialchars($doc_sgm['archivo'], ENT_QUOTES, 'UTF-8') ?>" aria-expanded="false" download data-action-loader="download">
                             <span>
                                 <i class="ti ti-gauge"></i>
                             </span>
 
                             <span class="hide-menu">Descargar SGM</span>
                         </a>
+                        <?php else: ?>
+                        <span class="sidebar-link text-muted" aria-disabled="true" title="<?= (int) ($estacionId ?? 0) <= 0 ? 'Selecciona una estación en la parte superior' : 'Documento no disponible para esta estación' ?>">
+                            <span><i class="ti ti-gauge"></i></span>
+                            <span class="hide-menu">Descargar SGM</span>
+                        </span>
+                        <?php endif; ?>
                     </li>
 
                     <li class="sidebar-item">
-                        <a class="sidebar-link" href="<?= $doc_mpsgm['archivo'] ?>" aria-expanded="false" download data-action-loader="download">
+                        <?php if (!empty($doc_mpsgm['archivo'])): ?>
+                        <a class="sidebar-link" href="<?= htmlspecialchars($doc_mpsgm['archivo'], ENT_QUOTES, 'UTF-8') ?>" aria-expanded="false" download data-action-loader="download">
                             <span>
                                 <i class="ti ti-book-2"></i>
                             </span>
                             <span class="hide-menu">Manual de Procedimiento </span>
                         </a>
+                        <?php else: ?>
+                        <span class="sidebar-link text-muted" aria-disabled="true" title="<?= (int) ($estacionId ?? 0) <= 0 ? 'Selecciona una estación en la parte superior' : 'Documento no disponible para esta estación' ?>">
+                            <span><i class="ti ti-book-2"></i></span>
+                            <span class="hide-menu">Manual de Procedimiento</span>
+                        </span>
+                        <?php endif; ?>
                     </li>
 
                     <li class="sidebar-item">

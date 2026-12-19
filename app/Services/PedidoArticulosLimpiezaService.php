@@ -44,14 +44,18 @@ class PedidoArticulosLimpiezaService
         return $reference;
     }
 
-    public static function rutaArchivo(?string $reference): ?string
+    public static function rutaArchivo(?string $reference, bool $firma = false): ?string
     {
         $name = self::nombreArchivo($reference);
         if ($name === null) return null;
-        $root = dirname(__DIR__, 2) . '/public/uploads/archivos/';
-        $base = realpath($root);
-        $path = realpath($root . $name);
-        return $base && $path && is_file($path) && str_starts_with($path, $base . DIRECTORY_SEPARATOR) ? $path : null;
+        $roots = [dirname(__DIR__, 2) . '/public/uploads/archivos/'];
+        if ($firma) $roots[] = dirname(__DIR__, 2) . '/public/uploads/firma-personal/';
+        foreach ($roots as $root) {
+            $base = realpath($root);
+            $path = $base ? realpath($base . DIRECTORY_SEPARATOR . $name) : false;
+            if ($base && $path && is_file($path) && str_starts_with($path, $base . DIRECTORY_SEPARATOR)) return $path;
+        }
+        return null;
     }
 
     public const MODULE_KEY = 'pedido-articulos-limpieza';
@@ -485,9 +489,9 @@ class PedidoArticulosLimpiezaService
                 'id_usuario'     => (int)$firma->id_usuario,
                 'firma'          => $firma->firma ?? 'Sin información',
                 'firma_texto'    => $esImagen ? '' : ($firma->firma ?? 'Sin información'),
-                'firma_img_url'  => $esImagen && self::rutaArchivo($firma->firma) !== null
+                'firma_img_url'  => $esImagen && self::rutaArchivo($firma->firma, true) !== null
                     ? '/download?tipo=pedido-articulos-limpieza&view=1&file=' . rawurlencode((string)$archivoFirma) : '',
-                'archivo_faltante' => $esImagen && self::rutaArchivo($firma->firma) === null,
+                'archivo_faltante' => $esImagen && self::rutaArchivo($firma->firma, true) === null,
                 'fecha'          => $fechaCompuesta !== '' && $fechaCompuesta !== ', ' ? $fechaCompuesta : '',
                 'personal'       => self::getPersonal($firma->id_usuario)['nombre'],
                 'usuario_nombre' => self::getPersonal($firma->id_usuario)['nombre'],
@@ -1375,7 +1379,7 @@ class PedidoArticulosLimpiezaService
         $firmaB = '';
         $firmaARow = PedidoLimpiezaFirma::where('id_pedido', $id)->where('tipo_firma', 'A')->first();
         if ($firmaARow) {
-            $rutaFirma = self::rutaArchivo($firmaARow->firma);
+            $rutaFirma = self::rutaArchivo($firmaARow->firma, true);
             $dataFirma = $rutaFirma !== null ? @file_get_contents($rutaFirma) : false;
             $nombreFirmante = htmlspecialchars(self::getPersonal($firmaARow->id_usuario)['nombre'], ENT_QUOTES, 'UTF-8');
             $fechaFirmaA = self::formatearFechaHora($firmaARow->fecha);

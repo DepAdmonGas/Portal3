@@ -33,6 +33,14 @@ body table > tbody > tr.selected > * {
   color: var(--portal-table-selection-color) !important;
 }
 
+/* DataTables aplica una sombra más específica a las filas alternadas. Esta
+   regla mantiene visible la selección en cualquier renglón de Cursos. */
+body table#table-cursos-pendientes.dataTable.table-striped > tbody > tr.selected > * {
+  background-color: var(--portal-table-selection-bg) !important;
+  box-shadow: inset 0 0 0 9999px var(--portal-table-selection-bg) !important;
+  color: var(--portal-table-selection-color) !important;
+}
+
 /* En las tablas de Sistemas, el color de fila guardado en línea no debe tapar la selección. */
 body #tabla-soporte-actividades > tbody > tr.selected > *,
 body #tabla-soporte > tbody > tr.selected > *,
