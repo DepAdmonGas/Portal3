@@ -5,7 +5,7 @@ Este documento explica cómo usar la integración de Telegram de forma local y c
 ## Arquitectura
 
 - **Portal3** reutiliza el sistema existente: `TokenTelegram` (`op_token_telegram`, `estatus`, `chat_id`, `token`, `fecha_creacion`), `TelegramService` (`sendMessage/sendToken/getChatId/handleWebhookMessage/pollUpdates/setWebhook/getWebhookInfo`), rutas `/telegram/webhook` (público, requiere `X-Telegram-Bot-Api-Secret-Token` → SEC-WEBHOOK-008), `/telegram/poll` (auth), `/token-telegram/*` (auth/CSRF).
-- Para las notificaciones salientes, `telegramBotToken()` selecciona el token según `APP_ENV`: `local` usa el bot local, `dev` usa el bot normal de desarrollo y `demo`/`prod` usan el bot DEMO en el servidor público (con `TELEGRAM_BOT_TOKEN` como respaldo).
+- Para las notificaciones salientes, `TELEGRAM_BOT_PROFILE=LOCAL|DEV|DEMO` selecciona explícitamente el bot por instancia y tiene prioridad sobre `APP_ENV`. Sin ese perfil, `telegramBotToken()` conserva la selección legacy por `APP_ENV`: `dev`/`development` usan exclusivamente DEV y `demo`/`prod` usan DEMO (con el token legacy como respaldo). El perfil explícito falla cerrado si falta su token.
 - Los webhooks multi-bot de Portal3 se identifican por una ruta propia, cada uno con token y secreto independientes:
   - DEMO → `https://portal3.admongas.com.mx/telegram/webhook/demo`
   - DEV → `https://portal3.admongas.com.mx/telegram/webhook/dev`
@@ -17,27 +17,36 @@ Con `APP_ENV=prod`, Portal3 usa `TELEGRAM_BOT_TOKEN_DEMO` para los mensajes sali
 
 ### Configuración de perfiles
 
-En el `.env` del servidor de Portal3:
+En el `.env` de la raíz del proyecto desplegado en `portal3.admongas.com.mx`:
 
 ```env
 APP_ENV=prod
-TELEGRAM_BOT_TOKEN=<token-de-respaldo-legacy>
-TELEGRAM_BOT_TOKEN_DEMO=<token-del-bot-demo>
-TELEGRAM_WEBHOOK_SECRET_DEMO=<secreto-del-webhook-demo>
+TELEGRAM_BOT_PROFILE=DEV
 TELEGRAM_BOT_TOKEN_DEV=<token-del-bot-dev>
 TELEGRAM_WEBHOOK_SECRET_DEV=<secreto-del-webhook-dev>
 ```
 
 No copies tokens ni secretos reales a este archivo, al repositorio, a capturas o a mensajes. Cada `TELEGRAM_WEBHOOK_SECRET_*` debe coincidir con el enviado al registrar ese bot. Portal3 valida el secreto desde el encabezado `X-Telegram-Bot-Api-Secret-Token`.
 
-`APP_ENV=prod` describe el entorno de la aplicación y puede permanecer así mientras los webhooks DEMO y DEV comparten el host de Portal3. No cambies `APP_ENV` para seleccionar cuál bot recibió un webhook: las rutas `/demo` y `/dev` hacen esa selección.
+`APP_ENV=prod` puede permanecer así: `TELEGRAM_BOT_PROFILE=DEV` selecciona el bot saliente de Portal3. En el `.env` propio de `demo.admongas.com.mx`, configura `TELEGRAM_BOT_PROFILE=DEMO` y `TELEGRAM_BOT_TOKEN_DEMO`. El secreto de webhook se usa para validar mensajes entrantes, no para el botón de prueba saliente.
 
 ### Mensaje de prueba desde Perfil
 
-El botón **Enviar mensaje de prueba** requiere una vinculación verificada en `op_token_telegram` y envía el mensaje con el bot seleccionado por `APP_ENV`. Pulsa `/start` en Telegram y completa la vinculación con el token generado desde el perfil de Portal3 antes de usar el botón. En `prod` el envío usa DEMO; en `dev`, DEV; en `local`, LOCAL. Si la variable prioritaria del entorno existe pero está vacía, Portal3 ahora pasa a la siguiente opción configurada en vez de intentar enviar con un token vacío.
+El botón **Enviar mensaje de prueba** requiere una vinculación verificada en `op_token_telegram` y usa el bot seleccionado por `TELEGRAM_BOT_PROFILE` (o por `APP_ENV` si no se definió el perfil). Para Portal3 en el servidor, define `TELEGRAM_BOT_PROFILE=DEV` y `TELEGRAM_BOT_TOKEN_DEV`. Si ese token no está disponible para la aplicación, la prueba responde `token_missing` antes de hacer una petición a Telegram. Vincula tu cuenta con el bot DEV para recibir el mensaje ahí.
+
+### Perfiles de bot por instancia en Plesk
+
+Configura cada sitio con su perfil explícito en su propio `.env` (o en **PHP Settings** de Plesk, si ahí administras las variables). Para el mapeo donde Portal3 envía como DEV y demo como DEMO:
+
+| Sitio | `TELEGRAM_BOT_PROFILE` | Token y secreto requeridos |
+| --- | --- | --- |
+| `portal3.admongas.com.mx` | `DEV` | `TELEGRAM_BOT_TOKEN_DEV`, `TELEGRAM_WEBHOOK_SECRET_DEV` |
+| `demo.admongas.com.mx` | `DEMO` | `TELEGRAM_BOT_TOKEN_DEMO`, `TELEGRAM_WEBHOOK_SECRET_DEMO` |
+
+Esto controla todos los mensajes salientes de cada instancia. `APP_ENV` sigue describiendo el modo de la aplicación y no tiene que cambiarse para seleccionar el bot. El webhook de entrada sigue usando el perfil indicado por su ruta (`/telegram/webhook/dev` o `/telegram/webhook/demo`). No compartas tokens en capturas ni mensajes.
 
 - `422` en la respuesta de `/token-telegram/test-notification`: la cuenta no está vinculada/verificada.
-- `502`: hay una vinculación, pero la Bot API no aceptó el envío. El mensaje de respuesta distingue token ausente, error de conexión, credenciales inválidas y chat no accesible. Confirma que el bot seleccionado por `APP_ENV` sea el mismo con el que el usuario inició y vinculó su chat; el log `[Telegram] sendMessage rejected` incluye el código y descripción devueltos por Telegram, sin imprimir el token.
+- `502`: hay una vinculación, pero la Bot API no aceptó el envío. El mensaje de respuesta distingue token ausente, error de conexión, credenciales inválidas y chat no accesible. En Portal3 confirma `TELEGRAM_BOT_PROFILE=DEV` y que `TELEGRAM_BOT_TOKEN_DEV` esté disponible para PHP-FPM; en demo confirma `TELEGRAM_BOT_PROFILE=DEMO` y `TELEGRAM_BOT_TOKEN_DEMO`. El log `[Telegram] sendMessage rejected` incluye el código y descripción devueltos por Telegram, sin imprimir el token.
 - Mensaje recibido: confirma el flujo saliente. Para verificar también el entrante, envía `/start` al bot y confirma su respuesta.
 
 ### URL receptora de Portal3

@@ -2427,6 +2427,7 @@ $directorios = [
     $raiz,
     dirname(__DIR__, 2) . '/public/uploads/firmas/solicitud-cheque',
     dirname(__DIR__, 2) . '/public/uploads/firmas',
+    dirname(__DIR__, 2) . '/public/uploads/firma-personal',
     dirname(__DIR__, 2) . '/public/imgs/firma',
     dirname(__DIR__, 2) . '/imgs/firma',
 ];
@@ -2448,6 +2449,7 @@ private static function getFirmaDownloadUrl(string $nombreArchivo, string $ruta)
         '/uploads/archivos/' => 'solicitud-cheque-firmas-raiz',
         '/uploads/firmas/solicitud-cheque/' => 'solicitud-cheque-firmas-legado',
         '/uploads/firmas/' => 'solicitud-cheque-firmas-uploads',
+        '/uploads/firma-personal/' => 'solicitud-cheque-firmas-personal',
         '/imgs/firma/' => 'solicitud-cheque-firmas-imgs',
     ];
     $rutaReal = realpath($ruta);

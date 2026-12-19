@@ -348,6 +348,7 @@ final class OrdenMantenimientoService
                 'public/uploads/firmas/orden-mantenimiento/',
                 'public/uploads/firmas/firma-tuxpan/',
                 'public/uploads/firmas/',
+                'public/uploads/firma-personal/',
                 'public/imgs/firma/',
                 'imgs/firma/',
             ]) !== null;
@@ -1068,6 +1069,7 @@ final class OrdenMantenimientoService
                                 'public/uploads/firmas/orden-mantenimiento/',
                                 'public/uploads/firmas/firma-tuxpan/',
                                 'public/uploads/firmas/',
+                                'public/uploads/firma-personal/',
                                 'public/imgs/firma/',
                                 'imgs/firma/',
                             ]);
