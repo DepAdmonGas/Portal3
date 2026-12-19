@@ -4,6 +4,7 @@ namespace App\Controllers;
 
 use App\Services\MenuDptoOperativoService;
 use App\Services\MenuBadgeService;
+use App\Services\ModuloService;
 use App\Core\Auth;
 
 /**
@@ -36,7 +37,9 @@ class MenuDoController
                 return;
             }
 
-            $menus = MenuDptoOperativoService::paraUsuario((int)$user->id);
+            $menus = ModuloService::puedeLeerModulo((int)$user->id, 'departamento-operativo')
+                ? MenuDptoOperativoService::paraUsuario((int)$user->id)
+                : [];
             $menus = MenuBadgeService::aplicarContadores($menus, (int)$user->id, 'badge_count');
 
             echo json_encode([

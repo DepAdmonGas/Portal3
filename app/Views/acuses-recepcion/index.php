@@ -14,6 +14,11 @@
 
         <div class="col-12 d-flex justify-content-end gap-2">
 
+<?php if ((int)($user->id_puesto ?? 0) === 21): ?>
+<button type="button" class="btn btn-light text-dark" @click="abrirBuscar()">
+    <i class="ti ti-search"></i> Buscar
+</button>
+<?php else: ?>
 <div class="dropdown">
 <button type="button" class="btn btn-light dropdown-toggle text-dark" data-bs-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
 <i class="ti ti-dots-vertical fs-4"></i>
@@ -33,6 +38,7 @@
 
 </ul>
 </div>
+<?php endif; ?>
 
 </div>
 
