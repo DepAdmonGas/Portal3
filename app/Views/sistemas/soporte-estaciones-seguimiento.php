@@ -213,10 +213,10 @@ x-model.number="actividad.estado_valor"
 </select>
 </td>
 <td class="align-middle text-center">
-<template x-if="actividad.url && puedeDescargar">
+<template x-if="actividad.url && actividad.archivo_disponible && puedeDescargar">
 <a :href="actividad.url" download><i class="ti ti-download text-primary fs-6"></i></a>
 </template>
-<template x-if="!actividad.url || !puedeDescargar">
+<template x-if="!actividad.url || !actividad.archivo_disponible || !puedeDescargar">
 <i class="ti ti-file-off text-muted fs-6"></i>
 </template>
 </td>

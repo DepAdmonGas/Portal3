@@ -129,8 +129,10 @@ document.addEventListener('alpine:init', () => {
                 const titular = this.opcionesMultiestacion.find(fila => mismoId(fila.id, this.id));
                 return titular ? (this.ambito === 'usuario' ? this.nombreUsuario(titular) : titular.nombre) : '';
             }
-            const entrada = this.opcionesSidebar.find(fila => mismoId(fila.id, this.id));
-            const persona = this.ambito === 'usuario' ? this.datos.usuarios.find(fila => mismoId(fila.id, this.usuario)) : null;
+            const opcionesSidebar = Array.isArray(this.opcionesSidebar) ? this.opcionesSidebar : [];
+            const entrada = opcionesSidebar.find(fila => mismoId(fila.id, this.id));
+            const usuarios = Array.isArray(this.datos?.usuarios) ? this.datos.usuarios : [];
+            const persona = this.ambito === 'usuario' ? usuarios.find(fila => mismoId(fila.id, this.usuario)) : null;
             return [entrada?.nombre, persona && this.nombreUsuario(persona)].filter(Boolean).join(' · ');
         },
 

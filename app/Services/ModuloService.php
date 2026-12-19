@@ -89,6 +89,26 @@ class ModuloService
         return $data[$clave] ?? [];
     }
 
+    /** Indica si el usuario tiene lectura efectiva en un módulo activo. */
+    public static function puedeLeerModulo(int $usuario_id, string $clave): bool
+    {
+        try {
+            $activo = Modulo::query()
+                ->where('clave', $clave)
+                ->where('activo', 1)
+                ->exists();
+
+            if (!$activo) {
+                return false;
+            }
+
+            return (int)(self::getPermiso($usuario_id, $clave)['leer'] ?? 0) === 1;
+        } catch (\Throwable $e) {
+            // Si falla la consulta del catálogo o de permisos, oculta el módulo.
+            return false;
+        }
+    }
+
     /**
      * Guardar todos los permisos en sesión (opcional PRO)
      */

@@ -71,6 +71,10 @@ document.addEventListener('alpine:init', () => {
          */
         peticionHoras: 0,
 
+        // La autorización usa su propio contador para que sus solicitudes
+        // no invaliden la carga de horarios de una nueva junta.
+        peticionHorasAutorizacion: 0,
+
         guardandoJunta: false,
 
         errorPersonal: false,
@@ -1327,7 +1331,12 @@ document.addEventListener('alpine:init', () => {
 
             const response = await axios.get(
                 '/sala-juntas/calendario/horas',
-                { params }
+                {
+                    params,
+                    // Evita dejar el indicador de carga activo si la petición
+                    // al servidor queda pendiente sin responder.
+                    timeout: 15000
+                }
             );
 
             return {
@@ -1426,6 +1435,7 @@ document.addEventListener('alpine:init', () => {
                 this.horasTermino = [];
                 this.nuevaJunta.hora_inicio = '';
                 this.nuevaJunta.hora_termino = '';
+                this.cargandoHoras = false;
 
                 return;
 
@@ -3034,7 +3044,7 @@ document.addEventListener('alpine:init', () => {
         async cargarHorasAutorizacion() {
 
             const fecha = this.autorizacion.fecha;
-            const token = ++this.peticionHoras;
+            const token = ++this.peticionHorasAutorizacion;
 
             if (!fecha) {
 
@@ -3042,6 +3052,7 @@ document.addEventListener('alpine:init', () => {
                 this.horasTerminoAutorizacion = [];
                 this.autorizacion.hora_inicio = '';
                 this.autorizacion.hora_termino = '';
+                this.cargandoHorasAutorizacion = false;
 
                 return;
 
@@ -3063,7 +3074,7 @@ document.addEventListener('alpine:init', () => {
                  */
                 const { horas } = await this.consultarHorasLibres(fecha);
 
-                if (token !== this.peticionHoras
+                if (token !== this.peticionHorasAutorizacion
                     || this.autorizacion.fecha !== fecha) {
                     return;
                 }
@@ -3074,7 +3085,7 @@ document.addEventListener('alpine:init', () => {
 
             } catch (error) {
 
-                if (token !== this.peticionHoras) {
+                if (token !== this.peticionHorasAutorizacion) {
                     return;
                 }
 
@@ -3085,7 +3096,7 @@ document.addEventListener('alpine:init', () => {
 
             } finally {
 
-                if (token === this.peticionHoras) {
+                if (token === this.peticionHorasAutorizacion) {
                     this.cargandoHorasAutorizacion = false;
                 }
 
