@@ -151,6 +151,7 @@ class MenuService
             'sasisopa-cursos',
             'sgm',
             'sgm-cursos',
+            'departamento-operativo',
         ];
         $activos = Modulo::query()
             ->whereIn('clave', $claves)
@@ -188,16 +189,21 @@ class MenuService
         }
         self::agregarGrupo($grupos, 'Cursos', $cursos);
 
-        $do = MenuDptoOperativoService::paraUsuario($usuarioId, true);
-        foreach ($do as $grupoDo) {
-            $items = [];
-            foreach ($grupoDo['items'] ?? [] as $index => $item) {
-                $item['id'] = 'do-' . (string)($item['id'] ?? $index);
-                $item['padre_id'] = null;
-                $item['orden'] = $index + 1;
-                $items[] = $item;
+        // El catálogo operativo resuelve los permisos de cada submódulo, pero
+        // el módulo raíz también debe estar habilitado en usuarios_modulos o
+        // roles_modulos para que aparezca su sección en el sidebar.
+        if ($puedeLeer('departamento-operativo')) {
+            $do = MenuDptoOperativoService::paraUsuario($usuarioId, true);
+            foreach ($do as $grupoDo) {
+                $items = [];
+                foreach ($grupoDo['items'] ?? [] as $index => $item) {
+                    $item['id'] = 'do-' . (string)($item['id'] ?? $index);
+                    $item['padre_id'] = null;
+                    $item['orden'] = $index + 1;
+                    $items[] = $item;
+                }
+                self::agregarGrupo($grupos, 'Dirección de Operaciones', $items);
             }
-            self::agregarGrupo($grupos, 'Dirección de Operaciones', $items);
         }
 
         return $grupos;

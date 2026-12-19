@@ -21,7 +21,17 @@ document.addEventListener('click', async (event) => {
 
     try {
         const response = await fetch(link.href, { credentials: 'same-origin' });
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        if (!response.ok) {
+            const tipoRespuesta = (response.headers.get('Content-Type') || '').toLowerCase();
+            if (tipoRespuesta.includes('application/json')) {
+                const detalle = await response.json().catch(() => null);
+                if (detalle?.code === 'EVIDENCIA_NO_DISPONIBLE') {
+                    window.alerts?.error(detalle.message || 'El archivo de evidencia ya no está disponible.');
+                    return;
+                }
+            }
+            throw new Error(`HTTP ${response.status}`);
+        }
 
         const blob = await response.blob();
         const disposition = response.headers.get('Content-Disposition') || '';

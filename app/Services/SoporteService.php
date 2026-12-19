@@ -352,6 +352,7 @@ class SoporteService
                 'estado_valor' => (int)$a->estado,
                 'archivo' => (string)$a->archivo,
                 'url' => self::urlDescarga(self::TIPO_DESCARGA_ACTIVIDAD, (string)$a->archivo),
+                'archivo_disponible' => self::archivoDisponible((string)$a->archivo, self::UPLOAD_DIR_ACTIVIDADES),
             ])
             ->all();
 
@@ -967,6 +968,12 @@ class SoporteService
     private static function uploadDir(string $dir): string
     {
         return dirname(__DIR__, 2) . '/' . $dir;
+    }
+
+    private static function archivoDisponible(string $archivo, string $directorio): bool
+    {
+        $nombre = basename(str_replace('\\', '/', $archivo));
+        return $nombre !== '' && is_file(self::uploadDir($directorio) . $nombre);
     }
 
     private static function urlDescarga(string $tipo, string $archivo): string

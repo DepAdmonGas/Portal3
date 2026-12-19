@@ -22,6 +22,27 @@ class MantenimientoPreventivoController extends BaseController{
         return ModuleStationService::getContext('sasisopa')['id_estacion'] ?? null;
     }
 
+    private function urlImagenEvidencia(string $url): string
+    {
+        $partes = parse_url($url);
+        $host = strtolower((string)($partes['host'] ?? ''));
+        $esquema = strtolower((string)($partes['scheme'] ?? ''));
+        $ruta = rawurldecode((string)($partes['path'] ?? ''));
+        $carpetasLegadas = [
+            '/bitacora-api-app/app/Mantenimiento/Archivos',
+            '/bitacora-api-app/app/Mantenimiento/ImagenTirilla',
+            '/portal-sasisopa/archivos/mantenimiento',
+        ];
+
+        if ($host === 'portal.admongas.com.mx'
+            && $esquema === 'http'
+            && in_array(dirname($ruta), $carpetasLegadas, true)) {
+            return 'https://portal.admongas.com.mx' . (string)($partes['path'] ?? '');
+        }
+
+        return $url;
+    }
+
     public function index(){
 
     $title = 'Mantenimiento Preventivo';
@@ -216,6 +237,7 @@ class MantenimientoPreventivoController extends BaseController{
             ? MantenimientoVerificarEvidencia::where('id_mantenimiento', $id)
                 ->get()
                 ->map(function (MantenimientoVerificarEvidencia $evidencia) {
+                    $evidencia->url = $this->urlImagenEvidencia((string)$evidencia->url);
                     $evidencia->download_url = '/sasisopa/control-actividades-procesos/mantenimiento-preventivo/evidencias/descargar/'
                         . (int) $evidencia->id;
 
@@ -241,11 +263,16 @@ class MantenimientoPreventivoController extends BaseController{
             exit;
         }
 
-        $archivo = basename((string) $evidencia->nombre);
+        $archivoRegistrado = basename(trim((string)$evidencia->nombre));
         $url = parse_url((string) $evidencia->url);
         $host = strtolower((string) ($url['host'] ?? ''));
         $scheme = strtolower((string) ($url['scheme'] ?? ''));
         $path = (string) ($url['path'] ?? '');
+        $rutaDecodificada = rawurldecode($path);
+        $archivoUrl = basename($rutaDecodificada);
+        $archivo = $archivoUrl !== '' && $archivoUrl !== '.' && $archivoUrl !== '..'
+            ? $archivoUrl
+            : $archivoRegistrado;
         $bytes = false;
 
         if ($archivo === '' || $archivo === '.' || $archivo === '..') {
@@ -257,13 +284,18 @@ class MantenimientoPreventivoController extends BaseController{
             (string) ($_ENV['APP_URL'] ?? ''),
             PHP_URL_HOST
         ));
+        $carpetasLegadas = [
+            '/bitacora-api-app/app/Mantenimiento/Archivos',
+            '/bitacora-api-app/app/Mantenimiento/ImagenTirilla',
+            '/portal-sasisopa/archivos/mantenimiento',
+        ];
         $esUrlLocal = $scheme === 'https'
             && $host !== ''
             && $host === $appHost
             && str_starts_with($path, '/uploads/archivos/mantenimiento/');
-        $esUrlLegada = $scheme === 'https'
+        $esUrlLegada = in_array($scheme, ['http', 'https'], true)
             && $host === 'portal.admongas.com.mx'
-            && str_starts_with($path, '/bitacora-api-app/app/Mantenimiento/Archivos/');
+            && in_array(dirname($rutaDecodificada), $carpetasLegadas, true);
 
         if ($esUrlLocal) {
             $rutaPublica = PUBLIC_PATH . '/uploads/archivos/mantenimiento/' . $archivo;
@@ -273,40 +305,55 @@ class MantenimientoPreventivoController extends BaseController{
             if (is_file($ruta) && is_readable($ruta)) {
                 $bytes = file_get_contents($ruta);
             }
-        } elseif ($esUrlLegada && basename(rawurldecode($path)) === $archivo && function_exists('curl_init')) {
-            $urlRemota = 'https://portal.admongas.com.mx' . $path;
-            $contenido = '';
-            $demasiadoGrande = false;
-            $curl = curl_init($urlRemota);
-            curl_setopt_array($curl, [
-                CURLOPT_RETURNTRANSFER => false,
-                CURLOPT_FOLLOWLOCATION => false,
-                CURLOPT_CONNECTTIMEOUT => 5,
-                CURLOPT_TIMEOUT => 20,
-                CURLOPT_SSL_VERIFYPEER => true,
-                CURLOPT_SSL_VERIFYHOST => 2,
-                CURLOPT_WRITEFUNCTION => static function ($handle, string $fragmento) use (&$contenido, &$demasiadoGrande): int {
-                    if (strlen($contenido) + strlen($fragmento) > 20 * 1024 * 1024) {
-                        $demasiadoGrande = true;
-                        return 0;
+        } elseif ($esUrlLegada && $archivoUrl === $archivo
+            && preg_match('/\A[\pL\pN_ .()-]+\.(?:png|jpe?g|gif|webp)\z/iu', $archivoUrl)) {
+            $carpetaRemota = dirname($rutaDecodificada);
+
+            try {
+                $cliente = new \GuzzleHttp\Client();
+                $respuesta = $cliente->request(
+                    'GET',
+                    'https://portal.admongas.com.mx' . $carpetaRemota . '/' . rawurlencode($archivoUrl),
+                    [
+                        'allow_redirects' => [
+                            'max' => 3,
+                            'protocols' => ['https'],
+                            'on_redirect' => static function ($request, $response, $uri) use ($carpetasLegadas): void {
+                                $rutaRedirigida = rawurldecode($uri->getPath());
+                                if (strtolower($uri->getScheme()) !== 'https'
+                                    || strtolower($uri->getHost()) !== 'portal.admongas.com.mx'
+                                    || !in_array(dirname($rutaRedirigida), $carpetasLegadas, true)) {
+                                    throw new \RuntimeException('Redirección externa no permitida para evidencia histórica.');
+                                }
+                            },
+                        ],
+                        'http_errors' => false,
+                        'connect_timeout' => 5,
+                        'timeout' => 20,
+                        'verify' => true,
+                        'stream' => true,
+                    ]
+                );
+
+                if ($respuesta->getStatusCode() === 200) {
+                    $longitud = (int)$respuesta->getHeaderLine('Content-Length');
+                    if ($longitud > 20 * 1024 * 1024) {
+                        http_response_code(413);
+                        exit;
                     }
 
-                    $contenido .= $fragmento;
-                    return strlen($fragmento);
-                },
-            ]);
-
-            $resultado = curl_exec($curl);
-            $codigoHttp = (int) curl_getinfo($curl, CURLINFO_HTTP_CODE);
-            curl_close($curl);
-
-            if ($demasiadoGrande) {
-                http_response_code(413);
-                exit;
-            }
-
-            if ($resultado !== false && $codigoHttp === 200) {
-                $bytes = $contenido;
+                    $cuerpo = $respuesta->getBody();
+                    $contenido = '';
+                    while (!$cuerpo->eof() && strlen($contenido) <= 20 * 1024 * 1024) {
+                        $contenido .= $cuerpo->read(64 * 1024);
+                    }
+                    if ($contenido !== '' && strlen($contenido) <= 20 * 1024 * 1024) {
+                        $bytes = $contenido;
+                        $archivo = $archivoUrl;
+                    }
+                }
+            } catch (\Throwable) {
+                $bytes = false;
             }
         }
 

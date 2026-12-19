@@ -633,8 +633,8 @@ x-model="nuevaJunta.fecha"
 <div class="col-md-6">
 <label class="form-label mb-1">* Hora inicio:</label>
 
-<div class="position-relative">
-<select class="form-select" x-model="nuevaJunta.hora_inicio" style="padding-right: 2.75rem;"
+<div>
+<select class="form-select" x-model="nuevaJunta.hora_inicio"
 :class="{ 'is-invalid': erroresJunta.hora_inicio }"
 @change="actualizarHorasTermino(); limpiarErrorJunta('hora_inicio')"
 :disabled="cargandoHoras">
@@ -647,9 +647,6 @@ x-for="hora in horasDisponibles"
 x-text="formatearHora12(hora)"></option>
 </template>
 </select>
-<span x-show="cargandoHoras" class="position-absolute top-50 end-0 translate-middle-y me-4 d-inline-flex align-items-center" role="status" aria-label="Consultando disponibilidad">
-    <span class="spinner-border spinner-border-sm text-primary"></span>
-</span>
 </div>
 </div>
 
@@ -988,8 +985,8 @@ Solo se muestran los horarios libres de ese día.
 
 <div class="col-md-6">
 <label class="form-label mb-1">* Hora de inicio:</label>
-<div class="position-relative">
-<select class="form-select" x-model="autorizacion.hora_inicio" style="padding-right: 2.75rem;"
+<div>
+<select class="form-select" x-model="autorizacion.hora_inicio"
 :class="{ 'is-invalid': erroresAutorizacion.hora_inicio }"
 :disabled="cargandoHorasAutorizacion"
 @change="calcularHorasTerminoAutorizacion(); limpiarErrorAutorizacion('hora_inicio')">
@@ -998,9 +995,6 @@ Solo se muestran los horarios libres de ese día.
 <option :value="hora" x-text="formatearHora12(hora)"></option>
 </template>
 </select>
-<span x-show="cargandoHorasAutorizacion" class="position-absolute top-50 end-0 translate-middle-y me-4 d-inline-flex align-items-center" role="status" aria-label="Consultando disponibilidad">
-    <span class="spinner-border spinner-border-sm text-primary"></span>
-</span>
 </div>
 </div>
 
