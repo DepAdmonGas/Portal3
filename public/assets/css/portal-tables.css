@@ -33,6 +33,14 @@ body table > tbody > tr.selected > * {
   color: var(--portal-table-selection-color) !important;
 }
 
+/* DataTables aplica una sombra más específica a las filas alternadas. Esta
+   regla mantiene visible la selección en cualquier renglón de Cursos. */
+body table#table-cursos-pendientes.dataTable.table-striped > tbody > tr.selected > * {
+  background-color: var(--portal-table-selection-bg) !important;
+  box-shadow: inset 0 0 0 9999px var(--portal-table-selection-bg) !important;
+  color: var(--portal-table-selection-color) !important;
+}
+
 /* En las tablas de Sistemas, el color de fila guardado en línea no debe tapar la selección. */
 body #tabla-soporte-actividades > tbody > tr.selected > *,
 body #tabla-soporte > tbody > tr.selected > *,
@@ -116,6 +124,27 @@ body table > tbody > tr.selected .ti:not(.dropdown-menu .ti),
 body table > tbody > tr.selected .text-danger:not(.dropdown-menu .text-danger),
 body table > tbody > tr.selected .dropdown [data-bs-toggle="dropdown"] .ti {
   color: var(--portal-table-selection-color) !important;
+}
+
+/* M01 and Jornadas status chips keep contrast on their subtle backgrounds when selected. */
+html[data-bs-theme] body table.table#checador-daily-attendance-table > tbody > tr.selected .checador-attendance-status-badge,
+html[data-bs-theme] body table.table#checador-daily-attendance-table > tbody > tr.selected .checador-attendance-status-badge .ti,
+html[data-bs-theme] body table.table#journey-results-table > tbody > tr.selected .journey-status-badge,
+html[data-bs-theme] body table.table#journey-results-table > tbody > tr.selected .journey-status-badge .ti {
+  color: var(--bs-emphasis-color) !important;
+  -webkit-text-fill-color: var(--bs-emphasis-color) !important;
+}
+
+html[data-bs-theme] body table.table#checador-role-comodines-canonical-table > tbody > tr.selected .checador-status-badge,
+html[data-bs-theme] body table.table#checador-role-comodines-canonical-table > tbody > tr.selected .checador-status-badge .ti,
+html[data-bs-theme] body table.table#m04-template-table > tbody > tr.selected .checador-status-badge,
+html[data-bs-theme] body table.table#m04-template-table > tbody > tr.selected .checador-status-badge .ti,
+html[data-bs-theme] body table.table#m06-incidences-table > tbody > tr.selected .checador-status-badge,
+html[data-bs-theme] body table.table#m06-incidences-table > tbody > tr.selected .checador-status-badge .ti,
+html[data-bs-theme] body table.table#checador-punch-table > tbody > tr.selected .checador-status-badge,
+html[data-bs-theme] body table.table#checador-punch-table > tbody > tr.selected .checador-status-badge .ti {
+  color: var(--bs-emphasis-color) !important;
+  -webkit-text-fill-color: var(--bs-emphasis-color) !important;
 }
 
 .impuestos-seleccionable > tbody > tr.selected > * *,

@@ -1,0 +1,105 @@
+/* Scoped refinements for Responsabilidades administrativas (Modernize-native) */
+
+#checador-responsibilities-root [x-cloak] {
+    display: none !important;
+}
+
+#checador-responsibilities-root .resp-kpi-card {
+    border: 1px solid var(--bs-border-color);
+    background-color: var(--bs-body-bg);
+    transition: border-color 0.15s ease;
+}
+
+#checador-responsibilities-root .resp-kpi-icon {
+    width: 2.5rem;
+    height: 2.5rem;
+    flex-shrink: 0;
+}
+
+#checador-responsibilities-root .table-responsive {
+    overflow-x: auto;
+    overflow-y: clip;
+}
+
+#checador-responsibilities-root .resp-table > tbody > tr:hover > td,
+#checador-responsibilities-root .resp-table > tbody > tr:hover > th {
+    background-color: var(--bs-tertiary-bg);
+    color: var(--bs-body-color);
+}
+
+#checador-responsibilities-root .resp-table > tbody > tr.resp-row-draft > td,
+#checador-responsibilities-root .resp-table > tbody > tr.resp-row-draft > th {
+    background-color: rgba(var(--bs-primary-rgb), 0.04);
+}
+
+/* Native Bootstrap/Modernize scrollable modal with <form class="modal-content"> */
+#checador-responsibilities-root .modal-dialog-scrollable > form.modal-content {
+    max-height: 100%;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+}
+
+#checador-responsibilities-root .modal-dialog-scrollable > form.modal-content > .modal-header,
+#checador-responsibilities-root .modal-dialog-scrollable > form.modal-content > .modal-footer {
+    flex-shrink: 0;
+}
+
+#checador-responsibilities-root .modal-dialog-scrollable > form.modal-content > .modal-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+/* Compact checklist pickers inside modals (single internal scroll, zero page double scroll) */
+#checador-responsibilities-root .resp-picker-list {
+    max-height: 14rem;
+    overflow-y: auto;
+    border: 1px solid var(--bs-border-color);
+    border-radius: var(--bs-border-radius);
+    background-color: var(--bs-body-bg);
+}
+
+#checador-responsibilities-root .resp-picker-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.625rem;
+    padding: 0.5rem 0.75rem;
+    border-bottom: 1px solid var(--bs-border-color-translucent);
+    cursor: pointer;
+    margin: 0;
+}
+
+#checador-responsibilities-root .resp-picker-item:last-child {
+    border-bottom: 0;
+}
+
+#checador-responsibilities-root .resp-picker-item:hover {
+    background-color: var(--bs-tertiary-bg);
+}
+
+#checador-responsibilities-root .resp-picker-item.is-selected {
+    background-color: rgba(var(--bs-primary-rgb), 0.08);
+}
+
+#checador-responsibilities-root .resp-chip-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+}
+
+#checador-responsibilities-root .resp-specific-card {
+    border: 1px solid var(--bs-border-color);
+    border-radius: var(--bs-border-radius);
+    background-color: var(--bs-tertiary-bg);
+}
+
+@media (max-width: 767.98px) {
+    #checador-responsibilities-root .resp-header-actions {
+        width: 100%;
+    }
+    #checador-responsibilities-root .resp-header-actions .btn {
+        flex: 1 1 auto;
+    }
+}

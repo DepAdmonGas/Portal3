@@ -27,6 +27,7 @@ class PermisosRrhhService
         __DIR__ . '/../../public/uploads/archivos/',
         __DIR__ . '/../../public/uploads/firmas/permisos/',
         __DIR__ . '/../../public/uploads/firmas/',
+        __DIR__ . '/../../public/uploads/firma-personal/',
         __DIR__ . '/../../public/imgs/firma/',
         __DIR__ . '/../../imgs/firma/',
     ];

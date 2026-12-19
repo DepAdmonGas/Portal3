@@ -56,6 +56,7 @@ class PedidoPinturasService
         if ($name === null) return null;
         $roots = [self::archivosRoot()];
         if ($firma) $roots[] = dirname(__DIR__, 2) . '/public/uploads/firmas/pedido-pinturas/';
+        if ($firma) $roots[] = dirname(__DIR__, 2) . '/public/uploads/firma-personal/';
         foreach ($roots as $root) {
             $base = realpath($root); $path = realpath($root . $name);
             if ($base && $path && is_file($path) && str_starts_with($path, $base . DIRECTORY_SEPARATOR)) return $path;

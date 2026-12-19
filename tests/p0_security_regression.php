@@ -33,7 +33,7 @@ function p0_request(string $method, string $path, ?string $body = null, ?string 
         [$name, $value] = explode(':', $header, 2);
         $environment['HTTP_' . strtoupper(str_replace('-', '_', trim($name)))] = trim($value);
     }
-    $process = proc_open(['php-cgi'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, dirname(__DIR__), $environment);
+    $process = proc_open(['php-cgi', '-d', 'opcache.jit=disable'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, dirname(__DIR__), $environment);
     if (!is_resource($process)) {
         throw new RuntimeException('Unable to invoke the local PHP-CGI test harness.');
     }
@@ -162,6 +162,8 @@ $tests = [
         p0_request('POST', '/__test/login-a', null, $cookie);
         $response = p0_request('GET', '/download?tipo=docs-personal-ine&file=missing.pdf', null, $cookie);
         p0_assert($response['body'] === '', 'Expected no document bytes for a missing resource.');
+        p0_assert($response['status'] === 302 && in_array('Location: /404', $response['headers'], true), 'Expected missing resource to be rejected with a redirect to /404.');
+        p0_assert(!in_array('Content-Disposition: attachment; filename="missing.pdf"', $response['headers'], true), 'Expected no attachment for a missing resource.');
     },
     'AUTHZ-DL-002 SGM allows same-station canonical acuse and requisito' => static function (): void {
         global $cookie;

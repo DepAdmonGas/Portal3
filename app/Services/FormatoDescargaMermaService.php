@@ -62,6 +62,7 @@ class FormatoDescargaMermaService
             self::MIGRATED_UPLOAD_DIR,
             dirname(__DIR__, 2) . '/public/uploads/firmas/firma-tuxpan/',
             dirname(__DIR__, 2) . '/public/uploads/firmas/',
+            dirname(__DIR__, 2) . '/public/uploads/firma-personal/',
             dirname(__DIR__, 2) . '/public/imgs/firma-tuxpan/',
             dirname(__DIR__, 2) . '/imgs/firma-tuxpan/',
         ]);
@@ -69,7 +70,17 @@ class FormatoDescargaMermaService
 
     private static function resolveStoredFile(?string $fileName, array $directories): ?string
     {
-        $safeName = basename(str_replace('\\', '/', (string)$fileName));
+        $storedValue = trim((string) $fileName);
+        if ($storedValue === '') {
+            return null;
+        }
+
+        // Registros migrados pueden guardar una URL/ruta completa o el nombre
+        // codificado. Normalizamos ambos formatos antes de buscar en disco.
+        $decodedValue = rawurldecode($storedValue);
+        $urlPath = parse_url($decodedValue, PHP_URL_PATH);
+        $normalizedPath = str_replace('\\', '/', is_string($urlPath) ? $urlPath : $decodedValue);
+        $safeName = basename($normalizedPath);
         if ($safeName === '' || $safeName === '.') {
             return null;
         }
@@ -85,6 +96,25 @@ class FormatoDescargaMermaService
                 && is_file($filePath)
                 && str_starts_with($filePath, $basePath . DIRECTORY_SEPARATOR)) {
                 return $filePath;
+            }
+
+            // Linux distingue mayúsculas/minúsculas; algunos respaldos antiguos
+            // conservan un casing distinto al que quedó guardado en la BD.
+            $entries = @scandir($basePath);
+            if ($entries === false) {
+                continue;
+            }
+            foreach ($entries as $entry) {
+                if ($entry === '.' || $entry === '..' || strcasecmp($entry, $safeName) !== 0) {
+                    continue;
+                }
+
+                $caseInsensitivePath = realpath($basePath . DIRECTORY_SEPARATOR . $entry);
+                if ($caseInsensitivePath !== false
+                    && is_file($caseInsensitivePath)
+                    && str_starts_with($caseInsensitivePath, $basePath . DIRECTORY_SEPARATOR)) {
+                    return $caseInsensitivePath;
+                }
             }
         }
 
@@ -583,14 +613,16 @@ class FormatoDescargaMermaService
             return '';
         }
 
-        $safeName = basename($fileName);
         $filePath = $tipo === 'formato-descarga-merma-firma'
-            ? self::getFirmaFilePath($safeName)
-            : self::getUploadFilePath($safeName);
+            ? self::getFirmaFilePath($fileName)
+            : self::getUploadFilePath($fileName);
         if ($filePath === null) {
             return '';
         }
 
+        // Usar el nombre físico resuelto (puede diferir en mayúsculas o venir
+        // codificado en una referencia heredada).
+        $safeName = basename($filePath);
         return '/download?tipo=' . $tipo . '&file=' . urlencode($safeName) . '&view=1';
     }
 
