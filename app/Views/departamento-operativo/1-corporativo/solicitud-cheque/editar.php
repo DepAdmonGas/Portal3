@@ -54,7 +54,7 @@ data-id-depto="<?= $idDepto ?>">
 
 <template x-if="idEstacion == 14">
 <div class="col-xl-8 col-lg-8 col-md-12 col-sm-12 mb-3">
-<label class="form-label">* Razón Social:</label>
+<label class="form-label">Razón Social:</label>
 <select class="form-select rounded-0" x-model="form.depto" :class="{'is-invalid': errores.depto}" @change="errores.depto = false">
 <option value="">Selecciona una opcion...</option>
 <option value="23">BANCAMIFEL, SOCIEDAD ANÓNIMA, FIDEICOMISO 2176/2016</option>

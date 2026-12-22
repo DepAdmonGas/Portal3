@@ -70,6 +70,7 @@
                                                     <th class="text-center align-middle">Total Litros</th>
                                                     <th class="text-center align-middle">Precio por litro</th>
                                                     <th class="text-center align-middle">Importe Total</th>
+                                                    <th x-show="estado == 0 && !multiestacion && <?= $puedeEliminar ? 'true' : 'false' ?>" class="text-center align-middle" aria-label="Eliminar"><i class="ti ti-trash text-danger fs-6"></i></th>
                                                 </tr>
                                             </thead>
 
@@ -135,6 +136,7 @@
                                                         </td>
 
                                                         <td class="align-middle text-end" x-text="'$ ' + formatNum(calcImporteTotal(v))"></td>
+                                                        <td x-show="estado == 0 && !multiestacion && <?= $puedeEliminar ? 'true' : 'false' ?>" class="text-center align-middle"><button type="button" class="btn btn-link text-danger text-decoration-none p-1" @click.stop="eliminarVenta(v)" :disabled="eliminandoVenta" aria-label="Eliminar producto"><i class="ti ti-trash fs-6"></i></button></td>
                                                     </tr>
                                                 </template>
 
@@ -144,6 +146,7 @@
                                                     <td class="align-middle text-end"><strong x-text="formatNum(totales_ventas.subJarras)"></strong></td>
                                                     <td class="align-middle text-end"><strong x-text="formatNum(totales_ventas.subTotalLitros)"></strong></td>
                                                     <td colspan="2" class="align-middle text-end"><strong x-text="'$ ' + formatNum(totales_ventas.subImporteTotal)"></strong></td>
+                                                    <td x-show="estado == 0 && !multiestacion && <?= $puedeEliminar ? 'true' : 'false' ?>"></td>
                                                 </tr>
 
                                                 <template x-for="o in ventas_dia_otros" :key="o.id">
@@ -176,12 +179,14 @@
                                                             </td>
                                                         </template>
 
+                                                        <td x-show="estado == 0 && !multiestacion && <?= $puedeEliminar ? 'true' : 'false' ?>"></td>
                                                     </tr>
                                                 </template>
 
                                                 <tr class="table-dark text-white" id="trTotales" x-show="ventas_dia_otros.length > 0">
                                                     <th colspan="5" class="text-end text-white">B TOTAL (A+4+5+6)</th>
                                                     <td class="align-middle text-end "><strong x-text="'$ ' + formatNum(totales_ventas.totalNeto)"></strong></td>
+                                                    <td x-show="estado == 0 && !multiestacion && <?= $puedeEliminar ? 'true' : 'false' ?>"></td>
                                                 </tr>
                                             </tbody>
                                         </table>
@@ -275,7 +280,7 @@
                         <div class="card-header text-bg-primary">
                             <div class="d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-2">
                                 <h5 class="mb-0 text-white"><i class="ti ti-file me-2"></i>Documentación</h5>
-                                <template x-if="!multiestacion && estado == 0">
+                                <template x-if="!multiestacion && <?= $puedeCrear ? 'true' : 'false' ?>">
                                     <button type="button" class="btn btn-success" @click="abrirModalDocumento"><i class="ti ti-plus"></i> Nuevo</button>
                                 </template>
                             </div>
@@ -289,7 +294,7 @@
                                                 <tr>
                                                     <th class="text-center align-middle">Descripción</th>
                                                     <th class="text-center align-middle" width="48px"><i class="ti ti-download text-primary fs-6"></i></th>
-                                                    <template x-if="!multiestacion && estado == 0">
+                                                    <template x-if="!multiestacion && <?= $puedeEliminar ? 'true' : 'false' ?>">
                                                         <th class="text-center align-middle" width="48px"><i class="ti ti-trash text-danger fs-6"></i></th>
                                                     </template>
                                                 </tr>
@@ -297,7 +302,7 @@
                                             <tbody>
                                                 <template x-if="documentos.length === 0">
                                                     <tr>
-                                                        <th :colspan="!multiestacion && estado == 0 ? 3 : 2" class="text-center text-secondary">
+                                                        <th :colspan="!multiestacion && <?= $puedeEliminar ? 'true' : 'false' ?> ? 3 : 2" class="text-center text-secondary">
                                                             <small>No se encontró información para mostrar</small>
                                                         </th>
                                                     </tr>
@@ -321,7 +326,7 @@
                                                                 </span>
                                                             </template>
                                                         </td>
-                                                        <template x-if="!multiestacion && estado == 0">
+                                                        <template x-if="!multiestacion && <?= $puedeEliminar ? 'true' : 'false' ?>">
                                                             <td class=" text-center" width="48px">
                                                                 <span x-data="actions()">
                                                                     <a @click.prevent="async () => { const r = await deleteAction({url: '/departamento-operativo/ventas/eliminar-documento', id: d.id, name: d.detalle}); if (r && r.success) loadData(); }" class="text-danger pointer">

@@ -331,6 +331,7 @@ $r->addRoute('GET', '/concentrado-ventas/data/{idYear:\d+}/{idMes:\d+}', Route::
 $r->addRoute('GET', '/ventas/{idYear:\d+}/{idMes:\d+}/{idDia:\d+}', Route::auth(['VentasController', 'index']));
 $r->addRoute('GET', '/ventas/data/{idDia:\d+}', Route::auth(['VentasController', 'getData']));
 $r->addRoute('POST', '/ventas/{idDia:\d+}/nueva-venta', Route::auth(['VentasController', 'newVenta']));
+$r->addRoute('POST', '/ventas/eliminar-producto', Route::auth(['VentasController', 'deleteVenta']));
 $r->addRoute('PUT', '/ventas/editar-venta', Route::auth(['VentasController', 'editVenta']));
 $r->addRoute('PUT', '/ventas/editar-venta-otros', Route::auth(['VentasController', 'editVentaOtros']));
 $r->addRoute('PUT', '/ventas/editar-prosegur', Route::auth(['VentasController', 'editProsegur']));

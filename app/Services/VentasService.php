@@ -6,6 +6,7 @@ use App\Models\Operativo\VentasDia;
 use App\Models\Operativo\VentasDiaOtros;
 use App\Models\Operativo\Prosegur;
 use App\Models\Operativo\TarjetasCB;
+use App\Models\Operativo\CierreLote;
 use App\Models\Operativo\ClientesControlgas;
 use App\Models\Operativo\PagoCliente;
 use App\Models\Operativo\AceiteLubricante;
@@ -96,7 +97,6 @@ return null;
 
 public static function asegurarRegistros(int $idReporte, int $idEstacion, int $idYear, int $idMes): void
 {
-self::asegurarVentasDia($idReporte);
 self::asegurarVentasDiaOtros($idReporte, $idEstacion);
 self::asegurarProsegur($idReporte);
 self::asegurarTarjetasCB($idReporte, $idEstacion);
@@ -272,7 +272,18 @@ return Prosegur::where('idreporte_dia', $idReporte)->get();
 
 public static function getTarjetasCB(int $idReporte)
 {
-return TarjetasCB::where('idreporte_dia', $idReporte)->get();
+$tarjetas = TarjetasCB::where('idreporte_dia', $idReporte)->get();
+$totales = CierreLote::where('idreporte_dia', $idReporte)
+    ->selectRaw('empresa, SUM(importe) as total')
+    ->groupBy('empresa')->pluck('total', 'empresa');
+
+foreach ($tarjetas as $tarjeta) {
+    if ($totales->has($tarjeta->concepto)) {
+        // Sólo modifica el resultado consultado; no altera importes guardados.
+        $tarjeta->baucher = $totales->get($tarjeta->concepto);
+    }
+}
+return $tarjetas;
 }
 
 public static function getClientesControlgas(int $idReporte)
@@ -482,7 +493,7 @@ return '';
 public static function getTotales1234(int $idReporte): array
 {
 $total1 = Prosegur::where('idreporte_dia', $idReporte)->sum('importe');
-$total2 = TarjetasCB::where('idreporte_dia', $idReporte)->sum('baucher');
+$total2 = self::getTarjetasCB($idReporte)->sum('baucher');
 $total3 = ClientesControlgas::where('idreporte_dia', $idReporte)->sum('consumo');
 
 return [

@@ -9,7 +9,7 @@ document.addEventListener('alpine:init', () => {
 
         fecha: '',
         documento: null,
-        loading: false,
+        guardandoReporte: false,
 
         errors: {
             fecha: false,
@@ -76,13 +76,14 @@ document.addEventListener('alpine:init', () => {
         // SUBMIT
         async submit() {
 
+        if (this.guardandoReporte) return;
         if (!this.validate()) return;
 
         let formData = new FormData();
         formData.append('fecha', this.fecha);
         formData.append('documento', this.documento);
         
-        this.loading = true;
+        this.guardandoReporte = true;
         try {
         const res = await this.createAction({
             url: this.getBaseUrl() + '/create-reporte',
@@ -99,7 +100,7 @@ document.addEventListener('alpine:init', () => {
         } catch (error) {
                 this.notify('error', 'Error al guardar');
         } finally {
-            this.loading = false;
+            this.guardandoReporte = false;
             }
     }
 

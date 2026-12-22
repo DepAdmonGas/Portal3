@@ -1520,12 +1520,18 @@ table {
             $fecha        = sanitize_input($data['fecha'] ?? null, 'string');
             $productos    = $data['productos'] ?? [];
 
-            if (empty($idReporteCre) || empty($fecha)) {
+            if (empty($idReporteCre) || empty($fecha) || !is_array($productos) || count($productos) === 0) {
 
                 echo json_encode([
                     'success' => false,
                     'message' => 'Información incompleta.'
                 ]);
+                return;
+            }
+
+            $reporte = ReporteCreMes::where('id_estacion', $this->estacionModulo())->find($idReporteCre);
+            if (!$reporte || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $fecha) || substr($fecha, 0, 7) !== sprintf('%04d-%02d', $reporte->year, $reporte->mes)) {
+                echo json_encode(['success' => false, 'message' => 'El reporte o la fecha no corresponden a la estación seleccionada.']);
                 return;
             }
 
@@ -1587,6 +1593,7 @@ table {
             }
 
             Capsule::beginTransaction();
+            $idsGuardados = [];
 
             /*
             |--------------------------------------------------------------------------
@@ -1594,7 +1601,7 @@ table {
             |--------------------------------------------------------------------------
             */
 
-            foreach ($productos as $producto) {
+            foreach ($productos as $productoIndex => $producto) {
 
                 /*
                 |--------------------------------------------------------------------------
@@ -1627,7 +1634,7 @@ table {
                     |--------------------------------------------------------------------------
                     */
 
-                    $productoBD = ReporteCreProducto::findOrFail($producto['id']);
+                    $productoBD = ReporteCreProducto::where('id_re_mes', $idReporteCre)->where('fecha', $fecha)->findOrFail($producto['id']);
 
                     $productoBD->update([
 
@@ -1646,6 +1653,7 @@ table {
                 |--------------------------------------------------------------------------
                 */
 
+                $idsGuardados[$productoIndex] = ['id' => $productoBD->id, 'pipas' => []];
                 foreach ($producto['pipas'] as $index => $pipa) {
 
                     $vacia = empty($pipa['volumen']) &&
@@ -1665,7 +1673,7 @@ table {
 
                         if (!empty($pipa['id'])) {
 
-                            ReporteCrePipa::where('id', $pipa['id'])->delete();
+                            ReporteCrePipa::where('id_re_producto', $productoBD->id)->where('id', $pipa['id'])->delete();
                         }
 
                         continue;
@@ -1677,7 +1685,7 @@ table {
                     |--------------------------------------------------------------------------
                     */
 
-                    if ($vacia) {
+                    if ($vacia && empty($pipa['guardar_vacia'])) {
                         continue;
                     }
 
@@ -1689,25 +1697,26 @@ table {
 
                     if (empty($pipa['id'])) {
 
-                        ReporteCrePipa::create([
+                        $pipaBD = ReporteCrePipa::create([
 
                             'id_re_producto' => $productoBD->id,
 
                             'pipa_numero' => $index + 1,
 
-                            'volumen' => $pipa['volumen'],
+                            'volumen' => $pipa['volumen'] ?? 0,
 
-                            'precio_litro' => $pipa['precio'],
+                            'precio_litro' => $pipa['precio'] ?? 0,
 
-                            'costo_flete' => $pipa['costo'],
+                            'costo_flete' => $pipa['costo'] ?? 0,
 
                             'no_factura' => $pipa['factura'],
 
                             'nombre_razonsocial' => $pipa['transportista'],
 
-                            'importe_total' => $pipa['importe']
+                            'importe_total' => $pipa['importe'] ?? 0
 
                         ]);
+                        $idsGuardados[$productoIndex]['pipas'][$index] = $pipaBD->id;
                     } else {
 
                         /*
@@ -1716,7 +1725,7 @@ table {
                         |--------------------------------------------------------------------------
                         */
 
-                        ReporteCrePipa::where('id', $pipa['id'])->update([
+                        ReporteCrePipa::where('id_re_producto', $productoBD->id)->where('id', $pipa['id'])->update([
 
                             'pipa_numero' => $index + 1,
 
@@ -1741,6 +1750,7 @@ table {
 
             echo json_encode([
                 'success' => true,
+                'ids_guardados' => $idsGuardados,
                 'message' => $esEditar
                     ? 'Reporte actualizado correctamente.'
                     : 'Reporte guardado correctamente.'
@@ -1748,6 +1758,7 @@ table {
         } catch (\Throwable $e) {
 
             Capsule::rollBack();
+            error_log('ReporteDiarioController::guardarReporteDiario: ' . $e->getMessage());
 
             echo json_encode([
                 'success' => false,

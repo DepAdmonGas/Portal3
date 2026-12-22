@@ -136,7 +136,6 @@ cuenta_clabe: !String(this.form.cuenta_clabe || '').trim(),
 referencia: !String(this.form.referencia || '').trim(),
 };
 if (this.idEstacion === 8) this.errores.razonsocial = !String(this.form.razonsocial || '').trim();
-if (this.idEstacion === 14) this.errores.depto = !String(this.form.depto || '').trim();
 if (Object.values(this.errores).some(Boolean)) {
 if (window.Notify) Notify.error('Completa los campos obligatorios.');
 return;

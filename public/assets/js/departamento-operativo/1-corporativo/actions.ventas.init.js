@@ -37,6 +37,7 @@ firmaPadInvalido: false,
 firmaTerminosInvalidos: false,
 firmando: false,
 agregandoVenta: false,
+eliminandoVenta: false,
 
 nuevoDocumento: { nombre: '', file: null },
 subiendoDocumento: false,
@@ -340,6 +341,27 @@ id: this.idDia, observaciones: this.observaciones
 },
 
 /* ---------- NUEVA VENTA ---------- */
+async eliminarVenta(venta) {
+if (this.eliminandoVenta || this.estado !== 0 || this.multiestacion) return;
+const confirmacion = await Swal.fire({
+title: '¿Eliminar producto?',
+text: 'Se eliminará el producto del concentrado de ventas.',
+icon: 'warning', showCancelButton: true,
+confirmButtonText: 'Sí, eliminar', cancelButtonText: 'Cancelar'
+});
+if (!confirmacion.isConfirmed) return;
+this.eliminandoVenta = true;
+try {
+const { data } = await axios.post('/departamento-operativo/ventas/eliminar-producto', { id: venta.id, idReporte: this.idDia });
+if (!data || !data.success) throw new Error(data?.message || 'No fue posible eliminar el producto.');
+this.ventas_dia = this.ventas_dia.filter(item => item.id !== venta.id);
+delete this.erroresProducto[venta.id];
+if (window.Notify && window.Notify.success) window.Notify.success(data.message || 'Producto eliminado correctamente.');
+} catch (error) {
+if (window.Notify && window.Notify.error) window.Notify.error(error.response?.data?.message || error.message || 'No fue posible eliminar el producto.');
+} finally { this.eliminandoVenta = false; }
+},
+
 newVenta() {
 if (this.agregandoVenta) return;
 this.agregandoVenta = true;
@@ -348,8 +370,13 @@ headers: { 'Content-Type': 'application/json' }
 }).then(r => {
 if (r.data.success) {
 this.ventas_dia.push(r.data.data);
+if (window.Notify && window.Notify.success) window.Notify.success('Producto agregado correctamente.');
+} else {
+if (window.Notify && window.Notify.error) window.Notify.error(r.data.message || 'No fue posible agregar el producto.');
 }
-}).catch(() => {})
+}).catch(err => {
+if (window.Notify && window.Notify.error) window.Notify.error(err.response?.data?.message || 'No fue posible agregar el producto.');
+})
 .finally(() => { this.agregandoVenta = false; });
 },
 

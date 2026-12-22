@@ -244,7 +244,7 @@ document.addEventListener('alpine:init', () => {
 
         });
 
-        if(res.success){
+        if(res && res.success){
 
             await this.obtenerTabla(this.year);
 

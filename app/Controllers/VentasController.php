@@ -27,6 +27,7 @@ use App\Models\Estacion;
 use Dompdf\Dompdf;
 use Dompdf\Options;
 use App\Services\ModuleStationService;
+use Illuminate\Database\Capsule\Manager as Capsule;
 
 class VentasController extends BaseController
 {
@@ -146,6 +147,14 @@ exit;
 }
 $idReporte = (int) $idDia;
 
+$contexto = ModuleStationService::getContext('corte-diario');
+$idEstacion = (int) ($contexto['id_estacion'] ?? $this->estacionId());
+$corte = CorteDia::find($idReporte);
+$estacionCorte = $corte ? Capsule::table('op_corte_mes as m')->join('op_corte_year as y', 'm.id_year', '=', 'y.id')->where('m.id', $corte->id_mes)->value('y.id_estacion') : null;
+if (!$corte || !$idEstacion || (int) $estacionCorte !== $idEstacion || VentasService::getPermisos()['multiestacion'] || (int) $corte->ventas !== 0) {
+    echo json_encode(['success' => false, 'message' => 'No puedes agregar productos a este corte.']);
+    exit;
+}
 $venta = VentasDia::create([
 'idreporte_dia' => $idReporte,
 'producto' => '',
@@ -165,6 +174,47 @@ VentasService::notificarAgregarProducto($idReporte, $idUsuario, $nombreUsuario);
 
 echo json_encode(['success' => true, 'data' => $venta]);
 exit;
+}
+
+public function deleteVenta()
+{
+header('Content-Type: application/json; charset=utf-8');
+if (!ModuloDptoOperativoService::validaPermiso('corporativo', 'eliminar') || VentasService::getPermisos()['multiestacion']) {
+    JsonResponse::forbidden('No tienes permiso para eliminar productos.');
+    return;
+}
+$input = json_decode(file_get_contents('php://input'), true) ?: [];
+$id = filter_var($input['id'] ?? null, FILTER_VALIDATE_INT);
+$idReporte = filter_var($input['idReporte'] ?? null, FILTER_VALIDATE_INT);
+if (!$id || $id < 1 || !$idReporte || $idReporte < 1) {
+    JsonResponse::validation('El producto o el corte no son válidos.');
+    return;
+}
+$ctx = ModuleStationService::getContext('corte-diario');
+$idEstacion = (int) ($ctx['id_estacion'] ?? $this->estacionId());
+try {
+    $resultado = Capsule::connection()->transaction(function () use ($id, $idReporte, $idEstacion) {
+        $corte = CorteDia::whereKey($idReporte)->lockForUpdate()->first();
+        $estacionCorte = $corte ? Capsule::table('op_corte_mes as m')
+            ->join('op_corte_year as y', 'm.id_year', '=', 'y.id')
+            ->where('m.id', $corte->id_mes)->value('y.id_estacion') : null;
+        if (!$corte || !$idEstacion || (int) $estacionCorte !== $idEstacion) {
+            return ['success' => false, 'message' => 'No se encontró el corte para la estación seleccionada.'];
+        }
+        if ((int) $corte->ventas !== 0) {
+            return ['success' => false, 'message' => 'No se pueden eliminar productos de un corte finalizado.'];
+        }
+        $venta = VentasDia::whereKey($id)->where('idreporte_dia', $idReporte)->lockForUpdate()->first();
+        if (!$venta) return ['success' => false, 'message' => 'El producto no está disponible en este corte.'];
+        $venta->delete();
+        return ['success' => true, 'message' => 'Producto eliminado correctamente.'];
+    });
+    echo json_encode($resultado);
+} catch (\Throwable $error) {
+    error_log('VentasController::deleteVenta: ' . $error->getMessage());
+    http_response_code(500);
+    echo json_encode(['success' => false, 'message' => 'No fue posible eliminar el producto.']);
+}
 }
 
 public function editVenta()
@@ -436,10 +486,6 @@ JsonResponse::validation('El corte de ventas no es válido.');
 if (!CorteDia::whereKey($idReporte)->exists()) {
 JsonResponse::notFound('No se encontró el corte de ventas solicitado.');
 }
-if (VentasService::getEstado($idReporte) !== 0) {
-JsonResponse::forbidden('No se pueden agregar documentos a un corte finalizado.');
-}
-
 $nombreDocumento = trim((string) ($_POST['NombreDocumento'] ?? ''));
 $resultado = VentasService::guardarDocumento($idReporte, $nombreDocumento, $_FILES['Documento_file'] ?? null);
 if (!$resultado['success']) {

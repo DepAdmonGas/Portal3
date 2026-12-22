@@ -5,7 +5,7 @@
         idReporteCre: <?= $idReporteCre ?>,
         modo: '<?= $modo ?? 'nuevo' ?>',
         fecha: '<?= $fecha ?? '' ?>'
-     }) }">
+     }) }" @input="programarAutoguardado($event)">
 
     <?php if (empty($estacionId)): ?>
 
@@ -30,6 +30,7 @@
                             x-model="fecha"
                             min="<?= $diamin ?>"
                             max="<?= $diamax ?>"
+                            <?= ($modo ?? '') === 'editar' ? 'readonly' : '' ?>
                             :class="{ 'is-invalid': errors.fecha }"
                             @input="errors.fecha = false">
                     </div>
@@ -39,7 +40,7 @@
                         <button
                             class="btn btn-success"
                             @click="submit()"
-                            :disabled="loading">
+                            :disabled="loading || saving || !productos.length">
                             <i class="ti ti-check"></i>
                             Finalizar
                         </button>
@@ -49,6 +50,8 @@
             </div>
 
 
+            <div class="alert alert-warning" x-show="errorCarga" x-text="errorCarga" role="alert"></div>
+            <div class="text-muted small mb-2" x-show="modo === 'editar' && autoEstado && autoEstado !== 'Cambios guardados'" x-text="autoEstado" role="status"></div>
             <template x-for="(producto,index) in productos" :key="index">
 
 
@@ -243,6 +246,9 @@
 
                                                 <tbody>
 
+                                                    <template x-if="producto.pipas.filter(p => !p.eliminar).length === 0">
+                                                        <tr><td colspan="7" class="text-center text-muted">No se encontró información.</td></tr>
+                                                    </template>
                                                     <template x-for="(pipa,i) in producto.pipas.filter(p => !p.eliminar)" :key="i">
 
                                                         <tr>
@@ -325,7 +331,7 @@
                                                             </td>
 
                                                             <td class="text-center align-middle">
-                                                                <a class="pointer" @click="eliminarPipa(producto,i)">
+                                                                <a class="pointer" @click="eliminarPipa(producto,pipa)">
                                                                     <i class="ti ti-trash text-danger fs-6"></i>
                                                                 </a>
 

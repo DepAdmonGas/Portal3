@@ -764,7 +764,6 @@ $validacion = [
     'firma' => trim((string)($data['firma_base64'] ?? '')) === '',
 ];
 if ($idEstacion === 8) $validacion['razonsocial'] = trim((string)$razonSocial) === '';
-if ($idEstacion === 14) $validacion['depto'] = (int)$depto <= 0;
 if (in_array(true, $validacion, true)) {
     return ['success' => false, 'message' => 'Completa los campos obligatorios.', 'validation' => $validacion];
 }
@@ -861,9 +860,6 @@ $camposRequeridos = [
 ];
 if ((int)$solicitud->id_estacion === 8) {
     $camposRequeridos['razonsocial'] = trim((string)($data['razonsocial'] ?? '')) === '';
-}
-if ((int)$solicitud->id_estacion === 14) {
-    $camposRequeridos['depto'] = (int)($data['depto'] ?? 0) <= 0;
 }
 if (in_array(true, $camposRequeridos, true)) {
     return ['success' => false, 'message' => 'Completa los campos obligatorios.', 'validation' => $camposRequeridos];
