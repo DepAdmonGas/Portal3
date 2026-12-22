@@ -126,7 +126,6 @@ referencia: !String(this.form.referencia || '').trim(),
 firma: !this.signaturePad || this.signaturePad.isEmpty(),
 };
 if (this.idEstacion === 8) this.errores.razonsocial = !String(this.form.razonsocial || '').trim();
-if (this.idEstacion === 14) this.errores.depto = !String(this.form.depto || '').trim();
 if (Object.values(this.errores).some(Boolean)) {
 this._notify('error', 'Completa los campos obligatorios.');
 return;

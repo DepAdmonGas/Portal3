@@ -188,11 +188,6 @@ document.addEventListener('alpine:init', function () {
         eliminarDetalle(id) {
             if (this.guardando) return;
 
-            for (var key in this._saveTimers) {
-                clearTimeout(this._saveTimers[key]);
-            }
-            this._saveTimers = {};
-
             Swal.fire({
                 title: '¿Desea eliminar la siguiente información?',
                 text: 'Se eliminará la sucursal del reporte.',
@@ -210,13 +205,19 @@ document.addEventListener('alpine:init', function () {
                 })
                 .then(function (r) {
                     this.guardando = false;
-                    if (r.data.success) {
+                    if (r.data && r.data.success) {
+                        Object.keys(this._saveTimers).filter(function (key) {
+                            return key.startsWith(String(id) + '-');
+                        }).forEach(function (key) {
+                            clearTimeout(this._saveTimers[key]);
+                            delete this._saveTimers[key];
+                        }.bind(this));
                         this.sucursales = this.sucursales.filter(function (s) {
                             return Number(s.id) !== Number(id);
                         });
                         Notify.success(r.data.message || 'Destino eliminado');
                     } else {
-                        Notify.error(r.data.message || 'Error al eliminar');
+                        Notify.error((r.data && r.data.message) || 'Error al eliminar');
                     }
                 }.bind(this))
                 .catch(function (err) {

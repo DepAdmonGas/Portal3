@@ -22,6 +22,13 @@ document.addEventListener('alpine:init', () => {
     loading: false,
 
     saving: false,
+    errorCarga: '',
+    autoEstado: '',
+    autoPendiente: false,
+    autoTimer: null,
+    autoRevision: 0,
+    camposPendientes: new Map(),
+    avisosPipas: [],
 
     /*
     =====================================
@@ -44,15 +51,19 @@ document.addEventListener('alpine:init', () => {
     */
 
     async init(){
-
-        if(this.modo === 'editar'){
-
-            await this.cargarEdicion();
-
-        }else{
-
-            await this.cargarBase();
-
+        try {
+            if(this.modo === 'editar') await this.cargarEdicion();
+            else await this.cargarBase();
+            if (!this.productos.length) this.errorCarga = 'No hay productos configurados para esta estación.';
+            if (this.modo === 'editar') {
+                window.addEventListener('beforeunload', (event) => {
+                    if (!this.autoPendiente && !this.saving) return;
+                    event.preventDefault();
+                    event.returnValue = '';
+                });
+            }
+        } catch (error) {
+            this.errorCarga = error.response?.data?.message || 'No fue posible cargar los productos. Intenta nuevamente.';
         }
 
     },
@@ -73,7 +84,7 @@ document.addEventListener('alpine:init', () => {
 
                 this.inicializarErrores();
 
-            }
+            } else { throw new Error(data.message || 'No fue posible cargar los productos.'); }
 
         }finally{
 
@@ -101,7 +112,7 @@ document.addEventListener('alpine:init', () => {
 
                 this.inicializarErrores();
 
-            }
+            } else { throw new Error(data.message || 'No fue posible cargar los productos.'); }
 
         }finally{
 
@@ -248,9 +259,13 @@ document.addEventListener('alpine:init', () => {
                 transportista: '',
                 importe: null,
 
-                eliminar: false
+                eliminar: false,
+                guardar_vacia: true
 
             });
+
+            this.programarAutoguardado();
+            this.registrarAvisoPipa('agregada', producto.pipas[producto.pipas.length - 1]);
 
         },
 
@@ -258,9 +273,7 @@ document.addEventListener('alpine:init', () => {
         =            ELIMINAR PIPA                            =
         =====================================================*/
 
-        eliminarPipa(producto,index){
-
-            const pipa = producto.pipas[index];
+        eliminarPipa(producto,pipa){
 
             /*
                 Si todavía no existe en BD simplemente la quitamos
@@ -268,7 +281,17 @@ document.addEventListener('alpine:init', () => {
 
             if(!pipa.id){
 
-                producto.pipas.splice(index,1);
+                if (this.saving) pipa.eliminar = true;
+                else {
+                    producto.pipas.splice(producto.pipas.indexOf(pipa),1);
+                    this.avisosPipas = this.avisosPipas.filter(aviso => aviso.pipa !== pipa);
+                    this.notify('success', 'Pipa eliminada del formulario.');
+                    this.programarAutoguardado();
+                    return;
+                }
+
+                this.programarAutoguardado();
+                this.registrarAvisoPipa('eliminada', pipa);
 
                 return;
 
@@ -279,6 +302,8 @@ document.addEventListener('alpine:init', () => {
             */
 
             pipa.eliminar = true;
+            this.programarAutoguardado();
+            this.registrarAvisoPipa('eliminada', pipa);
 
         },
 
@@ -402,7 +427,97 @@ document.addEventListener('alpine:init', () => {
         =            GUARDAR                                  =
         =====================================================*/
 
+        registrarAvisoPipa(accion, pipa) {
+            if (this.modo === 'editar') {
+                this.avisosPipas.push({ revision: this.autoRevision, accion, pipa });
+            } else {
+                this.notify('success', `Pipa ${accion} en el formulario.`);
+            }
+        },
+
+        indicarCampo(input, estado) {
+            if (!input || !input.parentElement) return;
+            const parent = input.parentElement;
+            parent.classList.add('position-relative');
+            let indicador = input._reporteSaveIndicator;
+            if (!indicador) {
+                indicador = document.createElement('span');
+                indicador.className = 'position-absolute top-50 end-0 translate-middle-y me-2 small';
+                indicador.style.pointerEvents = 'none';
+                indicador.setAttribute('aria-live', 'polite');
+                parent.appendChild(indicador);
+                input._reporteSaveIndicator = indicador;
+            }
+            indicador.className = 'position-absolute top-50 end-0 translate-middle-y me-2 small ' + (estado === 'error' ? 'text-danger' : 'text-success');
+            indicador.textContent = estado === 'guardado' ? '✓' : estado === 'error' ? '!' : '…';
+            indicador.setAttribute('aria-label', estado === 'guardado' ? 'Guardado' : estado === 'error' ? 'Error al guardar' : 'Guardando');
+        },
+
+        programarAutoguardado(event) {
+            if (this.modo !== 'editar' || this.loading) return;
+            if (event && !event.target?.matches('input:not([readonly])')) return;
+            this.autoRevision++;
+            if (event?.target?.matches('input:not([readonly])')) {
+                this.camposPendientes.set(event.target, this.autoRevision);
+                this.indicarCampo(event.target, 'pendiente');
+            }
+            this.autoPendiente = true;
+            this.autoEstado = 'Cambios pendientes de guardar';
+            clearTimeout(this.autoTimer);
+            // Los cambios de filas se envían de inmediato; la escritura en un
+            // campo conserva una pausa breve para agrupar las pulsaciones.
+            this.autoTimer = setTimeout(() => this.guardarAutomatico(), event ? 900 : 0);
+        },
+
+        async guardarAutomatico() {
+            if (this.saving || !this.autoPendiente || !this.productos.length) return;
+            if (!this.validar()) { this.autoEstado = 'Completa los campos obligatorios para guardar.'; return; }
+            this.saving = true;
+            this.autoEstado = 'Guardando cambios...';
+            const revision = this.autoRevision;
+            const referencias = this.productos.map(p => ({ producto: p, pipas: p.pipas.slice() }));
+            const payload = JSON.parse(JSON.stringify({ idReporteCre: this.idReporteCre, fecha: this.fecha, productos: this.productos }));
+            try {
+                const { data } = await axios.post('/sasisopa/reporte-diario/editar/update', payload, { headers: { 'X-Portal3-Skip-Action-Loader': '1' } });
+                if (!data.success) throw new Error(data.message || 'No fue posible guardar los cambios.');
+                (data.ids_guardados || []).forEach((guardado, i) => {
+                    if (!referencias[i]) return;
+                    referencias[i].producto.id = guardado.id;
+                    Object.entries(guardado.pipas || {}).forEach(([j, id]) => {
+                        if (referencias[i].pipas[j]) {
+                            referencias[i].pipas[j].id = id;
+                            referencias[i].pipas[j].guardar_vacia = false;
+                        }
+                    });
+                });
+                this.autoPendiente = revision !== this.autoRevision;
+                this.camposPendientes.forEach((version, input) => {
+                    if (version <= revision) { this.indicarCampo(input, 'guardado'); this.camposPendientes.delete(input); }
+                });
+                const avisosCompletados = this.avisosPipas.filter(aviso => aviso.revision <= revision);
+                this.avisosPipas = this.avisosPipas.filter(aviso => aviso.revision > revision);
+                avisosCompletados.forEach(aviso => this.notify('success', `Pipa ${aviso.accion} correctamente.`));
+                this.autoEstado = this.autoPendiente ? 'Cambios pendientes de guardar' : 'Cambios guardados';
+            } catch (error) {
+                this.camposPendientes.forEach((version, input) => { if (version <= revision) this.indicarCampo(input, 'error'); });
+                this.autoEstado = error.response?.data?.message || error.message || 'No fue posible guardar los cambios.';
+                this.notify('error', this.autoEstado);
+            } finally {
+                this.saving = false;
+                if (this.autoPendiente && revision !== this.autoRevision) this.autoTimer = setTimeout(() => this.guardarAutomatico(), 900);
+            }
+        },
+
         async submit(){
+
+            if (this.modo === 'editar') {
+                clearTimeout(this.autoTimer);
+                if (this.autoPendiente) await this.guardarAutomatico();
+                if (!this.autoPendiente && !this.saving) this.back();
+                return;
+            }
+
+            if (this.loading || this.saving || !this.productos.length) return;
 
             if(!this.validar()){
 
@@ -410,6 +525,7 @@ document.addEventListener('alpine:init', () => {
 
             }
 
+            this.saving = true;
             try{
 
                 const url = this.modo==='crear'
@@ -445,7 +561,7 @@ document.addEventListener('alpine:init', () => {
                     e.message
                 );
 
-            }
+            } finally { this.saving = false; }
 
         }
 

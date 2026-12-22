@@ -222,8 +222,8 @@ class AlmacenMaquinariaEquiposService
             $idEstacion = (int)$r->id_estacion;
             $estatus    = (int)$r->estatus;
             $costo      = (float)($r->costo_compra ?? 0);
-            $factura    = (string)($r->factura ?? '');
-            $manual     = (string)($r->manual ?? '');
+            $factura    = self::normalizarNombreArchivo((string)($r->factura ?? ''));
+            $manual     = self::normalizarNombreArchivo((string)($r->manual ?? ''));
 
             $data[] = [
                 'id'                   => (int)$r->id,
@@ -271,8 +271,8 @@ class AlmacenMaquinariaEquiposService
         $idEstacion = (int)$registro->id_estacion;
         $estatus    = (int)$registro->estatus;
         $costo      = (float)($registro->costo_compra ?? 0);
-        $factura    = (string)($registro->factura ?? '');
-        $manual     = (string)($registro->manual ?? '');
+        $factura    = self::normalizarNombreArchivo((string)($registro->factura ?? ''));
+        $manual     = self::normalizarNombreArchivo((string)($registro->manual ?? ''));
         $uploadDir  = self::getUploadDir();
 
         $facturaExiste = $factura !== '' && is_file($uploadDir . $factura);
@@ -773,5 +773,26 @@ class AlmacenMaquinariaEquiposService
     {
         return '/download?tipo=' . self::DOWNLOAD_TIPO
             . '&file=' . rawurlencode($nombre);
+    }
+
+    /**
+     * La base migrada puede guardar sólo el nombre o la URL/ruta legacy completa.
+     * Las descargas de Portal3 trabajan con el nombre dentro de UPLOAD_FOLDER.
+     */
+    private static function normalizarNombreArchivo(string $archivo): string
+    {
+        $archivo = trim($archivo);
+        if ($archivo === '') {
+            return '';
+        }
+
+        $ruta = parse_url($archivo, PHP_URL_PATH);
+        if (is_string($ruta) && $ruta !== '') {
+            $archivo = $ruta;
+        }
+
+        $nombre = basename(str_replace('\\', '/', rawurldecode($archivo)));
+
+        return in_array($nombre, ['.', '..'], true) ? '' : $nombre;
     }
 }

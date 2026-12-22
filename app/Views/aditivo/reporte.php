@@ -117,10 +117,10 @@
  <button type="button"
                         class="btn btn-success"
                         @click="submit()"
-                        :disabled="loading">
+                        :disabled="guardandoReporte">
                     <i class="ti ti-check"></i>
-                    <span x-show="!loading">Guardar</span>
-                    <span x-show="loading">Guardando...</span>
+                    <span x-show="!guardandoReporte">Guardar</span>
+                    <span x-show="guardandoReporte">Guardando...</span>
 
                 </button>
 </div>
