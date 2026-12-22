@@ -1930,6 +1930,18 @@ class SeguridadContratistasController extends BaseController
     {
         header('Content-Type: application/pdf');
 
+        $idEstacion = (int) $this->estacionModulo();
+        $requisicion = $idEstacion > 0 ? RequisicionObra::where('id_estacion', $idEstacion)->find($id) : null;
+        if (!$requisicion) {
+            http_response_code(404);
+            return 'No se encontró la requisición para la estación seleccionada.';
+        }
+        $estacion = Estacion::find($requisicion->id_estacion);
+        if (!$estacion) {
+            http_response_code(404);
+            return 'No se encontró la estación de la requisición.';
+        }
+
         $carta = RequisicionObraCartaResponsiva::where(
             'id_requisicion',
             $id
@@ -1941,18 +1953,8 @@ class SeguridadContratistasController extends BaseController
 
         $logo = $_ENV['APP_URL'] . '/assets/images/logos/Logo.png';
 
-        $firma = '';
-
-        if (!empty($carta->firma)) {
-
-            $rutaFirma = realpath(
-                __DIR__ . '/../../public/uploads/firma-personal/' . $carta->firma
-            );
-
-            if ($rutaFirma && file_exists($rutaFirma)) {
-                $firma = $_ENV['APP_URL'] . '/uploads/firma-personal/' . $carta->firma;
-            }
-        }
+        $firma = \App\Services\FirmaRepresentanteService::imagenPdf($estacion->firma ?? null);
+        $apoderadoLegal = htmlspecialchars((string) ($estacion->apoderado_legal ?? ''), ENT_QUOTES, 'UTF-8');
 
         $html = '
         <!DOCTYPE html>
@@ -1989,7 +1991,7 @@ class SeguridadContratistasController extends BaseController
             <div class="mt-3">
                 Por este conducto le mando un cordial saludo,
                 a su vez,
-                ' . $carta->representante_legal . ',
+                ' . $apoderadoLegal . ',
                 representante legal de
                 ' . $carta->razon_social . '.
             </div>
@@ -2019,22 +2021,12 @@ class SeguridadContratistasController extends BaseController
                 a que haya lugar.
             </div>';
 
-        if (!empty($firma)) {
-
-            $html .= '
-            <div class="text-center" style="margin-top:150px;">
-                <img src="' . $firma . '" style="width:120px;">
-            </div>';
-        } else {
-
-            $html .= '
-            <div style="height:150px;"></div>';
-        }
+        $html .= '<div class="text-center" style="margin-top:150px;">' . $firma . '</div>';
 
         $html .= '
 
             <div class="text-center">
-                ' . $carta->apoderado_legal . '
+                ' . $apoderadoLegal . '
             </div>
 
             <div class="text-center">

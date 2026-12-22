@@ -8,6 +8,7 @@ use App\Core\Request;
 use App\Core\JsonResponse;
 use App\Services\ModuloService;
 use App\Services\ModuleStationService;
+use App\Services\FirmaRepresentanteService;
 
 use App\Models\Usuario;
 use App\Models\Sgm\Responsable;
@@ -156,7 +157,7 @@ class SgmGestionRecursosController extends BaseController
 
         $firmaResponsable = self::firmaPdf($registro->usuarioResponsable?->firma);
         $firmaAuxiliar = self::firmaPdf($registro->usuarioAuxiliar?->firma);
-        $firmaRepresentante = self::firmaPdf($registro->estacion->firma);
+        $firmaRepresentante = FirmaRepresentanteService::imagenPdf($registro->estacion->firma ?? null);
 
         $fecha = formatearFecha($registro->fecha);
 

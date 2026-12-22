@@ -6,6 +6,7 @@ use App\Models\Estacion;
 use App\Models\Usuario;
 use App\Models\Sgm\Autorizado;
 use App\Models\Sgm\Responsable;
+use App\Services\FirmaRepresentanteService;
 
 class FormatoSgm7
 {
@@ -92,10 +93,9 @@ class FormatoSgm7
 
         $municipio = $registro->di_municipio ?? $estacion->di_municipio ?? '';
         $estado = $registro->di_estado ?? $estacion->di_estado ?? '';
-        $apoderadoLegal = $registro->apoderado_legal ?? $estacion->apoderado_legal ?? '';
+        $apoderadoLegal = $estacion->apoderado_legal ?? '';
         $razonSocial = $registro->razonsocial ?? $estacion->razonsocial ?? '';
         $direccionCompleta = $registro->direccioncompleta ?? $estacion->direccioncompleta ?? '';
-        $firmaApoderado = $registro->firma ?? $estacion->firma ?? '';
 
         if ($municipio !== '' || $estado !== '') {
             $contenido .= '<div align="right">';
@@ -153,9 +153,7 @@ class FormatoSgm7
             $auxiliar['firma'] ?? ''
         );
 
-        $firmaRepresentante = $this->firmaBase64(
-            $firmaApoderado
-        );
+        $firmaRepresentante = FirmaRepresentanteService::imagenPdf($estacion->firma ?? null);
 
         $contenido .= '<br>';
 
@@ -198,10 +196,7 @@ class FormatoSgm7
         $contenido .= '<b>Representante legal</b>';
         $contenido .= '<br><br>';
 
-        if ($firmaRepresentante !== '') {
-            $contenido .= '<img src="' . $firmaRepresentante . '" width="120">';
-            $contenido .= '<br>';
-        }
+        $contenido .= $firmaRepresentante . '<br>';
 
         $contenido .= $this->e($apoderadoLegal);
         $contenido .= '</td>';

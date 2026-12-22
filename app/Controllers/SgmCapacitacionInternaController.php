@@ -270,11 +270,7 @@ class SgmCapacitacionInternaController extends BaseController
             0
         );
 
-        $rutaFirma = PUBLIC_PATH . '/uploads/firma-personal/' . (string) $estacion->firma;
-        $extension = strtolower(pathinfo((string) $estacion->firma, PATHINFO_EXTENSION));
-        if (!empty($estacion->firma) && in_array($extension, ['jpg', 'jpeg', 'png'], true) && is_file($rutaFirma)) {
-            $pdf->Image($rutaFirma, '175', '151', '50', '0', $extension);
-        }
+        \App\Services\FirmaRepresentanteService::firmaReconocimiento($pdf, $estacion->firma ?? null);
 
         // ======================
         // OUTPUT
@@ -605,11 +601,7 @@ class SgmCapacitacionInternaController extends BaseController
                 'C'
             );
 
-            $rutaFirma = PUBLIC_PATH . '/uploads/firma-personal/' . (string) $estacion->firma;
-            $extension = strtolower(pathinfo((string) $estacion->firma, PATHINFO_EXTENSION));
-            if (!empty($estacion->firma) && in_array($extension, ['jpg', 'jpeg', 'png'], true) && is_file($rutaFirma)) {
-                $pdf->Image($rutaFirma, '175', '151', '50', '0', $extension);
-            }
+            \App\Services\FirmaRepresentanteService::firmaReconocimiento($pdf, $estacion->firma ?? null);
         }
 
 

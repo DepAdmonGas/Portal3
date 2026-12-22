@@ -1089,7 +1089,8 @@ $hallazgo = AtencionHallazgo::where('id', $id)
 
         $RutaFirmaF1 = $_ENV['APP_URL'] . '/uploads/firma-personal/Nelly-13062023.PNG';
         $RutaFirmaF2 = $_ENV['APP_URL'] . '/uploads/firma-personal/Lalo-13062023.PNG';
-        $RutaFirmaAL = $_ENV['APP_URL'] . '/uploads/firma-personal/' . $estacion->firma;
+        $firmaRepresentante = \App\Services\FirmaRepresentanteService::imagenPdf($estacion->firma ?? null);
+        $nombreRepresentante = htmlspecialchars((string) ($estacion->apoderado_legal ?? ''), ENT_QUOTES, 'UTF-8');
 
         $html .= '<table class="table table-sm table-bordered">
     <tr>
@@ -1098,12 +1099,12 @@ $hallazgo = AtencionHallazgo::where('id', $id)
     <tr>
     <td class="text-center">Nelly Estrada</td>
     <td class="text-center">Eduardo Galicia Flores</td>
-    <td class="text-center">Tomas Tarno Quinzaños</td>
+    <td class="text-center">' . $nombreRepresentante . '</td>
     </tr>
     <tr>
     <td class="text-center"><img src="' . $RutaFirmaF1 . '" style="width: 120px;"></td>
     <td class="text-center"><img src="' . $RutaFirmaF2 . '" style="width: 120px;"></td>
-    <td class="text-center"><img src="' . $RutaFirmaAL . '" style="width: 120px;"></td>
+    <td class="text-center">' . $firmaRepresentante . '</td>
     </tr>
     </table>';
 
