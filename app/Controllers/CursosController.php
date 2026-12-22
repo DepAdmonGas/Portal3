@@ -6,6 +6,7 @@ use App\Core\View;
 use App\Services\ModuloService;
 use App\Services\ModuleStationService;
 use App\Services\MultiestacionService;
+use App\Services\FirmaRepresentanteService;
 use App\Core\Breadcrumb;
 use App\Models\Estacion;
 use App\Models\Usuario;
@@ -918,6 +919,7 @@ class CursosController extends BaseController
             300,
             210
         );
+        FirmaRepresentanteService::limpiarFondoReconocimiento($pdf);
 
         // Helper encoding
         $txt = fn($t) => mb_convert_encoding($t, 'ISO-8859-1', 'UTF-8');
@@ -962,17 +964,7 @@ class CursosController extends BaseController
             0
         );
 
-        if (isset($estacion->firma)) {
-
-            $rutaFirma = PUBLIC_PATH
-                . '/uploads/firma-personal/'
-                . $estacion->firma;
-
-            if (file_exists($rutaFirma)) {
-                $extension = pathinfo($estacion->firma, PATHINFO_EXTENSION);
-                $pdf->Image($rutaFirma, '175', '151', '50', '0', $extension);
-            }
-        }
+        FirmaRepresentanteService::firmaReconocimiento($pdf, $estacion?->firma);
 
         // ======================
         // OUTPUT
@@ -1064,6 +1056,7 @@ class CursosController extends BaseController
             // puede provocar un error interno al descargar desde el servidor.
             if (is_file($fondo)) {
                 $pdf->Image($fondo, 0, 0, 300, 210);
+                FirmaRepresentanteService::limpiarFondoReconocimiento($pdf);
             }
 
             // ======================
@@ -1105,18 +1098,7 @@ class CursosController extends BaseController
                 0,
                 0
             );
-        }
-
-        if (!empty($estacion?->firma)) {
-
-            $rutaFirma = PUBLIC_PATH
-                . '/uploads/firma-personal/'
-                . $estacion->firma;
-
-            $extension = strtolower(pathinfo($rutaFirma, PATHINFO_EXTENSION));
-            if (is_file($rutaFirma) && in_array($extension, ['jpg', 'jpeg', 'png', 'gif'], true)) {
-                $pdf->Image($rutaFirma, '175', '151', '50', '0', $extension);
-            }
+            FirmaRepresentanteService::firmaReconocimiento($pdf, $estacion?->firma);
         }
 
         return $pdf->Output(
