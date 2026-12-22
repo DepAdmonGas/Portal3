@@ -49,6 +49,7 @@ return null;
 $raiz = dirname(__DIR__, 2);
 $candidatos = [
 self::getFirmasUploadDir() . $nombre,
+$raiz . '/public/uploads/firma-personal/' . $nombre,
 $raiz . '/public/assets/img/firmas/' . $nombre,
 $raiz . '/public/uploads/firmas/' . $nombre,
 $raiz . '/imgs/firma/' . $nombre,
@@ -74,6 +75,7 @@ return null;
 $raiz = dirname(__DIR__, 2);
 $tipoPorRuta = [
 [$raiz . '/public/uploads/archivos/ventas-firmas/', 'ventas-firmas'],
+[$raiz . '/public/uploads/firma-personal/', 'ventas-firmas-personal-legado'],
 [$raiz . '/public/assets/img/firmas/', 'ventas-firmas-assets-legado'],
 [$raiz . '/public/uploads/firmas/', 'ventas-firmas-uploads-legado'],
 [$raiz . '/imgs/firma/', 'ventas-firmas-imgs-legado'],

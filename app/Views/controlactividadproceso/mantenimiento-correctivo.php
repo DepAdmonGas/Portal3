@@ -171,7 +171,7 @@
             aria-hidden="true"
             data-bs-backdrop="static"
             data-bs-keyboard="false">
-            <div class="modal-dialog modal-xl modal-dialog-scrollable modal-dialog-centered">
+            <div class="modal-dialog modal-lg modal-dialog-scrollable modal-dialog-centered">
 
                 <div class="modal-content">
 
@@ -320,18 +320,28 @@
                                 <div class="col-12 col-md-6 mb-3">
                                     <div class="card h-100 shadow-sm border bg-light position-relative overflow-hidden">
                                         <div class="position-absolute top-0 end-0 p-2" style="z-index:2;">
-                                            <span class="badge bg-white text-dark rounded-circle shadow-sm d-flex align-items-center justify-content-center p-2" style="width:32px;height:32px;">
-                                                <i class="ti ti-photo text-primary fs-6"></i>
-                                            </span>
+                                            <template x-if="item.archivo_disponible">
+                                                <span class="badge bg-white text-dark rounded-circle shadow-sm d-flex align-items-center justify-content-center p-2" style="width:32px;height:32px;">
+                                                    <i class="ti ti-photo text-primary fs-6"></i>
+                                                </span>
+                                            </template>
                                         </div>
-                                        <a :href="item.url" target="_blank" class="d-block overflow-hidden" style="height:140px;">
-                                            <img :src="item.url" class="w-100 h-100" style="object-fit:cover;" :alt="item.nombre || 'Evidencia de mantenimiento'">
-                                        </a>
+                                        <template x-if="item.archivo_disponible">
+                                            <a :href="item.url" target="_blank" rel="noopener" class="d-block overflow-hidden" style="height:140px;">
+                                                <img :src="item.url" class="w-100 h-100" style="object-fit:cover;" :alt="item.nombre || 'Evidencia de mantenimiento'">
+                                            </a>
+                                        </template>
+                                        <template x-if="!item.archivo_disponible">
+                                            <div class="d-flex flex-column align-items-center justify-content-center text-muted gap-2" style="height:140px;">
+                                                <i class="ti ti-file-off fs-6 text-muted" aria-hidden="true"></i>
+                                                <span class="fs-6 fw-medium">Archivo no disponible</span>
+                                            </div>
+                                        </template>
                                         <div class="card-body border-top pb-2 bg-white">
                                             <p class="small fw-bold text-truncate mb-0" :title="item.nombre" x-text="item.nombre || 'Evidencia de mantenimiento'"></p>
                                         </div>
                                         <div class="card-footer bg-white">
-                                            <a class="btn btn-outline-secondary w-100 d-flex align-items-center justify-content-center gap-1" data-download-loader data-download-button-loader :href="item.download_url" :download="item.nombre" title="Descargar evidencia">
+                                            <a class="btn btn-outline-secondary w-100 d-flex align-items-center justify-content-center gap-1" :class="{ 'disabled': !item.archivo_disponible }" :data-download-loader="item.archivo_disponible ? '' : null" data-download-button-loader :href="item.archivo_disponible ? item.download_url : '#'" :download="item.nombre" :aria-disabled="!item.archivo_disponible" :tabindex="item.archivo_disponible ? 0 : -1" :title="item.archivo_disponible ? 'Descargar evidencia' : 'El archivo ya no está disponible'">
                                                 <i class="ti ti-download"></i><span>Descargar</span>
                                             </a>
                                         </div>
@@ -555,19 +565,29 @@
                                 <div class="col-12 col-md-6 mt-4">
                                     <div class="card h-100 shadow-sm border bg-light position-relative overflow-hidden">
                                         <div class="position-absolute top-0 end-0 p-2" style="z-index:2;">
-                                            <span class="badge bg-white text-dark rounded-circle shadow-sm d-flex align-items-center justify-content-center p-2" style="width:32px;height:32px;">
-                                                <i class="ti ti-photo text-primary fs-6"></i>
-                                            </span>
+                                            <template x-if="item.archivo_disponible">
+                                                <span class="badge bg-white text-dark rounded-circle shadow-sm d-flex align-items-center justify-content-center p-2" style="width:32px;height:32px;">
+                                                    <i class="ti ti-photo text-primary fs-6"></i>
+                                                </span>
+                                            </template>
                                         </div>
-                                        <a :href="item.url" target="_blank" class="d-block overflow-hidden" style="height:140px;">
-                                            <img :src="item.url" class="w-100 h-100" style="object-fit:cover;" :alt="item.nombre || 'Evidencia guardada'">
-                                        </a>
+                                        <template x-if="item.archivo_disponible">
+                                            <a :href="item.url" target="_blank" rel="noopener" class="d-block overflow-hidden" style="height:140px;">
+                                                <img :src="item.url" class="w-100 h-100" style="object-fit:cover;" :alt="item.nombre || 'Evidencia guardada'">
+                                            </a>
+                                        </template>
+                                        <template x-if="!item.archivo_disponible">
+                                            <div class="d-flex flex-column align-items-center justify-content-center text-muted gap-2" style="height:140px;">
+                                                <i class="ti ti-file-off fs-6 text-muted" aria-hidden="true"></i>
+                                                <span class="fs-6 fw-medium">Archivo no disponible</span>
+                                            </div>
+                                        </template>
                                         <div class="card-body border-top pb-2 bg-white">
                                             <p class="small fw-bold text-truncate mb-0" :title="item.nombre" x-text="item.nombre || 'Evidencia guardada'"></p>
                                         </div>
                                         <div class="card-footer bg-white">
                                             <div class="d-flex align-items-center gap-2">
-                                                <a class="btn btn-outline-secondary w-100 d-flex align-items-center justify-content-center gap-1" data-download-loader data-download-button-loader :href="item.download_url" :download="item.nombre" title="Descargar">
+                                                <a class="btn btn-outline-secondary w-100 d-flex align-items-center justify-content-center gap-1" :class="{ 'disabled': !item.archivo_disponible }" :data-download-loader="item.archivo_disponible ? '' : null" data-download-button-loader :href="item.archivo_disponible ? item.download_url : '#'" :download="item.nombre" :aria-disabled="!item.archivo_disponible" :tabindex="item.archivo_disponible ? 0 : -1" :title="item.archivo_disponible ? 'Descargar' : 'El archivo ya no está disponible'">
                                                     <i class="ti ti-download"></i><span>Descargar</span>
                                                 </a>
                                                 <button type="button" class="btn btn-outline-danger w-100 d-flex align-items-center justify-content-center gap-1" @click="eliminarEvidencia(item.id,index)" title="Eliminar">

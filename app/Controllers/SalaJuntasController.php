@@ -59,7 +59,7 @@ class SalaJuntasController extends BaseController
                 '/js/vendor.min.js',
                 '/libs/fullcalendar/index.global.min.js',
                 '/libs/select2/dist/js/select2.full.min.js',
-                '/js/salajuntas/calendar-init.js?v=2.15.2'
+                '/js/salajuntas/calendar-init.js?v=2.15.3'
             ],
             'help'              => false
 

@@ -1639,9 +1639,24 @@ $telegram = new TelegramService();
             return null;
         }
 
-        $directorio = realpath(PUBLIC_PATH . '/uploads/archivos');
-        $ruta = $directorio ? realpath($directorio . DIRECTORY_SEPARATOR . $nombre) : false;
-        if (!$directorio || !$ruta || !is_file($ruta) || !str_starts_with($ruta, $directorio . DIRECTORY_SEPARATOR)) {
+        $directorios = [
+            PUBLIC_PATH . '/uploads/archivos',
+            PUBLIC_PATH . '/uploads/firma-personal',
+        ];
+        $ruta = false;
+        foreach ($directorios as $directorioCandidato) {
+            $directorio = realpath($directorioCandidato);
+            $rutaCandidata = $directorio
+                ? realpath($directorio . DIRECTORY_SEPARATOR . $nombre)
+                : false;
+            if ($directorio && $rutaCandidata && is_file($rutaCandidata)
+                && str_starts_with($rutaCandidata, $directorio . DIRECTORY_SEPARATOR)) {
+                $ruta = $rutaCandidata;
+                break;
+            }
+        }
+
+        if (!$ruta) {
             return null;
         }
 

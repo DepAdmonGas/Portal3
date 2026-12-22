@@ -158,7 +158,7 @@ echo json_encode(['success' => true, 'message' => 'Prueba enviada. Revisa el cha
 http_response_code(502);
 $detail = $telegram->getLastError() ?? '';
 $message = match (true) {
-    $detail === 'token_missing' => 'No hay un bot de Telegram configurado para este entorno. Revisa su variable TELEGRAM_BOT_TOKEN en el archivo .env.',
+    $detail === 'token_missing' => 'El servidor no detecta el token del bot configurado. Revisa TELEGRAM_BOT_PROFILE y el token correspondiente en las variables que lee PHP-FPM.',
     $detail === 'network_error' => 'No se pudo conectar con Telegram. Inténtalo de nuevo en unos momentos.',
     str_starts_with($detail, '401:') => 'Telegram rechazó las credenciales del bot configurado. Revisa el token de este entorno en el archivo .env.',
     str_starts_with($detail, '403:') => 'Telegram no permitió enviar el mensaje. Abre el bot de este entorno, pulsa Iniciar y vincula tu cuenta con ese mismo bot.',

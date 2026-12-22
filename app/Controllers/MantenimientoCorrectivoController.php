@@ -3,6 +3,7 @@
 namespace App\Controllers;
 use App\Core\View;
 use App\Core\Breadcrumb;
+use App\Core\JsonResponse;
 use App\Services\ModuloService;
 use App\Services\ModuleStationService;
 use App\Models\Estacion;
@@ -25,15 +26,96 @@ class MantenimientoCorrectivoController extends BaseController
         $partes = parse_url($url);
         $host = strtolower((string) ($partes['host'] ?? ''));
         $esquema = strtolower((string) ($partes['scheme'] ?? ''));
-        $ruta = (string) ($partes['path'] ?? '');
+        $ruta = rawurldecode((string) ($partes['path'] ?? ''));
+        $carpetasLegadas = [
+            '/bitacora-api-app/app/Mantenimiento/Archivos',
+            '/bitacora-api-app/app/Mantenimiento/ImagenTirilla',
+            '/portal-sasisopa/archivos/mantenimiento',
+        ];
 
         if ($host === 'portal.admongas.com.mx'
             && $esquema === 'http'
-            && str_starts_with($ruta, '/portal-sasisopa/archivos/mantenimiento/')) {
-            return 'https://portal.admongas.com.mx' . $ruta;
+            && in_array(dirname($ruta), $carpetasLegadas, true)) {
+            return 'https://portal.admongas.com.mx' . (string)($partes['path'] ?? '');
         }
 
         return $url;
+    }
+
+    private function evidenciaDisponible(MantenimientoCorrectivoEvidencia $evidencia): bool
+    {
+        $partes = parse_url((string)$evidencia->url);
+        $host = strtolower((string)($partes['host'] ?? ''));
+        $esquema = strtolower((string)($partes['scheme'] ?? ''));
+        $path = rawurldecode((string)($partes['path'] ?? ''));
+        $archivo = basename($path);
+        if ($archivo === '' || $archivo === '.' || $archivo === '..'
+            || !preg_match('/\A[\pL\pN_ .()-]+\.(?:png|jpe?g|gif|webp)\z/iu', $archivo)) {
+            return false;
+        }
+
+        $appHost = strtolower((string)parse_url((string)($_ENV['APP_URL'] ?? ''), PHP_URL_HOST));
+        $carpetasLegadas = [
+            '/bitacora-api-app/app/Mantenimiento/Archivos',
+            '/bitacora-api-app/app/Mantenimiento/ImagenTirilla',
+            '/portal-sasisopa/archivos/mantenimiento',
+        ];
+        if ($esquema === 'https' && $host !== '' && $host === $appHost
+            && dirname($path) === '/uploads/archivos/mantenimiento') {
+            foreach ([PUBLIC_PATH, ROOT_PATH] as $raiz) {
+                $base = realpath(rtrim($raiz, '/\\') . '/uploads/archivos/mantenimiento');
+                $real = $base === false ? false : realpath($base . DIRECTORY_SEPARATOR . $archivo);
+                if ($real !== false && str_starts_with($real, $base . DIRECTORY_SEPARATOR)
+                    && is_file($real) && is_readable($real)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        if (!in_array($esquema, ['http', 'https'], true)
+            || $host !== 'portal.admongas.com.mx'
+            || !in_array(dirname($path), $carpetasLegadas, true)) {
+            return false;
+        }
+
+        $opciones = [
+            'allow_redirects' => [
+                'max' => 3,
+                'protocols' => ['https'],
+                'on_redirect' => static function ($request, $response, $uri) use ($carpetasLegadas): void {
+                    $rutaRedirigida = rawurldecode($uri->getPath());
+                    if (strtolower($uri->getScheme()) !== 'https'
+                        || strtolower($uri->getHost()) !== 'portal.admongas.com.mx'
+                        || !in_array(dirname($rutaRedirigida), $carpetasLegadas, true)) {
+                        throw new \RuntimeException('Redirección externa no permitida para evidencia histórica.');
+                    }
+                },
+            ],
+            'http_errors' => false,
+            'connect_timeout' => 2,
+            'timeout' => 4,
+            'verify' => true,
+            'stream' => true,
+        ];
+        $urlRemota = 'https://portal.admongas.com.mx' . dirname($path) . '/' . rawurlencode($archivo);
+
+        try {
+            $cliente = new \GuzzleHttp\Client();
+            $respuesta = $cliente->request(
+                'GET',
+                $urlRemota,
+                $opciones + ['headers' => ['Range' => 'bytes=0-1023']]
+            );
+            $status = $respuesta->getStatusCode();
+            $muestra = $respuesta->getBody()->read(1024);
+            $respuesta->getBody()->close();
+            $mime = (new \finfo(FILEINFO_MIME_TYPE))->buffer($muestra) ?: '';
+            return in_array($status, [200, 206], true)
+                && in_array($mime, ['image/jpeg', 'image/png', 'image/webp', 'image/gif'], true);
+        } catch (\Throwable) {
+            return false;
+        }
     }
 
     public function index()
@@ -194,8 +276,10 @@ class MantenimientoCorrectivoController extends BaseController
                 ->get()
                 ->map(function (MantenimientoCorrectivoEvidencia $evidencia) {
                     $evidencia->url = $this->urlImagenEvidencia((string) $evidencia->url);
-                    $evidencia->download_url = '/sasisopa/control-actividades-procesos/mantenimiento-correctivo/evidencias/descargar/'
-                        . (int) $evidencia->id;
+                    $evidencia->archivo_disponible = $this->evidenciaDisponible($evidencia);
+                    $evidencia->download_url = $evidencia->archivo_disponible
+                        ? '/sasisopa/control-actividades-procesos/mantenimiento-correctivo/evidencias/descargar/' . (int)$evidencia->id
+                        : null;
 
                     return $evidencia;
                 })
@@ -248,6 +332,7 @@ class MantenimientoCorrectivoController extends BaseController
         $esUrlLegada = in_array($scheme, ['http', 'https'], true)
             && $host === 'portal.admongas.com.mx'
             && (str_starts_with($path, '/bitacora-api-app/app/Mantenimiento/Archivos/')
+                || str_starts_with($path, '/bitacora-api-app/app/Mantenimiento/ImagenTirilla/')
                 || str_starts_with($path, '/portal-sasisopa/archivos/mantenimiento/'));
 
         if ($esUrlLocal) {
@@ -264,6 +349,7 @@ class MantenimientoCorrectivoController extends BaseController
             $archivoRemoto = basename($rutaDecodificada);
             $carpetasPermitidas = [
                 '/bitacora-api-app/app/Mantenimiento/Archivos',
+                '/bitacora-api-app/app/Mantenimiento/ImagenTirilla',
                 '/portal-sasisopa/archivos/mantenimiento',
             ];
 
@@ -322,8 +408,11 @@ class MantenimientoCorrectivoController extends BaseController
         }
 
         if ($bytes === false || $bytes === '' || strlen($bytes) > 20 * 1024 * 1024) {
-            http_response_code(404);
-            exit;
+            JsonResponse::error(
+                'El registro existe, pero su archivo de evidencia no está disponible o ya no se encuentra en el almacenamiento.',
+                404,
+                ['code' => 'EVIDENCIA_NO_DISPONIBLE']
+            );
         }
 
         $mimeReal = (new \finfo(FILEINFO_MIME_TYPE))->buffer($bytes) ?: '';

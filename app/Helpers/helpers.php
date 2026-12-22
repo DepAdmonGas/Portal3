@@ -297,35 +297,91 @@ if (!function_exists('mkdir_safe')) {
 }
 
 // ============================================================
-// TELEGRAM: Obtiene el token del bot según el entorno
-// APP_ENV=local   → bot dedicado local
-// APP_ENV=dev     → bot normal/de desarrollo
-// APP_ENV=demo|prod → bot DEMO (Portal3 en el servidor público)
+// TELEGRAM: El perfil explícito permite aislar el bot por instancia.
+// TELEGRAM_BOT_PROFILE=LOCAL|DEV|DEMO tiene prioridad sobre APP_ENV.
+// Sin perfil explícito, se conserva la selección legacy por APP_ENV.
 // ============================================================
 if (!function_exists('telegramBotToken')) {
     function telegramBotToken(): string
     {
-        $env = $_ENV['APP_ENV'] ?? 'prod';
+        $readEnvironmentValue = static function (string $key): string {
+            // Prefer non-empty values exposed by PHP/Plesk. Empty values must
+            // not hide a value stored in the project's .env file.
+            foreach ([
+                $_SERVER[$key] ?? null,
+                $_ENV[$key] ?? null,
+                getenv($key),
+            ] as $value) {
+                if (is_string($value) && trim($value) !== '') {
+                    return trim($value);
+                }
+            }
+
+            // Dotenv::createImmutable() intentionally does not override an
+            // already-defined (even empty) process variable. Read the same
+            // project .env as public/index.php as a fallback for that case.
+            static $dotenvValues = null;
+            if ($dotenvValues === null) {
+                $dotenvPath = dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '.env';
+                $dotenvValues = [];
+
+                if (is_readable($dotenvPath)) {
+                    $contents = file_get_contents($dotenvPath);
+                    if (is_string($contents) && class_exists(\Dotenv\Dotenv::class)) {
+                        try {
+                            $dotenvValues = \Dotenv\Dotenv::parse($contents);
+                        } catch (\Throwable) {
+                            $dotenvValues = [];
+                        }
+                    }
+                }
+            }
+
+            $dotenvValue = $dotenvValues[$key] ?? null;
+            if (is_string($dotenvValue) && trim($dotenvValue) !== '') {
+                return trim($dotenvValue);
+            }
+
+            return '';
+        };
+
+        $profile = strtoupper($readEnvironmentValue('TELEGRAM_BOT_PROFILE'));
+
+        $profileTokenKeys = [
+            'LOCAL' => 'TELEGRAM_BOT_TOKEN_LOCAL',
+            'DEV' => 'TELEGRAM_BOT_TOKEN_DEV',
+            'DEMO' => 'TELEGRAM_BOT_TOKEN_DEMO',
+        ];
+
+        if ($profile !== '') {
+            $profileTokenKey = $profileTokenKeys[$profile] ?? null;
+            if ($profileTokenKey === null) {
+                return '';
+            }
+
+            return $readEnvironmentValue($profileTokenKey);
+        }
+
+        $env = strtolower($readEnvironmentValue('APP_ENV') ?: 'prod');
         $tokens = [];
 
         if ($env === 'local') {
             $tokens = [
-                $_ENV['TELEGRAM_BOT_TOKEN_LOCAL'] ?? '',
-                $_ENV['TELEGRAM_BOT_TOKEN_DEV'] ?? '',
-                $_ENV['TELEGRAM_BOT_TOKEN'] ?? '',
+                $readEnvironmentValue('TELEGRAM_BOT_TOKEN_LOCAL'),
+                $readEnvironmentValue('TELEGRAM_BOT_TOKEN_DEV'),
+                $readEnvironmentValue('TELEGRAM_BOT_TOKEN'),
             ];
-        } elseif ($env === 'dev') {
+        } elseif (in_array($env, ['dev', 'development'], true)) {
+            // No recurrir al token legacy: en servidores puede ser el bot DEMO.
+            $tokens = [$readEnvironmentValue('TELEGRAM_BOT_TOKEN_DEV')];
+        } elseif (in_array($env, ['demo', 'prod', 'production'], true)) {
             $tokens = [
-                $_ENV['TELEGRAM_BOT_TOKEN_DEV'] ?? '',
-                $_ENV['TELEGRAM_BOT_TOKEN'] ?? '',
-            ];
-        } elseif (in_array($env, ['demo', 'prod'], true)) {
-            $tokens = [
-                $_ENV['TELEGRAM_BOT_TOKEN_DEMO'] ?? '',
-                $_ENV['TELEGRAM_BOT_TOKEN'] ?? '',
+                $readEnvironmentValue('TELEGRAM_BOT_TOKEN_DEMO'),
+                $readEnvironmentValue('TELEGRAM_BOT_TOKEN'),
             ];
         } else {
-            $tokens = [$_ENV['TELEGRAM_BOT_TOKEN'] ?? ''];
+            // Ambientes desconocidos no deben enviar mensajes con otro bot.
+            $tokens = [];
         }
 
         foreach ($tokens as $token) {
