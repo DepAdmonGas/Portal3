@@ -132,54 +132,52 @@ class ControlDocumentosPersonalController extends BaseController
         return;
     }
 
-    public function add()
+    public function add(): never
     {
-        header('Content-Type: application/json');
+        if (!ControlDocumentosPersonalService::getPermisos()['puedeCrear']) {
+            JsonResponse::forbidden('No tienes permiso para agregar personal.');
+        }
+
         $errors = ControlDocumentosPersonalService::validatePersonalInput($_POST);
         if ($errors) {
-            http_response_code(422);
-            echo json_encode([
-                'success' => false,
-                'message' => 'Completa los campos obligatorios.',
-                'errors' => $errors,
-            ]);
-            return;
+            JsonResponse::validation('Revisa los campos marcados.', $errors);
         }
+
         $id = ControlDocumentosPersonalService::addPersonal($_POST, $_FILES);
-        echo json_encode([
-            'success' => (bool)$id,
-            'message' => $id ? 'Personal agregado correctamente.' : 'Error al agregar personal.',
-        ]);
-        return;
+        if ($id === null) {
+            JsonResponse::conflict('No se pudo agregar el personal en la localidad seleccionada.');
+        }
+
+        JsonResponse::success('Personal agregado correctamente.');
     }
 
-    public function edit()
+    public function edit(): never
     {
-        header('Content-Type: application/json');
-        $id = sanitize_input($_POST['id'] ?? null, 'int');
+        $permissions = ControlDocumentosPersonalService::getPermisos();
+        if (!$permissions['puedeLeer'] || !$permissions['puedeEditar']) {
+            JsonResponse::forbidden('No tienes permiso para editar personal.');
+        }
 
+        $id = filter_var($_POST['id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
         if (!$id) {
-            echo json_encode(['success' => false, 'message' => 'ID no proporcionado.']);
-            return;
+            JsonResponse::validation('Selecciona un registro válido.');
         }
 
-        $errors = ControlDocumentosPersonalService::validatePersonalInput($_POST);
+        $personal = ControlDocumentosPersonalService::findAuthorizedPersonal($id);
+        if (!$personal) {
+            JsonResponse::notFound('El registro no está disponible para tu usuario.');
+        }
+
+        $errors = ControlDocumentosPersonalService::validatePersonalInput($_POST, (int)$personal->id_estacion);
         if ($errors) {
-            http_response_code(422);
-            echo json_encode([
-                'success' => false,
-                'message' => 'Completa los campos obligatorios.',
-                'errors' => $errors,
-            ]);
-            return;
+            JsonResponse::validation('Revisa los campos marcados.', $errors);
         }
 
-        $updated = ControlDocumentosPersonalService::editPersonal($id, $_POST, $_FILES);
-        echo json_encode([
-            'success' => $updated,
-            'message' => $updated ? 'Información actualizada correctamente.' : 'Error al actualizar.',
-        ]);
-        return;
+        if (!ControlDocumentosPersonalService::editPersonal($id, $_POST, $_FILES)) {
+            JsonResponse::conflict('No se pudieron guardar los cambios en la localidad seleccionada.');
+        }
+
+        JsonResponse::success('Información actualizada correctamente.');
     }
 
     public function delete()

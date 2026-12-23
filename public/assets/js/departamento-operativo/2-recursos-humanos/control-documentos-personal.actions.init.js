@@ -349,8 +349,10 @@ cartasPenales.style.display = (nombrePuesto === 'Despachador') ? 'block' : 'none
 },
 
 async guardarPersonal() {
+if (this.guardando) return;
 this.clearErrors();
 var hasError = false;
+var noColaborador = String(this.form.no_colaborador || '').trim().replace(/,/g, '');
 
 var estacionAsignada = this.form.id_estacion || this.idEstacionActual;
 if (!estacionAsignada) {
@@ -361,7 +363,7 @@ if (!this.form.fecha_ingreso) {
 this.errors.fecha_ingreso = true;
 hasError = true;
 }
-if (!this.form.no_colaborador || parseInt(this.form.no_colaborador, 10) < 1) {
+if (noColaborador && (!/^\d+$/.test(noColaborador) || Number(noColaborador) > 2147483647)) {
 this.errors.no_colaborador = true;
 hasError = true;
 }
@@ -375,7 +377,7 @@ hasError = true;
 }
 
 if (hasError) {
-this.notify('error', 'Completa los campos obligatorios.');
+this.notify('error', 'Revisa los campos marcados.');
 return;
 }
 
@@ -384,7 +386,7 @@ try {
 var data = new FormData();
 data.append('nombre_completo', this.form.nombre_completo);
 data.append('puesto', this.form.puesto);
-data.append('no_colaborador', String(this.form.no_colaborador || '').replace(/,/g, ''));
+data.append('no_colaborador', noColaborador);
 data.append('fecha_ingreso', this.form.fecha_ingreso);
 data.append('sd', String(this.form.sd || '0').replace(/,/g, ''));
 data.append('id_estacion', this.form.id_estacion || this.idEstacionActual);

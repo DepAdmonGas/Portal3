@@ -134,9 +134,19 @@ orderable: false,
 searchable: false,
 visible: this.puedeBorrar,
 render: function (id, type, row) {
-return '<div x-data="actions()"><a class="text-danger pointer" @click="await deleteAction({url: \'/departamento-operativo/clientes/eliminar\', id: ' + id + ', name: \'' + id + ' - ' + row.cliente + '\'}); cargarDatos();"><i class="ti ti-trash fs-6"></i></a></div>';
+const nombre = `${id} - ${(row.cliente || '').replace(/[\r\n]+/g, ' ').trim()}`
+.replace(/"/g, '&quot;');
+
+return `<div x-data="actions()">
+<a class="text-danger pointer"
+data-name="${nombre}"
+@click="await deleteAction({url: '/departamento-operativo/clientes/eliminar', id: ${id}, name: $el.dataset.name}); cargarDatos();">
+<i class="ti ti-trash fs-6"></i>
+</a>
+</div>`;
 }
 },
+
 ];
 
 var table = $('#tablaClientes').DataTable({
