@@ -781,7 +781,7 @@
                                     </div>
 
                                     <div class="ms-3">
-                                        <h6 class="mb-0 text-white">Nombre y firma de4 quien supervisó</h6>
+                                        <h6 class="mb-0 text-white">Nombre y firma de quien supervisó</h6>
                                     </div>
 
                                 </div>

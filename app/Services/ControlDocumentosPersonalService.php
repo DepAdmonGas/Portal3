@@ -467,9 +467,7 @@ if (!Auth::check() || !self::getPermisos()['puedeCrear']) return null;
 $validationErrors = self::validatePersonalInput($input);
 if ($validationErrors) return null;
 
-$ctx = ModuleStationService::getContext('control-documentos-personal');
-$idEstacion = (int)($input['id_estacion'] ?? 0);
-if (!$idEstacion) $idEstacion = (int)($ctx['id_estacion'] ?? $ctx['id_depto'] ?? 0);
+$idEstacion = self::resolvePersonalLocation($input);
 if (!$idEstacion || !in_array($idEstacion, self::getAllowedPhysicalStationIds(), true)) return null;
 $actor = Auth::user();
 if ((int) ($actor->id_puesto ?? 0) === 6 && ((int) ($actor->id_gas ?? 0) < 1 || (int) $actor->id_gas !== $idEstacion)) return null;
@@ -485,6 +483,7 @@ $data = [
 'nombre_completo'  => trim($input['nombre_completo'] ?? ''),
 'puesto'           => (int)($input['puesto'] ?? 0),
 'sd'               => self::parseSalary($input['sd'] ?? 0),
+'documentos'       => '',
 'estado'           => 1,
 ];
 
@@ -569,22 +568,29 @@ return $record->id;
 
 public static function editPersonal(int $id, array $input, array $files): bool
 {
-$record = RhPersonal::find($id);
+if (!Auth::check()) return false;
+$permissions = self::getPermisos();
+if (!$permissions['puedeLeer'] || !$permissions['puedeEditar']) return false;
+
+$allowedLocations = self::getAllowedEstacionIds();
+$record = Capsule::connection()->transaction(static function () use ($id, $input, $allowedLocations): ?RhPersonal {
+    $record = RhPersonal::query()->whereIn('id_estacion', $allowedLocations)->lockForUpdate()->find($id);
+    if (!$record || self::validatePersonalInput($input, (int)$record->id_estacion)) return null;
+
+    $locationId = self::resolvePersonalLocation($input, (int)$record->id_estacion);
+    if (!in_array($locationId, $allowedLocations, true)) return null;
+
+    $updated = $record->update([
+        'id_estacion'     => $locationId,
+        'fecha_ingreso'   => normalizarFecha($input['fecha_ingreso'] ?? ''),
+        'no_colaborador'  => self::parseCollaboratorNumber($input['no_colaborador'] ?? 0),
+        'nombre_completo' => trim($input['nombre_completo'] ?? ''),
+        'puesto'          => (int)($input['puesto'] ?? 0),
+        'sd'              => self::parseSalary($input['sd'] ?? 0),
+    ]);
+    return $updated ? $record : null;
+});
 if (!$record) return false;
-
-$validationErrors = self::validatePersonalInput($input, (int)$record->id_estacion);
-if ($validationErrors) return false;
-
-$idEstacionNuevo = (int)($input['id_estacion'] ?? $record->id_estacion);
-
-$record->update([
-'id_estacion'     => $idEstacionNuevo,
-'fecha_ingreso'   => normalizarFecha($input['fecha_ingreso'] ?? ''),
-'no_colaborador'  => self::parseCollaboratorNumber($input['no_colaborador'] ?? 0),
-'nombre_completo' => trim($input['nombre_completo'] ?? ''),
-'puesto'          => (int)($input['puesto'] ?? 0),
-'sd'              => self::parseSalary($input['sd'] ?? 0),
-]);
 
 $nombrePersonal = $record->nombre_completo;
 
@@ -770,17 +776,16 @@ public static function incidenciaDocumentoDisponible(string $filename): bool
 public static function validatePersonalInput(array $input, int $estacionActual = 0): array
 {
 $errors = [];
-$ctx = ModuleStationService::getContext('control-documentos-personal');
-$idEstacion = (int)($input['id_estacion'] ?? 0);
-if (!$idEstacion) $idEstacion = (int)($ctx['id_estacion'] ?? $ctx['id_depto'] ?? $estacionActual);
-if ($idEstacion <= 0) $errors['id_estacion'] = true;
+if (self::resolvePersonalLocation($input, $estacionActual) <= 0) $errors['id_estacion'] = true;
 
 $fecha = trim((string)($input['fecha_ingreso'] ?? ''));
 if ($fecha === '' || !normalizarFecha($fecha)) $errors['fecha_ingreso'] = true;
 
 $noColaborador = trim((string)($input['no_colaborador'] ?? ''));
+$numeroColaborador = self::parseCollaboratorNumber($noColaborador);
 if ($noColaborador !== '' && (!preg_match('/^(?:\d+|\d{1,3}(?:,\d{3})+)$/', $noColaborador)
-|| ($noColaborador !== '0' && self::parseCollaboratorNumber($noColaborador) < 1))) $errors['no_colaborador'] = true;
+|| ($noColaborador !== '0' && $numeroColaborador < 1)
+|| $numeroColaborador > 2147483647)) $errors['no_colaborador'] = true;
 
 if (trim((string)($input['nombre_completo'] ?? '')) === '') $errors['nombre_completo'] = true;
 
@@ -788,6 +793,15 @@ $puesto = filter_var($input['puesto'] ?? null, FILTER_VALIDATE_INT);
 if (!$puesto || !RhPuestos::where('id', $puesto)->exists()) $errors['puesto'] = true;
 
 return $errors;
+}
+
+private static function resolvePersonalLocation(array $input, int $currentLocation = 0): int
+{
+    $requested = $input['id_estacion'] ?? '';
+    if ($requested !== '') {
+        return filter_var($requested, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: 0;
+    }
+    return $currentLocation > 0 ? $currentLocation : self::selectedContextId('control-documentos-personal');
 }
 
 private static function parseSalary($value): float

@@ -50,6 +50,7 @@ namespace {
         $t->increments('id'); $t->integer('id_estacion'); $t->integer('puesto');
         $t->string('fecha_ingreso')->nullable(); $t->integer('no_colaborador')->nullable();
         $t->string('nombre_completo')->nullable(); $t->float('sd')->nullable(); $t->integer('estado')->nullable();
+        $t->text('documentos')->nullable();
         foreach (array_keys(\App\Services\ControlDocumentosPersonalService::DOCUMENT_TYPES) as $field) $t->text($field)->nullable();
     });
     $schema->create('op_rh_puestos', static function ($t): void { $t->increments('id'); $t->string('puesto'); });
