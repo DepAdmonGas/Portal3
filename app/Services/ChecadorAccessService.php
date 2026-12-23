@@ -21,45 +21,104 @@ final class ChecadorAccessService
     public const INCIDENCE_MODULE_KEY = 'checador-v2-incidencias';
     public const RESOLUTION_MODULE_KEY = 'checador-v2-incidencias-resolucion';
     public const AUTHORIZATION_MODULE_KEY = 'checador-v2-incidencias-autorizacion';
+    public const ADJUSTMENT_MODULE_KEY = 'checador-v2-ajustes';
     public const TEMPORARY_ACCESS_MODULE_KEY = 'acceso-temporal';
     private const PARENT_KEY = 'recursos-humanos';
     private const ENCARGADO_PUESTO_ID = 6;
+    private const ASISTENTE_ADMINISTRATIVO_PUESTO_ID = 7;
     private const DIRECCION_OPERACIONES_PUESTO_ID = 13;
     private const PALO_SOLO_LOCALITY_ID = 2;
-    private const AUTOLAVADO_LOCALITY_ID = 9;
+    public const AUTOLAVADO_LOCALITY_ID = 9;
+
+    /**
+     * Whether the canonical locality is explicitly configured as a Checador
+     * department. This classifies a department catalog entry; authorization
+     * for the current user remains enforced separately by authorize().
+     */
+    public static function isDepartmentLocality(int $localityId): bool
+    {
+        if ($localityId < 1) {
+            return false;
+        }
+
+        try {
+            $moduleConfig = ModuloConfig::query()
+                ->where('modulo_key', self::MODULE_KEY)
+                ->where('activo', 1)
+                ->first();
+            if (!$moduleConfig
+                || (string) $moduleConfig->tipo !== 'stations_and_departments'
+                || (string) $moduleConfig->tipo_departamento !== 'localidades'
+                || (bool) $moduleConfig->allow_all) {
+                return false;
+            }
+
+            $supportedDepartmentIds = self::positiveIdList($moduleConfig->departamentos_soportados);
+            return $supportedDepartmentIds !== null
+                && in_array($localityId, $supportedDepartmentIds, true)
+                && RhLocalidad::query()->whereKey($localityId)->exists();
+        } catch (Throwable) {
+            return false;
+        }
+    }
 
     /**
      * Resolve menu grant and server-authorized workplace scope. No client
      * station value is used to derive or expand the scope.
      *
-     * @return array{allowed: bool, reason: string, workplaces: array<int, array{id:int,nombre:string}>, station_workplaces?:array<int,array{id:int,nombre:string}>, department_workplaces?:array<int,array{id:int,nombre:string}>}
+     * @return array{allowed: bool, reason: string, workplaces: array<int, array{id:int,nombre:string}>, station_workplaces?:array<int,array{id:int,nombre:string}>, department_workplaces?:array<int,array{id:int,nombre:string}>, position_id?:int}
      */
     public static function authorize(?int $requestedLocalityId = null): array
     {
-        $deny = static fn(string $reason): array => [
-            'allowed' => false,
-            'reason' => $reason,
-            'workplaces' => [],
-            'station_workplaces' => [],
-            'department_workplaces' => [],
-            'descargar' => false,
-        ];
-
         try {
             $authenticatedUser = Auth::user();
             if (!$authenticatedUser || !Auth::check()) {
-                return $deny('unauthenticated');
+                return self::scopeDenied('unauthenticated');
             }
             // Reload the authenticated identity from the database on every
             // authorization check. In particular, Checador must not trust a
             // stale session station or a multi-station UI context.
-            $user = Usuario::query()
-                ->where('id', (int) $authenticatedUser->id)
-                ->where('estatus', 0)
-                ->first();
-            if (!$user) {
-                return $deny('inactive_user');
+            $userQuery = Usuario::query()->where('id', (int) $authenticatedUser->id)->where('estatus', 0);
+            if (\Illuminate\Database\Capsule\Manager::connection()->transactionLevel() > 0) {
+                $userQuery->lockForUpdate();
             }
+            $user = $userQuery->first();
+            if (!$user) {
+                return self::scopeDenied('inactive_user');
+            }
+            return self::authorizeActiveUser($user, $requestedLocalityId);
+        } catch (Throwable) {
+            return self::scopeDenied('authorization_lookup_failed');
+        }
+    }
+
+    /**
+     * Resolve an active candidate's Checador locality scope for server-side
+     * responsibility validation. Do not expose this as a browser endpoint.
+     */
+    public static function authorizeResponsibilityCandidate(int $userId, int $requestedLocalityId): array
+    {
+        if ($userId < 1 || $requestedLocalityId < 1) return self::scopeDenied('invalid_responsibility_context');
+        try {
+            $userQuery = Usuario::query()->where('id', $userId)->where('estatus', 0);
+            if (\Illuminate\Database\Capsule\Manager::connection()->transactionLevel() > 0) {
+                $userQuery->lockForUpdate();
+            }
+            $user = $userQuery->first();
+            if ($user === null) return self::scopeDenied('inactive_user');
+            return self::authorizeActiveUser($user, $requestedLocalityId);
+        } catch (Throwable) {
+            return self::scopeDenied('authorization_lookup_failed');
+        }
+    }
+
+    private static function authorizeActiveUser(Usuario $user, ?int $requestedLocalityId): array
+    {
+        try {
+            // Publication and other transactional Checador decisions hold the
+            // shared ACL row before reading the effective module/submodule
+            // graph. Standalone read-only page checks remain non-locking.
+            ChecadorAclSerializationService::lockForTransactionalAuthorization();
 
             $parent = ModuloDptoOperativoService::getPermiso((int) $user->id, self::PARENT_KEY);
             if (empty($parent)
@@ -69,7 +128,7 @@ final class ChecadorAccessService
                     ->where('clave', self::PARENT_KEY)
                     ->where('activo', 1)
                     ->exists()) {
-                return $deny('parent_module_denied');
+                return self::scopeDenied('parent_module_denied');
             }
 
             $activeSubmodule = ModuloSubDptoOperativo::query()
@@ -85,7 +144,7 @@ final class ChecadorAccessService
                 }
             }
             if (!$activeSubmodule || !$hasSubmodule) {
-                return $deny('submodule_denied');
+                return self::scopeDenied('submodule_denied');
             }
 
             // Station allowlist values are tb_estaciones IDs and are mapped to
@@ -97,7 +156,7 @@ final class ChecadorAccessService
                 ->where('activo', 1)
                 ->first();
             if (!$moduleConfig) {
-                return $deny('station_configuration_missing');
+                return self::scopeDenied('station_configuration_missing');
             }
             $configType = (string) ($moduleConfig->tipo ?? '');
             $departmentType = (string) ($moduleConfig->tipo_departamento ?? '');
@@ -107,11 +166,11 @@ final class ChecadorAccessService
                 && $departmentType === 'puestos';
             if ((!$supportsLocalityDepartments && !$legacyStationOnlyConfig)
                 || (bool) $moduleConfig->allow_all) {
-                return $deny('station_configuration_invalid');
+                return self::scopeDenied('station_configuration_invalid');
             }
             $supportedStationIds = self::positiveIdList($moduleConfig->estaciones_soportadas);
             if ($supportedStationIds === null && !$supportsLocalityDepartments) {
-                return $deny('empty_station_scope');
+                return self::scopeDenied('empty_station_scope');
             }
             $supportedStationIds ??= [];
 
@@ -122,14 +181,14 @@ final class ChecadorAccessService
                 ? self::resolveExplicitDepartmentLocalities($user, $moduleConfig, $stationWorkplaces)
                 : [];
             if ($stationWorkplaces === [] && $departmentWorkplaces === []) {
-                return $deny($stationIds !== [] ? 'station_mapping_unavailable' : 'empty_station_scope');
+                return self::scopeDenied($stationIds !== [] ? 'station_mapping_unavailable' : 'empty_station_scope');
             }
             $workplaces = self::mergeWorkplaceGroups($stationWorkplaces, $departmentWorkplaces);
 
             if ($requestedLocalityId !== null) {
                 $ids = array_column($workplaces, 'id');
                 if (!in_array($requestedLocalityId, $ids, true)) {
-                    return $deny('requested_station_out_of_scope');
+                    return self::scopeDenied('requested_station_out_of_scope');
                 }
                 $workplaces = array_values(array_filter(
                     $workplaces,
@@ -143,17 +202,113 @@ final class ChecadorAccessService
                 'workplaces' => $workplaces,
                 'station_workplaces' => $stationWorkplaces,
                 'department_workplaces' => $departmentWorkplaces,
+                'position_id' => (int) ($user->id_puesto ?? 0),
                 // Existing effective parent grant; submenu membership itself
                 // has no capability columns in this ACL model.
                 'descargar' => !empty($parent['descargar']),
             ];
         } catch (Throwable) {
-            return $deny('authorization_lookup_failed');
+            return self::scopeDenied('authorization_lookup_failed');
         }
     }
 
-    /** Schedule API uses the existing biometricos ACL, not the Checador menu grant alone. */
-    /** Preserve legacy Biométricos scheduling checks used by Comodines. */
+    private static function scopeDenied(string $reason): array
+    {
+        return [
+            'allowed' => false,
+            'reason' => $reason,
+            'workplaces' => [],
+            'station_workplaces' => [],
+            'department_workplaces' => [],
+            'descargar' => false,
+        ];
+    }
+
+    /**
+     * Capability grants are global principals (USER/POSITION), not locality
+     * records. Only an actor whose effective Checador ACL covers every active
+     * configured locality may administer them.
+     */
+    public static function configuredWorkplaceScope(): array
+    {
+        $denied = ['allowed' => false, 'reason' => 'global_scope_configuration_invalid', 'workplaces' => []];
+        try {
+            $config = ModuloConfig::query()
+                ->where('modulo_key', self::MODULE_KEY)
+                ->where('activo', 1)
+                ->first();
+            if (!$config || (bool) $config->allow_all) return $denied;
+
+            $type = (string) ($config->tipo ?? '');
+            $departmentType = (string) ($config->tipo_departamento ?? '');
+            $supportsDepartments = $type === 'stations_and_departments' && $departmentType === 'localidades';
+            if (!$supportsDepartments && !($type === 'stations_only' && $departmentType === 'puestos')) return $denied;
+
+            $rawSupportedStations = $config->estaciones_soportadas;
+            $supportedStationIds = ($rawSupportedStations === null || $rawSupportedStations === []) && $supportsDepartments
+                ? []
+                : self::positiveIdList($rawSupportedStations);
+            if ($supportedStationIds === null) return $denied;
+            $activeStationIds = Estacion::query()->whereIn('id', $supportedStationIds)
+                ->where('estatus', 0)->orderBy('id')->pluck('id')->map(static fn($id): int => (int) $id)->all();
+            if ($activeStationIds === [] && !$supportsDepartments) return $denied;
+            $expected = self::mapStationIdsToUniqueLocalities($activeStationIds);
+            if (count($expected) !== count($activeStationIds)) return $denied;
+
+            if ($supportsDepartments) {
+                $rawDepartments = $config->departamentos_soportados;
+                if ($rawDepartments !== null && $rawDepartments !== []) {
+                    $departmentIds = self::positiveIdList($rawDepartments);
+                    if ($departmentIds === null) return $denied;
+                    $activeDepartments = RhLocalidad::query()->whereIn('id', $departmentIds)
+                        ->orderBy('id')->get(['id', 'localidad as nombre']);
+                    if ($activeDepartments->count() !== count($departmentIds)) return $denied;
+                    $stationLocalityIds = array_map('intval', array_column($expected, 'id'));
+                    foreach ($activeDepartments as $department) {
+                        $id = (int) $department->id;
+                        if (!in_array($id, $stationLocalityIds, true)) {
+                            $expected[] = ['id' => $id, 'nombre' => (string) $department->nombre];
+                        }
+                    }
+                }
+            }
+
+            $workplaces = self::mergeWorkplaceGroups($expected, []);
+            return $workplaces === [] ? $denied : [
+                'allowed' => true,
+                'reason' => 'authorized_complete_configured_scope',
+                'workplaces' => $workplaces,
+            ];
+        } catch (Throwable) {
+            return ['allowed' => false, 'reason' => 'global_scope_lookup_failed', 'workplaces' => []];
+        }
+    }
+
+    public static function hasCompleteConfiguredWorkplaceScope(array $authorization): bool
+    {
+        if (empty($authorization['allowed'])) return false;
+
+        $configuredScope = self::configuredWorkplaceScope();
+        if (empty($configuredScope['allowed'])) return false;
+
+        try {
+            $expectedIds = array_values(array_unique(array_map(
+                static fn(array $item): int => (int) ($item['id'] ?? 0),
+                $configuredScope['workplaces']
+            )));
+            $actualIds = array_values(array_unique(array_map(
+                static fn(array $item): int => (int) ($item['id'] ?? 0),
+                is_array($authorization['workplaces'] ?? null) ? $authorization['workplaces'] : []
+            )));
+            sort($expectedIds);
+            sort($actualIds);
+            return $expectedIds !== [] && $actualIds === $expectedIds;
+        } catch (Throwable) {
+            return false;
+        }
+    }
+
+    /** Preserve the independent legacy Biométricos ACL used by Comodines. */
     public static function authorizeBiometricosScheduling(?int $requestedLocalityId, string $action): array
     {
         if (!in_array($action, ['leer', 'editar'], true)) {
@@ -186,108 +341,474 @@ final class ChecadorAccessService
         if (!in_array($action, ['leer', 'editar'], true)) {
             return ['allowed' => false, 'reason' => 'unknown_scheduling_action', 'workplaces' => []];
         }
+        if ($requestedLocalityId === self::AUTOLAVADO_LOCALITY_ID) {
+            return self::authorizeAutolavadoScheduling($action);
+        }
         $scope = self::authorize($requestedLocalityId);
-        if (!($scope['allowed'] ?? false)) return $scope;
+        if (!($scope['allowed'] ?? false)) {
+            if ($requestedLocalityId === null) {
+                return self::authorizeAutolavadoScheduling($action);
+            }
+            return $scope;
+        }
         try {
             $authenticated = Auth::user();
             if (!$authenticated) return ['allowed' => false, 'reason' => 'unauthenticated', 'workplaces' => []];
             $user = Usuario::query()->where('id', (int) $authenticated->id)->where('estatus', 0)->first();
             if (!$user) return ['allowed' => false, 'reason' => 'inactive_user', 'workplaces' => []];
-            $permissions = ModuloDptoOperativoService::getPermiso((int) $user->id, 'biometricos');
-            if (empty($permissions[$action])) {
+            $positionId = (int) ($user->id_puesto ?? 0);
+            if (!in_array($positionId, [self::ENCARGADO_PUESTO_ID, self::DIRECCION_OPERACIONES_PUESTO_ID], true)) {
                 return ['allowed' => false, 'reason' => 'scheduling_permission_denied', 'workplaces' => []];
             }
-            return ['allowed' => true, 'reason' => 'authorized', 'workplaces' => $scope['workplaces']];
+            $permission = $action === 'editar'
+                ? ChecadorV2PermissionService::SCHEDULE_EDIT
+                : ChecadorV2PermissionService::SCHEDULE_READ;
+            if (!ChecadorV2PermissionService::allows((int) $user->id, $positionId, $permission)) {
+                return ['allowed' => false, 'reason' => 'scheduling_permission_denied', 'workplaces' => []];
+            }
+
+            // Station scope retains its existing mapping and authorization.
+            $stationWorkplaces = is_array($scope['station_workplaces'] ?? null) ? $scope['station_workplaces'] : [];
+            $schedulableWorkplaces = $stationWorkplaces;
+            $schedulableIds = array_values(array_map(static fn(array $workplace): int =>
+                (int) ($workplace['id'] ?? 0), $schedulableWorkplaces));
+            if ($requestedLocalityId !== null && !in_array($requestedLocalityId, $schedulableIds, true)) {
+                return ['allowed' => false, 'reason' => 'requested_station_out_of_scope', 'workplaces' => []];
+            }
+            if ($requestedLocalityId !== null) {
+                $schedulableWorkplaces = array_values(array_filter(
+                    $schedulableWorkplaces,
+                    static fn(array $workplace): bool => (int) ($workplace['id'] ?? 0) === $requestedLocalityId
+                ));
+            }
+            if ($schedulableWorkplaces === []) {
+                return ['allowed' => false, 'reason' => 'empty_station_scope', 'workplaces' => []];
+            }
+
+            $departmentWorkplaces = $requestedLocalityId === null
+                ? self::authorizeAutolavadoScheduling($action)['workplaces'] ?? []
+                : [];
+            $availableWorkplaces = array_values(array_merge($schedulableWorkplaces, $departmentWorkplaces));
+
+            return [
+                'allowed' => true,
+                'reason' => 'authorized',
+                'position_id' => $positionId,
+                'workplaces' => $availableWorkplaces,
+                'station_workplaces' => $schedulableWorkplaces,
+                'department_workplaces' => $departmentWorkplaces,
+                'descargar' => false,
+            ];
         } catch (Throwable) {
             return ['allowed' => false, 'reason' => 'authorization_lookup_failed', 'workplaces' => []];
         }
     }
 
     /**
-     * Re-resolve the independent Temporary Access ACL and physical-station
-     * scope for each supervisor operation. Departments are never accepted as
-     * PIN scope, and this ACL is never inferred from Checador permissions.
-     *
-     * @return array{allowed:bool,reason:string,workplace_id:?int,permissions:array{leer:int,editar:int}}
+     * M03-only department authorization. Autolavado is granted from an
+     * explicit department scope, independently of station 2 or its reader.
+     * Encargado requires a direct active user scope; position-level scope is
+     * deliberately not inherited for this department.
      */
-    public static function authorizeTemporaryAccess(?int $requestedLocalityId, string $action): array
+    private static function authorizeAutolavadoScheduling(string $action): array
     {
         $deny = static fn(string $reason): array => [
-            'allowed' => false,
-            'reason' => $reason,
-            'workplace_id' => null,
-            'permissions' => ['leer' => 0, 'editar' => 0],
+            'allowed' => false, 'reason' => $reason, 'workplaces' => [],
+            'station_workplaces' => [], 'department_workplaces' => [], 'descargar' => false,
         ];
+        try {
+            $authenticated = Auth::user();
+            if ($authenticated === null || !Auth::check()) return $deny('unauthenticated');
+            $user = Usuario::query()->where('id', (int) $authenticated->id)->where('estatus', 0)->first();
+            if ($user === null) return $deny('inactive_user');
+            $positionId = (int) ($user->id_puesto ?? 0);
+            if (!in_array($positionId, [self::ENCARGADO_PUESTO_ID, self::DIRECCION_OPERACIONES_PUESTO_ID], true)) {
+                return $deny('scheduling_permission_denied');
+            }
 
-        if ($requestedLocalityId === null || $requestedLocalityId < 1
-            || !in_array($action, ['leer', 'editar'], true)) {
-            return $deny('invalid_temporary_access_scope');
+            $parent = ModuloDptoOperativoService::getPermiso((int) $user->id, self::PARENT_KEY);
+            if (empty($parent['leer'])
+                || !ModuloDptoOperativo::query()->where('id', (int) ($parent['id_modulo'] ?? 0))
+                    ->where('clave', self::PARENT_KEY)->where('activo', 1)->exists()
+                || !ModuloSubDptoOperativo::query()->where('id_modulo', (int) $parent['id_modulo'])
+                    ->where('clave', self::MODULE_KEY)->where('activo', 1)->exists()) {
+                return $deny('parent_or_checador_module_denied');
+            }
+            $hasChecadorSubmenu = false;
+            foreach ($parent['submenus'] ?? [] as $submenu) {
+                if (($submenu['clave'] ?? null) === self::MODULE_KEY) { $hasChecadorSubmenu = true; break; }
+            }
+            if (!$hasChecadorSubmenu) return $deny('submodule_denied');
+
+            $config = ModuloConfig::query()->where('modulo_key', self::MODULE_KEY)->where('activo', 1)->first();
+            $supported = $config ? self::positiveIdList($config->departamentos_soportados) : null;
+            if (!$config || (string) $config->tipo !== 'stations_and_departments'
+                || (string) $config->tipo_departamento !== 'localidades' || (bool) $config->allow_all
+                || $supported === null || !in_array(self::AUTOLAVADO_LOCALITY_ID, $supported, true)
+                || !RhLocalidad::query()->whereKey(self::AUTOLAVADO_LOCALITY_ID)->exists()) {
+                return $deny('department_not_supported');
+            }
+
+            if ($positionId === self::ENCARGADO_PUESTO_ID) {
+                $directScopes = MultiestacionUsuario::query()->where('id_usuario', (int) $user->id)
+                    ->where('activo', true)->get(['departamentos_localidades']);
+                if ($directScopes->count() !== 1
+                    || !in_array(self::AUTOLAVADO_LOCALITY_ID,
+                        self::positiveIdList($directScopes->first()->departamentos_localidades) ?? [], true)) {
+                    return $deny('department_user_scope_missing');
+                }
+            } else {
+                $effectiveConfig = MultiestacionService::getConfig($user);
+                if (!is_array($effectiveConfig)
+                    || !in_array(self::AUTOLAVADO_LOCALITY_ID,
+                        self::positiveIdList($effectiveConfig['departamentos_localidades'] ?? null) ?? [], true)) {
+                    return $deny('requested_department_out_of_scope');
+                }
+            }
+
+            $permission = $action === 'editar'
+                ? ChecadorV2PermissionService::SCHEDULE_EDIT
+                : ChecadorV2PermissionService::SCHEDULE_READ;
+            if (!ChecadorV2PermissionService::allows((int) $user->id, $positionId, $permission)) {
+                return $deny('scheduling_permission_denied');
+            }
+            $department = RhLocalidad::query()->whereKey(self::AUTOLAVADO_LOCALITY_ID)
+                ->first(['id', 'localidad as nombre']);
+            if ($department === null) return $deny('requested_department_out_of_scope');
+            $workplace = ['id' => (int) $department->id, 'nombre' => (string) $department->nombre];
+            return [
+                'allowed' => true, 'reason' => 'authorized', 'position_id' => $positionId,
+                'workplaces' => [$workplace], 'station_workplaces' => [],
+                'department_workplaces' => [$workplace], 'descargar' => false,
+            ];
+        } catch (Throwable) {
+            return $deny('authorization_lookup_failed');
+        }
+    }
+
+    /**
+     * Read M04's template catalog under Checador's explicit locality scope.
+     * This is separate from weekly assignment read permission. Autolavado (9)
+     * remains a department scope and must never be redirected to station 2's
+     * catalog; any shared physical reader does not merge schedule ownership.
+     *
+     * @return array{allowed:bool,reason:string,catalog_workplace_id?:int,workplaces:array}
+     */
+    public static function authorizeShiftTemplateCatalogRead(?int $requestedLocalityId): array
+    {
+        if ($requestedLocalityId === null || $requestedLocalityId < 1) {
+            return ['allowed' => false, 'reason' => 'invalid_workplace', 'workplaces' => []];
         }
 
-        try {
-            $checadorAccess = self::authorize($requestedLocalityId);
-            if (empty($checadorAccess['allowed'])
-                || !in_array($requestedLocalityId, array_map('intval', array_column($checadorAccess['station_workplaces'] ?? [], 'id')), true)) {
-                return $deny('temporary_access_station_out_of_checador_scope');
+        $requestedScope = self::authorize($requestedLocalityId);
+        if (!($requestedScope['allowed'] ?? false)
+            && $requestedLocalityId === self::AUTOLAVADO_LOCALITY_ID) {
+            $m04AdminScope = self::authorizeStationTemplateAdministration(self::AUTOLAVADO_LOCALITY_ID);
+            if ($m04AdminScope['allowed'] ?? false) {
+                return [
+                    'allowed' => true,
+                    'reason' => 'authorized_palo_solo_autolavado_m04_exception',
+                    'catalog_workplace_id' => self::AUTOLAVADO_LOCALITY_ID,
+                    'workplaces' => $m04AdminScope['workplaces'],
+                    'include_global_templates' => true,
+                ];
+            }
+        }
+        if (!($requestedScope['allowed'] ?? false)) {
+            return $requestedScope;
+        }
+
+        $stationIds = array_map('intval', array_column($requestedScope['station_workplaces'] ?? [], 'id'));
+        $departmentIds = array_map('intval', array_column($requestedScope['department_workplaces'] ?? [], 'id'));
+        if ($requestedLocalityId === self::AUTOLAVADO_LOCALITY_ID) {
+            if (!in_array(self::AUTOLAVADO_LOCALITY_ID, $departmentIds, true)) {
+                return ['allowed' => false, 'reason' => 'requested_department_out_of_scope', 'workplaces' => []];
             }
 
-            $authenticatedUser = Auth::user();
-            if (!$authenticatedUser || !Auth::check()) {
-                return $deny('unauthenticated');
-            }
-            $user = Usuario::query()
-                ->where('id', (int) $authenticatedUser->id)
-                ->where('estatus', 0)
-                ->first();
-            if (!$user) {
-                return $deny('inactive_user');
-            }
-
-            $moduleConfig = ModuloConfig::query()
-                ->where('modulo_key', self::TEMPORARY_ACCESS_MODULE_KEY)
-                ->where('activo', 1)
-                ->first();
-            $supportedStations = $moduleConfig
-                ? self::positiveIdList($moduleConfig->estaciones_soportadas)
-                : null;
-            if (!$moduleConfig
-                || (string) ($moduleConfig->tipo_departamento ?? '') !== 'localidades'
-                || (bool) ($moduleConfig->allow_all ?? true)
-                || $supportedStations === null
-                || $supportedStations === []) {
-                return $deny('temporary_access_module_configuration_missing');
-            }
-
-            $permissions = ModuloDptoOperativoService::getTemporaryAccessPermissions(
-                (int) $user->id,
-                self::TEMPORARY_ACCESS_MODULE_KEY
-            );
-            $required = (int) ($permissions[$action] ?? 0) === 1;
-            if (!$required) {
-                return $deny('temporary_access_permission_denied');
-            }
-
-            // ModuleStationService resolves this module's own effective
-            // station allowlist in canonical locality space because its
-            // configured tipo_departamento is `localidades`.
-            $moduleWorkplaces = ModuleStationService::getAvailableStations(self::TEMPORARY_ACCESS_MODULE_KEY);
-            $moduleWorkplaceIds = array_map('intval', array_column($moduleWorkplaces, 'id'));
-            if (!in_array($requestedLocalityId, $moduleWorkplaceIds, true)) {
-                return $deny('temporary_access_station_out_of_scope');
+            // Preserve the existing explicit source-scope requirement while
+            // keeping the SQL catalog itself bound to department 9.
+            $sourceScope = self::authorize(self::PALO_SOLO_LOCALITY_ID);
+            if (!($sourceScope['allowed'] ?? false)
+                || !in_array(self::PALO_SOLO_LOCALITY_ID,
+                    array_map('intval', array_column($sourceScope['station_workplaces'] ?? [], 'id')), true)) {
+                return ['allowed' => false, 'reason' => 'shared_catalog_source_out_of_scope', 'workplaces' => []];
             }
 
             return [
                 'allowed' => true,
                 'reason' => 'authorized',
-                'workplace_id' => $requestedLocalityId,
-                'permissions' => [
-                    'leer' => (int) ($permissions['leer'] ?? 0),
-                    'editar' => (int) ($permissions['editar'] ?? 0),
-                ],
+                'catalog_workplace_id' => self::AUTOLAVADO_LOCALITY_ID,
+                'workplaces' => $requestedScope['workplaces'],
+                'include_global_templates' => (bool) (self::authorizeStationTemplateAdministration(self::AUTOLAVADO_LOCALITY_ID)['allowed'] ?? false),
+            ];
+        }
+
+        if (!in_array($requestedLocalityId, $stationIds, true)) {
+            return ['allowed' => false, 'reason' => 'requested_station_out_of_scope', 'workplaces' => []];
+        }
+
+        return [
+            'allowed' => true,
+            'reason' => 'authorized',
+            'catalog_workplace_id' => $requestedLocalityId,
+            'workplaces' => $requestedScope['workplaces'],
+            // GLOBAL sources remain readable, but the SQL reader returns them
+            // through a separate catalog scope rather than mixing them with
+            // station-local templates.
+            'include_global_templates' => true,
+        ];
+    }
+
+    /** M04 template administration is station-scoped, with the owner-approved Palo Solo → Autolavado exception only. */
+    public static function authorizeStationTemplateAdministration(?int $requestedLocalityId = null): array
+    {
+        $autolavadoViaPaloSolo = $requestedLocalityId === self::AUTOLAVADO_LOCALITY_ID;
+        $scope = self::authorize($autolavadoViaPaloSolo ? self::PALO_SOLO_LOCALITY_ID : $requestedLocalityId);
+        if (!($scope['allowed'] ?? false)) return $scope;
+        try {
+            $authenticated = Auth::user();
+            if (!$authenticated || !Auth::check()) return ['allowed' => false, 'reason' => 'unauthenticated', 'workplaces' => []];
+            $user = Usuario::query()->where('id', (int) $authenticated->id)->where('estatus', 0)->first();
+            if (!$user || (int) ($user->id_puesto ?? 0) !== self::ENCARGADO_PUESTO_ID
+                || !ChecadorV2PermissionService::allows((int) $user->id, self::ENCARGADO_PUESTO_ID,
+                    ChecadorV2PermissionService::STATION_TEMPLATE_ADMIN)) {
+                return ['allowed' => false, 'reason' => 'station_template_administration_denied', 'workplaces' => []];
+            }
+            $stations = is_array($scope['station_workplaces'] ?? null) ? $scope['station_workplaces'] : [];
+            $ids = array_map('intval', array_column($stations, 'id'));
+            if ($autolavadoViaPaloSolo) {
+                if (!self::isDepartmentLocality(self::AUTOLAVADO_LOCALITY_ID)
+                    || count($ids) !== 1 || $ids[0] !== self::PALO_SOLO_LOCALITY_ID) {
+                    return ['allowed' => false, 'reason' => 'autolavado_palo_solo_scope_required', 'workplaces' => []];
+                }
+                $department = RhLocalidad::query()->whereKey(self::AUTOLAVADO_LOCALITY_ID)
+                    ->first(['id', 'localidad as nombre']);
+                if ($department === null) {
+                    return ['allowed' => false, 'reason' => 'autolavado_department_unavailable', 'workplaces' => []];
+                }
+                $target = ['id' => (int) $department->id, 'nombre' => (string) $department->nombre];
+                return [
+                    'allowed' => true,
+                    'reason' => 'authorized_palo_solo_autolavado_m04_exception',
+                    'position_id' => self::ENCARGADO_PUESTO_ID,
+                    'workplaces' => [$target],
+                    'station_workplaces' => $stations,
+                    'department_workplaces' => [$target],
+                    'source_station_id' => self::PALO_SOLO_LOCALITY_ID,
+                    'descargar' => false,
+                ];
+            }
+            if ($requestedLocalityId !== null && !in_array($requestedLocalityId, $ids, true)) {
+                return ['allowed' => false, 'reason' => 'requested_station_out_of_scope', 'workplaces' => []];
+            }
+            return ['allowed' => $stations !== [], 'reason' => $stations !== [] ? 'authorized' : 'empty_station_scope',
+                'position_id' => self::ENCARGADO_PUESTO_ID, 'workplaces' => $stations,
+                'station_workplaces' => $stations, 'descargar' => false];
+        } catch (Throwable) {
+            return ['allowed' => false, 'reason' => 'authorization_lookup_failed', 'workplaces' => []];
+        }
+    }
+
+    /** Dedicated M11 attendance-policy capability; it never inherits Biométricos ACL. */
+    public static function authorizeAttendancePolicy(?int $requestedLocalityId, string $action = 'leer'): array
+    {
+        return self::authorizeM11StationCapability(
+            $requestedLocalityId,
+            $action,
+            ChecadorV2PermissionService::ATTENDANCE_POLICY_READ,
+            ChecadorV2PermissionService::ATTENDANCE_POLICY_EDIT,
+            'attendance_policy'
+        );
+    }
+
+    /** Rule changes require Direction identity, the specific M11 grant, base policy edit, and locality scope. */
+    public static function authorizeIncidenceAuthorizationRules(?int $requestedLocalityId): array
+    {
+        $rules = self::authorizeM11StationCapability(
+            $requestedLocalityId,
+            'editar',
+            ChecadorV2PermissionService::ATTENDANCE_POLICY_READ,
+            ChecadorV2PermissionService::INCIDENCE_AUTHORIZATION_EDIT,
+            'incidence_authorization_rules'
+        );
+        if (!($rules['allowed'] ?? false) || (int) ($rules['position_id'] ?? 0) !== self::DIRECCION_OPERACIONES_PUESTO_ID) {
+            return ['allowed' => false, 'reason' => 'direction_rules_permission_required', 'workplaces' => []];
+        }
+        $policyEdit = self::authorizeAttendancePolicy($requestedLocalityId, 'editar');
+        if (!($policyEdit['allowed'] ?? false) || (int) ($policyEdit['position_id'] ?? 0) !== self::DIRECCION_OPERACIONES_PUESTO_ID) {
+            return ['allowed' => false, 'reason' => 'direction_policy_edit_permission_required', 'workplaces' => []];
+        }
+        return $rules;
+    }
+
+    /** Reader application profiles are independently permissioned and station-scoped. */
+    public static function authorizeReaderProfiles(?int $requestedLocalityId, string $action = 'leer'): array
+    {
+        return self::authorizeM11StationCapability(
+            $requestedLocalityId,
+            $action,
+            ChecadorV2PermissionService::READER_PROFILE_READ,
+            ChecadorV2PermissionService::READER_PROFILE_EDIT,
+            'reader_profile'
+        );
+    }
+
+    /** M11 device inventory is a separate read grant for authenticated Checador users. */
+    public static function authorizeAdministrativeDevices(?int $requestedLocalityId): array
+    {
+        return self::authorizeM11StationCapability(
+            $requestedLocalityId,
+            'leer',
+            ChecadorV2PermissionService::DEVICE_READ,
+            ChecadorV2PermissionService::DEVICE_READ,
+            'administrative_devices'
+        );
+    }
+
+    /** The shared institutional position catalog is Dirección-only. */
+    public static function authorizePositionCatalog(?int $requestedLocalityId, string $action = 'leer'): array
+    {
+        if (!in_array($action, ['leer', 'editar'], true)) {
+            return ['allowed' => false, 'reason' => 'position_catalog_action_invalid', 'workplaces' => []];
+        }
+        $scope = self::authorize($requestedLocalityId);
+        if (!($scope['allowed'] ?? false)) return $scope;
+        try {
+            $authenticated = Auth::user();
+            if (!$authenticated || !Auth::check()) return ['allowed' => false, 'reason' => 'unauthenticated', 'workplaces' => []];
+            $user = Usuario::query()->where('id', (int) $authenticated->id)->where('estatus', 0)->first();
+            if (!$user) return ['allowed' => false, 'reason' => 'inactive_user', 'workplaces' => []];
+            $positionId = (int) ($user->id_puesto ?? 0);
+            $permission = $action === 'editar'
+                ? ChecadorV2PermissionService::POSITION_CATALOG_EDIT
+                : ChecadorV2PermissionService::POSITION_CATALOG_READ;
+            if ($positionId !== self::DIRECCION_OPERACIONES_PUESTO_ID
+                || !ChecadorV2PermissionService::allows((int) $user->id, $positionId, $permission)) {
+                return ['allowed' => false, 'reason' => 'position_catalog_permission_denied', 'workplaces' => []];
+            }
+            return [
+                'allowed' => true,
+                'reason' => 'authorized',
+                'position_id' => $positionId,
+                'workplaces' => $scope['workplaces'] ?? [],
+                'station_workplaces' => $scope['station_workplaces'] ?? [],
+                'descargar' => false,
+            ];
+        } catch (Throwable) {
+            return ['allowed' => false, 'reason' => 'authorization_lookup_failed', 'workplaces' => []];
+        }
+    }
+
+    /** M11 capabilities require an explicit M11 grant plus an authorized physical station. */
+    private static function authorizeM11StationCapability(
+        ?int $requestedLocalityId,
+        string $action,
+        string $readPermission,
+        string $editPermission,
+        string $capability
+    ): array {
+        $deny = static fn(string $reason): array => [
+            'allowed' => false,
+            'reason' => $reason,
+            'workplaces' => [],
+            'station_workplaces' => [],
+        ];
+        if (!in_array($action, ['leer', 'editar'], true)) return $deny($capability . '_action_invalid');
+        $scope = self::authorize($requestedLocalityId);
+        if (!($scope['allowed'] ?? false)) return $scope;
+        try {
+            $authenticated = Auth::user();
+            if (!$authenticated || !Auth::check()) return $deny('unauthenticated');
+            $user = Usuario::query()->where('id', (int) $authenticated->id)->where('estatus', 0)->first();
+            if (!$user) return $deny('inactive_user');
+            $positionId = (int) ($user->id_puesto ?? 0);
+            if (!in_array($positionId, [self::ENCARGADO_PUESTO_ID, self::DIRECCION_OPERACIONES_PUESTO_ID], true)) {
+                return $deny($capability . '_position_not_mapped');
+            }
+            $permission = $action === 'editar' ? $editPermission : $readPermission;
+            if (!ChecadorV2PermissionService::allows((int) $user->id, $positionId, $permission)) {
+                return $deny($capability . '_permission_denied');
+            }
+            $stationWorkplaces = is_array($scope['station_workplaces'] ?? null) ? $scope['station_workplaces'] : [];
+            $stationIds = array_map('intval', array_column($stationWorkplaces, 'id'));
+            if ($requestedLocalityId === null) {
+                if ($stationWorkplaces === []) return $deny('empty_station_scope');
+                return [
+                    'allowed' => true,
+                    'reason' => 'authorized',
+                    'position_id' => $positionId,
+                    'workplaces' => $stationWorkplaces,
+                    'station_workplaces' => $stationWorkplaces,
+                    'descargar' => false,
+                ];
+            }
+            if (!in_array($requestedLocalityId, $stationIds, true)) {
+                return $deny('requested_station_out_of_scope');
+            }
+            $selected = array_values(array_filter(
+                $stationWorkplaces,
+                static fn(array $workplace): bool => (int) ($workplace['id'] ?? 0) === $requestedLocalityId
+            ));
+            if ($selected === []) return $deny('empty_station_scope');
+            return [
+                'allowed' => true,
+                'reason' => 'authorized',
+                'position_id' => $positionId,
+                'workplaces' => $selected,
+                'station_workplaces' => $stationWorkplaces,
+                'descargar' => false,
             ];
         } catch (Throwable) {
             return $deny('authorization_lookup_failed');
         }
+    }
+
+    /** Resolve inherited Checador ACL plus any explicit individual Temporary Access denial. */
+    public static function authorizeTemporaryAccessInheritedPrepared(?int $requestedLocalityId, string $action): array
+    {
+        $deny = static fn(string $reason): array => ['allowed'=>false,'reason'=>$reason,'workplace_id'=>null,'permissions'=>['leer'=>0,'editar'=>0]];
+        if ($requestedLocalityId === null || $requestedLocalityId < 1 || !in_array($action, ['leer','editar'], true)) return $deny('invalid_temporary_access_scope');
+        try {
+            $scope = self::authorize($requestedLocalityId);
+            if (empty($scope['allowed']) || !in_array($requestedLocalityId, array_map('intval', array_column($scope['station_workplaces'] ?? [], 'id')), true)) return $deny('temporary_access_station_out_of_checador_scope');
+            $actor = Auth::user();
+            if (!$actor || !Auth::check()) return $deny('unauthenticated');
+            $users = Usuario::query()->where('id',(int)$actor->id)->where('estatus',0)->get();
+            if ($users->count() !== 1) return $deny('inactive_user');
+            $user = $users->first(); $userId=(int)$user->id; $position=(int)$user->id_puesto;
+            $db = \Illuminate\Database\Capsule\Manager::connection();
+            $parents = $db->table('modulos_dpto_operativo')->where('clave','recursos-humanos')->where('activo',1)->get(['id']);
+            $configs = $db->table('tb_modulos_config')->where('modulo_key','checador')->where('activo',1)->get(['id']);
+            if ($parents->count() !== 1 || $configs->count() !== 1) return $deny('authorization_lookup_failed');
+            $parentId=(int)$parents->first()->id;
+            $hasDirect = $db->table('modulos_usuarios_do as u')->join('modulos_dpto_operativo as m','m.id','=','u.id_modulo')->where('u.id_usuario',$userId)->where('m.activo',1)->exists();
+            $parentRows = $hasDirect
+                ? $db->table('modulos_usuarios_do')->where('id_modulo',$parentId)->where('id_usuario',$userId)->get(['leer','editar'])
+                : $db->table('modulos_puestos_do')->where('id_modulo',$parentId)->where('id_puesto',$position)->get(['leer','editar']);
+            $submodules = $db->table('modulos_sub_dpto_operativo')->where('id_modulo',$parentId)->where('clave','checador')->where('activo',1)->get(['id']);
+            if ($parentRows->count() !== 1 || $submodules->count() !== 1) return $deny('temporary_access_permission_denied');
+            $subId=(int)$submodules->first()->id;
+            $subGrants = $hasDirect
+                ? $db->table('modulos_sub_usuarios_do')->where('id_sub_modulo',$subId)->where('id_usuario',$userId)->count()
+                : $db->table('modulos_sub_puestos_do')->where('id_sub_modulo',$subId)->where('id_puesto',$position)->count();
+            $modules=$db->table('modulos_dpto_operativo')->where('clave','acceso-temporal')->get(['id']);
+            if ($modules->count()>1) return $deny('temporary_access_permission_denied');
+            $specific = $modules->isEmpty() ? [] : $db->table('modulos_usuarios_do')->where('id_modulo',(int)$modules->first()->id)->where('id_usuario',$userId)->get(['leer','editar'])->map(static fn($row):array=>(array)$row)->all();
+            $parent=(array)$parentRows->first();
+            if (!ChecadorTemporaryAccessInheritedPolicy::allows($position,$action,true,true,$subGrants===1,$parent,$specific)) return $deny('temporary_access_permission_denied');
+            return ['allowed'=>true,'reason'=>'authorized','workplace_id'=>$requestedLocalityId,'permissions'=>['leer'=>1,'editar'=>($position===6 && ChecadorTemporaryAccessInheritedPolicy::allows($position,'editar',true,true,true,$parent,$specific))?1:0]];
+        } catch (Throwable) { return $deny('authorization_lookup_failed'); }
+    }
+
+    /**
+     * Resolve Temporary Access through the approved Checador ACL and station
+     * scope. An explicit individual Temporary Access denial remains a veto.
+     *
+     * @return array{allowed:bool,reason:string,workplace_id:?int,permissions:array{leer:int,editar:int}}
+     */
+    public static function authorizeTemporaryAccess(?int $requestedLocalityId, string $action): array
+    {
+        return self::authorizeTemporaryAccessInheritedPrepared($requestedLocalityId, $action);
     }
 
     /**
@@ -473,12 +994,7 @@ final class ChecadorAccessService
         return array_values(array_unique($ids));
     }
 
-    /**
-     * Resolve a lifecycle capability and the same canonical workplace scope
-     * used by the Checador shell. Missing or malformed dedicated ACLs deny.
-     *
-     * @return array{allowed:bool,reason:string,workplaces:array<int,array{id:int,nombre:string}>,namespace?:string}
-     */
+    /** Resolve an M06 lifecycle capability by the approved position matrix, effective grant and canonical scope. */
     public static function authorizeLifecycle(?int $requestedLocalityId, string $action): array
     {
         $deny = static fn(string $reason): array => [
@@ -496,65 +1012,168 @@ final class ChecadorAccessService
         }
 
         try {
-            $user = Auth::user();
-            if (!$user) return $deny('unauthenticated');
-            $namespace = $action === 'resolve'
-                ? self::RESOLUTION_MODULE_KEY
-                : self::AUTHORIZATION_MODULE_KEY;
-            $permissions = ModuloDptoOperativoService::getPermiso((int) $user->id, $namespace);
-            $allowed = $action === 'revoke'
-                ? !empty($permissions['eliminar']) || !empty($permissions['editar'])
-                : !empty($permissions['editar']);
-            if (!$allowed) {
-                return $deny('lifecycle_permission_denied');
+            $authenticated = Auth::user();
+            if (!$authenticated || !Auth::check()) return $deny('unauthenticated');
+            $user = Usuario::query()->where('id', (int) $authenticated->id)->where('estatus', 0)->first();
+            if (!$user) return $deny('inactive_user');
+            $positionId = (int) ($user->id_puesto ?? 0);
+            if (!self::incidenceActionPositionEligible($positionId, strtoupper($action))) {
+                return $deny($action === 'resolve' ? 'manager_position_required' : 'direction_position_required');
+            }
+            $permission = self::lifecyclePermission($action);
+            if (!ChecadorV2PermissionService::allows((int) $user->id, $positionId, ChecadorV2PermissionService::INCIDENCE_READ)
+                || $permission === null
+                || !ChecadorV2PermissionService::allows((int) $user->id, $positionId, $permission)) {
+                return $deny('effective_capability_denied');
             }
             return [
                 'allowed' => true,
                 'reason' => 'authorized',
                 'workplaces' => $scope['workplaces'],
-                'namespace' => $namespace,
+                'capability' => $action,
             ];
         } catch (Throwable) {
             return $deny('authorization_lookup_failed');
         }
     }
 
-    /**
-     * Incidence creation requires its dedicated `crear` grant and `leer` so
-     * Portal3 can confirm the result through the canonical detail endpoint.
-     * The API independently repeats both authorization and workplace checks.
-     *
-     * @return array{allowed:bool,reason:string,workplaces:array<int,array{id:int,nombre:string}>,namespace?:string}
-     */
-    public static function authorizeIncidenceCreate(?int $requestedLocalityId): array
+    /** M06 lifecycle grants are functional capabilities, not physical ACL modules. */
+    private static function lifecyclePositionAllows(int $positionId, string $action): bool
+    {
+        $allowedPositions = match ($action) {
+            'resolve' => [self::ENCARGADO_PUESTO_ID],
+            'authorize', 'reject', 'revoke' => [self::ENCARGADO_PUESTO_ID, self::DIRECCION_OPERACIONES_PUESTO_ID],
+            default => [],
+        };
+        return in_array($positionId, $allowedPositions, true);
+    }
+
+    private static function lifecyclePermission(string $action): ?string
+    {
+        return match ($action) {
+            'resolve' => ChecadorV2PermissionService::INCIDENCE_REVISE,
+            'authorize' => ChecadorV2PermissionService::INCIDENCE_APPROVE,
+            'reject' => ChecadorV2PermissionService::INCIDENCE_REJECT,
+            'revoke' => ChecadorV2PermissionService::INCIDENCE_REVOKE,
+            default => null,
+        };
+    }
+
+    /** Canonical M06 action/position eligibility shared by writes and responsibility resolution. */
+    public static function incidenceActionPositionEligible(int $positionId, string $action): bool
+    {
+        $action = strtoupper(trim($action));
+        if ($action === 'CREATE') {
+            return self::incidencePositionAllows($positionId, ChecadorV2PermissionService::INCIDENCE_CREATE);
+        }
+        if (in_array($action, ['CORRECT', 'REVISE'], true)) {
+            return self::incidencePositionAllows($positionId, ChecadorV2PermissionService::INCIDENCE_REVISE);
+        }
+
+        $lifecycleAction = match ($action) {
+            'RESOLVE' => 'resolve',
+            'AUTHORIZE', 'APPROVE' => 'authorize',
+            'REJECT' => 'reject',
+            'REVOKE' => 'revoke',
+            default => null,
+        };
+        return $lifecycleAction !== null && self::lifecyclePositionAllows($positionId, $lifecycleAction);
+    }
+
+    /** M06 read requires its effective capability and the existing institutional locality scope. */
+    public static function authorizeIncidenceRead(?int $requestedLocalityId): array
     {
         $scope = self::authorize($requestedLocalityId);
+        if (!($scope['allowed'] ?? false)) return $scope;
+        try {
+            $authenticated = Auth::user();
+            if (!$authenticated || !Auth::check()) return ['allowed' => false, 'reason' => 'unauthenticated', 'workplaces' => []];
+            $user = Usuario::query()->where('id', (int) $authenticated->id)->where('estatus', 0)->first();
+            $positionId = (int) ($user->id_puesto ?? 0);
+            if (!$user || !self::incidencePositionAllows($positionId, ChecadorV2PermissionService::INCIDENCE_READ)) {
+                return ['allowed' => false, 'reason' => 'incidence_read_role_denied', 'workplaces' => []];
+            }
+            if (!ChecadorV2PermissionService::allows((int) $user->id, $positionId, ChecadorV2PermissionService::INCIDENCE_READ)) {
+                return ['allowed' => false, 'reason' => 'effective_capability_denied', 'workplaces' => []];
+            }
+            return ['allowed' => true, 'reason' => 'authorized', 'workplaces' => $scope['workplaces']];
+        } catch (Throwable) {
+            return ['allowed' => false, 'reason' => 'authorization_lookup_failed', 'workplaces' => []];
+        }
+    }
+
+    /** M06 creation is limited to positions 6 and 7 plus the effective grant and institutional locality scope. */
+    public static function authorizeIncidenceCreate(?int $requestedLocalityId): array
+    {
+        $scope = self::authorizeIncidenceRead($requestedLocalityId);
         if (!($scope['allowed'] ?? false)) {
             return $scope;
         }
 
         try {
-            $user = Auth::user();
-            if (!$user) {
+            $authenticated = Auth::user();
+            if (!$authenticated || !Auth::check()) {
                 return ['allowed' => false, 'reason' => 'unauthenticated', 'workplaces' => []];
             }
-            $permissions = ModuloDptoOperativoService::getPermiso((int) $user->id, self::INCIDENCE_MODULE_KEY);
-            if (empty($permissions['crear'])) {
-                return ['allowed' => false, 'reason' => 'incidence_create_permission_denied', 'workplaces' => []];
+            $user = Usuario::query()->where('id', (int) $authenticated->id)->where('estatus', 0)->first();
+            $positionId = (int) ($user->id_puesto ?? 0);
+            if (!$user || !self::incidencePositionAllows($positionId, ChecadorV2PermissionService::INCIDENCE_CREATE)) {
+                return ['allowed' => false, 'reason' => 'incidence_create_role_denied', 'workplaces' => []];
             }
-            if (empty($permissions['leer'])) {
-                return ['allowed' => false, 'reason' => 'incidence_readback_permission_denied', 'workplaces' => []];
+            if (!ChecadorV2PermissionService::allows((int) $user->id, $positionId, ChecadorV2PermissionService::INCIDENCE_CREATE)) {
+                return ['allowed' => false, 'reason' => 'effective_capability_denied', 'workplaces' => []];
             }
 
             return [
                 'allowed' => true,
                 'reason' => 'authorized',
                 'workplaces' => $scope['workplaces'],
-                'namespace' => self::INCIDENCE_MODULE_KEY,
+                'capability' => 'M06_CREATE',
             ];
         } catch (Throwable) {
             return ['allowed' => false, 'reason' => 'authorization_lookup_failed', 'workplaces' => []];
         }
+    }
+
+    /** M06 content revisions require the distinct effective correction capability. */
+    public static function authorizeIncidenceRevision(?int $requestedLocalityId): array
+    {
+        $scope = self::authorizeIncidenceRead($requestedLocalityId);
+        if (!($scope['allowed'] ?? false)) return $scope;
+        try {
+            $authenticated = Auth::user();
+            if (!$authenticated || !Auth::check()) return ['allowed' => false, 'reason' => 'unauthenticated', 'workplaces' => []];
+            $user = Usuario::query()->where('id', (int) $authenticated->id)->where('estatus', 0)->first();
+            $positionId = (int) ($user->id_puesto ?? 0);
+            if (!$user || !self::incidencePositionAllows($positionId, ChecadorV2PermissionService::INCIDENCE_REVISE)) {
+                return ['allowed' => false, 'reason' => 'incidence_revision_role_denied', 'workplaces' => []];
+            }
+            if (!ChecadorV2PermissionService::allows((int) $user->id, $positionId, ChecadorV2PermissionService::INCIDENCE_REVISE)) {
+                return ['allowed' => false, 'reason' => 'effective_capability_denied', 'workplaces' => []];
+            }
+            return ['allowed' => true, 'reason' => 'authorized', 'workplaces' => $scope['workplaces'], 'capability' => 'M06_CORRECT'];
+        } catch (Throwable) {
+            return ['allowed' => false, 'reason' => 'authorization_lookup_failed', 'workplaces' => []];
+        }
+    }
+
+    /** M06 capability eligibility is a role allowlist; a role never supplies a grant or locality scope. */
+    private static function incidencePositionAllows(int $positionId, string $permission): bool
+    {
+        $allowedPositions = match ($permission) {
+            ChecadorV2PermissionService::INCIDENCE_READ => [
+                self::ENCARGADO_PUESTO_ID,
+                self::ASISTENTE_ADMINISTRATIVO_PUESTO_ID,
+                self::DIRECCION_OPERACIONES_PUESTO_ID,
+            ],
+            ChecadorV2PermissionService::INCIDENCE_CREATE,
+            ChecadorV2PermissionService::INCIDENCE_REVISE => [
+                self::ENCARGADO_PUESTO_ID,
+                self::ASISTENTE_ADMINISTRATIVO_PUESTO_ID,
+            ],
+            default => [],
+        };
+        return in_array($positionId, $allowedPositions, true);
     }
 
     /**
@@ -590,15 +1209,15 @@ final class ChecadorAccessService
         }
     }
 
-    /**
-     * Explicit final FALTA authorization requires the dedicated
-     * authorization namespace; evaluation permission alone is insufficient.
-     */
+    /** Explicit human FALTA confirmation is Direction-only under B01. */
     public static function authorizeFalta(?int $requestedLocalityId = null): array
     {
         $scope = self::authorize($requestedLocalityId);
         if (!($scope['allowed'] ?? false)) {
             return $scope;
+        }
+        if ((int) ($scope['position_id'] ?? 0) !== self::DIRECCION_OPERACIONES_PUESTO_ID) {
+            return ['allowed' => false, 'reason' => 'falta_role_required', 'workplaces' => []];
         }
         try {
             $user = Auth::user();
@@ -614,6 +1233,24 @@ final class ChecadorAccessService
                 'reason' => 'authorized',
                 'workplaces' => $scope['workplaces'],
             ];
+        } catch (Throwable) {
+            return ['allowed' => false, 'reason' => 'authorization_lookup_failed', 'workplaces' => []];
+        }
+    }
+
+    /** B03 adjustment writes require the effective module edit permission and station scope. */
+    public static function authorizeAdjustmentWrite(?int $requestedLocalityId = null): array
+    {
+        $scope = self::authorize($requestedLocalityId);
+        if (!($scope['allowed'] ?? false)) return $scope;
+        try {
+            $user = Auth::user();
+            if (!$user) return ['allowed' => false, 'reason' => 'unauthenticated', 'workplaces' => []];
+            $permission = ModuloDptoOperativoService::getPermiso((int) $user->id, self::ADJUSTMENT_MODULE_KEY);
+            if (empty($permission['editar'])) {
+                return ['allowed' => false, 'reason' => 'adjustment_permission_denied', 'workplaces' => []];
+            }
+            return ['allowed' => true, 'reason' => 'authorized', 'workplaces' => $scope['workplaces']];
         } catch (Throwable) {
             return ['allowed' => false, 'reason' => 'authorization_lookup_failed', 'workplaces' => []];
         }

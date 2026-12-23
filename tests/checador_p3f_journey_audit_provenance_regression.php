@@ -149,7 +149,9 @@ $failed = $make([new Response(500, [], json_encode(['status' => 'SERVER_ERROR'],
 $assert(($failed['error']['kind'] ?? '') === 'api_unavailable' && str_contains($controllerSource, '$journeys = []'), 'P3F32 stale provenance cleared after failed request');
 $assert(!preg_match('/op_rh_v2_|INSERT\s+INTO|UPDATE\s+op_rh/i', $serviceSource . $controllerSource), 'P3F33 no Portal3 provenance DB writes');
 $assert(str_contains($viewSource, 'Nunca se activa automáticamente') && !preg_match('/RecibosNomina|payroll|aprobar|rechazar/', $viewSource), 'P3F34 no automatic FALTA/incidence/payroll behavior introduced');
-$assert(str_contains($viewSource, '<details') && str_contains($viewSource, '<summary>Detalle de auditoría</summary>'), 'P3F35 audit detail is collapsed and keyboard accessible');
+$assert(str_contains($viewSource, '<details id="journey-audit-detail-')
+    && str_contains($viewSource, '<summary class="fw-semibold">Diagnóstico técnico</summary>')
+    && !preg_match('/<details[^>]*\bopen\b/', $viewSource), 'P3F35 technical evidence is collapsed initially and keyboard accessible');
 
 printf("CHECADOR_P3F_JOURNEY_AUDIT_RESULT: %d PASS / %d FAIL / 0 SKIPPED\n", $passes, $fails);
 exit($fails === 0 ? 0 : 1);

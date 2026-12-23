@@ -363,7 +363,9 @@ if (!this.form.fecha_ingreso) {
 this.errors.fecha_ingreso = true;
 hasError = true;
 }
-if (noColaborador && (!/^\d+$/.test(noColaborador) || Number(noColaborador) > 2147483647)) {
+if (noColaborador && (!/^\d+$/.test(noColaborador)
+|| (noColaborador !== '0' && Number(noColaborador) < 1)
+|| Number(noColaborador) > 2147483647)) {
 this.errors.no_colaborador = true;
 hasError = true;
 }

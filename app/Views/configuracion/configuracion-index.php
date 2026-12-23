@@ -16,6 +16,16 @@ $grupos = [
         ['/configuracion/administracion/selectores', 'ti-adjustments', 'Selectores por módulo', 'Elige las estaciones y departamentos que ofrece cada módulo.'],
     ],
 ];
+if (!empty($checadorCapabilityAdminAccess['can_read'])) {
+    $grupos['Checador'] = [[
+        '/configuracion/checador/permisos-capacidades',
+        'ti-shield-lock',
+        'Permisos y capacidades',
+        !empty($checadorCapabilityAdminAccess['can_write'])
+            ? 'Administra capacidades del Checador por puesto y usuario, con vigencias e historial.'
+            : 'Consulta capacidades del Checador por puesto y usuario y su historial.',
+    ]];
+}
 ?>
 <div id="container" class="mt-4 mb-4">
     <?php foreach ($grupos as $grupo => $opciones): ?>

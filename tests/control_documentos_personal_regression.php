@@ -27,7 +27,7 @@ namespace {
     foreach ([
         'tb_puestos' => 'id INTEGER PRIMARY KEY, tipo_puesto TEXT',
         'tb_usuarios' => 'id INTEGER PRIMARY KEY, nombre TEXT, id_gas INTEGER, id_puesto INTEGER',
-        'tb_estaciones' => 'id INTEGER PRIMARY KEY, nombre TEXT, numlista INTEGER',
+        'tb_estaciones' => 'id INTEGER PRIMARY KEY, nombre TEXT, numlista INTEGER, estatus INTEGER',
         'op_rh_localidades' => 'id INTEGER PRIMARY KEY, localidad TEXT, numlista INTEGER',
         'op_rh_puestos' => 'id INTEGER PRIMARY KEY, puesto TEXT',
         'tb_multiestacion_usuario' => 'id_usuario INTEGER, activo INTEGER, estaciones TEXT, departamentos_localidades TEXT',
@@ -53,7 +53,7 @@ namespace {
 
     $db->table('tb_puestos')->insert(['id' => 13, 'tipo_puesto' => 'Operaciones']);
     $db->table('tb_usuarios')->insert(['id' => 1, 'nombre' => 'Operador de prueba', 'id_gas' => 101, 'id_puesto' => 13]);
-    $db->table('tb_estaciones')->insert(['id' => 101, 'nombre' => 'Estación de prueba', 'numlista' => 1]);
+    $db->table('tb_estaciones')->insert(['id' => 101, 'nombre' => 'Estación de prueba', 'numlista' => 1, 'estatus' => 0]);
     $db->table('op_rh_localidades')->insert([
         ['id' => 1, 'localidad' => 'Estación de prueba', 'numlista' => 1],
         ['id' => 9, 'localidad' => 'Autolavado', 'numlista' => 10],
@@ -80,10 +80,20 @@ namespace {
     };
 
     $input = ['fecha_ingreso' => '2026-12-16', 'no_colaborador' => '', 'nombre_completo' => 'Persona de prueba', 'puesto' => 6];
-    $id = PersonalService::addPersonal($input, []);
-    $person = RhPersonal::find($id);
-    $assert($person !== null && $person->id_estacion === 9 && $person->no_colaborador === 0 && $person->documentos === '', 'Alta en Autolavado con número pendiente y expediente vacío');
-    $assert(PersonalService::addPersonal($input + ['id_estacion' => '9'], []) !== null, 'Alta con la localidad enviada por el formulario');
+    $assert(PersonalService::addPersonal($input, []) === null, 'El selector departamental por sí solo no autoriza un alta en Checador');
+    $assert(PersonalService::addPersonal($input + ['id_estacion' => '9'], []) === null, 'El identificador de una localidad no sustituye a la estación física en el alta');
+
+    $person = RhPersonal::create(array_fill_keys(array_keys(PersonalService::DOCUMENT_TYPES), '') + [
+        'id_estacion' => 9,
+        'fecha_ingreso' => $input['fecha_ingreso'],
+        'no_colaborador' => 0,
+        'nombre_completo' => $input['nombre_completo'],
+        'puesto' => $input['puesto'],
+        'sd' => 0,
+        'estado' => 1,
+        'documentos' => '',
+    ]);
+    $id = $person->id;
 
     Session::set('module_context', ['control-documentos-personal' => ['id_estacion' => 1, 'id_depto' => null]]);
     $input['nombre_completo'] = 'Nombre actualizado';

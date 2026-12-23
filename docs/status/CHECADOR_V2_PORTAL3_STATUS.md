@@ -503,3 +503,37 @@ RESPONSIVE_RUNTIME_VALIDATION: BLOCKED_BY_BROWSER_TOOLING
 The remaining shared-development ACL and browser-tooling items are P2/UAT
 debt only. No P0/P1 finding, schema change, ACL mutation, database change, or
 production action was introduced by this closure.
+
+## JL06 — Planeación de cobertura operativa (integración definitiva en `work`)
+
+**Activity:** `JL06-FINAL-INTEGRATION-01`
+**Date:** `2026-12-08`
+**Status:** `INTEGRATED_ON_WORK_PENDING_PLESK_DEPLOYMENT`
+**Route:** `GET /departamento-operativo/recursos-humanos/checador/planeacion-cobertura` · `POST /departamento-operativo/recursos-humanos/checador/planeacion-cobertura/datos`
+
+### Alcance funcional integrado
+
+- Módulo nativo de Portal3 (layout `departamento-operativo`, Bootstrap 5, Modernize, Alpine.js, Axios y ApexCharts existentes; cero CSS personalizado), accesible desde la tarjeta **Planeación de cobertura** del directorio del Checador exclusivamente para **Dirección de Operaciones (puesto 13)** con autorización en servidor (`ChecadorCoveragePlanningController::evaluateAccess()`, `403` a perfiles no autorizados, CSRF obligatorio en `POST /datos`, URL limpia sin parámetros).
+- Cinco pestañas operativas: **Resumen**, **Cobertura por estación**, **Planeación de personal**, **Comparativa 2026–2030** e **Impacto económico**.
+- Refinamiento ejecutivo (`JL06-FINAL-UX-02`): proyección de capacidad laboral referencial 2026–2030 (48, 46, 44, 42 y 40 h) disponible aun sin demanda configurada, distinguiendo conservación de capacidad referencial frente a cobertura de demanda operativa; distribución semanal de descansos en 7 columnas uniformes en escritorio; franjas operativas compactas con escenarios rápidos 24 h / 16 h / 12 h y cruce de medianoche; escenarios nocturnos; comodines sin duplicidad; lenguaje ejecutivo homologado; y escenarios temporales exclusivamente en memoria del navegador.
+- Corrección de falsos ceros en Comparativa 2026–2030: distingue explícitamente demanda desconocida (`Pendiente de validar` / `No determinado` / `—`), provisional, agregación parcial (`X de Y localidades validadas`) y déficit cero legítimo exclusivamente cuando toda la demanda del alcance está validada.
+- Padrón institucional vigente: `ChecadorCoverageBaselineSqlReadService` consulta el padrón activo vigente en la zona horaria IANA de cada localidad junto con la programación semanal de la semana solicitada, identificando explícitamente la fecha de referencia del padrón y advirtiendo cuando se consultan semanas anteriores o posteriores (`Padrón vigente (no histórico)`), sin fabricar históricos inexistentes.
+
+### Independencia arquitectónica
+
+- Lectura directa exclusivamente de solo lectura contra MariaDB institucional.
+- Cero llamadas HTTP al API V2, cero escrituras en base de datos, cero tablas nuevas y cero migraciones.
+- Lector, J1, J2, M01–M11, permisos existentes y `CHECADOR_V2_ARCHITECTURE_FREEZE_V1.0.md` sin modificaciones.
+
+### Validación técnica y manual
+
+- **Pruebas técnicas ejecutadas (local):** `ChecadorCoveragePlanningControllerTest.php` (64/64 PASS), `planeacion-cobertura-engine.test.js` (15/15 PASS; total JL06: 79/79 PASS), `checador_m06_final_ux_regression.php` (48/48 PASS), `checador_m06_final_ux_presentation_regression.js` (15/15 PASS), `checador_final_integrity_fix04_regression.php` (16/16 PASS), `checador_m01_canonical_m11_read_regression.php` (23/23 PASS; total regresiones adicionales: 102/102 PASS). La prueba heredada `checador_v8o_module_directory_daily_attendance_regression.php` mantiene 20/21 PASS con la única falla preexistente de encabezados de `daily-attendance.php` introducida en el commit `9bb802e1` (ajena a JL06).
+- **Validación visual del propietario:** Confirmada en Chrome sobre las cinco pestañas en `portal3.test` (diseño congelado e integración en `work` autorizada).
+- **Pendiente:** Confirmación de pruebas funcionales manuales completas por el propietario y autorización expresa previa a despliegue en Plesk.
+
+### Limitaciones conocidas
+
+- No existe información contractual individual verificable de horas contratadas por trabajador; los escenarios 2026–2030 son simulaciones referenciales y no representan contrataciones obligatorias ni evaluación/certificación de cumplimiento legal.
+- La línea base observada en local al 8 de diciembre de 2026 (261 fijos + 6 comodines = 267 activos en red; 46 activos / 6 programados / 233 h en Interlomas) refleja programación parcial en estación y es dinámica desde SQL (nunca codificada como constante).
+- Los escenarios guardados residen únicamente en memoria del navegador durante la sesión y se descartan al recargar la página.
+- Estaciones sin histórico bitemporal en `op_rh_personal_localidad_version` emplean el padrón activo vigente rotulado explícitamente como referencia actual (no histórico verificado) al consultar otras semanas.

@@ -1,3 +1,13 @@
+<?php
+$portalIdentity = is_array($portalIdentity ?? null) ? $portalIdentity : [];
+$profileName = trim((string) ($portalIdentity['full_name'] ?? ''));
+$profileNameDisplay = $profileName !== '' ? $profileName : 'Nombre no disponible';
+$profilePosition = trim((string) ($portalIdentity['position_name'] ?? ''));
+$profilePositionDisplay = $profilePosition !== '' ? $profilePosition : 'Puesto no disponible';
+$profileEmail = trim((string) ($portalIdentity['email'] ?? ''));
+$profileEmailDisplay = $profileEmail !== '' ? $profileEmail : 'Correo no registrado';
+$profileAvatarUrl = trim((string) ($portalIdentity['avatar_url'] ?? $foto_perfil_url ?? ''));
+?>
 <!DOCTYPE html>
 <html lang="es" dir="ltr" data-bs-theme="light" data-color-theme="Blue_Theme" data-layout="vertical">
 
@@ -159,11 +169,11 @@
                 <div class="fixed-profile p-2 mx-2 mb-5 bg-secondary-subtle-do rounded mt-0">
                     <div class="hstack gap-2">
                         <div class="john-img">
-                            <img src="<?= htmlspecialchars($foto_perfil_url, ENT_QUOTES, 'UTF-8') ?>" class="rounded-circle object-fit-cover" width="40" height="40" alt="Foto de <?= htmlspecialchars((string) ($user->nombre ?? 'usuario'), ENT_QUOTES, 'UTF-8') ?>" />
+                            <img src="<?= htmlspecialchars($profileAvatarUrl, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?>" class="rounded-circle object-fit-cover" width="40" height="40" alt="Foto de <?= htmlspecialchars($profileNameDisplay, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?>" />
                         </div>
                         <div class="john-title">
-                            <h6 class="mb-0 fs-5 fw-normal text-white"><?= implode(' ', array_slice(explode(' ', trim($user->nombre)), 0, 2)); ?></h6>
-                            <span class="fs-2"><?= $user->puesto->tipo_puesto ?></span>
+                            <h6 class="mb-0 fs-5 fw-normal text-white"><?= htmlspecialchars($profileNameDisplay, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></h6>
+                            <span class="fs-2"><?= htmlspecialchars($profilePositionDisplay, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></span>
                         </div>
                         <a class="border-0 bg-transparent text-primary ms-auto" data-action="logout" tabindex="0" type="button" aria-label="logout" data-bs-toggle="tooltip" data-bs-placement="top" data-bs-title="Salir">
                             <i class="ti ti-power text-danger fs-6"></i>
@@ -227,7 +237,7 @@
                                         <a class="nav-link pe-0 pointer" id="drop1" aria-expanded="false">
                                             <div class="d-flex align-items-center">
                                                 <div class="user-profile-img">
-                                                    <img src="<?= htmlspecialchars($foto_perfil_url, ENT_QUOTES, 'UTF-8') ?>" class="rounded-circle object-fit-cover" width="35" height="35" alt="Foto de <?= htmlspecialchars((string) ($user->nombre ?? 'usuario'), ENT_QUOTES, 'UTF-8') ?>" />
+                                                    <img src="<?= htmlspecialchars($profileAvatarUrl, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?>" class="rounded-circle object-fit-cover" width="35" height="35" alt="Foto de <?= htmlspecialchars($profileNameDisplay, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?>" />
                                                 </div>
                                             </div>
                                         </a>
@@ -237,12 +247,12 @@
                                                     <h5 class="mb-0 fs-5 fw-semibold">Perfil de Usuario</h5>
                                                 </div>
                                                 <div class="d-flex align-items-center py-9 mx-7 border-bottom">
-                                                    <img src="<?= htmlspecialchars($foto_perfil_url, ENT_QUOTES, 'UTF-8') ?>" class="rounded-circle object-fit-cover" width="80" height="80" alt="Foto de <?= htmlspecialchars((string) ($user->nombre ?? 'usuario'), ENT_QUOTES, 'UTF-8') ?>" />
+                                                    <img src="<?= htmlspecialchars($profileAvatarUrl, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?>" class="rounded-circle object-fit-cover" width="80" height="80" alt="Foto de <?= htmlspecialchars($profileNameDisplay, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?>" />
                                                     <div class="ms-3">
-                                                        <h5 class="mb-1 fs-3"><?= $user->nombre ?></h5>
-                                                        <span class="mb-1 d-block"><?php $user->puesto->tipo_puesto ?></span>
+                                                        <h5 class="mb-1 fs-3"><?= htmlspecialchars($profileNameDisplay, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></h5>
+                                                        <span class="mb-1 d-block"><?= htmlspecialchars($profilePositionDisplay, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></span>
                                                         <p class="mb-0 d-flex align-items-center gap-2">
-                                                            <i class="ti ti-mail fs-4"></i> <?= htmlspecialchars(trim((string) ($user->email ?? '')) ?: 'No registrado', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?>
+                                                            <i class="ti ti-mail fs-4"></i> <?= htmlspecialchars($profileEmailDisplay, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?>
                                                         </p>
                                                     </div>
                                                 </div>

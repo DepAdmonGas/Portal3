@@ -1,3 +1,18 @@
+<?php
+$portalIdentity = is_array($portalIdentity ?? null) ? $portalIdentity : [];
+$profileName = trim((string) ($portalIdentity['full_name'] ?? ''));
+$profileNameDisplay = $profileName !== '' ? $profileName : 'Nombre no disponible';
+$profilePosition = trim((string) ($portalIdentity['position_name'] ?? ''));
+$profilePositionDisplay = $profilePosition !== '' ? $profilePosition : 'Puesto no disponible';
+$profileEmail = trim((string) ($portalIdentity['email'] ?? ''));
+$profileEmailDisplay = $profileEmail !== '' ? $profileEmail : 'Correo no registrado';
+$profileAvatarUrl = trim((string) ($portalIdentity['avatar_url'] ?? $foto_perfil_url ?? ''));
+$displayTitle = match (trim((string) ($title ?? ''))) {
+    'Configuración de Checador' => 'Configuración del Checador',
+    'Vigencias de horarios' => 'Horarios y turnos',
+    default => (string) ($title ?? 'Portal3'),
+};
+?>
 <!DOCTYPE html>
 <html lang="es" dir="ltr" data-bs-theme="light" data-color-theme="Blue_Theme" data-layout="vertical">
 
@@ -5,7 +20,7 @@
     <meta charset="UTF-8">
     <meta http-equiv="X-UA-Compatible" content="IE=edge" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title><?= $title ?? 'Portal3' ?></title>
+    <title><?= htmlspecialchars($displayTitle, ENT_QUOTES, 'UTF-8') ?></title>
 
     <!-- Favicon icon-->
     <link rel="shortcut icon" type="image/png" href="<?= asset('images/logos/icono-web.png') ?>" />
@@ -168,11 +183,11 @@ $idExcluido = in_array((int) ($user->id ?? 0), [635, 650], true);
                 <div class="fixed-profile p-2 mx-2 mb-5 bg-secondary-subtle-do rounded mt-0">
                     <div class="hstack gap-2">
                         <div class="john-img">
-                            <img src="<?= htmlspecialchars($foto_perfil_url, ENT_QUOTES, 'UTF-8') ?>" class="rounded-circle object-fit-cover" width="40" height="40" alt="Foto de <?= htmlspecialchars((string) ($user->nombre ?? 'usuario'), ENT_QUOTES, 'UTF-8') ?>" />
+                            <img src="<?= htmlspecialchars($profileAvatarUrl, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?>" class="rounded-circle object-fit-cover" width="40" height="40" alt="Foto de <?= htmlspecialchars($profileNameDisplay, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?>" />
                         </div>
                         <div class="john-title">
-                            <h6 class="mb-0 fs-5 fw-normal text-white"><?= implode(' ', array_slice(explode(' ', trim($user->nombre)), 0, 2)); ?></h6>
-                            <span class="fs-2"><?= $user->puesto->tipo_puesto ?></span>
+                            <h6 class="mb-0 fs-5 fw-normal text-white"><?= htmlspecialchars($profileNameDisplay, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></h6>
+                            <span class="fs-2"><?= htmlspecialchars($profilePosition !== '' ? $profilePosition : 'Puesto no disponible', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></span>
                         </div>
                         <!-- SECURITY: BAJO #34 - Logout via POST -->
                         <a class="border-0 bg-transparent text-primary ms-auto pointer" tabindex="0" type="button" aria-label="logout" data-bs-toggle="tooltip" data-bs-placement="top" data-bs-title="Salir" data-action="logout">
@@ -232,7 +247,7 @@ $idExcluido = in_array((int) ($user->id ?? 0), [635, 650], true);
                                         <a class="nav-link pe-0 pointer" id="drop1" aria-expanded="false">
                                             <div class="d-flex align-items-center">
                                                 <div class="user-profile-img">
-                                                    <img src="<?= htmlspecialchars($foto_perfil_url, ENT_QUOTES, 'UTF-8') ?>" class="rounded-circle object-fit-cover" width="35" height="35" alt="Foto de <?= htmlspecialchars((string) ($user->nombre ?? 'usuario'), ENT_QUOTES, 'UTF-8') ?>" />
+                                                    <img src="<?= htmlspecialchars($profileAvatarUrl, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?>" class="rounded-circle object-fit-cover" width="35" height="35" alt="Foto de <?= htmlspecialchars($profileNameDisplay, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?>" />
                                                 </div>
                                             </div>
                                         </a>
@@ -244,13 +259,13 @@ $idExcluido = in_array((int) ($user->id ?? 0), [635, 650], true);
                                                 </div>
 
                                                 <div class="d-flex align-items-center py-9 mx-7 border-bottom">
-                                                    <img src="<?= htmlspecialchars($foto_perfil_url, ENT_QUOTES, 'UTF-8') ?>" class="rounded-circle object-fit-cover" width="80" height="80" alt="Foto de <?= htmlspecialchars((string) ($user->nombre ?? 'usuario'), ENT_QUOTES, 'UTF-8') ?>" />
+                                                    <img src="<?= htmlspecialchars($profileAvatarUrl, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?>" class="rounded-circle object-fit-cover" width="80" height="80" alt="Foto de <?= htmlspecialchars($profileNameDisplay, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?>" />
 
                                                     <div class="ms-3 user-info">
-                                                        <h5 class="mb-1 fs-3"><?= $user->nombre ?></h5>
-                                                        <span class="mb-1 d-block"><?= $user->puesto->tipo_puesto ?></span>
+                                                        <h5 class="mb-1 fs-3"><?= htmlspecialchars($profileNameDisplay, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></h5>
+                                                        <span class="mb-1 d-block"><?= htmlspecialchars($profilePositionDisplay, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></span>
                                                         <span class="mb-1 d-block mt-3"><i class="ti ti-mail fs-4"></i> Correo electronico:</span>
-                                                        <p class="mb-0 d-flex align-items-center gap-2"><span><?= htmlspecialchars(trim((string) ($user->email ?? '')) ?: 'No registrado', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></span></p>
+                                                        <p class="mb-0 d-flex align-items-center gap-2"><span><?= htmlspecialchars($profileEmailDisplay, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></span></p>
                                                     </div>
                                                 </div>
 
@@ -350,7 +365,7 @@ $idExcluido = in_array((int) ($user->id ?? 0), [635, 650], true);
                     <?php if (!empty($badgeText)): ?>
                         <span id="contextBadge" class="mb-1 badge rounded-pill text-bg-info w-auto"><?= htmlspecialchars($badgeText, ENT_QUOTES, 'UTF-8') ?></span>
                     <?php endif; ?>
-                    <h4 class="fw-semibold mt-3"><?= $title; ?></h4>
+                    <h4 class="fw-semibold mt-3"><?= htmlspecialchars($displayTitle, ENT_QUOTES, 'UTF-8'); ?></h4>
                     <?php \App\Core\Breadcrumb::render(); ?>
 
                     <?= $content ?>
