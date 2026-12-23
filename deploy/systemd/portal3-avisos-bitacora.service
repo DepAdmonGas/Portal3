@@ -1,0 +1,18 @@
+[Unit]
+Description=Portal3 - avisos de Bitácora
+After=network.target
+
+[Service]
+Type=simple
+User=USUARIO_PORTAL3
+WorkingDirectory=/RUTA/ABSOLUTA/Portal3
+Environment=PORTAL_AUTOMATIZACION_ESTADO=/RUTA/PRIVADA/portal3-automatizacion
+# Los envíos y la lista están deshabilitados hasta su autorización explícita.
+Environment=PORTAL_BITACORA_TELEGRAM_HABILITADO=0
+Environment=PORTAL_BITACORA_AVISOS_USUARIOS=
+ExecStart=/RUTA/ABSOLUTA/php /RUTA/ABSOLUTA/Portal3/scripts/automatizacion_avisos_bitacora.php
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

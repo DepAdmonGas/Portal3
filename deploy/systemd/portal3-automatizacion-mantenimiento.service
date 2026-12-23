@@ -1,0 +1,16 @@
+[Unit]
+Description=Portal3 - automatización anual de programa anual de mantenimiento
+After=network.target
+
+[Service]
+Type=simple
+# Sustituir usuario, directorio y ruta de PHP por los del servidor.
+User=USUARIO_PORTAL3
+WorkingDirectory=/RUTA/ABSOLUTA/Portal3
+Environment=PORTAL_AUTOMATIZACION_ESTADO=/RUTA/PRIVADA/portal3-automatizacion
+ExecStart=/RUTA/ABSOLUTA/php /RUTA/ABSOLUTA/Portal3/scripts/automatizacion_mantenimiento.php
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target
