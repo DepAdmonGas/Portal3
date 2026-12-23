@@ -1,0 +1,20 @@
+[Unit]
+Description=Portal3 - avisos de calendario por Telegram
+After=network.target
+
+[Service]
+Type=simple
+# Sustituir usuario, directorio y ruta de PHP por los del servidor.
+User=USUARIO_PORTAL3
+WorkingDirectory=/RUTA/ABSOLUTA/Portal3
+Environment=PORTAL_AUTOMATIZACION_ESTADO=/RUTA/PRIVADA/portal3-automatizacion
+# Debe permanecer en 0 hasta acordar destinatarios y autorizar los envíos.
+Environment=PORTAL_AVISOS_TELEGRAM_HABILITADO=0
+# Configurar IDs autorizados separados por comas; "todos" envía a todos los responsables elegibles.
+Environment=PORTAL_AVISOS_TELEGRAM_USUARIOS=
+ExecStart=/RUTA/ABSOLUTA/php /RUTA/ABSOLUTA/Portal3/scripts/automatizacion_avisos_calendario.php
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

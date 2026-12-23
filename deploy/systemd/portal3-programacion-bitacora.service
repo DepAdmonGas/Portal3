@@ -1,0 +1,16 @@
+[Unit]
+Description=Portal3 - programación de verificaciones de Bitácora
+After=network.target
+
+[Service]
+Type=simple
+User=USUARIO_PORTAL3
+WorkingDirectory=/RUTA/ABSOLUTA/Portal3
+Environment=PORTAL_AUTOMATIZACION_ESTADO=/RUTA/PRIVADA/portal3-automatizacion
+Environment=PORTAL_BITACORA_PROGRAMACION_HABILITADA=0
+ExecStart=/RUTA/ABSOLUTA/php /RUTA/ABSOLUTA/Portal3/scripts/automatizacion_programacion_bitacora.php
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target
