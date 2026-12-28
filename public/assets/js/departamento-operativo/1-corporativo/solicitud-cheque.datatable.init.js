@@ -12,6 +12,8 @@ if (!$table.length) return;
 
 const esMultiestacion = c.dataset.multiestacion === 'true';
 const esGestoria = c.dataset.esGestoria === 'true';
+const esComercializadora = parseInt(c.dataset.idPuesto, 10) === 4;
+if (esComercializadora) $table.removeClass('table-striped');
 
 var storedEst, storedDep;
 
@@ -113,15 +115,18 @@ data: 'status_label',
 className: 'align-middle text-center',
 searchable: true,
 render: (v, t, d) => {
+const statusText = Number(d.status) === 2 && Boolean(d.tiene_pago)
+? 'Pagado'
+: d.status_label;
 if (t === 'display') {
 var st = d.status;
 var cls = 'bg-danger text-white';
 if (st === 1) cls = 'bg-warning text-white';
 else if (st === 2) cls = 'bg-success';
 else if (st === 3) cls = 'bg-info text-dark';
-return '<span class="badge rounded-pill ' + cls + '">' + d.status_label + '</span>';
+return '<span class="badge rounded-pill ' + cls + '">' + statusText + '</span>';
 }
-return d.status_label;
+return statusText;
 }
 },
 {
@@ -191,6 +196,11 @@ language: {
 url: '/assets/libs/datatables.net/js/es-ES.json'
 },
 columns: columns,
+createdRow: function (row, data) {
+if (!esComercializadora) return;
+const tienePago = Boolean(data.tiene_pago);
+row.classList.toggle('sc-pago-registrado', tienePago);
+},
 drawCallback: function () {
 if (window.Alpine) {
 Alpine.initTree(document.querySelector('#tabla-solicitud-cheque'));

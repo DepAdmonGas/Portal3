@@ -169,6 +169,7 @@ $data = [
 'links' => [
 '/assets/libs/datatables.net-bs5/css/dataTables.bootstrap5.min.css',
 '/assets/libs/select2/dist/css/select2.min.css',
+'/assets/css/departamento-operativo/1-corporativo/solicitud-cheque.css?v=' . (@filemtime(PUBLIC_PATH . '/assets/css/departamento-operativo/1-corporativo/solicitud-cheque.css') ?: 1),
 ],
 'scripts' => [
 '/assets/js/vendor.min.js?v=' . time(),

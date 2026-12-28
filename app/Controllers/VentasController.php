@@ -68,6 +68,9 @@ if (!$this->guardModuleAccess('corte-diario', $title, 'departamento-operativo'))
 return;
 }
 
+// Los cortes finalizados reciben las firmas pendientes al día siguiente de su fecha.
+VentasService::completarFirmasAutomaticasCierre((int) $idDia);
+
 $data = [
 'title' => $title,
 'idYear' => $idYear,

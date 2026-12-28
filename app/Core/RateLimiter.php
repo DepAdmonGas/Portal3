@@ -24,7 +24,7 @@ final class RateLimiter
         'login-recovery-request' => ['max' => 5, 'window' => 900, 'cooldown' => 120],
         'login-recovery-account' => ['max' => 5, 'window' => 900, 'cooldown' => 120],
         'login-recovery-redeem' => ['max' => 5, 'window' => 300],
-        'recovery-email-send' => ['max' => 5, 'window' => 900, 'cooldown' => 60],
+        'recovery-email-send' => ['max' => 5, 'window' => 300],
         'recovery-email-verify' => ['max' => 5, 'window' => 300],
         'recovery-email-revoke' => ['max' => 10, 'window' => 600],
         'telegram-revoke' => ['max' => 10, 'window' => 600],

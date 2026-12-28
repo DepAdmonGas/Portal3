@@ -403,6 +403,10 @@ this.errorPago = false;
 const resp2 = await fetch('/departamento-operativo/solicitud-cheque/pagos?id=' + this.pagoSolicitudId);
 const json2 = await resp2.json();
 if (json2.success) this.pagos = json2.pagos || [];
+if (parseInt(document.getElementById('container')?.dataset.idPuesto, 10) === 4) {
+const tabla = $('#tabla-solicitud-cheque');
+if (tabla.length && $.fn.DataTable.isDataTable(tabla)) tabla.DataTable().ajax.reload(null, false);
+}
 if (window.Notify) Notify.success('Pago registrado');
 } else {
 if (window.Notify) Notify.error(json.message || 'Error al subir');
@@ -424,6 +428,10 @@ if (res?.success) {
 const resp = await fetch('/departamento-operativo/solicitud-cheque/pagos?id=' + this.pagoSolicitudId);
 const json = await resp.json();
 if (json.success) this.pagos = json.pagos || [];
+if (parseInt(document.getElementById('container')?.dataset.idPuesto, 10) === 4) {
+const tabla = $('#tabla-solicitud-cheque');
+if (tabla.length && $.fn.DataTable.isDataTable(tabla)) tabla.DataTable().ajax.reload(null, false);
+}
 }
 },
 
