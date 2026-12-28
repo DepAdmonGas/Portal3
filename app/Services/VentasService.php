@@ -428,6 +428,50 @@ return CorteDiaFirmas::where('id_reportedia', $idReporte)
 ->exists();
 }
 
+/**
+ * Registra las firmas de Superviso y VoBo al día siguiente de un corte finalizado.
+ * Es idempotente: si una firma ya existe, nunca la reemplaza ni la duplica.
+ */
+public static function completarFirmasAutomaticasCierre(int $idReporte): void
+{
+    try {
+        $connection = (new CorteDia())->getConnection();
+        $connection->transaction(function () use ($idReporte) {
+            $corte = CorteDia::query()->whereKey($idReporte)->lockForUpdate()->first();
+            if (!$corte || (int) $corte->ventas !== 1 || !$corte->fecha) {
+                return;
+            }
+
+            $fechaReporte = $corte->fecha instanceof \DateTimeInterface
+                ? \DateTimeImmutable::createFromInterface($corte->fecha)
+                : new \DateTimeImmutable((string) $corte->fecha);
+            $fechaFirma = $fechaReporte->setTime(0, 0, 0)->modify('+1 day');
+            if (new \DateTimeImmutable('today') < $fechaFirma) {
+                return;
+            }
+
+            foreach ([19 => 'Superviso', 2 => 'VoBo'] as $idUsuario => $detalle) {
+                $yaExiste = CorteDiaFirmas::where('id_reportedia', $idReporte)
+                    ->where('detalle', $detalle)
+                    ->exists();
+                if ($yaExiste) {
+                    continue;
+                }
+
+                CorteDiaFirmas::create([
+                    'id_reportedia' => $idReporte,
+                    'id_usuario' => $idUsuario,
+                    'fecha' => $fechaFirma->format('Y-m-d H:i:s'),
+                    'firma' => bin2hex(random_bytes(32)) . '.' . uniqid('', true),
+                    'detalle' => $detalle,
+                ]);
+            }
+        });
+    } catch (\Throwable $error) {
+        error_log('VentasService::completarFirmasAutomaticasCierre: ' . $error->getMessage());
+    }
+}
+
 public static function getPermisos(): array
 {
     $usuario = Auth::user();

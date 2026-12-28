@@ -65,6 +65,8 @@ final class RecoveryEmailController
             if (!$this->recovery->confirm((int) $user->id, $pending, $code)) {
                 JsonResponse::error('El código no coincide o ya venció. Revísalo o solicita uno nuevo.', 422);
             }
+            RateLimiter::clear('recovery-email-send', (string) $user->id, 'perfil');
+            RateLimiter::clear('recovery-email-verify', (string) $user->id, 'perfil');
             Session::remove(self::PENDING);
             JsonResponse::success('Correo verificado. Ya puedes usarlo para recuperar tu contraseña.', [
                 'correo' => $pending['address'],

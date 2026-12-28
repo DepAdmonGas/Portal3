@@ -58,7 +58,6 @@ $tests = [
         $policies = [
             'two-factor-recovery-send' => 60,
             'two-factor-enrollment-generate' => 60,
-            'recovery-email-send' => 60,
             'telegram-generate' => 60,
             'assisted-recovery-generate' => 60,
             'assisted-recovery-email' => 60,

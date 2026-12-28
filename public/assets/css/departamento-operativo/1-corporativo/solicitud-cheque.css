@@ -1,0 +1,11 @@
+/* Color uniforme para comprobantes; la selección de fila siempre prevalece. */
+#container[data-id-puesto="4"] #tabla-solicitud-cheque.dataTable > tbody > tr.sc-pago-registrado > * {
+    background-color: #D7F9F4 !important;
+    box-shadow: inset 0 0 0 9999px #D7F9F4 !important;
+}
+
+#container[data-id-puesto="4"] #tabla-solicitud-cheque.dataTable > tbody > tr.selected > * {
+    background-color: var(--portal-table-selection-bg, var(--bs-primary)) !important;
+    box-shadow: inset 0 0 0 9999px var(--portal-table-selection-bg, var(--bs-primary)) !important;
+    color: var(--portal-table-selection-color, #fff) !important;
+}
