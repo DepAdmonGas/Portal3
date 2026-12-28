@@ -30,3 +30,30 @@ python3 "$P3/INSTALL.py" preflight --api-archive "$API_ARCHIVE" \
 El instalador revalida la identidad, obtiene el cerrojo compartido con el instalador API, comprueba los objetos y exige confirmación literal antes del primer DDL. Usa la misma conexión durante la ejecución. La preflight limpia presenta únicamente las faltas previstas de adscripción en el control congelado de API. Después de crear adscripción se exige la guarda BASE íntegra, sin faltas. Se mantienen las comprobaciones de FK, UNIQUE y CHECK activas. Los modos de lectura no ejecutan DDL.
 
 Al primer error, aplicar [PARTIAL_RECOVERY.md](PARTIAL_RECOVERY.md). La publicación de código y la activación operativa tienen sus propias revisiones.
+
+## Preflight Plesk confirmado — FIX01
+
+Coloque `CHECADOR_PRODUCTION_SQL_FINAL_FIX01.tar.gz` en `$HOME` de la sesión SSH root. `mkdir` debe crear un directorio nuevo; no reutilice una extracción anterior. Compruebe el SHA-256 del paquete contra el valor entregado fuera del archivo y luego ejecute:
+
+```bash
+umask 077
+mkdir -m 700 "$HOME/checador-production-fix01"
+tar --extract --gzip --file "$HOME/CHECADOR_PRODUCTION_SQL_FINAL_FIX01.tar.gz" \
+  --directory "$HOME/checador-production-fix01" --no-same-owner --no-same-permissions
+
+PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 \
+  "$HOME/checador-production-fix01/docs/release/2026-12-29/PRODUCTION_PORTAL3_01/VERIFY_TAR_SECURITY.py" \
+  "$HOME/checador-production-fix01/PRODUCTION_API_02-6ac7b6c.tar.gz" \
+  --require-python-3112-no-filter
+
+PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 \
+  "$HOME/checador-production-fix01/docs/release/2026-12-29/PRODUCTION_PORTAL3_01/INSTALL.py" \
+  preflight \
+  --api-archive "$HOME/checador-production-fix01/PRODUCTION_API_02-6ac7b6c.tar.gz" \
+  --hostname 82e9a5d.online-server.cloud \
+  --server-id 1 \
+  --socket /run/mysqld/mysqld.sock \
+  --account root@localhost
+```
+
+La base verificada por el instalador está fijada a `admongas_portal`. La autenticación directa `root@localhost` por ese socket fue confirmada con `ROOT_SOCKET_AUTH=PASS`. El modo `preflight` solo consulta identidad y estructura. No responder ni ejecutar `install` hasta que la verificación de Python y el preflight terminen sin diferencias y exista una ventana autorizada.

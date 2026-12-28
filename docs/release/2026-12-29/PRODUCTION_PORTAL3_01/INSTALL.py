@@ -6,6 +6,7 @@ import hashlib
 import importlib.util
 import os
 from pathlib import Path
+import shutil
 import re
 import subprocess
 import sys
@@ -28,6 +29,9 @@ HISTORY_BLOCKERS = {
 }
 CLIENT = ['mariadb', '--no-defaults', '--protocol=socket', '--skip-reconnect',
           '--unbuffered', '--batch', '--skip-column-names', '--default-character-set=utf8mb4']
+MAX_ARCHIVE_MEMBERS = 4096
+MAX_ARCHIVE_FILE_BYTES = 128 * 1024 * 1024
+MAX_ARCHIVE_TOTAL_BYTES = 512 * 1024 * 1024
 
 
 def require(condition, message):
@@ -39,25 +43,157 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _archive_parts(member):
+    name = member.name
+    require(isinstance(name, str) and name and '\x00' not in name and '\\' not in name,
+            'Nombre de entrada inválido')
+    require(not name.startswith('/'), 'Ruta absoluta en archivo API')
+    if member.isdir() and name.endswith('/'):
+        name = name[:-1]
+    parts = name.split('/')
+    require(all(part not in ('', '.', '..') for part in parts),
+            'Path traversal o ruta no canónica en archivo API')
+    require(not re.match(r'^[A-Za-z]:', parts[0]), 'Ruta con unidad en archivo API')
+    require(not any(any(ord(char) < 0x20 for char in part) for part in parts),
+            'Carácter de control en ruta del archivo API')
+    return parts
+
+
+def _ensure_private_directory(root, parts):
+    current = root
+    for part in parts:
+        current = current / part
+        try:
+            current.mkdir(mode=0o700)
+        except FileExistsError:
+            pass
+        current.lstat()
+        require(current.is_dir() and not current.is_symlink(),
+                'Colisión con archivo o enlace en extracción API')
+        os.chmod(current, 0o700, follow_symlinks=False)
+    return current
+
+
+def _write_member(bundle, member, target):
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    if hasattr(os, 'O_NOFOLLOW'):
+        flags |= os.O_NOFOLLOW
+    descriptor = os.open(target, flags, 0o600)
+    try:
+        source = bundle.extractfile(member)
+        require(source is not None, 'No se pudo leer un archivo regular del paquete API')
+        remaining = member.size
+        with os.fdopen(descriptor, 'wb') as output:
+            descriptor = -1
+            while remaining:
+                chunk = source.read(min(1024 * 1024, remaining))
+                require(chunk, 'Archivo truncado en paquete API')
+                output.write(chunk)
+                remaining -= len(chunk)
+            require(source.read(1) == b'', 'Tamaño inconsistente en archivo del paquete API')
+            output.flush()
+            os.fchmod(output.fileno(), 0o600)
+        source.close()
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
+
+
+def extract_tar_secure(bundle, destination):
+    """Extrae solo directorios y archivos regulares sin depender de tarfile filter."""
+    require(destination.is_dir() and not destination.is_symlink(),
+            'Destino padre de extracción inválido')
+    members = bundle.getmembers()
+    require(0 < len(members) <= MAX_ARCHIVE_MEMBERS, 'Cantidad de entradas fuera de límite')
+    entries = {}
+    total_bytes = 0
+    for member in members:
+        parts = _archive_parts(member)
+        require(member.isdir() or member.isreg(),
+                'Se rechazó enlace o archivo especial en paquete API')
+        kind = 'directory' if member.isdir() else 'file'
+        path = '/'.join(parts)
+        require(path not in entries, 'Entrada duplicada o colisión en paquete API')
+        if kind == 'file':
+            require(0 <= member.size <= MAX_ARCHIVE_FILE_BYTES,
+                    'Tamaño de archivo fuera de límite en paquete API')
+            total_bytes += member.size
+            require(total_bytes <= MAX_ARCHIVE_TOTAL_BYTES,
+                    'Tamaño total fuera de límite en paquete API')
+        entries[path] = kind
+
+    for path, kind in entries.items():
+        parts = path.split('/')
+        for index in range(1, len(parts)):
+            ancestor = '/'.join(parts[:index])
+            require(entries.get(ancestor, 'directory') == 'directory',
+                    'Colisión archivo/directorio en paquete API')
+
+    staging = Path(tempfile.mkdtemp(prefix='checador-api-', dir=destination))
+    os.chmod(staging, 0o700)
+    try:
+        for member in members:
+            parts = _archive_parts(member)
+            if member.isdir():
+                _ensure_private_directory(staging, parts)
+                continue
+            parent = _ensure_private_directory(staging, parts[:-1])
+            _write_member(bundle, member, parent / parts[-1])
+        return staging
+    except BaseException:
+        shutil.rmtree(staging)
+        raise
+
+
+def verify_sha256_manifest(root, manifest_name='SHA256SUMS'):
+    require(root.is_dir() and not root.is_symlink(), 'Raíz de manifiesto inválida')
+    manifest = root / manifest_name
+    require(manifest.is_file() and not manifest.is_symlink(),
+            'Manifiesto de hashes ausente o no regular')
+    seen = set()
+    checked = 0
+    for line in manifest.read_text(encoding='ascii').splitlines():
+        match = re.fullmatch(r'([0-9a-fA-F]{64})  (.+)', line)
+        require(match is not None, 'Formato inválido en manifiesto SHA-256')
+        expected, name = match.groups()
+        parts = name.split('/')
+        require(not name.startswith('/') and '\\' not in name and
+                all(part not in ('', '.', '..') for part in parts),
+                'Ruta insegura en manifiesto SHA-256')
+        require(name not in seen, 'Entrada duplicada en manifiesto SHA-256')
+        seen.add(name)
+        target = root.joinpath(*parts)
+        current = root
+        for part in parts:
+            current = current / part
+            require(not current.is_symlink(), 'Enlace en ruta del manifiesto SHA-256')
+        require(target.is_file() and target.resolve().is_relative_to(root.resolve()),
+                'Archivo del manifiesto SHA-256 ausente o fuera de raíz')
+        require(digest(target) == expected.lower(), 'SHA-256 incorrecto: ' + name)
+        checked += 1
+    require(checked > 0, 'Manifiesto SHA-256 vacío')
+    return checked
+
+
 def extract_api(archive, destination):
     require(digest(archive) == API_HASH, 'SHA-256 incorrecto del archivo API')
     with tarfile.open(archive, 'r:gz') as bundle:
         members = bundle.getmembers()
-        names = set()
         for member in members:
-            path = Path(member.name)
-            require(not path.is_absolute() and '..' not in path.parts and
-                    member.name not in names and (member.isfile() or member.isdir()),
-                    'Entrada insegura en archivo API')
-            require(member.name.startswith(API_PATH + '/') or
-                    (member.isdir() and (API_PATH + '/').startswith(member.name.rstrip('/') + '/')),
+            path = '/'.join(_archive_parts(member))
+            require(path.startswith(API_PATH + '/') or
+                    (member.isdir() and (path == API_PATH or API_PATH.startswith(path + '/'))),
                     'Entrada fuera del paquete API')
-            names.add(member.name)
-        bundle.extractall(destination, filter='data')
-    api_root = destination / API_PATH
-    subprocess.run(['sha256sum', '--strict', '--quiet', '-c', 'SHA256SUMS'],
-                   cwd=api_root, check=True)
-    return api_root
+        staging = extract_tar_secure(bundle, destination)
+    api_root = staging / API_PATH
+    try:
+        require(api_root.is_dir() and not api_root.is_symlink(),
+                'Raíz de paquete API ausente')
+        verify_sha256_manifest(api_root)
+        return api_root
+    except BaseException:
+        shutil.rmtree(staging)
+        raise
 
 
 def api_module(root):
