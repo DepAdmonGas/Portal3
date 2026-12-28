@@ -71,9 +71,9 @@ $assert(is_file($freezePath) && hash_file('sha256', $freezePath) === '87bf3e714f
 $assert(str_contains($serviceSource, 'lifecycleAction') && str_contains($controllerSource, 'handleLifecycle'), 'P3GPC02 lifecycle uses the server-side Portal3 client');
 $assert(!str_contains($viewSource, 'fetch(') && !str_contains($viewSource, 'axios') && !str_contains($viewSource, 'api/v2/'), 'P3GPC03 browser does not call Checador API directly');
 $assert(!preg_match('/Device[-_ ]?Auth|X-Device|device[_-]credential|Id-Dispositivo/i', $m06ServiceSource . $viewSource . $m06ScriptSource), 'P3GPC04 the Portal3 SQL M06 reader/writer does not use Device Auth');
-$assert(str_contains($accessSource, 'lifecyclePositionAllows') && str_contains($accessSource, 'ENCARGADO_PUESTO_ID') && str_contains($accessSource, "'resolve' => self::ENCARGADO_PUESTO_ID"), 'P3GPC05 M06 resolution capability is limited to Encargado position on the institutional Checador scope');
+$assert(str_contains($accessSource, 'lifecyclePositionAllows') && str_contains($accessSource, 'ENCARGADO_PUESTO_ID') && str_contains($accessSource, "'resolve' => [self::ENCARGADO_PUESTO_ID]"), 'P3GPC05 M06 resolution capability is limited to Encargado position on the institutional Checador scope');
 $assert(str_contains($accessSource, 'AUTHORIZATION_MODULE_KEY') && str_contains($accessSource, "'authorize'") && str_contains($accessSource, "'reject'"), 'P3GPC06 authorization ACL is separate from resolution');
-$assert(str_contains($accessSource, "'authorize', 'reject', 'revoke' => self::DIRECCION_OPERACIONES_PUESTO_ID"), 'P3GPC07 M06 authorization, rejection and revocation capabilities are limited to Dirección position on the institutional Checador scope');
+$assert(str_contains($accessSource, "'authorize', 'reject', 'revoke' => [self::DIRECCION_OPERACIONES_PUESTO_ID]"), 'P3GPC07 M06 authorization, rejection and revocation capabilities are limited to Dirección position on the institutional Checador scope');
 $assert(substr_count($routesSource, "Route::auth(['ChecadorController', 'createIncidence'])") === 1
     && substr_count($routesSource, "Route::auth(['ChecadorController', 'createIncidenceRevision'])") === 1
     && substr_count($routesSource, "Route::auth(['ChecadorController', 'lifecycle") === 4

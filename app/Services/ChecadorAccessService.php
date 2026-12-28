@@ -1266,7 +1266,7 @@ final class ChecadorAccessService
     {
         $allowedPositions = match ($action) {
             'resolve' => [self::ENCARGADO_PUESTO_ID],
-            'authorize', 'reject', 'revoke' => [self::ENCARGADO_PUESTO_ID, self::DIRECCION_OPERACIONES_PUESTO_ID],
+            'authorize', 'reject', 'revoke' => [self::DIRECCION_OPERACIONES_PUESTO_ID],
             default => [],
         };
         return in_array($positionId, $allowedPositions, true);

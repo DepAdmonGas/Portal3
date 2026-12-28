@@ -465,9 +465,9 @@ $actionEligibilityCases = [
     [6, 'CREATE', true], [7, 'CREATE', true], [13, 'CREATE', false],
     [6, 'CORRECT', true], [7, 'REVISE', true], [13, 'CORRECT', false],
     [6, 'RESOLVE', true], [7, 'RESOLVE', false],
-    [6, 'AUTHORIZE', true], [7, 'AUTHORIZE', false], [13, 'AUTHORIZE', true],
-    [6, 'REJECT', true], [7, 'REJECT', false], [13, 'REJECT', true],
-    [6, 'REVOKE', true], [7, 'REVOKE', false], [13, 'REVOKE', true],
+    [6, 'AUTHORIZE', false], [7, 'AUTHORIZE', false], [13, 'AUTHORIZE', true],
+    [6, 'REJECT', false], [7, 'REJECT', false], [13, 'REJECT', true],
+    [6, 'REVOKE', false], [7, 'REVOKE', false], [13, 'REVOKE', true],
 ];
 $actionEligibilityPass = true;
 foreach ($actionEligibilityCases as [$position, $action, $expected]) {
@@ -476,7 +476,7 @@ foreach ($actionEligibilityCases as [$position, $action, $expected]) {
         break;
     }
 }
-$assert($eligibilityPass && $actionEligibilityPass, 'M06 eligibility matrix restricts actions to posts 6, 7, and 13; legacy RESOLVE remains Encargado-only');
+$assert($eligibilityPass && $actionEligibilityPass, 'M06 resolution remains Encargado-only; authorization, rejection, and revocation remain Dirección-only');
 
 $login(1300);
 $directionRead = ChecadorAccessService::authorizeIncidenceRead(201);
