@@ -46,11 +46,15 @@ final class ChecadorShiftTemplateSqlWriteService
         $expectedVersion = filter_var($input['expected_version'] ?? null, FILTER_VALIDATE_INT);
         $sourceKey = trim((string) ($input['source_template_key'] ?? ''));
         $sourceVersion = filter_var($input['source_template_version'] ?? null, FILTER_VALIDATE_INT);
+        $reason = is_string($input['reason'] ?? null) ? trim($input['reason']) : '';
+        $sourceMetadata = $this->normalizeSourceMetadata($input['source_metadata'] ?? null, $segments);
 
         if ($workplaceId < 1 || (int) ($actor->id ?? 0) < 1
             || !in_array($operation, ['create', 'version', 'customize'], true)
             || $name === '' || mb_strlen($name) > 128 || preg_match('/\A[A-Z][A-Z0-9_]{0,31}\z/D', $type) !== 1
             || $segments === [] || strlen($key) < 16 || strlen($key) > 128
+            || $sourceMetadata === null
+            || mb_strlen($reason, 'UTF-8') > 500
             || preg_match('/\A[A-Za-z0-9._:-]+\z/D', $key) !== 1
             || ($operation === 'version' && ($templateKey === '' || strlen($templateKey) > 64 || $expectedVersion === false || $expectedVersion < 1))
             || ($operation === 'customize' && ($sourceKey === '' || strlen($sourceKey) > 100 || $sourceVersion === false || $sourceVersion < 1))) {
@@ -60,19 +64,21 @@ final class ChecadorShiftTemplateSqlWriteService
         if (!($this->authorizeWrite)($actor, $workplaceId)) return self::failure('permission_denied', 403);
         if (ChecadorDailyReadService::demoModeEnabled()) return self::failure('demo_mode_read_only', 403);
 
-        $fingerprint = hash('sha256', json_encode([
+        $fingerprintPayload = [
             'operation' => $operation, 'workplace_id' => $workplaceId, 'actor_id' => (int) $actor->id,
             'template_key' => $templateKey, 'expected_version' => $expectedVersion === false ? null : $expectedVersion,
             'source_template_key' => $sourceKey, 'source_template_version' => $sourceVersion === false ? null : $sourceVersion,
             'name' => $name, 'type' => $type, 'segments' => $segments,
-        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+        ];
+        if ($sourceMetadata !== []) $fingerprintPayload['source_metadata'] = $sourceMetadata;
+        $fingerprint = hash('sha256', json_encode($fingerprintPayload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
         $keyHash = hash('sha256', $key);
         $connection = Capsule::connection(self::CONNECTION_NAME);
 
         try {
             $result = $connection->transaction(function () use (
                 $connection, $actor, $workplaceId, $operation, $name, $type, $segments, $templateKey,
-                $expectedVersion, $sourceKey, $sourceVersion, $keyHash, $fingerprint
+                $expectedVersion, $sourceKey, $sourceVersion, $keyHash, $fingerprint, $reason, $sourceMetadata
             ): array {
                 if (!($this->authorizeWrite)($actor, $workplaceId)) {
                     throw new DomainException('permission_denied');
@@ -136,10 +142,17 @@ final class ChecadorShiftTemplateSqlWriteService
                 $version = $operation === 'version' ? $newVersion : 1;
                 $persisted = $this->readExactWithinTransaction($connection, $templateId, $newKey, $version, $workplaceId);
                 if ($persisted === null || $persisted['segmentos'] !== $segments) throw new DomainException('readback_mismatch');
+                $systemsPolicy = ChecadorAccessService::systemsDepartmentPolicy((int) $actor->id);
                 $details = json_encode([
                     'idempotency_key_hash' => $keyHash, 'payload_fingerprint' => $fingerprint,
                     'template_id' => $templateId, 'template_key' => $newKey, 'version' => $version,
                     'scope' => 'STATION', 'segments' => $segments,
+                    'authorization_policy' => !empty($systemsPolicy['allowed'])
+                        ? $systemsPolicy['policy_source'] : 'M04_TEMPLATE_CAPABILITY',
+                    'policy_version' => !empty($systemsPolicy['allowed']) ? $systemsPolicy['policy_version'] : null,
+                    'actor_is_target_account' => false,
+                    ...($sourceMetadata !== [] ? ['source_metadata' => $sourceMetadata] : []),
+                    ...($reason !== '' ? ['reason' => $reason] : []),
                 ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
                 $connection->table('op_rh_v2_turnos_audit_log')->insert([
                     'entity_type' => 'TEMPLATE', 'entity_id' => $templateId, 'operacion' => $auditOperation,
@@ -288,6 +301,21 @@ final class ChecadorShiftTemplateSqlWriteService
         }
         if (array_column($segments, 'tipo_segmento') !== (count($segments) === 1 ? ['WORK'] : ['WORK', 'BREAK', 'WORK'])) return [];
         return $segments;
+    }
+
+    /** Optional immutable semantic provenance for Portal3-generated M04 templates. */
+    private function normalizeSourceMetadata(mixed $raw, array $segments): ?array
+    {
+        if ($raw === null) return [];
+        if (!is_array($raw) || array_diff(array_keys($raw), ['purpose', 'meal_segment_ordinal']) !== []) return null;
+        $purpose = is_string($raw['purpose'] ?? null) ? trim($raw['purpose']) : '';
+        if ($purpose !== 'REMOTE_ATTENDANCE_SCHEDULE') return null;
+        $mealOrdinal = $raw['meal_segment_ordinal'] ?? null;
+        if ($mealOrdinal !== null && filter_var($mealOrdinal, FILTER_VALIDATE_INT) !== 2) return null;
+        if ($mealOrdinal === null && count($segments) !== 1) return null;
+        if ($mealOrdinal === 2 && (count($segments) !== 3 || ($segments[1]['ordinal'] ?? 0) !== 2
+            || ($segments[1]['tipo_segmento'] ?? '') !== 'BREAK')) return null;
+        return ['purpose' => $purpose, 'meal_segment_ordinal' => $mealOrdinal === null ? null : 2];
     }
 
 

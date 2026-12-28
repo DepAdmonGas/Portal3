@@ -3,6 +3,8 @@
 namespace App\Controllers;
 
 use App\Services\MenuService;
+use App\Services\ChecadorEmployeeRemoteAttendanceService;
+use App\Services\LimitedPortalAccountAccessService;
 use App\Core\Auth;
 
 class MenuController
@@ -36,8 +38,19 @@ class MenuController
                 $modulo = null;
             }
 
-            // Obtener menú
-            $menus = MenuService::getMenuByUsuario($user->id, $modulo);
+            $userId = (int) $user->id;
+            if (LimitedPortalAccountAccessService::isLimited($userId)) {
+                $menus = [];
+                if (!empty((new ChecadorEmployeeRemoteAttendanceService())->homeCard($userId)['eligible'])) {
+                    $menus[] = self::attendanceGroup();
+                }
+            } else {
+                // Existing module ACL remains authoritative for every standard account.
+                $menus = MenuService::getMenuByUsuario($user->id, $modulo);
+                if (!empty((new ChecadorEmployeeRemoteAttendanceService())->homeCard($userId)['eligible'])) {
+                    $menus = self::appendAttendanceShortcut($menus);
+                }
+            }
 
             echo json_encode([
                 'success' => true,
@@ -54,5 +67,25 @@ class MenuController
                 'data' => []
             ]);
         }
+    }
+
+    private static function appendAttendanceShortcut(array $groups): array
+    {
+        foreach ($groups as $group) {
+            foreach (is_array($group['items'] ?? null) ? $group['items'] : [] as $item) {
+                if (($item['ruta'] ?? '') === '/mi-asistencia') return $groups;
+            }
+        }
+        $groups[] = self::attendanceGroup();
+        return $groups;
+    }
+
+    private static function attendanceGroup(): array
+    {
+        return ['nombre' => 'CHECADOR', 'icono' => 'ti ti-clock-check', 'items' => [[
+            'id' => 'checador-mi-asistencia', 'nombre' => 'Mi asistencia', 'ruta' => '/mi-asistencia',
+            'icono' => 'ti ti-clock-check', 'clave' => 'checador.mi_asistencia', 'tipo' => 'submodulo',
+            'padre' => 'Checador',
+        ]]];
     }
 }

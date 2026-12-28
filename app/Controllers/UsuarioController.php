@@ -405,25 +405,31 @@ class UsuarioController extends BaseController
         try {
             $data = $this->requestData();
             $this->validarDatosUsuario($data);
+            $username = is_string($data['usuario'] ?? null) ? trim($data['usuario']) : '';
+            if (!UserCredentialsService::isValidUsername($username)) {
+                JsonResponse::validation('Escribe un nombre de usuario válido.', ['usuario' => 'Usa de 3 a 50 letras, números, punto, guion o guion bajo.']);
+            }
 
-            $resultado = Capsule::transaction(function () use ($data): array {
-                $errores = UserCredentialsService::validate($data);
-                if ($errores) {
-                    return ['errores' => $errores];
-                }
+            $resultado = UserCredentialsService::withUsernameLock($username, function () use ($data): array {
+                return Capsule::transaction(function () use ($data): array {
+                    $errores = UserCredentialsService::validate($data);
+                    if ($errores) {
+                        return ['errores' => $errores];
+                    }
 
-                $usuario = new Usuario();
-                $this->asignarDatosUsuario($usuario, $data);
-                $usuario->usuario = trim($data['usuario']);
-                $usuario->email = trim((string) ($data['email'] ?? ''));
-                $usuario->firma = '';
-                $usuario->bitacora_app = 0;
-                $usuario->estatus = 0;
-                PasswordService::assign($usuario, $data['password']);
-                $usuario->save();
+                    $usuario = new Usuario();
+                    $this->asignarDatosUsuario($usuario, $data);
+                    $usuario->usuario = trim($data['usuario']);
+                    $usuario->email = trim((string) ($data['email'] ?? ''));
+                    $usuario->firma = '';
+                    $usuario->bitacora_app = 0;
+                    $usuario->estatus = 0;
+                    PasswordService::assign($usuario, $data['password']);
+                    $usuario->save();
 
-                return ['id' => $usuario->id];
-            }, 3);
+                    return ['id' => $usuario->id];
+                }, 3);
+            });
 
             if (isset($resultado['errores'])) {
                 $errores = $resultado['errores'];
@@ -452,24 +458,31 @@ class UsuarioController extends BaseController
                 JsonResponse::error('Usuario no válido.');
             }
             $this->validarDatosUsuario($data);
+            $username = is_string($data['usuario'] ?? null) ? trim($data['usuario']) : '';
+            if ($username !== '' && !UserCredentialsService::isValidUsername($username)) {
+                JsonResponse::validation('Escribe un nombre de usuario válido.', ['usuario' => 'Usa de 3 a 50 letras, números, punto, guion o guion bajo.']);
+            }
 
-            $resultado = Capsule::transaction(function () use ($id, $data): array {
-                $usuario = Usuario::query()->lockForUpdate()->find($id);
-                if ($usuario === null) {
-                    return ['estado' => 404];
-                }
+            $update = fn(): array => Capsule::transaction(function () use ($id, $data): array {
+                    $usuario = Usuario::query()->lockForUpdate()->find($id);
+                    if ($usuario === null) {
+                        return ['estado' => 404];
+                    }
 
-                $errores = UserCredentialsService::validate($data, $usuario);
-                if ($errores) {
-                    return ['errores' => $errores];
-                }
+                    $errores = UserCredentialsService::validate($data, $usuario);
+                    if ($errores) {
+                        return ['errores' => $errores];
+                    }
 
-                $this->asignarDatosUsuario($usuario, $data);
-                UserCredentialsService::applyUpdate($usuario, $data);
-                $usuario->save();
+                    $this->asignarDatosUsuario($usuario, $data);
+                    UserCredentialsService::applyUpdate($usuario, $data);
+                    $usuario->save();
 
-                return ['estado' => 200];
-            }, 3);
+                    return ['estado' => 200];
+                }, 3);
+            $resultado = $username !== ''
+                ? UserCredentialsService::withUsernameLock($username, $update)
+                : $update();
 
             if (isset($resultado['errores'])) {
                 $errores = $resultado['errores'];

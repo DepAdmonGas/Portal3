@@ -16,13 +16,13 @@ final class ChecadorPermissionGrantAdminService
     private const GRANT_TABLE = 'op_rh_v2_permission_grants';
     private const AUDIT_TABLE = 'op_rh_v2_m11_configuration_audit';
     private const AUDIT_COLUMN = 'permission_change_json';
-    private const SOURCE = 'PORTAL3_CHECADOR_CAPABILITY_ADMIN_V1';
+    public const SOURCE = 'PORTAL3_CHECADOR_CAPABILITY_ADMIN_V1';
     public const CONTEXT_OPERATIONAL = 'OPERATIONAL';
     public const CONTEXT_SYSTEMS = 'SYSTEMS';
     public const SYSTEMS_PERMISSION_KEY = 'configuracion-checador-capacidades';
     private const AUTH_CAPABILITIES = ChecadorV2PermissionService::TEMPORAL_CAPABILITIES;
 
-    /** @var array<string,array{label:string,description:string,positions:list<int>}> */
+    /** @var array<string,array{label:string,description:string,positions:list<int>,individual_positions?:list<int>}> */
     private const CATALOG = [
         'checador.incidencias.leer' => ['label' => 'Consultar incidencias', 'description' => 'Consultar incidencias dentro del alcance Checador autorizado.', 'positions' => [6, 7, 13]],
         'checador.incidencias.crear' => ['label' => 'Crear incidencias', 'description' => 'Registrar solicitudes de incidencia.', 'positions' => [6, 7]],
@@ -35,6 +35,29 @@ final class ChecadorPermissionGrantAdminService
             'label' => 'Configurar autorización de incidencias',
             'description' => 'Editar la política M11 de autorización de incidencias exclusivamente para Dirección.',
             'positions' => [13],
+        ],
+        ChecadorV2PermissionService::SCHEDULE_READ => [
+            'label' => 'Consultar horarios laborales',
+            'description' => 'Consultar horarios por localidad con alcance Checador vigente.',
+            'positions' => [6, 13],
+            'individual_positions' => [25],
+        ],
+        ChecadorV2PermissionService::SCHEDULE_EDIT => [
+            'label' => 'Editar horarios laborales',
+            'description' => 'Crear y actualizar horarios futuros por localidad con alcance Checador vigente.',
+            'positions' => [6, 13],
+            'individual_positions' => [25],
+        ],
+        ChecadorV2PermissionService::PORTAL_WORKER_IDENTITY_MANAGE => [
+            'label' => 'Administrar vínculo de cuenta Portal con empleado',
+            'description' => 'Vincular y revocar de forma auditable una cuenta Portal3 con un expediente laboral autorizado.',
+            'positions' => [13],
+            'individual_positions' => [25],
+        ],
+        ChecadorV2PermissionService::REMOTE_ATTENDANCE_MANAGE => [
+            'label' => 'Administrar autorizaciones de asistencia remota',
+            'description' => 'Vincular cuentas Portal3 existentes y administrar autorizaciones remotas por persona dentro del alcance Checador autorizado.',
+            'positions' => [6, 13, 25],
         ],
         'checador-v2-dispositivos.leer' => [
             'label' => 'Consultar dispositivos',
@@ -158,15 +181,20 @@ final class ChecadorPermissionGrantAdminService
         try {
             $actor = Usuario::query()->where('id', $actorId)->where('estatus', 0)->first(['id', 'id_puesto']);
             if ($actor === null) return ['ok' => false, 'positions' => [], 'users' => [], 'error' => 'permission_denied'];
-            $positionIds = array_values(array_unique(array_merge(...array_map(
-                static fn(array $definition): array => $definition['positions'],
-                array_values(self::CATALOG)
-            ))));
-            $catalogPositions = Capsule::connection('default')->table('tb_puestos')
-                ->where('estatus', 0)->whereIn('id', $positionIds)
+            $positionIds = self::catalogPositionIds('POSITION');
+            $userPositionIds = self::catalogPositionIds('USER');
+            $eligiblePositionIds = array_values(array_unique(array_merge($positionIds, $userPositionIds)));
+            $eligiblePositions = Capsule::connection('default')->table('tb_puestos')
+                ->where('estatus', 0)->whereIn('id', $eligiblePositionIds)
                 ->orderBy('tipo_puesto')->get(['id', 'tipo_puesto'])
                 ->map(static fn($row): array => ['id' => (int) $row->id, 'name' => (string) $row->tipo_puesto])
                 ->all();
+            $positionNames = [];
+            foreach ($eligiblePositions as $position) $positionNames[$position['id']] = $position['name'];
+            $catalogPositions = array_values(array_filter(
+                $eligiblePositions,
+                static fn(array $position): bool => in_array($position['id'], $positionIds, true)
+            ));
             $positions = array_map(static function (array $position) use ($actorAccess, $actor): array {
                 $isOwnPosition = $position['id'] === (int) $actor->id_puesto;
                 $canManage = !empty($actorAccess['can_write']) && !$isOwnPosition;
@@ -177,13 +205,12 @@ final class ChecadorPermissionGrantAdminService
                         : (!empty($actorAccess['can_write']) ? null : 'read_only_administrator'),
                 ];
             }, $catalogPositions);
-            $positionNames = [];
-            foreach ($catalogPositions as $position) $positionNames[$position['id']] = $position['name'];
-            $users = Usuario::query()->where('estatus', 0)->where('id', '<>', $actorId)->whereIn('id_puesto', array_keys($positionNames))
-                ->orderBy('nombre')->get(['id', 'nombre', 'id_puesto'])
+            $users = Usuario::query()->where('estatus', 0)->where('id', '<>', $actorId)->whereIn('id_puesto', $userPositionIds)
+                ->orderBy('nombre')->get(['id', 'nombre', 'usuario', 'id_puesto'])
                 ->map(static fn($row): array => [
                     'id' => (int) $row->id,
                     'name' => (string) $row->nombre,
+                    'username' => trim((string) ($row->usuario ?? '')),
                     'position_id' => (int) $row->id_puesto,
                     'position_name' => $positionNames[(int) $row->id_puesto] ?? '',
                 ])->all();
@@ -311,7 +338,7 @@ final class ChecadorPermissionGrantAdminService
             if (!$this->targetIsInScope($actorId, $principalType, $principalId, $target['position_id'])) {
                 return ['ok' => false, 'code' => 'principal_out_of_scope'];
             }
-            if (!in_array($target['position_id'], self::CATALOG[$permissionKey]['positions'], true)) {
+            if (!self::capabilityApplies($permissionKey, $principalType, $target['position_id'])) {
                 return ['ok' => false, 'code' => 'capability_not_applicable'];
             }
             if ($principalType === 'USER' && $decision === 'inherit' && $target['position_id'] < 1) {
@@ -351,6 +378,9 @@ final class ChecadorPermissionGrantAdminService
                 }
                 if (!$this->targetIsInScope($actorId, $principalType, $principalId, $target['position_id'])) {
                     throw new \DomainException('principal_out_of_scope');
+                }
+                if (!self::capabilityApplies($permissionKey, $principalType, $target['position_id'])) {
+                    throw new \DomainException('capability_not_applicable');
                 }
 
                 $db = Capsule::connection('default');
@@ -609,19 +639,19 @@ final class ChecadorPermissionGrantAdminService
                         $effectiveValidUntil = $direct->valid_until_utc ?? null;
                     }
                 }
+                $capabilityApplicable = self::capabilityApplies($key, $principalType, $target['position_id']);
                 $items[] = [
                     'key' => $key,
                     'label' => $definition['label'],
                     'description' => $definition['description'],
                     'auth_capability' => $isAuth,
-                    'auth_can_write' => !$isAuth || (
+                    'auth_can_write' => !$isAuth || ($capabilityApplicable &&
                         $canManageTarget
                         && $schema['grant_ready']
                         && $schema['audit_ready']
-                        && $schema['validity_ready']
-                    ),
+                        && $schema['validity_ready']),
                     'auth_permanent_write_ready' => !$isAuth || $schema['permanent_ready'],
-                    'applicable' => in_array($target['position_id'], $definition['positions'], true),
+                    'applicable' => $capabilityApplicable,
                     'position_state' => $positionState,
                     'individual_state' => $individualState,
                     'effective_state' => $effectiveState,
@@ -710,10 +740,40 @@ final class ChecadorPermissionGrantAdminService
     private function targetIsInScope(int $actorId, string $principalType, int $principalId, int $targetPositionId): bool
     {
         $actor = Usuario::query()->where('id', $actorId)->where('estatus', 0)->first(['id', 'id_puesto']);
-        if ($actor === null || !in_array($targetPositionId, [6, 7, 13], true)) return false;
-        if ($principalType === 'USER') return $principalId !== $actorId;
+        if ($actor === null) return false;
+        if ($principalType === 'USER') {
+            return $principalId !== $actorId
+                && in_array($targetPositionId, self::catalogPositionIds('USER'), true);
+        }
+        if ($principalType !== 'POSITION'
+            || !in_array($targetPositionId, self::catalogPositionIds('POSITION'), true)) return false;
         // A position grant also affects its administrator; prohibit indirect self-grant.
         return $principalId !== (int) $actor->id_puesto;
+    }
+
+    /** Eligible targets are split so a user-only capability never enables a role-wide grant. */
+    private static function capabilityApplies(string $permissionKey, string $principalType, int $positionId): bool
+    {
+        $definition = self::CATALOG[$permissionKey] ?? null;
+        if ($definition === null) return false;
+        $eligible = $definition['positions'] ?? [];
+        if (strtoupper($principalType) === 'USER') {
+            $eligible = array_merge($eligible, $definition['individual_positions'] ?? []);
+        }
+        return in_array($positionId, $eligible, true);
+    }
+
+    /** @return list<int> */
+    private static function catalogPositionIds(string $principalType): array
+    {
+        $ids = [];
+        foreach (self::CATALOG as $definition) {
+            $ids = array_merge($ids, $definition['positions'] ?? []);
+            if (strtoupper($principalType) === 'USER') {
+                $ids = array_merge($ids, $definition['individual_positions'] ?? []);
+            }
+        }
+        return array_values(array_unique(array_map('intval', $ids)));
     }
 
     private function lockTarget(string $principalType, int $principalId, int $targetPositionId): void

@@ -338,6 +338,10 @@ class PersonalController extends BaseController
                 JsonResponse::validation(reset($erroresUsuario), $erroresUsuario);
             }
 
+            if (!UserCredentialsService::isValidUsername($nombreUsuario)) {
+                JsonResponse::validation('Escribe un nombre de usuario válido.', ['usuario' => 'Usa de 3 a 50 letras, números, punto, guion o guion bajo.']);
+            }
+
             $validacionPassword = PasswordValidator::validate($password);
             if (!$validacionPassword['valid']) {
                 JsonResponse::validation(
@@ -355,7 +359,8 @@ class PersonalController extends BaseController
 
             $idEstacion = $this->estacionParaGuardar($data);
 
-            $duplicados = Capsule::transaction(function () use ($data, $idEstacion, $password, $nombreUsuario, $email): array {
+            $duplicados = UserCredentialsService::withUsernameLock($nombreUsuario, function () use ($data, $idEstacion, $password, $nombreUsuario, $email): array {
+                return Capsule::transaction(function () use ($data, $idEstacion, $password, $nombreUsuario, $email): array {
                 $errores = [];
                 if (Usuario::query()->whereRaw('LOWER(TRIM(usuario)) = ?', [mb_strtolower($nombreUsuario, 'UTF-8')])
                     ->lockForUpdate()->first(['id'])) {
@@ -389,7 +394,8 @@ class PersonalController extends BaseController
                     $idEstacion
                 );
                 return [];
-            }, 3);
+                }, 3);
+            });
             if ($duplicados) {
                 JsonResponse::validation(reset($duplicados), $duplicados);
             }
@@ -453,6 +459,10 @@ class PersonalController extends BaseController
             }
             $data = Request::json();
             $idUsuario = (int) ($data['id'] ?? 0);
+            $requestedUsername = is_string($data['usuario'] ?? null) ? trim($data['usuario']) : '';
+            if ($requestedUsername !== '' && !UserCredentialsService::isValidUsername($requestedUsername)) {
+                JsonResponse::validation('Escribe un nombre de usuario válido.', ['usuario' => 'Usa de 3 a 50 letras, números, punto, guion o guion bajo.']);
+            }
             $idEstacion = $this->estacionParaGuardar($data);
             $actor = Usuario::findOrFail($this->userId());
             if (!$this->puedeConsultarEstacion($actor, $this->moduleKey($data), $idEstacion)) {
@@ -467,7 +477,7 @@ class PersonalController extends BaseController
                 'fecha_ingreso' => $data['fecha_ingreso'],
             ];
 
-            $resultado = Capsule::transaction(function () use ($idUsuario, $idEstacion, $actor, $puesto, $attributes, $data): array {
+            $update = fn(): array => Capsule::transaction(function () use ($idUsuario, $idEstacion, $actor, $puesto, $attributes, $data): array {
                 $usuario = $this->personalEnEstacion($idEstacion, $actor)->activo()->lockForUpdate()->find($idUsuario);
                 if (!$usuario) {
                     return ['estado' => 404];
@@ -485,7 +495,10 @@ class PersonalController extends BaseController
                 UserCredentialsService::applyUpdate($usuario, $data);
                 $usuario->save();
                 return ['estado' => 200];
-            }, 3);
+                }, 3);
+            $resultado = $requestedUsername !== ''
+                ? UserCredentialsService::withUsernameLock($requestedUsername, $update)
+                : $update();
 
             if (isset($resultado['errores'])) {
                 $errores = $resultado['errores'];

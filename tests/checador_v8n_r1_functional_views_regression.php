@@ -104,7 +104,7 @@ $incidences = $render('workspace-incidences.php', $common + [
     'incidenceState' => 'ready', 'incidenceCanCreate' => false,
     'incidenceCanRevise' => false, 'incidenceLifecyclePermissions' => [],
 ]);
-$assert(str_contains($incidences, 'Incidencias del personal')
+$assert(str_contains($incidences, 'Listado de incidencias')
     && str_contains($incidences, 'data-m06-data-url="/departamento-operativo/recursos-humanos/checador/incidencias/data"')
     && str_contains($incidences, 'm06-incidence-history-pane')
     && !str_contains($incidences, 'm06-incidence-create-modal'),

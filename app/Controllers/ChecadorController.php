@@ -2529,14 +2529,27 @@ final class ChecadorController extends BaseController
         Breadcrumb::add('Checador', '');
 
         $access = ChecadorAccessService::authorize();
+        $remoteOnlyAccess = false;
         if (empty($access['allowed'])) {
-            self::renderAccessDenied((string) ($access['reason'] ?? 'authorization_lookup_failed'), null);
-            return;
+            $access = ChecadorAccessService::authorizeRemoteAttendance();
+            if (empty($access['allowed'])) {
+                self::renderAccessDenied((string) ($access['reason'] ?? 'authorization_lookup_failed'), null);
+                return;
+            }
+            $remoteOnlyAccess = true;
         }
 
         $workplaces = is_array($access['workplaces'] ?? null) ? $access['workplaces'] : [];
-        $workplaceId = $this->sessionWorkplaceId($access);
-        $isOperationsDirector = (int) ($access['position_id'] ?? 0) === 13;
+        if ($remoteOnlyAccess) {
+            $requestedWorkplace = self::positiveInteger(Request::get('workplace_id'));
+            $authorizedIds = array_map('intval', array_column($workplaces, 'id'));
+            $workplaceId = $requestedWorkplace !== null && in_array($requestedWorkplace, $authorizedIds, true)
+                ? $requestedWorkplace
+                : (count($authorizedIds) === 1 ? $authorizedIds[0] : null);
+        } else {
+            $workplaceId = $this->sessionWorkplaceId($access);
+        }
+        $isOperationsDirector = !$remoteOnlyAccess && (int) ($access['position_id'] ?? 0) === 13;
         if ($workplaceId === null && !$isOperationsDirector && $workplaces !== []) {
             $fallbackWorkplaceId = (int) ($workplaces[0]['id'] ?? 0);
             if ($fallbackWorkplaceId > 0
@@ -2561,9 +2574,21 @@ final class ChecadorController extends BaseController
             ? 'Departamento'
             : 'Estación';
         $requiresExplicitWorkplaceSelection = $isOperationsDirector;
-        $moduleNavigation = $requiresExplicitWorkplaceSelection && $workplaceId === null
-            ? []
-            : $this->buildModuleNavigation($workplaceId, $access);
+        if ($remoteOnlyAccess) {
+            $moduleNavigation = $workplaceId === null ? [] : [[
+                'label' => 'Asistencia remota',
+                'description' => 'Administra únicamente los vínculos y las autorizaciones remotas de personal de tu estación autorizada.',
+                'utility' => 'Personal · Vigencia · Historial',
+                'action' => 'Administrar accesos',
+                'icon' => 'ti-device-mobile-message',
+                'href' => '/departamento-operativo/recursos-humanos/checador/asistencia-remota?workplace_id=' . $workplaceId,
+                'available' => true,
+            ]];
+        } else {
+            $moduleNavigation = $requiresExplicitWorkplaceSelection && $workplaceId === null
+                ? []
+                : $this->buildModuleNavigation($workplaceId, $access);
+        }
 
         View::render(
             'departamento-operativo/2-recursos-humanos/checador/index',
@@ -2612,6 +2637,9 @@ final class ChecadorController extends BaseController
             && in_array($workplaceId, array_map('intval', array_column($access['station_workplaces'] ?? [], 'id')), true)
             && (ChecadorAccessService::authorizeTemporaryAccess($workplaceId, 'leer')['allowed'] ?? false) === true;
         $currentUser = Auth::user();
+        $remoteAttendanceManage = $currentUser instanceof \App\Models\Usuario
+            && $workplaceId !== null
+            && (ChecadorAccessService::authorizeRemoteAttendance($workplaceId)['allowed'] ?? false) === true;
 
         $periodConfigurationAccess = \App\Services\ChecadorPayrollPeriodConfigurationService::authorizeConfiguration();
         $comodinesRead = $currentUser instanceof \App\Models\Usuario
@@ -2649,6 +2677,16 @@ final class ChecadorController extends BaseController
                 'icon' => 'ti-calendar-week',
                 'href' => $base . '/asistencia-semanal',
                 'available' => true,
+            ],
+            [
+                'label' => 'Asistencia remota',
+                'description' => 'Administra el vínculo de cuenta Portal y las autorizaciones de asistencia remota para personal dentro de tu alcance.',
+                'utility' => 'Personal · Vigencia · Historial',
+                'action' => 'Administrar accesos',
+                'icon' => 'ti-device-mobile-message',
+                'href' => $base . '/asistencia-remota',
+                'available' => $remoteAttendanceManage,
+                'unavailable' => 'Disponible con autorización específica y alcance Checador vigente.',
             ],
             [
                 'label' => 'Rol de comodines',
@@ -4216,7 +4254,15 @@ final class ChecadorController extends BaseController
                 'selectedWorkplaceId' => $stationContext['id_depto'] ?? $stationContext['id_estacion'] ?? null,
                 'selectedWorkplaceName' => (string) ($stationContext['nombre'] ?? ''),
                 'moduleStationKey' => $systemsSurface ? null : ChecadorAccessService::MODULE_KEY,
-                'scripts' => $systemsSurface ? [] : [asset('js/core/module-station-selector.js')],
+                'links' => [
+                    '/assets/libs/datatables.net-bs5/css/dataTables.bootstrap5.min.css',
+                ],
+                'scripts' => array_values(array_filter([
+                    '/assets/js/vendor.min.js',
+                    '/assets/libs/datatables.net/js/jquery.dataTables.min.js',
+                    '/assets/js/departamento-operativo/2-recursos-humanos/checador.capabilities.datatable.init.js?v=20261217-1',
+                    $systemsSurface ? null : asset('js/core/module-station-selector.js'),
+                ])),
                 'capabilitiesCsrfToken' => CsrfToken::token(),
                 'capabilitiesFeedback' => $feedback,
                 'help' => false,

@@ -965,7 +965,7 @@ $lifecycleSource = $lifecycleStart !== false && $lifecycleEnd !== false
 $positionCapability = new ReflectionMethod(ChecadorAccessService::class, 'lifecyclePositionAllows');
 $positionCapability->setAccessible(true);
 $functionalAclCases = [
-    [6, 'resolve', true], [6, 'authorize', true], [6, 'reject', true], [6, 'revoke', true],
+    [6, 'resolve', true], [6, 'authorize', false], [6, 'reject', false], [6, 'revoke', false],
     [13, 'resolve', false], [13, 'authorize', true], [13, 'reject', true], [13, 'revoke', true],
     [14, 'authorize', false], [13, 'unknown', false],
 ];

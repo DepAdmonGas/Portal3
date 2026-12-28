@@ -27,6 +27,11 @@ $r->addRoute('GET', '/download', Route::auth(['DownloadController', 'download'])
 
 // ---------------- HOME ----------------
 $r->addRoute('GET', '/home', Route::auth(['HomeController', 'index']));
+$r->addRoute('GET', '/mi-asistencia', Route::auth(['ChecadorEmployeeAttendanceController', 'index']));
+$r->addRoute('POST', '/mi-asistencia/operacion', Route::auth(['ChecadorEmployeeAttendanceController', 'createOperation']));
+$r->addRoute('POST', '/mi-asistencia/desafio', Route::auth(['ChecadorEmployeeAttendanceController', 'issueChallenge']));
+$r->addRoute('POST', '/mi-asistencia/confirmar', Route::auth(['ChecadorEmployeeAttendanceController', 'confirm']));
+$r->addRoute('POST', '/mi-asistencia/resultado', Route::auth(['ChecadorEmployeeAttendanceController', 'result']));
 $r->addRoute('POST', '/home/tutorial/complete', Route::auth(['TutorialBienvenidaController', 'complete']));
 
 $r->addGroup('/novedades', function (RouteCollector $r) {
@@ -654,6 +659,23 @@ $r->addRoute('POST', '/recursos-humanos/vacaciones/eliminar', Route::auth(['Vaca
 $r->addRoute('GET', '/recursos-humanos/vacaciones/nuevo/{idLocalidad:\d+}', Route::auth(['VacacionesController', 'nuevo']));
 $r->addRoute('GET', '/recursos-humanos/vacaciones/editar/{idFormulario:\d+}', Route::auth(['VacacionesController', 'editar']));
 $r->addRoute('GET', '/recursos-humanos/checador', Route::auth(['ChecadorController', 'index']));
+$r->addRoute('GET', '/recursos-humanos/checador/asistencia-remota', Route::auth(['ChecadorRemoteAttendanceController', 'index']));
+$r->addRoute('POST', '/recursos-humanos/checador/asistencia-remota/datos', Route::auth(['ChecadorRemoteAttendanceController', 'data']));
+$r->addRoute('POST', '/recursos-humanos/checador/asistencia-remota/adscripcion/confirmar', Route::auth(['ChecadorRemoteAttendanceController', 'confirmWorkplaceAssignment']));
+$r->addRoute('POST', '/recursos-humanos/checador/asistencia-remota/empleados', Route::auth(['ChecadorRemoteAttendanceController', 'workers']));
+$r->addRoute('POST', '/recursos-humanos/checador/asistencia-remota/cuentas', Route::auth(['ChecadorRemoteAttendanceController', 'accounts']));
+$r->addRoute('POST', '/recursos-humanos/checador/asistencia-remota/vincular', Route::auth(['ChecadorRemoteAttendanceController', 'link']));
+$r->addRoute('POST', '/recursos-humanos/checador/asistencia-remota/vincular/cambiar', Route::auth(['ChecadorRemoteAttendanceController', 'changeLinkedAccount']));
+$r->addRoute('POST', '/recursos-humanos/checador/asistencia-remota/vincular/desvincular', Route::auth(['ChecadorRemoteAttendanceController', 'unlinkAccount']));
+$r->addRoute('POST', '/recursos-humanos/checador/asistencia-remota/cuenta-limitada', Route::auth(['ChecadorRemoteAttendanceController', 'createLimitedAccount']));
+$r->addRoute('POST', '/recursos-humanos/checador/asistencia-remota/autorizar', Route::auth(['ChecadorRemoteAttendanceController', 'authorize']));
+$r->addRoute('POST', '/recursos-humanos/checador/asistencia-remota/revocar', Route::auth(['ChecadorRemoteAttendanceController', 'revoke']));
+$r->addRoute('POST', '/recursos-humanos/checador/asistencia-remota/historial', Route::auth(['ChecadorRemoteAttendanceController', 'history']));
+$r->addRoute('POST', '/recursos-humanos/checador/asistencia-remota/modalidad', Route::auth(['ChecadorRemoteAttendanceController', 'sourcePolicy']));
+$r->addRoute('POST', '/recursos-humanos/checador/asistencia-remota/modalidad/guardar', Route::auth(['ChecadorRemoteAttendanceController', 'saveSourcePolicy']));
+$r->addRoute('POST', '/recursos-humanos/checador/asistencia-remota/horario', Route::auth(['ChecadorRemoteAttendanceController', 'scheduleEditor']));
+$r->addRoute('POST', '/recursos-humanos/checador/asistencia-remota/horario/guardar', Route::auth(['ChecadorRemoteAttendanceController', 'saveSchedule']));
+$r->addRoute('POST', '/recursos-humanos/checador/asistencia-remota/horario/plantilla', Route::auth(['ChecadorRemoteAttendanceController', 'saveFixedTemplate']));
 $r->addRoute('GET', '/recursos-humanos/checador/horarios-turnos', Route::auth(['ChecadorController', 'scheduleHistory']));
 $r->addRoute('POST', '/recursos-humanos/checador/horarios-turnos/plantillas', Route::auth(['ChecadorController', 'saveConfigurationScheduleTemplate']));
 $r->addRoute('GET', '/recursos-humanos/checador/rol-comodines', Route::auth(['ChecadorController', 'rolComodines']));

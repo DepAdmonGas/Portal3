@@ -100,6 +100,7 @@ $db->table('tb_puestos')->insert([
     ['id' => 6, 'tipo_puesto' => 'Encargado', 'estatus' => 0],
     ['id' => 7, 'tipo_puesto' => 'Asistente Administrativo', 'estatus' => 0],
     ['id' => 13, 'tipo_puesto' => 'Dirección de operaciones', 'estatus' => 0],
+    ['id' => 25, 'tipo_puesto' => 'Departamento Sistemas', 'estatus' => 0],
     ['id' => 99, 'tipo_puesto' => 'Sistemas', 'estatus' => 0],
 ]);
 $db->table('tb_usuarios')->insert([
@@ -108,8 +109,8 @@ $db->table('tb_usuarios')->insert([
     ['id' => 102, 'id_gas' => 101, 'id_puesto' => 13, 'nombre' => 'Denegado individualmente', 'estatus' => 0],
     ['id' => 103, 'id_gas' => 101, 'id_puesto' => 6, 'nombre' => 'Encargado local', 'estatus' => 0],
     ['id' => 105, 'id_gas' => 101, 'id_puesto' => 13, 'nombre' => 'Sin opción de capacidades', 'estatus' => 0],
-    ['id' => 106, 'id_gas' => 101, 'id_puesto' => 99, 'nombre' => 'Administrador de Sistemas', 'estatus' => 0],
-    ['id' => 107, 'id_gas' => 101, 'id_puesto' => 99, 'nombre' => 'Consulta de Sistemas', 'estatus' => 0],
+    ['id' => 106, 'id_gas' => 101, 'id_puesto' => 25, 'nombre' => 'Administrador de Sistemas', 'estatus' => 0],
+    ['id' => 107, 'id_gas' => 101, 'id_puesto' => 25, 'nombre' => 'Consulta de Sistemas', 'estatus' => 0],
     ['id' => 200, 'id_gas' => 101, 'id_puesto' => 6, 'nombre' => 'Objetivo', 'estatus' => 0],
     ['id' => 201, 'id_gas' => 101, 'id_puesto' => 6, 'nombre' => 'Objetivo dos', 'estatus' => 0],
     ['id' => 202, 'id_gas' => 101, 'id_puesto' => 13, 'nombre' => 'Objetivo Dirección', 'estatus' => 0],
@@ -140,7 +141,7 @@ $systemsModuleId = (int) $db->table('modulos')->insertGetId([
     'icono' => 'ti ti-shield-lock', 'activo' => 1,
 ]);
 $db->table('roles_modulos')->insert([
-    'modulo_id' => $systemsModuleId, 'puesto_id' => 99, 'leer' => 1, 'editar' => 1,
+    'modulo_id' => $systemsModuleId, 'puesto_id' => 25, 'leer' => 1, 'editar' => 1,
     'crear' => 0, 'eliminar' => 0, 'descargar' => 0,
 ]);
 $db->table('usuarios_modulos')->insert([
@@ -204,13 +205,70 @@ $assert(str_contains($grantServiceSource, "'recursos-humanos'")
 $loginAs(106);
 $systemsDirectory = $service->targetDirectory(106, ChecadorPermissionGrantAdminService::CONTEXT_SYSTEMS);
 $systemsTargetPanel = $service->userPanel(106, 200, ChecadorPermissionGrantAdminService::CONTEXT_SYSTEMS);
+$systemsPeerPanel = $service->userPanel(106, 107, ChecadorPermissionGrantAdminService::CONTEXT_SYSTEMS);
+$systemsOwnPositionPanel = $service->positionPanel(106, 25, ChecadorPermissionGrantAdminService::CONTEXT_SYSTEMS);
+$systemsIdentityItem = array_values(array_filter(
+    $systemsPeerPanel['items'] ?? [],
+    static fn(array $item): bool => $item['key'] === 'checador.identidad.trabajador.vincular'
+))[0] ?? null;
+$systemsOwnRemoteItem = array_values(array_filter(
+    $systemsOwnPositionPanel['items'] ?? [],
+    static fn(array $item): bool => $item['key'] === App\Services\ChecadorV2PermissionService::REMOTE_ATTENDANCE_MANAGE
+))[0] ?? null;
 $assert(!empty($systemsDirectory['ok']) && count($systemsDirectory['positions']) > 0
     && !empty($systemsTargetPanel['visible']) && !empty($systemsTargetPanel['grant_ready'])
     && empty($systemsTargetPanel['audit_ready']) && empty($systemsTargetPanel['can_write'])
+    && !empty($systemsPeerPanel['visible']) && !empty($systemsIdentityItem['applicable'])
+    && !empty($systemsOwnPositionPanel['visible']) && empty($systemsOwnPositionPanel['can_write'])
+    && !empty($systemsOwnRemoteItem['applicable']) && empty($systemsOwnRemoteItem['auth_can_write'])
+    && in_array(107, array_column($systemsDirectory['users'], 'id'), true)
+    && !in_array(106, array_column($systemsDirectory['users'], 'id'), true)
     && !$service->userPanel(106, 106, ChecadorPermissionGrantAdminService::CONTEXT_SYSTEMS)['visible']
     && (int) $db->table('op_rh_v2_permission_grants')->where('principal_type', 'USER')->where('principal_id', 106)->count() === 0,
-    'Systems can inspect eligible role/user targets; absent audit schema keeps writes closed and self-target hidden');
+    'Systems can inspect a peer position-25 user but cannot administer its own position; self-user target remains excluded and absent audit schema keeps writes closed');
 $loginAs(100);
+$identityUserTargetPanel = $service->userPanel(100, 107);
+$identityUserTargetItem = array_values(array_filter(
+    $identityUserTargetPanel['items'] ?? [],
+    static fn(array $item): bool => $item['key'] === 'checador.identidad.trabajador.vincular'
+))[0] ?? null;
+$identityPositionTargetPanel = $service->positionPanel(100, 25);
+$identityPositionItems = [];
+foreach ($identityPositionTargetPanel['items'] ?? [] as $item) $identityPositionItems[$item['key']] = $item;
+$loginAs(106);
+$systemSelfGrant = $service->update(
+    106, 'USER', 106, 'checador.identidad.trabajador.vincular', 'allow', 'Habilitar vinculación individual',
+    str_repeat('a', 64), '2026-12-17T00:00:00Z', '2027-01-01T00:00:00Z', 'temporary',
+    ChecadorPermissionGrantAdminService::CONTEXT_SYSTEMS
+);
+$loginAs(100);
+$systemRoleGrant = $service->update(
+    100, 'POSITION', 25, 'checador.identidad.trabajador.vincular', 'allow', 'Habilitar vinculación por puesto',
+    str_repeat('a', 64), '2026-12-17T00:00:00Z', '2027-01-01T00:00:00Z', 'temporary'
+);
+$loginAs(106);
+$systemRemoteRoleGrant = $service->update(
+    106, 'POSITION', 25, App\Services\ChecadorV2PermissionService::REMOTE_ATTENDANCE_MANAGE, 'allow', 'Concesión por puesto protegida',
+    str_repeat('a', 64), '2026-12-17T00:00:00Z', '2027-01-01T00:00:00Z', 'temporary',
+    ChecadorPermissionGrantAdminService::CONTEXT_SYSTEMS
+);
+$loginAs(100);
+$assert(!empty($identityUserTargetPanel['visible']) && !empty($identityUserTargetItem['applicable'])
+    && !empty($identityPositionTargetPanel['visible'])
+    && empty($identityPositionItems['checador.identidad.trabajador.vincular']['applicable'])
+    && !empty($identityPositionItems[App\Services\ChecadorV2PermissionService::REMOTE_ATTENDANCE_MANAGE]['applicable'])
+    && ($systemSelfGrant['code'] ?? '') === 'principal_out_of_scope'
+    && ($systemRoleGrant['code'] ?? '') === 'capability_not_applicable'
+    && ($systemRemoteRoleGrant['code'] ?? '') === 'principal_out_of_scope'
+    && !(bool) $db->table('op_rh_v2_permission_grants')->where('permission_key', 'checador.identidad.trabajador.vincular')->exists(),
+    'position 25 is eligible only for the remote role grant; identity remains user-only and self-position writes stay blocked');
+if (empty($identityUserTargetPanel['visible']) || empty($identityUserTargetItem['applicable'])
+    || empty($identityPositionTargetPanel['visible']) || !empty($identityPositionItems['checador.identidad.trabajador.vincular']['applicable'])
+    || ($systemSelfGrant['code'] ?? '') !== 'principal_out_of_scope'
+    || ($systemRoleGrant['code'] ?? '') !== 'capability_not_applicable'
+    || ($systemRemoteRoleGrant['code'] ?? '') !== 'principal_out_of_scope') {
+    echo 'SYSTEMS_SELF_SCOPE_DIAGNOSTIC ' . json_encode(['user_visible'=>$identityUserTargetPanel['visible']??null,'user_identity'=>$identityUserTargetItem,'position_visible'=>$identityPositionTargetPanel['visible']??null,'position_identity'=>$identityPositionItems['checador.identidad.trabajador.vincular']??null,'self_code'=>$systemSelfGrant['code']??null,'role_code'=>$systemRoleGrant['code']??null,'remote_role_code'=>$systemRemoteRoleGrant['code']??null],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR).PHP_EOL;
+}
 $userPanel = $service->userPanel(100, 200);
 $emit = array_values(array_filter($userPanel['items'], static fn(array $item): bool => $item['key'] === 'checador.admin_pin.emitir'))[0] ?? null;
 $assert($userPanel['visible'] && $emit !== null && $emit['effective_state'] === 'Denegado' && $emit['effective_source'] === 'Individual', 'individual explicit denial overrides an allowing position grant');
@@ -333,12 +391,12 @@ $readOnlyPosition13 = $service->positionPanel(101, 13);
 $readOnlyPositionIds = array_column($readOnlyDirectory['positions'], 'id');
 sort($readOnlyPositionIds);
 $assert($readOnlyDirectory['ok']
-    && $readOnlyPositionIds === [6, 7, 13]
-    && count(array_filter($readOnlyDirectory['positions'], static fn(array $position): bool => empty($position['can_manage']))) === 3
+    && $readOnlyPositionIds === [6, 7, 13, 25]
+    && count(array_filter($readOnlyDirectory['positions'], static fn(array $position): bool => empty($position['can_manage']))) === 4
     && $readOnlyPosition6['visible'] && !$readOnlyPosition6['can_write']
     && $readOnlyPosition13['visible'] && !$readOnlyPosition13['can_write']
     && $readOnlyPosition13['read_only_reason'] === 'own_position',
-    'read-only Direccion can consult both eligible positions while every administration action remains disabled');
+    'read-only Dirección can consult the eligible positions, including Sistemas, while every administration action remains disabled');
 $loginAs(102);
 $assert(!$service->actorAccess(102)['can_read'] && !$service->userPanel(102, 201)['visible'], 'explicit individual denial blocks the capability administration UI');
 $loginAs(105);
@@ -353,13 +411,17 @@ $targetDirectory = $service->targetDirectory(100);
 $position6DirectoryEntry = array_values(array_filter($targetDirectory['positions'], static fn(array $position): bool => $position['id'] === 6))[0] ?? null;
 $position7DirectoryEntry = array_values(array_filter($targetDirectory['positions'], static fn(array $position): bool => $position['id'] === 7))[0] ?? null;
 $position13DirectoryEntry = array_values(array_filter($targetDirectory['positions'], static fn(array $position): bool => $position['id'] === 13))[0] ?? null;
+$position25DirectoryEntry = array_values(array_filter($targetDirectory['positions'], static fn(array $position): bool => $position['id'] === 25))[0] ?? null;
 $assert($targetDirectory['ok'] && $position6DirectoryEntry !== null && !empty($position6DirectoryEntry['can_manage'])
     && $position7DirectoryEntry !== null && !empty($position7DirectoryEntry['can_manage'])
+    && $position25DirectoryEntry !== null && !empty($position25DirectoryEntry['can_manage'])
     && $position13DirectoryEntry !== null && empty($position13DirectoryEntry['can_manage'])
     && ($position13DirectoryEntry['read_only_reason'] ?? null) === 'own_position'
     && !in_array(100, array_column($targetDirectory['users'], 'id'), true)
     && in_array(202, array_column($targetDirectory['users'], 'id'), true)
     && in_array(204, array_column($targetDirectory['users'], 'id'), true)
+    && in_array(107, array_column($targetDirectory['users'], 'id'), true)
+    && in_array(106, array_column($targetDirectory['users'], 'id'), true)
     && !in_array(99, array_column($targetDirectory['positions'], 'id'), true), 'directory includes Asistente Administrativo while distinguishing consultable positions and excluding user self-grants');
 $assert($service->userPanel(100, 300)['visible'] === false, 'inactive target users cannot be administered');
 
@@ -443,6 +505,7 @@ $assert(str_contains($systemsControllerSource, '$authKeys = ChecadorV2Permission
 $configurationIndexSource = file_get_contents(__DIR__ . '/../app/Views/configuracion/configuracion-index.php');
 $configurationLayoutSource = file_get_contents(__DIR__ . '/../app/Views/layouts/configuracion.php');
 $sharedCapabilityView = file_get_contents(__DIR__ . '/../app/Views/departamento-operativo/2-recursos-humanos/checador/configuration-capabilities.php');
+$capabilityPanelSource = file_get_contents(__DIR__ . '/../app/Views/sistemas/partials/checador-capability-grants-panel.php');
 $assert($systemsIndexRoute[0] === FastRoute\Dispatcher::FOUND
     && $systemsPositionRoute[0] === FastRoute\Dispatcher::FOUND
     && $systemsUserRoute[0] === FastRoute\Dispatcher::FOUND
@@ -467,7 +530,7 @@ $assert(str_contains($configurationIndexSource, '/configuracion/checador/permiso
     && str_contains($source, 'rtrim($capabilityActionBase')
     && str_contains($sharedCapabilityView, 'Completo sobre las localidades configuradas del Checador')
     && str_contains($sharedCapabilityView, 'no autoriza incidencias laborales')
-    && str_contains($sharedCapabilityView, 'RESTORE_INHERITANCE'),
+    && str_contains($capabilityPanelSource, 'RESTORE_INHERITANCE'),
     'Systems entry is permission-gated, reuses the shared grant view, and labels audit decisions in Mexican Spanish');
 $assert($checadorConfigurationRoute[0] === FastRoute\Dispatcher::FOUND
     && str_contains($checadorConfigurationView, 'id="checador-capability-grants"')

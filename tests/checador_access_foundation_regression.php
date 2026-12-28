@@ -36,7 +36,9 @@ $schema->create('tb_usuarios', static function ($table): void {
     $table->integer('id_puesto')->nullable();
     $table->integer('estatus')->default(0);
 });
-$schema->create('tb_puestos', static function ($table): void { $table->integer('id')->primary(); });
+$schema->create('tb_puestos', static function ($table): void {
+    $table->integer('id')->primary(); $table->string('tipo_puesto')->nullable(); $table->integer('estatus')->default(0);
+});
 $schema->create('modulos_dpto_operativo', static function ($table): void {
     $table->increments('id');
     $table->string('clave');
@@ -100,6 +102,7 @@ $schema->create('tb_multiestacion_puesto', static function ($table): void {
 $schema->create('op_rh_v2_permission_grants', static function ($table): void {
     $table->increments('id'); $table->string('permission_key'); $table->string('principal_type');
     $table->integer('principal_id'); $table->boolean('granted'); $table->boolean('active');
+    $table->dateTime('valid_from_utc')->nullable(); $table->dateTime('valid_until_utc')->nullable();
 });
 
 $db = $capsule->getConnection();
@@ -462,9 +465,9 @@ $actionEligibilityCases = [
     [6, 'CREATE', true], [7, 'CREATE', true], [13, 'CREATE', false],
     [6, 'CORRECT', true], [7, 'REVISE', true], [13, 'CORRECT', false],
     [6, 'RESOLVE', true], [7, 'RESOLVE', false],
-    [6, 'AUTHORIZE', true], [7, 'AUTHORIZE', false], [13, 'AUTHORIZE', true],
-    [6, 'REJECT', true], [7, 'REJECT', false], [13, 'REJECT', true],
-    [6, 'REVOKE', true], [7, 'REVOKE', false], [13, 'REVOKE', true],
+    [6, 'AUTHORIZE', false], [7, 'AUTHORIZE', false], [13, 'AUTHORIZE', true],
+    [6, 'REJECT', false], [7, 'REJECT', false], [13, 'REJECT', true],
+    [6, 'REVOKE', false], [7, 'REVOKE', false], [13, 'REVOKE', true],
 ];
 $actionEligibilityPass = true;
 foreach ($actionEligibilityCases as [$position, $action, $expected]) {
@@ -473,7 +476,7 @@ foreach ($actionEligibilityCases as [$position, $action, $expected]) {
         break;
     }
 }
-$assert($eligibilityPass && $actionEligibilityPass, 'M06 eligibility matrix restricts actions to posts 6, 7, and 13; legacy RESOLVE remains Encargado-only');
+$assert($eligibilityPass && $actionEligibilityPass, 'M06 resolution remains Encargado-only; authorization, rejection, and revocation remain Dirección-only');
 
 $login(1300);
 $directionRead = ChecadorAccessService::authorizeIncidenceRead(201);
@@ -636,6 +639,141 @@ $login(1300);
 $assert((ChecadorAccessService::authorizeTemporaryAccessInheritedPrepared(201,'leer')['allowed'] ?? false) && !(ChecadorAccessService::authorizeTemporaryAccessInheritedPrepared(201,'editar')['allowed'] ?? false), 'inherited PIN Direccion reads only');
 $login(300);
 $assert(!(ChecadorAccessService::authorizeTemporaryAccessInheritedPrepared(201,'leer')['allowed'] ?? false), 'inherited PIN other roles denied');
+
+// REMOTE-04-FIX02: a position-25 Systems administrator receives only the
+// locality scope already configured for Checador, and only after an explicit
+// effective user grant. No Recursos Humanos ACL is seeded for this account.
+$db->statement("ATTACH DATABASE ':memory:' AS INFORMATION_SCHEMA");
+$db->getPdo()->sqliteCreateFunction('DATABASE', static fn(): string => 'main', 0);
+$db->statement('CREATE TABLE INFORMATION_SCHEMA.COLUMNS (
+    TABLE_SCHEMA TEXT, TABLE_NAME TEXT, COLUMN_NAME TEXT, DATA_TYPE TEXT, DATETIME_PRECISION INTEGER
+)');
+$db->table('INFORMATION_SCHEMA.COLUMNS')->insert([
+    ['TABLE_SCHEMA' => 'main', 'TABLE_NAME' => 'op_rh_v2_permission_grants', 'COLUMN_NAME' => 'valid_from_utc', 'DATA_TYPE' => 'datetime', 'DATETIME_PRECISION' => 6],
+    ['TABLE_SCHEMA' => 'main', 'TABLE_NAME' => 'op_rh_v2_permission_grants', 'COLUMN_NAME' => 'valid_until_utc', 'DATA_TYPE' => 'datetime', 'DATETIME_PRECISION' => 6],
+]);
+$schema->create('modulos', static function ($table): void {
+    $table->increments('id'); $table->string('nombre'); $table->string('clave')->unique();
+    $table->string('ruta')->nullable(); $table->string('icono')->nullable(); $table->integer('activo')->default(1);
+});
+$schema->create('roles_modulos', static function ($table): void {
+    $table->increments('id'); $table->integer('modulo_id'); $table->integer('puesto_id');
+    foreach (['leer', 'crear', 'editar', 'eliminar', 'descargar'] as $field) $table->integer($field)->default(0);
+});
+$schema->create('usuarios_modulos', static function ($table): void {
+    $table->increments('id'); $table->integer('modulo_id'); $table->integer('usuario_id');
+    foreach (['leer', 'crear', 'editar', 'eliminar', 'descargar'] as $field) $table->integer($field)->default(0);
+});
+$db->table('tb_puestos')->insert(['id' => 25, 'tipo_puesto' => 'Departamento Sistemas', 'estatus' => 0]);
+$db->table('tb_usuarios')->insert(['id' => 2500, 'id_gas' => 8, 'id_puesto' => 25, 'estatus' => 0]);
+$systemsModuleId = (int) $db->table('modulos')->insertGetId([
+    'nombre' => 'Administración de capacidades del Checador',
+    'clave' => 'configuracion-checador-capacidades',
+    'ruta' => '/configuracion/checador/permisos-capacidades',
+    'activo' => 1,
+]);
+$db->table('roles_modulos')->insert([
+    'modulo_id' => $systemsModuleId, 'puesto_id' => 25,
+    'leer' => 1, 'editar' => 1, 'crear' => 0, 'eliminar' => 0, 'descargar' => 0,
+]);
+$db->table('tb_modulos_config')->where('modulo_key', 'checador')->update([
+    'tipo' => 'stations_and_departments', 'tipo_departamento' => 'localidades',
+    'estaciones_soportadas' => '[1,101,102,104]', 'departamentos_soportados' => '[9]', 'allow_all' => 0,
+]);
+$login(2500);
+$remoteWithoutGrant = ChecadorAccessService::authorizeRemoteAttendance(1);
+$assert(!($remoteWithoutGrant['allowed'] ?? false)
+    && ($remoteWithoutGrant['reason'] ?? '') === 'remote_attendance_capability_denied',
+    'active Systems membership without an explicit remote-attendance grant remains denied');
+$db->table('op_rh_v2_permission_grants')->insert([
+    'permission_key' => ChecadorV2PermissionService::REMOTE_ATTENDANCE_MANAGE,
+    'principal_type' => 'POSITION', 'principal_id' => 25, 'granted' => 1, 'active' => 1,
+    'valid_from_utc' => '2020-01-01 00:00:00', 'valid_until_utc' => null,
+]);
+$remoteInherited = ChecadorAccessService::authorizeRemoteAttendance(1);
+$db->table('op_rh_v2_permission_grants')->insert([
+    'permission_key' => ChecadorV2PermissionService::REMOTE_ATTENDANCE_MANAGE,
+    'principal_type' => 'USER', 'principal_id' => 2500, 'granted' => 0, 'active' => 1,
+    'valid_from_utc' => '2020-01-01 00:00:00', 'valid_until_utc' => null,
+]);
+$remoteDeniedByIndividualOverride = ChecadorAccessService::authorizeRemoteAttendance(1);
+$db->table('op_rh_v2_permission_grants')->where('permission_key', ChecadorV2PermissionService::REMOTE_ATTENDANCE_MANAGE)
+    ->where('principal_type', 'USER')->where('principal_id', 2500)->delete();
+$remoteInterlomas = ChecadorAccessService::authorizeRemoteAttendance(1);
+$remoteOtherStation = ChecadorAccessService::authorizeRemoteAttendance(14);
+$remoteAllConfigured = ChecadorAccessService::authorizeRemoteAttendance();
+$assert(($remoteInterlomas['allowed'] ?? false)
+    && ($remoteInherited['allowed'] ?? false)
+    && !($remoteDeniedByIndividualOverride['allowed'] ?? false)
+    && ($remoteDeniedByIndividualOverride['reason'] ?? '') === 'remote_attendance_capability_denied'
+    && ($remoteInterlomas['reason'] ?? '') === 'authorized_systems_remote_attendance'
+    && array_column($remoteInterlomas['workplaces'] ?? [], 'id') === [1]
+    && ($remoteAllConfigured['allowed'] ?? false)
+    && in_array(1, array_column($remoteAllConfigured['workplaces'] ?? [], 'id'), true)
+    && ($remoteOtherStation['reason'] ?? '') === 'requested_station_out_of_scope',
+    'explicit position grant inherits for eligible Systems members, an individual denial still overrides it, and configured station scope is preserved');
+$db->table('op_rh_v2_permission_grants')->where('permission_key', ChecadorV2PermissionService::REMOTE_ATTENDANCE_MANAGE)
+    ->where('principal_type', 'POSITION')->where('principal_id', 25)->update(['valid_from_utc' => '2099-01-01 00:00:00']);
+$futureRemoteDenied = ChecadorAccessService::authorizeRemoteAttendance(1);
+$db->table('op_rh_v2_permission_grants')->where('permission_key', ChecadorV2PermissionService::REMOTE_ATTENDANCE_MANAGE)
+    ->where('principal_type', 'POSITION')->where('principal_id', 25)->update(['valid_from_utc' => '2020-01-01 00:00:00']);
+$assert(!($futureRemoteDenied['allowed'] ?? false),
+    'position-25 remote-attendance capability denies a grant before its UTC start');
+$remoteScheduleWithoutUserGrant = ChecadorAccessService::authorizeScheduling(1, 'leer');
+$remoteGlobalScheduleDenied = ChecadorAccessService::authorizeScheduling(null, 'leer');
+$assert(!($remoteScheduleWithoutUserGrant['allowed'] ?? false)
+    && ($remoteScheduleWithoutUserGrant['reason'] ?? '') === 'scheduling_permission_denied'
+    && !($remoteGlobalScheduleDenied['allowed'] ?? false),
+    'position-25 remote administrator cannot read schedules without an individual grant or use a global schedule scope');
+$db->table('op_rh_v2_permission_grants')->insert([
+    ['permission_key' => ChecadorV2PermissionService::SCHEDULE_READ, 'principal_type' => 'USER', 'principal_id' => 2500,
+        'granted' => 1, 'active' => 1, 'valid_from_utc' => null, 'valid_until_utc' => null],
+    ['permission_key' => ChecadorV2PermissionService::SCHEDULE_EDIT, 'principal_type' => 'USER', 'principal_id' => 2500,
+        'granted' => 1, 'active' => 1, 'valid_from_utc' => null, 'valid_until_utc' => null],
+]);
+$remoteScheduleReadGranted = ChecadorAccessService::authorizeScheduling(1, 'leer');
+$remoteScheduleEditGranted = ChecadorAccessService::authorizeScheduling(1, 'editar');
+$remoteScheduleOutsideScope = ChecadorAccessService::authorizeScheduling(14, 'leer');
+$assert(($remoteScheduleReadGranted['allowed'] ?? false)
+    && ($remoteScheduleEditGranted['allowed'] ?? false)
+    && array_column($remoteScheduleReadGranted['workplaces'] ?? [], 'id') === [1]
+    && !($remoteScheduleOutsideScope['allowed'] ?? false),
+    'explicit user schedule grants allow read and edit only inside the remote administrator locality scope');
+$assert($db->table('modulos_puestos_do')->where('id_puesto', 25)->doesntExist()
+    && $db->table('modulos_usuarios_do')->where('id_usuario', 2500)->doesntExist()
+    && $remoteInterlomas['station_workplaces'] !== []
+    && $remoteInterlomas['department_workplaces'] === [],
+    'REMOTE-04-FIX02 access is independent of general RH ACL and returns the correct station/department grouping');
+$db->table('op_rh_v2_permission_grants')->where('permission_key', ChecadorV2PermissionService::SCHEDULE_READ)
+    ->where('principal_type', 'USER')->where('principal_id', 2500)->update(['valid_from_utc' => '2099-01-01 00:00:00']);
+$futureScheduleDenied = ChecadorAccessService::authorizeScheduling(1, 'leer');
+$db->table('op_rh_v2_permission_grants')->where('permission_key', ChecadorV2PermissionService::SCHEDULE_READ)
+    ->where('principal_type', 'USER')->where('principal_id', 2500)->update(['valid_from_utc' => null, 'valid_until_utc' => '2000-01-01 00:00:00']);
+$expiredScheduleDenied = ChecadorAccessService::authorizeScheduling(1, 'leer');
+$assert(!($futureScheduleDenied['allowed'] ?? false) && !($expiredScheduleDenied['allowed'] ?? false),
+    'position-25 schedule grants respect future and expired UTC validity windows');
+$db->table('op_rh_v2_permission_grants')->where('permission_key', ChecadorV2PermissionService::SCHEDULE_READ)
+    ->where('principal_type', 'USER')->where('principal_id', 2500)->update([
+        'valid_from_utc' => null, 'valid_until_utc' => null, 'granted' => 0,
+    ]);
+$individualScheduleDenied = ChecadorAccessService::authorizeScheduling(1, 'leer');
+$db->table('op_rh_v2_permission_grants')->where('permission_key', ChecadorV2PermissionService::SCHEDULE_READ)
+    ->where('principal_type', 'USER')->where('principal_id', 2500)->update(['granted' => 1]);
+$assert(!($individualScheduleDenied['allowed'] ?? false)
+    && ($individualScheduleDenied['reason'] ?? '') === 'scheduling_permission_denied',
+    'individual schedule denial overrides the Systems position and schedule scope');
+$db->table('usuarios_modulos')->insert([
+    'modulo_id' => $systemsModuleId, 'usuario_id' => 2500,
+    'leer' => 1, 'editar' => 0, 'crear' => 0, 'eliminar' => 0, 'descargar' => 0,
+]);
+$readOnlySystems = ChecadorAccessService::authorizeRemoteAttendance(1);
+$assert(!($readOnlySystems['allowed'] ?? false),
+    'REMOTE-04-FIX02 read-only Systems ACL cannot borrow the global administration scope');
+$db->table('usuarios_modulos')->where('modulo_id', $systemsModuleId)->where('usuario_id', 2500)->delete();
+$db->table('tb_modulos_config')->where('modulo_key', 'checador')->update(['allow_all' => 1]);
+$invalidGlobalConfig = ChecadorAccessService::authorizeRemoteAttendance(1);
+$assert(!($invalidGlobalConfig['allowed'] ?? false),
+    'REMOTE-04-FIX02 invalid allow-all configuration does not authorize Systems remote management');
 
 printf("CHECADOR_ACCESS_FOUNDATION_RESULT: %d PASS / %d FAIL / 0 SKIPPED\n", $passes, $fails);
 exit($fails === 0 ? 0 : 1);

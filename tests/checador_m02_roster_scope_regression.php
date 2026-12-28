@@ -5,6 +5,7 @@ declare(strict_types=1);
 $root = dirname(__DIR__);
 $controller = (string) file_get_contents($root . '/app/Controllers/ChecadorController.php');
 $reader = (string) file_get_contents($root . '/app/Services/ChecadorRawPunchReadService.php');
+$weeklyReader = (string) file_get_contents($root . '/app/Services/ChecadorWeeklyScheduleSqlReadService.php');
 $roster = (string) file_get_contents($root . '/app/Services/ChecadorAttendanceRosterService.php');
 $access = (string) file_get_contents($root . '/app/Services/ChecadorAccessService.php');
 $route = (string) file_get_contents($root . '/routes/web.php');
@@ -53,8 +54,9 @@ $assertions = [
         && str_contains($weeklyMethod, '$physicalStationId ?? ($isDepartmentLocality ? $workplaceId : null)')
         && !str_contains($weeklyMethod, '$directLocalityId = $workplaceId;'),
     'Dirección and Encargado remain bounded by the server-side weekly read ACL before roster lookup' =>
-        str_contains($weekController, 'authorizeScheduling($workplaceId, \'leer\')')
-        && strpos($weekController, 'authorizeScheduling($workplaceId, \'leer\')') < strpos($weekController, 'workersForScheduleWeek('),
+        str_contains($weekController, '$reader->authorizeReadContext($currentUser, $workplaceId)')
+        && strpos($weekController, '$reader->authorizeReadContext($currentUser, $workplaceId)') < strpos($weekController, 'workersForScheduleWeek(')
+        && str_contains($weeklyReader, '($this->authorizeRead)($user, $workplaceId)'),
     'Autolavado department 9 is an explicit department fallback and never inherits Palo Solo locality 2' =>
         str_contains($weeklyMethod, '$isDepartmentLocality ? $workplaceId : null')
         && str_contains($weeklyMethod, '->where(\'workplace_id\', $workplaceId)')

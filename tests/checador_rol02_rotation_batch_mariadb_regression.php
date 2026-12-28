@@ -656,7 +656,23 @@ $updatedWorkers = [
 $updateRole = $habitualWrite->saveHabitualRoleBatch($actor, [
     'workplace_id' => 1, 'period_start' => '2026-12-17', 'period_end' => '2026-12-23',
     'mode' => 'update', 'workers' => $updatedWorkers, 'idempotency_key' => 'rol04-next-role-60-62-0001',
+    'reason' => 'Configuración remota aprobada para personal fixture',
 ]);
+$updateRoleAudit = Capsule::table('op_rh_v2_turnos_audit_log')->where('id_personal', 60)
+    ->where('valido_desde', '2026-12-17')->where('operacion', 'REPLACE')->orderByDesc('id')->first(['detalle_json']);
+$updateRoleAuditDetails = is_object($updateRoleAudit) ? json_decode((string) $updateRoleAudit->detalle_json, true) : null;
+$changedReasonRetry = $habitualWrite->saveHabitualRoleBatch($actor, [
+    'workplace_id' => 1, 'period_start' => '2026-12-17', 'period_end' => '2026-12-23',
+    'mode' => 'update', 'workers' => $updatedWorkers, 'idempotency_key' => 'rol04-next-role-60-62-0001',
+    'reason' => 'Motivo distinto debe entrar en la huella',
+]);
+$assert(($updateRole['ok'] ?? false) === true
+    && ($updateRole['assignments'][0]['motivo'] ?? '') === 'Configuración remota aprobada para personal fixture',
+    'habitual role batch persists the shared reason on M03 assignments');
+$assert(($updateRoleAuditDetails['snapshot']['motivo'] ?? '') === 'Configuración remota aprobada para personal fixture',
+    'habitual role batch preserves the shared reason in the M03 audit snapshot');
+$assert(($changedReasonRetry['error'] ?? '') === 'idempotency_conflict',
+    'habitual role idempotency fingerprint changes when the shared reason changes');
 $currentIdsByWorker60 = $initialIdsByWorker[60];
 foreach ($updateRole['assignments'] ?? [] as $row) {
     if ((int) ($row['id_personal'] ?? 0) === 60) $currentIdsByWorker60[(string) $row['dia_semana']] = (int) $row['id'];

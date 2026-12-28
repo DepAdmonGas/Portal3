@@ -16,6 +16,7 @@ use App\Services\PerfilFotoService;
 use App\Services\RecoveryEmailService;
 use App\Services\SessionService;
 use App\Services\TokenService;
+use App\Services\UserCredentialsService;
 use Throwable;
 
 use App\Models\Usuario;
@@ -169,11 +170,8 @@ class PerfilController extends BaseController
             $telefono = trim((string) Request::jsonInput('telefono', ''));
 
             $errores = [];
-            $longitudUsuario = function_exists('mb_strlen') ? mb_strlen($nombreUsuario, 'UTF-8') : strlen($nombreUsuario);
-            if ($nombreUsuario === '' || $longitudUsuario < 3 || $longitudUsuario > 50 || !preg_match('/^[\pL\pN._-]+$/u', $nombreUsuario)) {
+            if (!UserCredentialsService::isValidUsername($nombreUsuario)) {
                 $errores['usuario'] = 'Escribe un usuario de 3 a 50 caracteres; utiliza letras, números, punto, guion o guion bajo.';
-            } elseif (Usuario::query()->where('usuario', $nombreUsuario)->where('id', '!=', $usuarioId)->exists()) {
-                $errores['usuario'] = 'Ese nombre de usuario ya está registrado.';
             }
 
             if ($telefono !== '' && !PhoneValidator::isValid($telefono)) {
@@ -183,15 +181,22 @@ class PerfilController extends BaseController
                 JsonResponse::validation('Revisa los datos señalados.', $errores);
             }
 
-            $usuario = Usuario::query()->find($usuarioId);
-            if (!$usuario) {
-                JsonResponse::notFound('No se encontró el usuario autenticado.');
-            }
-
-            $cambioUsuario = (string) $usuario->usuario !== $nombreUsuario;
-            $usuario->usuario = $nombreUsuario;
-            $usuario->telefono = $telefono !== '' ? $telefono : null;
-            $usuario->save();
+            $updated = UserCredentialsService::withUsernameLock($nombreUsuario, function () use ($usuarioId, $nombreUsuario, $telefono): ?bool {
+                return Capsule::transaction(function () use ($usuarioId, $nombreUsuario, $telefono): ?bool {
+                    $usuario = Usuario::query()->whereKey($usuarioId)->lockForUpdate()->first();
+                    if (!$usuario) return null;
+                    $credentialErrors = UserCredentialsService::validate(['usuario' => $nombreUsuario], $usuario);
+                    if ($credentialErrors) return false;
+                    $cambioUsuario = (string) $usuario->usuario !== $nombreUsuario;
+                    $usuario->usuario = $nombreUsuario;
+                    $usuario->telefono = $telefono !== '' ? $telefono : null;
+                    $usuario->save();
+                    return $cambioUsuario;
+                });
+            });
+            if ($updated === null) JsonResponse::notFound('No se encontró el usuario autenticado.');
+            if ($updated === false) JsonResponse::validation('Ese nombre de usuario ya está registrado.', ['usuario' => 'Ese nombre de usuario ya está registrado.']);
+            $cambioUsuario = $updated;
 
             JsonResponse::success(
                 $cambioUsuario

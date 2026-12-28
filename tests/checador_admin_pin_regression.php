@@ -46,11 +46,11 @@ $assert(str_contains($pending, '/configuracion/admin-pin/12345678-1234-4234-8234
 $activeSession = $renderAdmin(['ok'=>true,'state'=>'ready','can_issue'=>false,'can_revoke'=>true,'secret_configured'=>true,'devices'=>[['device_id'=>2,'device_name'=>'Lector local','device_active'=>true,'credential_active'=>true,'biometric_grant_active'=>true,'pending_pin'=>null,'session'=>['session_id'=>'12345678-1234-4234-8234-123456789abc','state'=>'ACTIVE','expires_at_utc'=>'2026-11-25 12:05:00']]],'history'=>[]]);
 $assert(str_contains($activeSession, '/configuracion/admin-session/12345678-1234-4234-8234-123456789abc/revoke'), 'administrative session revocation uses the configuration route');
 $readOnly = $renderAdmin(['ok'=>true,'state'=>'ready','can_issue'=>false,'can_revoke'=>false,'secret_configured'=>true,'devices'=>$devices,'history'=>[]]);
-$assert(str_contains($readOnly, 'La emisión requiere permisos de edición') && !str_contains($readOnly, 'method="post"'), 'read-only profiles cannot issue or revoke administrative PINs');
+$assert(str_contains($readOnly, 'La emisión requiere permiso de edición habilitado.') && !str_contains($readOnly, 'method="post"'), 'read-only profiles cannot issue or revoke administrative PINs');
 $unavailable = $renderAdmin(['ok'=>false,'state'=>'unavailable','can_issue'=>false,'devices'=>[],'history'=>[]]);
 $assert(str_contains($unavailable, 'No fue posible consultar el estado') && str_contains($unavailable, 'El historial no está disponible'), 'SQL unavailability is distinguished from successful empty history');
 $historyEmpty = $renderAdmin(['ok'=>true,'state'=>'ready','can_issue'=>false,'can_revoke'=>false,'secret_configured'=>false,'devices'=>[],'history'=>[]]);
-$assert(str_contains($historyEmpty, 'No hay autorizaciones de configuración registradas.'), 'successful empty admin history has a neutral empty state');
+$assert(str_contains($historyEmpty, 'Sin autorizaciones registradas'), 'successful empty admin history has a neutral empty state');
 $flash = $renderAdmin(['ok'=>true,'state'=>'ready','can_issue'=>false,'can_revoke'=>false,'secret_configured'=>true,'devices'=>[],'history'=>[]], ['type'=>'success','message'=>'PIN generated','pin'=>'012345','expires_at_utc'=>'2026-11-25 12:05:00.000000','device_name'=>'Lector local']);
 $assert(str_contains($flash, '<code>012345</code>') && str_contains($flash, 'No volverá a mostrarse.'), 'one-time administrative PIN is shown only in the scoped post/redirect feedback');
 $denied = $renderAdmin(['ok'=>false,'state'=>'denied','can_issue'=>false,'devices'=>[],'history'=>[]]);

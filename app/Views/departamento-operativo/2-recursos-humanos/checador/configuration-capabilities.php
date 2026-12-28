@@ -42,25 +42,39 @@ foreach ($positions as $pos) {
     }
 }
 $userNameById = [];
+$userPositionOptions = [];
 foreach ($users as $usr) {
     $uid = (int) ($usr['id'] ?? 0);
     if ($uid > 0) {
         $userNameById[$uid] = (string) ($usr['name'] ?? '');
     }
+    $uPosName = trim((string) ($usr['position_name'] ?? ''));
+    if ($uPosName !== '') {
+        $userPositionOptions[$uPosName] = $uPosName;
+    }
 }
+ksort($userPositionOptions, SORT_NATURAL | SORT_FLAG_CASE);
+
 $permissionKeyLabels = [
+    'checador.incidencias.leer' => 'Consultar incidencias',
     'checador.incidencias.crear' => 'Crear incidencias',
     'checador.incidencias.corregir' => 'Corregir incidencias',
     'checador.incidencias.autorizar' => 'Autorizar incidencias',
     'checador.incidencias.rechazar' => 'Rechazar incidencias',
     'checador.incidencias.revocar' => 'Revocar incidencias',
+    'checador.incidencias.configurar' => 'Configurar responsabilidades',
     'checador.incidencias.configurar_responsabilidades' => 'Configurar responsabilidades',
     'checador.configuracion.asistencia.editar' => 'Editar reglas de asistencia',
     'checador.configuracion.incidencias_autorizacion.editar' => 'Editar autorización de incidencias',
     'checador.configuracion.puestos.editar' => 'Administrar puestos',
     'checador.configuracion.periodos.editar' => 'Configurar periodos laborales',
+    'checador.identidad.trabajador.vincular' => 'Administrar vínculo de cuenta Portal con empleado',
     'checador-v2-dispositivos.leer' => 'Consultar lectores',
+    'checador.dispositivos.vincular' => 'Vincular lectores',
     'checador-v2-dispositivos.vincular' => 'Vincular lectores',
+    'checador.dispositivos.biometria.administrar' => 'Administrar autorización biométrica',
+    'checador.admin_pin.emitir' => 'Emitir PIN de configuración',
+    'checador.admin_pin.revocar' => 'Revocar PIN de configuración',
     'checador-v2-pin-admin.emitir' => 'Generar PIN de configuración',
     'checador-v2-pin-admin.revocar' => 'Revocar PIN de configuración',
 ];
@@ -80,6 +94,19 @@ $formatCapabilityAction = static fn(string $action): string => match (strtoupper
     'UPDATED' => 'Actualizado',
     default => $action !== '' ? ucfirst(mb_strtolower(str_replace('_', ' ', $action), 'UTF-8')) : '—',
 };
+$actionBadgeClass = static function (string $action): string {
+    $norm = strtoupper(trim($action));
+    if (in_array($norm, ['ALLOW', 'GRANT', 'GRANTED', 'PERMIT', 'CREATED', 'SET_ALLOW'], true)) {
+        return 'bg-success text-white';
+    }
+    if (in_array($norm, ['DENY', 'DENIED', 'SET_DENY', 'REVOKE', 'REVOKED'], true)) {
+        return 'bg-danger text-white';
+    }
+    if (in_array($norm, ['INHERIT', 'INHERITED', 'SET_INHERIT', 'RESTORE_INHERITANCE', 'DELETE', 'DELETED', 'RESET'], true)) {
+        return 'bg-info text-white';
+    }
+    return 'bg-secondary text-white';
+};
 $formatPrincipal = static function (string $type, mixed $id) use ($positionNameById, $userNameById): string {
     $norm = strtoupper(trim($type));
     $numId = (int) $id;
@@ -93,170 +120,329 @@ $formatPrincipal = static function (string $type, mixed $id) use ($positionNameB
     }
     return 'Perfil registrado';
 };
+$globalHistory = is_array($directoryData['history'] ?? null) ? $directoryData['history'] : ['status' => 'unavailable', 'items' => []];
+$historyItems = is_array($globalHistory['items'] ?? null) ? $globalHistory['items'] : [];
+$isDetailView = $principalType !== null && $principalId !== null && is_array($capabilitiesPanel ?? null);
 ?>
 
-<style>
-    #checador-capabilities-page table thead th { background-color: var(--bs-tertiary-bg); color: var(--bs-body-color); }
-    html[data-bs-theme="dark"] #checador-capabilities-page .btn-light { background-color: var(--bs-tertiary-bg); border-color: var(--bs-border-color) !important; color: var(--bs-body-color) !important; }
-    html[data-bs-theme="dark"] #checador-capabilities-page .btn-light:hover { background-color: var(--bs-secondary-bg); }
-</style>
+<div id="checador-capabilities-page"
+     class="mt-3 mb-5"
+     data-portal-table-selection="false"
+     data-cap-base-url="<?= $esc($capabilityBase) ?>"
+     data-cap-view-mode="<?= $isDetailView ? 'detail' : 'directory' ?>">
 
-<div id="checador-capabilities-page" class="mt-2 mb-5" data-portal-table-selection="false">
-    <section class="card border shadow-sm mb-3" aria-label="Navegación y alcance de permisos y capacidades">
-        <div class="card-body py-3 px-3 px-lg-4 d-flex flex-wrap align-items-center justify-content-between gap-3">
-            <div>
-                <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
-                    <span class="badge rounded-pill <?= $screenCanWrite ? 'bg-primary-subtle text-primary border border-primary-subtle' : 'bg-secondary-subtle text-secondary' ?> fw-semibold">
-                        <?= $screenCanWrite ? 'Administración habilitada' : 'Solo consulta' ?>
-                    </span>
-                </div>
+    <?php if ($isDetailView): ?>
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <span class="badge rounded-pill <?= $screenCanWrite ? 'bg-primary text-white' : 'bg-secondary text-white' ?>">
+                    <?= $screenCanWrite ? 'Administración habilitada' : 'Solo consulta' ?>
+                </span>
                 <?php if ($screenReadOnlyReason === 'own_position'): ?>
-                    <p class="small text-body-secondary mb-0" role="status">Puedes consultar este puesto, pero no modificarlo porque eso podría ampliar tus propios permisos.</p>
+                    <span class="small text-body-secondary" role="status">Puedes consultar este puesto, pero no modificarlo porque podría ampliar tus propios permisos.</span>
                 <?php elseif (!$screenCanWrite): ?>
-                    <p class="small text-body-secondary mb-0" role="status">Acceso de consulta. Para modificar permisos se requiere autorización administrativa global.</p>
+                    <span class="small text-body-secondary" role="status">Acceso de consulta. Se requiere autorización administrativa global para modificar permisos.</span>
                 <?php else: ?>
-                    <p class="small text-body-secondary mb-0">Las denegaciones individuales prevalecen sobre el puesto; «Heredar del puesto» vuelve a aplicar el permiso del puesto.</p>
+                    <span class="small text-body-secondary">Las denegaciones individuales prevalecen sobre el puesto; «Heredar del puesto» vuelve a aplicar el permiso del puesto.</span>
                 <?php endif; ?>
             </div>
             <div class="d-flex flex-wrap align-items-center gap-2">
-                <?php if ($principalType !== null && $principalId !== null): ?>
-                    <a href="<?= $esc($capabilityBase) ?>" class="btn btn-sm btn-outline-primary fw-semibold">
-                        <i class="ti ti-list me-1" aria-hidden="true"></i>Ver directorio de capacidades
-                    </a>
-                <?php endif; ?>
-                <a href="<?= $esc($capabilityReturnUrl) ?>" class="btn btn-sm btn-light border text-body fw-semibold">
+                <a href="<?= $esc($capabilityBase) ?>" class="btn btn-sm bg-primary-subtle text-primary d-inline-flex align-items-center" id="cap-back-to-directory">
+                    <i class="ti ti-list me-1" aria-hidden="true"></i>Ver directorio de capacidades
+                </a>
+                <a href="<?= $esc($capabilityReturnUrl) ?>" class="btn btn-sm btn-outline-secondary d-inline-flex align-items-center">
                     <i class="ti ti-arrow-left me-1" aria-hidden="true"></i>Volver a Configuración
                 </a>
             </div>
         </div>
-    </section>
-
-    <section class="card border shadow-sm mb-3" aria-label="Contexto y alcance de permisos">
-        <div class="card-body py-3 px-3 px-lg-4">
-            <?php if ($systemsCapabilitySurface): ?>
-                <p class="mb-1">Alcance administrativo:
-                    <strong>Completo sobre las localidades configuradas del Checador</strong>
-                </p>
-                <p class="small text-body-secondary mb-0">Esta pantalla administra permisos y capacidades globales; no autoriza incidencias laborales. Cada operación valida nuevamente el permiso administrativo, el alcance completo y el destino.</p>
-            <?php else: ?>
-                <p class="mb-1">Estación seleccionada para consulta:
-                    <strong><?= $selectedWorkplaceName !== '' ? $esc($selectedWorkplaceName) : 'Sin estación seleccionada' ?></strong>
-                </p>
-                <p class="small text-body-secondary mb-0">Las concesiones de capacidades se administran globalmente. Cambiar la estación no crea ni modifica permisos; cada operación vuelve a validar el acceso y el alcance autorizado de la localidad.</p>
-            <?php endif; ?>
-        </div>
-    </section>
-
-    <?php if ($principalType !== null && $principalId !== null && is_array($capabilitiesPanel ?? null)): ?>
         <?php require dirname(__DIR__, 3) . '/sistemas/partials/checador-capability-grants-panel.php'; ?>
     <?php else: ?>
-        <?php if (($directoryData['ok'] ?? false) !== true): ?>
-            <div class="alert alert-warning" role="alert">No fue posible cargar los puestos y usuarios autorizables.</div>
-        <?php else: ?>
-            <div class="row row-cols-1 row-cols-xl-2 g-3">
-                <div class="col">
-                    <section class="card border shadow-sm h-100">
-                        <div class="card-header bg-primary text-white d-flex align-items-center gap-2">
-                            <i class="ti ti-users-group" aria-hidden="true"></i>
-                            <h2 class="h6 mb-0 text-white">Administración por puesto</h2>
-                        </div>
-                        <div class="card-body">
-                            <?php if ($positions === []): ?>
-                                <div class="border rounded-3 p-4 text-center bg-body-tertiary">
-                                    <i class="ti ti-users-minus fs-1 text-body-secondary d-block mb-2" aria-hidden="true"></i>
-                                    <p class="fw-semibold mb-1">Sin puestos aplicables</p>
-                                    <p class="small text-body-secondary mb-0">No hay puestos activos aplicables al catálogo de capacidades.</p>
-                                </div>
-                            <?php else: ?>
-                                <div class="table-responsive">
-                                    <table class="table table-sm table-striped table-bordered table-hover align-middle mb-0 w-100 portal-table" data-portal-table-selection="false">
-                                        <thead><tr><th>Puesto</th><th class="text-end">Acción</th></tr></thead>
-                                        <tbody><?php foreach ($positions as $position): ?>
-                                            <tr>
-                                                <td>
-                                                    <div class="d-flex flex-wrap align-items-center gap-2">
-                                                        <span><?= $esc($position['name'] ?? '') ?></span>
-                                                        <?php if (empty($position['can_manage'])): ?>
-                                                            <span class="badge bg-secondary-subtle text-secondary">Solo consulta</span>
-                                                        <?php endif; ?>
-                                                    </div>
-                                                    <?php if (($position['read_only_reason'] ?? null) === 'own_position'): ?>
-                                                        <span class="small text-body-secondary d-block mt-1">No puedes administrar tu propio puesto.</span>
-                                                    <?php elseif (($position['read_only_reason'] ?? null) === 'read_only_administrator'): ?>
-                                                        <span class="small text-body-secondary d-block mt-1">Tu acceso administrativo es de consulta.</span>
-                                                    <?php endif; ?>
-                                                </td>
-                                                <td class="text-end"><a class="btn btn-sm btn-outline-primary fw-semibold" href="<?= $esc($capabilityBase . '/puestos/' . (int) ($position['id'] ?? 0)) ?>">Consultar capacidades</a></td>
-                                            </tr>
-                                        <?php endforeach; ?></tbody>
-                                    </table>
-                                </div>
-                            <?php endif; ?>
-                        </div>
-                    </section>
+        <section class="card mb-4" aria-labelledby="checador-capabilities-dir-title">
+            <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    <h4 class="card-title mb-0" id="checador-capabilities-dir-title">Directorio de permisos y capacidades</h4>
+                    <span class="badge rounded-pill <?= $screenCanWrite ? 'bg-primary text-white' : 'bg-secondary text-white' ?>">
+                        <?= $screenCanWrite ? 'Administración habilitada' : 'Solo consulta' ?>
+                    </span>
                 </div>
-                <div class="col">
-                    <section class="card border shadow-sm h-100">
-                        <div class="card-header bg-primary text-white d-flex align-items-center gap-2">
-                            <i class="ti ti-user-shield" aria-hidden="true"></i>
-                            <h2 class="h6 mb-0 text-white">Administración por usuario</h2>
-                        </div>
-                        <div class="card-body">
-                            <?php if ($users === []): ?>
-                                <div class="border rounded-3 p-4 text-center bg-body-tertiary">
-                                    <i class="ti ti-user-off fs-1 text-body-secondary d-block mb-2" aria-hidden="true"></i>
-                                    <p class="fw-semibold mb-1">Sin usuarios aplicables</p>
-                                    <p class="small text-body-secondary mb-0">No hay usuarios activos en puestos aplicables al catálogo.</p>
-                                </div>
-                            <?php else: ?>
-                                <div class="table-responsive">
-                                    <table class="table table-sm table-striped table-bordered table-hover align-middle mb-0 w-100 portal-table" data-portal-table-selection="false">
-                                        <thead><tr><th>Usuario</th><th>Puesto</th><th class="text-end">Acción</th></tr></thead>
-                                        <tbody><?php foreach ($users as $user): ?>
-                                            <tr>
-                                                <td><?= $esc($user['name'] ?? '') ?></td>
-                                                <td><?= $esc($user['position_name'] ?? '') ?></td>
-                                                <td class="text-end"><a class="btn btn-sm btn-outline-primary fw-semibold" href="<?= $esc($capabilityBase . '/usuarios/' . (int) ($user['id'] ?? 0)) ?>">Consultar capacidades</a></td>
-                                            </tr>
-                                        <?php endforeach; ?></tbody>
-                                    </table>
-                                </div>
-                            <?php endif; ?>
-                        </div>
-                    </section>
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    <a href="<?= $esc($capabilityReturnUrl) ?>" class="btn btn-sm btn-outline-secondary d-inline-flex align-items-center">
+                        <i class="ti ti-arrow-left me-1" aria-hidden="true"></i>Volver a Configuración
+                    </a>
                 </div>
             </div>
-            <?php $globalHistory = is_array($directoryData['history'] ?? null) ? $directoryData['history'] : ['status' => 'unavailable', 'items' => []]; ?>
-            <?php if (($globalHistory['status'] ?? '') === 'ready'): ?>
-                <section class="card border shadow-sm mt-4">
-                    <div class="card-header bg-primary text-white d-flex align-items-center gap-2"><i class="ti ti-history" aria-hidden="true"></i><h2 class="h6 mb-0 text-white">Historial de cambios de capacidades</h2></div>
-                    <div class="card-body">
-                        <?php if (($globalHistory['items'] ?? []) === []): ?>
-                            <div class="border rounded-3 p-4 text-center bg-body-tertiary">
-                                <i class="ti ti-history-off fs-1 text-body-secondary d-block mb-2" aria-hidden="true"></i>
-                                <p class="fw-semibold mb-1">Sin cambios registrados</p>
-                                <p class="small text-body-secondary mb-0">No hay cambios registrados en el historial de capacidades.</p>
-                            </div>
-                        <?php else: ?>
-                            <div class="table-responsive"><table class="table table-sm table-striped table-bordered table-hover align-middle mb-0" data-portal-table-selection="false">
-                                <thead><tr><th>Fecha y hora</th><th>Administrador</th><th>Aplica a</th><th>Capacidad</th><th>Decisión</th><th>Motivo</th></tr></thead>
-                                <tbody><?php foreach ($globalHistory['items'] as $event): ?>
-                                    <tr>
-                                        <td class="text-nowrap"><?= $esc($formatLocalDateTime($event['created_at_utc'] ?? '')) ?></td>
-                                        <td><?= $esc($event['actor_name'] ?? 'Usuario registrado') ?></td>
-                                        <td><?= $esc($formatPrincipal((string) ($event['principal_type'] ?? ''), $event['principal_id'] ?? 0)) ?></td>
-                                        <td><?= $esc($formatPermissionKey((string) ($event['permission_key'] ?? ''))) ?></td>
-                                        <td><?= $esc($formatCapabilityAction((string) ($event['action'] ?? ''))) ?></td>
-                                        <td><?= $esc($event['reason'] ?? '') ?></td>
-                                    </tr>
-                                <?php endforeach; ?></tbody>
-                            </table></div>
-                        <?php endif; ?>
+
+            <div class="card-body">
+                <div class="small text-body-secondary mb-3">
+                    <?php if ($systemsCapabilitySurface): ?>
+                        Alcance administrativo: <strong class="text-body">Completo sobre las localidades configuradas del Checador</strong>. Las denegaciones individuales prevalecen sobre el puesto y cada operación valida nuevamente el permiso administrativo.
+                        <span class="d-block mt-1">La administración de capacidades no autoriza incidencias laborales ni amplía por sí misma el acceso general a Recursos Humanos.</span>
+                    <?php else: ?>
+                        Estación en consulta: <strong class="text-body"><?= $selectedWorkplaceName !== '' ? $esc($selectedWorkplaceName) : 'Sin estación seleccionada' ?></strong>. Las concesiones de capacidades se administran globalmente.
+                    <?php endif; ?>
+                </div>
+
+                <?php if (($directoryData['ok'] ?? false) !== true): ?>
+                    <div class="alert alert-warning mb-0" role="alert">No fue posible cargar los puestos y usuarios autorizables.</div>
+                <?php else: ?>
+                    <!-- Pestañas institucionales: Puestos | Usuarios | Historial -->
+                    <ul class="nav nav-tabs mb-3" id="checador-capabilities-tabs" role="tablist">
+                        <li class="nav-item" role="presentation">
+                            <button class="nav-link active d-inline-flex align-items-center gap-2"
+                                    id="cap-tab-btn-positions"
+                                    data-bs-toggle="tab"
+                                    data-bs-target="#cap-tab-positions"
+                                    data-cap-tab="positions"
+                                    type="button"
+                                    role="tab"
+                                    aria-controls="cap-tab-positions"
+                                    aria-selected="true">
+                                <i class="ti ti-users-group" aria-hidden="true"></i>
+                                <span>Puestos</span>
+                                <span class="badge rounded-pill bg-primary-subtle text-primary"><?= count($positions) ?></span>
+                            </button>
+                        </li>
+                        <li class="nav-item" role="presentation">
+                            <button class="nav-link d-inline-flex align-items-center gap-2"
+                                    id="cap-tab-btn-users"
+                                    data-bs-toggle="tab"
+                                    data-bs-target="#cap-tab-users"
+                                    data-cap-tab="users"
+                                    type="button"
+                                    role="tab"
+                                    aria-controls="cap-tab-users"
+                                    aria-selected="false">
+                                <i class="ti ti-user-shield" aria-hidden="true"></i>
+                                <span>Usuarios</span>
+                                <span class="badge rounded-pill bg-primary-subtle text-primary"><?= count($users) ?></span>
+                            </button>
+                        </li>
+                        <li class="nav-item" role="presentation">
+                            <button class="nav-link d-inline-flex align-items-center gap-2"
+                                    id="cap-tab-btn-history"
+                                    data-bs-toggle="tab"
+                                    data-bs-target="#cap-tab-history"
+                                    data-cap-tab="history"
+                                    type="button"
+                                    role="tab"
+                                    aria-controls="cap-tab-history"
+                                    aria-selected="false">
+                                <i class="ti ti-history" aria-hidden="true"></i>
+                                <span>Historial</span>
+                                <span class="badge rounded-pill bg-secondary-subtle text-secondary"><?= count($historyItems) ?></span>
+                            </button>
+                        </li>
+                    </ul>
+
+                    <div class="tab-content" id="checador-capabilities-tab-content">
+                        <!-- Pestaña 1: Puestos -->
+                        <div class="tab-pane fade show active" id="cap-tab-positions" role="tabpanel" aria-labelledby="cap-tab-btn-positions">
+                            <?php if ($positions === []): ?>
+                                <div class="text-center py-4 text-body-secondary">
+                                    <i class="ti ti-users-minus fs-7 d-block mb-2" aria-hidden="true"></i>
+                                    <p class="fw-semibold text-body mb-1">Sin puestos aplicables</p>
+                                    <p class="small mb-0">No hay puestos activos aplicables al catálogo de capacidades.</p>
+                                </div>
+                            <?php else: ?>
+                                <div class="datatables">
+                                    <div class="table-responsive">
+                                        <table id="cap-positions-table"
+                                               class="table table-striped table-bordered align-middle mb-0 w-100 portal-table"
+                                               data-portal-table-selection="false">
+                                            <thead>
+                                                <tr>
+                                                    <th scope="col">Puesto</th>
+                                                    <th scope="col" class="text-nowrap">Acceso</th>
+                                                    <th scope="col" class="text-center text-nowrap" style="width: 1%;">Acciones</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                            <?php foreach ($positions as $position): ?>
+                                                <?php
+                                                $posId = (int) ($position['id'] ?? 0);
+                                                $posName = (string) ($position['name'] ?? '');
+                                                $posCanManage = !empty($position['can_manage']);
+                                                $posReason = (string) ($position['read_only_reason'] ?? '');
+                                                $posHref = $capabilityBase . '/puestos/' . $posId;
+                                                ?>
+                                                <tr>
+                                                    <td>
+                                                        <div class="fw-semibold text-body"><?= $esc($posName) ?></div>
+                                                        <?php if ($posReason === 'own_position'): ?>
+                                                            <div class="small text-body-secondary">No puedes administrar tu propio puesto.</div>
+                                                        <?php elseif ($posReason === 'read_only_administrator'): ?>
+                                                            <div class="small text-body-secondary">Tu acceso administrativo es de consulta.</div>
+                                                        <?php endif; ?>
+                                                    </td>
+                                                    <td class="text-nowrap">
+                                                        <span class="badge rounded-pill <?= $posCanManage ? 'bg-success text-white' : 'bg-secondary text-white' ?>">
+                                                            <?= $posCanManage ? 'Administrable' : 'Solo consulta' ?>
+                                                        </span>
+                                                    </td>
+                                                    <td class="text-center text-nowrap">
+                                                        <div class="dropdown dropstart">
+                                                            <a class="pointer text-body" role="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Acciones para <?= $esc($posName) ?>">
+                                                                <i class="ti ti-dots-vertical fs-5" aria-hidden="true"></i>
+                                                            </a>
+                                                            <ul class="dropdown-menu">
+                                                                <li>
+                                                                    <a class="dropdown-item" href="<?= $esc($posHref) ?>" data-cap-detail-link>
+                                                                        <i class="ti ti-shield-lock me-2 text-primary" aria-hidden="true"></i>Consultar capacidades
+                                                                    </a>
+                                                                </li>
+                                                            </ul>
+                                                        </div>
+                                                    </td>
+                                                </tr>
+                                            <?php endforeach; ?>
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            <?php endif; ?>
+                        </div>
+
+                        <!-- Pestaña 2: Usuarios -->
+                        <div class="tab-pane fade" id="cap-tab-users" role="tabpanel" aria-labelledby="cap-tab-btn-users">
+                            <?php if ($users === []): ?>
+                                <div class="text-center py-4 text-body-secondary">
+                                    <i class="ti ti-user-off fs-7 d-block mb-2" aria-hidden="true"></i>
+                                    <p class="fw-semibold text-body mb-1">Sin usuarios aplicables</p>
+                                    <p class="small mb-0">No hay usuarios activos en puestos aplicables al catálogo.</p>
+                                </div>
+                            <?php else: ?>
+                                <div class="row g-2 align-items-end mb-3">
+                                    <div class="col-12 col-md-6 col-lg-5">
+                                        <label class="form-label small fw-semibold mb-1" for="cap-users-search">Buscar usuario</label>
+                                        <div class="input-group input-group-sm">
+                                            <span class="input-group-text bg-body-tertiary"><i class="ti ti-search" aria-hidden="true"></i></span>
+                                            <input type="search"
+                                                   class="form-control"
+                                                   id="cap-users-search"
+                                                   placeholder="Nombre, usuario o número de cuenta…"
+                                                   autocomplete="off">
+                                        </div>
+                                    </div>
+                                    <div class="col-12 col-sm-7 col-md-4 col-lg-4">
+                                        <label class="form-label small fw-semibold mb-1" for="cap-users-position-filter">Filtrar por puesto</label>
+                                        <select class="form-select form-select-sm" id="cap-users-position-filter">
+                                            <option value="">Todos los puestos</option>
+                                            <?php foreach ($userPositionOptions as $posOpt): ?>
+                                                <option value="<?= $esc($posOpt) ?>"><?= $esc($posOpt) ?></option>
+                                            <?php endforeach; ?>
+                                        </select>
+                                    </div>
+                                    <div class="col-12 col-sm-5 col-md-2 col-lg-auto">
+                                        <button type="button" class="btn btn-sm btn-outline-secondary d-none" id="cap-users-clear-btn">
+                                            <i class="ti ti-filter-off me-1" aria-hidden="true"></i>Limpiar
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <div class="datatables">
+                                    <div class="table-responsive">
+                                        <table id="cap-users-table"
+                                               class="table table-striped table-bordered align-middle mb-0 w-100 portal-table"
+                                               data-portal-table-selection="false">
+                                            <thead>
+                                                <tr>
+                                                    <th scope="col">Usuario</th>
+                                                    <th scope="col">Puesto</th>
+                                                    <th scope="col" class="text-center text-nowrap" style="width: 1%;">Acciones</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                            <?php foreach ($users as $user): ?>
+                                                <?php
+                                                $uId = (int) ($user['id'] ?? 0);
+                                                $uName = trim((string) ($user['name'] ?? ''));
+                                                $uUsername = trim((string) ($user['username'] ?? ''));
+                                                $uPos = trim((string) ($user['position_name'] ?? ''));
+                                                $uHref = $capabilityBase . '/usuarios/' . $uId;
+                                                $uMeta = $uUsername !== '' ? '@' . $uUsername . ' · Cuenta #' . $uId : 'Cuenta #' . $uId;
+                                                $uSearchText = trim($uName . ' ' . $uUsername . ' #' . $uId . ' ' . $uId);
+                                                ?>
+                                                <tr data-user-search="<?= $esc($uSearchText) ?>" data-user-position="<?= $esc($uPos) ?>">
+                                                    <td>
+                                                        <div class="fw-semibold text-body"><?= $esc($uName !== '' ? $uName : 'Usuario registrado') ?></div>
+                                                        <div class="small text-body-secondary"><?= $esc($uMeta) ?></div>
+                                                    </td>
+                                                    <td class="text-nowrap"><?= $esc($uPos !== '' ? $uPos : '—') ?></td>
+                                                    <td class="text-center text-nowrap">
+                                                        <div class="dropdown dropstart">
+                                                            <a class="pointer text-body" role="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Acciones para <?= $esc($uName !== '' ? $uName : ('Cuenta #' . $uId)) ?>">
+                                                                <i class="ti ti-dots-vertical fs-5" aria-hidden="true"></i>
+                                                            </a>
+                                                            <ul class="dropdown-menu">
+                                                                <li>
+                                                                    <a class="dropdown-item" href="<?= $esc($uHref) ?>" data-cap-detail-link>
+                                                                        <i class="ti ti-shield-lock me-2 text-primary" aria-hidden="true"></i>Consultar capacidades
+                                                                    </a>
+                                                                </li>
+                                                            </ul>
+                                                        </div>
+                                                    </td>
+                                                </tr>
+                                            <?php endforeach; ?>
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            <?php endif; ?>
+                        </div>
+
+                        <!-- Pestaña 3: Historial -->
+                        <div class="tab-pane fade" id="cap-tab-history" role="tabpanel" aria-labelledby="cap-tab-btn-history">
+                            <?php if (($globalHistory['status'] ?? '') === 'unavailable'): ?>
+                                <div class="alert alert-warning mb-0" role="status">El historial de cambios no está disponible.</div>
+                            <?php elseif ($historyItems === []): ?>
+                                <div class="text-center py-4 text-body-secondary">
+                                    <i class="ti ti-history-off fs-7 d-block mb-2" aria-hidden="true"></i>
+                                    <p class="fw-semibold text-body mb-1">Sin cambios registrados</p>
+                                    <p class="small mb-0">No hay cambios registrados en el historial de capacidades.</p>
+                                </div>
+                            <?php else: ?>
+                                <div class="datatables">
+                                    <div class="table-responsive">
+                                        <table id="cap-history-table"
+                                               class="table table-striped table-bordered align-middle mb-0 w-100 portal-table"
+                                               data-portal-table-selection="false">
+                                            <thead>
+                                                <tr>
+                                                    <th scope="col" class="text-nowrap">Fecha y hora</th>
+                                                    <th scope="col">Administrador</th>
+                                                    <th scope="col">Aplica a</th>
+                                                    <th scope="col">Capacidad</th>
+                                                    <th scope="col" class="text-nowrap">Decisión</th>
+                                                    <th scope="col">Motivo</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                            <?php foreach ($historyItems as $event): ?>
+                                                <?php $rawAction = (string) ($event['action'] ?? ''); ?>
+                                                <tr>
+                                                    <td class="text-nowrap" data-order="<?= $esc((string) ($event['created_at_utc'] ?? '')) ?>">
+                                                        <?= $esc($formatLocalDateTime($event['created_at_utc'] ?? '')) ?>
+                                                    </td>
+                                                    <td><?= $esc($event['actor_name'] ?? 'Usuario registrado') ?></td>
+                                                    <td><?= $esc($formatPrincipal((string) ($event['principal_type'] ?? ''), $event['principal_id'] ?? 0)) ?></td>
+                                                    <td><?= $esc($formatPermissionKey((string) ($event['permission_key'] ?? ''))) ?></td>
+                                                    <td class="text-nowrap">
+                                                        <span class="badge rounded-pill <?= $esc($actionBadgeClass($rawAction)) ?>">
+                                                            <?= $esc($formatCapabilityAction($rawAction)) ?>
+                                                        </span>
+                                                    </td>
+                                                    <td><?= $esc($event['reason'] ?? '') ?></td>
+                                                </tr>
+                                            <?php endforeach; ?>
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            <?php endif; ?>
+                        </div>
                     </div>
-                </section>
-            <?php elseif (($globalHistory['status'] ?? '') === 'unavailable'): ?>
-                <div class="alert alert-warning mt-4" role="status">El historial de cambios no está disponible.</div>
-            <?php endif; ?>
-        <?php endif; ?>
+                <?php endif; ?>
+            </div>
+        </section>
     <?php endif; ?>
 </div>

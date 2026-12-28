@@ -48,6 +48,7 @@ class Usuario extends Model
         'two_factor_backup_codes',
         'two_factor_last_step',
         'bitacora_app',
+        'portal_access_profile',
     ];
 
     // Campos que NO pueden ser asignados masivamente
