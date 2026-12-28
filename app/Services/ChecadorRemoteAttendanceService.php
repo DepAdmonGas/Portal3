@@ -256,8 +256,8 @@ final class ChecadorRemoteAttendanceService
 
             $data = [];
             $systemsActor = ChecadorAccessService::isActiveSystemsDepartmentMember($actorId);
-            $scheduleReadDecision = ChecadorAccessService::authorizeScheduling($workplaceId, 'leer');
-            $scheduleEditDecision = ChecadorAccessService::authorizeScheduling($workplaceId, 'editar');
+            $scheduleReadDecision = ChecadorAccessService::authorizeRemoteScheduling($workplaceId, 'leer');
+            $scheduleEditDecision = ChecadorAccessService::authorizeRemoteScheduling($workplaceId, 'editar');
             foreach ($page as $worker) {
                 $workerId = (int) $worker['worker_id'];
                 $identity = $identityByWorker[$workerId] ?? null;
@@ -866,7 +866,7 @@ final class ChecadorRemoteAttendanceService
         $context = $this->authorizationContext($actorId, $workplaceId);
         if ($context === null) return self::failure('permission_denied');
         if (!$this->schemaReady()) return self::failure('authorization_schema_unavailable');
-        if (empty(ChecadorAccessService::authorizeScheduling($workplaceId, 'leer')['allowed'])) {
+        if (empty(ChecadorAccessService::authorizeRemoteScheduling($workplaceId, 'leer')['allowed'])) {
             return self::failure('schedule_read_permission_denied');
         }
         $configuration = $this->workerConfigurationContext($actorId, $workerId, $workplaceId);
@@ -949,7 +949,7 @@ final class ChecadorRemoteAttendanceService
                     : ((string) ($cell['status'] ?? '') === 'rest' ? 'REST' : '');
             }
             $templateById = $this->attachRemoteScheduleMetadata($templateById, $workplaceId);
-            $scheduleEditDecision = ChecadorAccessService::authorizeScheduling($workplaceId, 'editar');
+            $scheduleEditDecision = ChecadorAccessService::authorizeRemoteScheduling($workplaceId, 'editar');
             return ['ok' => true, 'code' => 'ok', 'editor' => [
                 'workplace_id' => $workplaceId, 'worker_id' => $workerId,
                 'worker_name' => trim((string) $person->nombre_completo) ?: 'Nombre no disponible',
@@ -1246,7 +1246,11 @@ final class ChecadorRemoteAttendanceService
                     $schedule[$weekday] = (string) $profileTemplateIds[$profileKey];
                 }
 
-                $writer = new ChecadorWeeklyScheduleSqlWriteService($writeGuard);
+                $writer = new ChecadorWeeklyScheduleSqlWriteService(
+                    $writeGuard,
+                    auditAuthorization: static fn(int $locality): array =>
+                        ChecadorAccessService::authorizeRemoteScheduling($locality, 'editar')
+                );
                 $saved = $writer->saveHabitualRoleBatch($writerActor, [
                     'workplace_id' => $workplaceId,
                     'period_start' => $effectiveStart,
@@ -1783,10 +1787,10 @@ final class ChecadorRemoteAttendanceService
                     $authorizationCapabilityByWorkplace[$localityId] = !empty($workplaceContext['decision']['allowed'])
                         && !empty($workplaceContext['decision']['validity_supported']);
                     $scheduleReadCapabilityByWorkplace[$localityId] = !empty(
-                        ChecadorAccessService::authorizeScheduling($localityId, 'leer')['allowed']
+                        ChecadorAccessService::authorizeRemoteScheduling($localityId, 'leer')['allowed']
                     );
                     $scheduleEditCapabilityByWorkplace[$localityId] = !empty(
-                        ChecadorAccessService::authorizeScheduling($localityId, 'editar')['allowed']
+                        ChecadorAccessService::authorizeRemoteScheduling($localityId, 'editar')['allowed']
                     );
                 }
             }

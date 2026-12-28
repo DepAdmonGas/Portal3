@@ -20,7 +20,6 @@ final class ChecadorPermissionGrantAdminService
     public const CONTEXT_OPERATIONAL = 'OPERATIONAL';
     public const CONTEXT_SYSTEMS = 'SYSTEMS';
     public const SYSTEMS_PERMISSION_KEY = 'configuracion-checador-capacidades';
-    private const AUTH_CAPABILITIES = ChecadorV2PermissionService::TEMPORAL_CAPABILITIES;
 
     /** @var array<string,array{label:string,description:string,positions:list<int>,individual_positions?:list<int>}> */
     private const CATALOG = [
@@ -36,6 +35,12 @@ final class ChecadorPermissionGrantAdminService
             'description' => 'Editar la política M11 de autorización de incidencias exclusivamente para Dirección.',
             'positions' => [13],
         ],
+        ChecadorV2PermissionService::ATTENDANCE_POLICY_READ => [
+            'label' => 'Consultar reglas de asistencia',
+            'description' => 'Consultar la política laboral vigente de una localidad autorizada; no concede facultad para crear versiones.',
+            'positions' => [6, 13],
+            'individual_positions' => [25],
+        ],
         ChecadorV2PermissionService::SCHEDULE_READ => [
             'label' => 'Consultar horarios laborales',
             'description' => 'Consultar horarios por localidad con alcance Checador vigente.',
@@ -45,6 +50,24 @@ final class ChecadorPermissionGrantAdminService
         ChecadorV2PermissionService::SCHEDULE_EDIT => [
             'label' => 'Editar horarios laborales',
             'description' => 'Crear y actualizar horarios futuros por localidad con alcance Checador vigente.',
+            'positions' => [6, 13],
+            'individual_positions' => [25],
+        ],
+        ChecadorV2PermissionService::TEMPLATE_ADMIN => [
+            'label' => 'Administrar plantillas de turno de estación',
+            'description' => 'Crear versiones y personalizar plantillas solo para estaciones autorizadas; no autoriza programación, reglas laborales ni cambios a plantillas globales.',
+            'positions' => [],
+            'individual_positions' => [25],
+        ],
+        ChecadorV2PermissionService::READER_PROFILE_READ => [
+            'label' => 'Consultar perfil técnico del lector',
+            'description' => 'Consultar la configuración no secreta del lector en una estación autorizada.',
+            'positions' => [6, 13],
+            'individual_positions' => [25],
+        ],
+        ChecadorV2PermissionService::READER_PROFILE_EDIT => [
+            'label' => 'Editar perfil técnico del lector',
+            'description' => 'Actualizar el perfil de conexión del lector en una estación autorizada; los secretos permanecen de escritura única y no se exponen.',
             'positions' => [6, 13],
             'individual_positions' => [25],
         ],
@@ -59,20 +82,28 @@ final class ChecadorPermissionGrantAdminService
             'description' => 'Vincular cuentas Portal3 existentes y administrar autorizaciones remotas por persona dentro del alcance Checador autorizado.',
             'positions' => [6, 13, 25],
         ],
+        ChecadorV2PermissionService::SYSTEMS_ADMIN_READ => [
+            'label' => 'Consultar Checador multiestación (Sistemas)',
+            'description' => 'Consultar Asistencia del día en estaciones activas con alcance Checador y multiestación explícitamente autorizados.',
+            'positions' => [25],
+        ],
         'checador-v2-dispositivos.leer' => [
             'label' => 'Consultar dispositivos',
             'description' => 'Consultar el estado de dispositivos dentro del alcance Checador autorizado.',
             'positions' => [6, 13],
+            'individual_positions' => [25],
         ],
         'checador.dispositivos.vincular' => [
             'label' => 'Vincular dispositivos',
             'description' => 'Generar, renovar o revocar la vinculación dentro de la estación autorizada.',
             'positions' => [6],
+            'individual_positions' => [25],
         ],
         'checador.dispositivos.biometria.administrar' => [
             'label' => 'Administrar autorización biométrica del dispositivo',
-            'description' => 'Administrar el grant biométrico del dispositivo; no autoriza por sí mismo escrituras de huellas.',
+            'description' => 'Administrar el grant biométrico del dispositivo; requiere además vinculación de dispositivo y no autoriza escrituras de huellas de personal.',
             'positions' => [6],
+            'individual_positions' => [25],
         ],
         'checador.admin_pin.emitir' => [
             'label' => 'Emitir PIN de configuración',
@@ -310,19 +341,14 @@ final class ChecadorPermissionGrantAdminService
         $decision = strtolower(trim($decision));
         $reason = trim($reason);
 
-        $isAuth = in_array($permissionKey, self::AUTH_CAPABILITIES, true);
-        $requiresNewWindow = $isAuth && in_array($decision, ['allow', 'deny'], true);
         $validityMode = $validityMode === null
             ? ($validUntilUtc !== null ? 'temporary' : null)
             : strtolower(trim($validityMode));
-        $validity = $requiresNewWindow ? self::parseValidity($validFromUtc, $validUntilUtc, $validityMode) : null;
-        if ($requiresNewWindow && $validity === null) return ['ok' => false, 'code' => 'invalid_validity'];
 
         if (!in_array($principalType, ['POSITION', 'USER'], true)
             || $principalId < 1
             || !isset(self::CATALOG[$permissionKey])
             || !in_array($decision, ['allow', 'deny', 'inherit', 'revoke'], true)
-            || ($decision === 'revoke' && !$isAuth)
             || ($principalType === 'POSITION' && $decision === 'inherit')
             || preg_match('/\A[a-f0-9]{64}\z/i', $expectedState) !== 1
             || mb_strlen($reason, 'UTF-8') < 5
@@ -344,6 +370,11 @@ final class ChecadorPermissionGrantAdminService
             if ($principalType === 'USER' && $decision === 'inherit' && $target['position_id'] < 1) {
                 return ['ok' => false, 'code' => 'principal_unavailable'];
             }
+            $isAuth = in_array($permissionKey, ChecadorV2PermissionService::temporalCapabilitiesForPosition($target['position_id']), true);
+            if ($decision === 'revoke' && !$isAuth) return ['ok' => false, 'code' => 'invalid_input'];
+            $requiresNewWindow = $isAuth && in_array($decision, ['allow', 'deny'], true);
+            $validity = $requiresNewWindow ? self::parseValidity($validFromUtc, $validUntilUtc, $validityMode) : null;
+            if ($requiresNewWindow && $validity === null) return ['ok' => false, 'code' => 'invalid_validity'];
 
             $schema = $this->schemaStatus();
             if (!$schema['grant_ready']) return ['ok' => false, 'code' => 'grant_schema_unavailable'];
@@ -586,12 +617,13 @@ final class ChecadorPermissionGrantAdminService
                 : collect();
 
             $evaluatedAtUtc = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
+            $temporalCapabilities = ChecadorV2PermissionService::temporalCapabilitiesForPosition($target['position_id']);
             $items = [];
             foreach (self::CATALOG as $key => $definition) {
                 $direct = $rows->get($key);
                 $post = $positionRows->get($key);
                 $effective = $principalType === 'USER' ? ($direct ?? $post) : $direct;
-                $isAuth = in_array($key, self::AUTH_CAPABILITIES, true);
+                $isAuth = in_array($key, $temporalCapabilities, true);
                 $positionGrant = $principalType === 'USER' ? $post : $direct;
                 $individualGrant = $principalType === 'USER' ? $direct : null;
                 $positionState = $isAuth
@@ -798,12 +830,13 @@ final class ChecadorPermissionGrantAdminService
         $actor = $actorQuery->first(['id', 'id_puesto']);
         $positionId = (int) ($actor->id_puesto ?? 0);
         if ($actor === null || $positionId < 1) throw new \DomainException('administrator_permission_denied');
+        $temporalCapabilities = ChecadorV2PermissionService::temporalCapabilitiesForPosition($positionId);
 
         if ($evaluationTimes === null) {
             $now = new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
             $evaluationTimes = [$now->format('Y-m-d H:i:s.u') => $now];
             $rows = Capsule::connection('default')->table(self::GRANT_TABLE)
-                ->whereIn('permission_key', self::AUTH_CAPABILITIES)
+                ->whereIn('permission_key', $temporalCapabilities)
                 ->where(static function ($query) use ($actorId, $positionId): void {
                     $query->where(static fn($userQuery) => $userQuery->where('principal_type', 'USER')->where('principal_id', $actorId))
                         ->orWhere(static fn($positionQuery) => $positionQuery->where('principal_type', 'POSITION')->where('principal_id', $positionId));
@@ -824,7 +857,7 @@ final class ChecadorPermissionGrantAdminService
         }
 
         $state = [];
-        foreach (self::AUTH_CAPABILITIES as $permission) {
+        foreach ($temporalCapabilities as $permission) {
             foreach ($evaluationTimes as $timestamp => $at) {
                 $decision = ChecadorV2PermissionService::resolveEffectiveGrantAt($actorId, $positionId, $permission, $at);
                 if (empty($decision['validity_supported'])) {

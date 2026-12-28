@@ -1,0 +1,177 @@
+<?php
+
+declare(strict_types=1);
+
+require_once __DIR__ . '/../vendor/autoload.php';
+
+use App\Services\ChecadorAccessService;
+use App\Services\ChecadorDeviceLinkSqlService;
+use App\Services\ChecadorPermissionGrantAdminService;
+use App\Services\ChecadorShiftTemplateSqlWriteService;
+use App\Services\ChecadorV2PermissionService;
+
+$passes = 0;
+$fails = 0;
+$assert = static function (bool $condition, string $label) use (&$passes, &$fails): void {
+    if ($condition) {
+        echo "PASS {$label}\n";
+        $passes++;
+        return;
+    }
+    echo "FAIL {$label}\n";
+    $fails++;
+};
+
+$root = dirname(__DIR__);
+$read = static fn(string $path): string => (string) file_get_contents($root . '/' . $path);
+$accessSource = $read('app/Services/ChecadorAccessService.php');
+$permissionSource = $read('app/Services/ChecadorV2PermissionService.php');
+$grantSource = $read('app/Services/ChecadorPermissionGrantAdminService.php');
+$deviceSource = $read('app/Services/ChecadorDeviceLinkSqlService.php');
+$templateWriterSource = $read('app/Services/ChecadorShiftTemplateSqlWriteService.php');
+$configReadSource = $read('app/Services/ChecadorConfigurationReadService.php');
+$configWriteSource = $read('app/Services/ChecadorConfigurationWriteService.php');
+$controllerSource = $read('app/Controllers/ChecadorController.php');
+$configViewSource = $read('app/Views/departamento-operativo/2-recursos-humanos/checador/configuration.php');
+
+$permissionReflection = new ReflectionClass(ChecadorV2PermissionService::class);
+$grantCatalogConstant = (new ReflectionClass(ChecadorPermissionGrantAdminService::class))->getReflectionConstant('CATALOG');
+$grantCatalog = $grantCatalogConstant === false ? [] : $grantCatalogConstant->getValue();
+$systemTechnicalKeys = [
+    ChecadorV2PermissionService::SCHEDULE_READ,
+    ChecadorV2PermissionService::SCHEDULE_EDIT,
+    ChecadorV2PermissionService::TEMPLATE_ADMIN,
+    ChecadorV2PermissionService::ATTENDANCE_POLICY_READ,
+    ChecadorV2PermissionService::READER_PROFILE_READ,
+    ChecadorV2PermissionService::READER_PROFILE_EDIT,
+    ChecadorV2PermissionService::DEVICE_READ,
+    ChecadorV2PermissionService::DEVICE_LINK,
+    ChecadorV2PermissionService::DEVICE_BIOMETRIC_ADMIN,
+];
+$allPermissionKeys = $permissionReflection->getConstant('PERMISSIONS');
+$temporalKeys = $permissionReflection->getConstant('TEMPORAL_CAPABILITIES');
+$assert(is_array($allPermissionKeys) && is_array($temporalKeys)
+    && count(array_diff($systemTechnicalKeys, $allPermissionKeys)) === 0
+    && count(array_diff($systemTechnicalKeys, $temporalKeys)) === 0,
+    'existing technical capabilities are registered, supported and resolved against UTC validity');
+
+$userOnlySystemCapabilities = [
+    ChecadorV2PermissionService::TEMPLATE_ADMIN,
+    ChecadorV2PermissionService::ATTENDANCE_POLICY_READ,
+    ChecadorV2PermissionService::READER_PROFILE_READ,
+    ChecadorV2PermissionService::READER_PROFILE_EDIT,
+    ChecadorV2PermissionService::DEVICE_READ,
+    ChecadorV2PermissionService::DEVICE_LINK,
+    ChecadorV2PermissionService::DEVICE_BIOMETRIC_ADMIN,
+];
+$catalogAllowsOnlyIndividualSystems = true;
+foreach ($userOnlySystemCapabilities as $key) {
+    $definition = $grantCatalog[$key] ?? null;
+    if (!is_array($definition) || !in_array(25, $definition['individual_positions'] ?? [], true)
+        || in_array(25, $definition['positions'] ?? [], true)) {
+        $catalogAllowsOnlyIndividualSystems = false;
+    }
+}
+$assert($catalogAllowsOnlyIndividualSystems,
+    'technical grants for Systems are individually assignable and cannot become role-wide grants');
+
+$technicalMethodStart = strpos($accessSource, 'public static function authorizeSystemsTechnicalCapability');
+$technicalMethodEnd = strpos($accessSource, 'public static function authorizeAdministrativeConsultation', $technicalMethodStart ?: 0);
+$technicalMethod = is_int($technicalMethodStart) && is_int($technicalMethodEnd)
+    ? substr($accessSource, $technicalMethodStart, $technicalMethodEnd - $technicalMethodStart)
+    : '';
+$assert(str_contains($technicalMethod, 'SYSTEMS_TECHNICAL_CAPABILITIES')
+    && str_contains($technicalMethod, 'authorizeSystemsAdministrativeRead($requestedLocalityId)')
+    && str_contains($technicalMethod, 'resolveEffectiveGrantAt(')
+    && str_contains($technicalMethod, "!== 'USER'")
+    && str_contains($technicalMethod, 'validity_supported')
+    && str_contains($technicalMethod, "trim((string) \$grant['valid_from_utc']) === ''"),
+    'each Systems operation requires active Systems entry, a valid individual grant and the selected station scope');
+
+$assert(!in_array(ChecadorV2PermissionService::ATTENDANCE_POLICY_EDIT, $systemTechnicalKeys, true)
+    && !in_array(ChecadorV2PermissionService::INCIDENCE_APPROVE, $systemTechnicalKeys, true)
+    && !in_array(ChecadorV2PermissionService::INCIDENCE_REJECT, $systemTechnicalKeys, true)
+    && !in_array(ChecadorV2PermissionService::INCIDENCE_REVOKE, $systemTechnicalKeys, true)
+    && !in_array(ChecadorV2PermissionService::ADMIN_PIN_ISSUE, $systemTechnicalKeys, true)
+    && !in_array(ChecadorV2PermissionService::PORTAL_WORKER_IDENTITY_MANAGE, $systemTechnicalKeys, true),
+    'technical System entry does not contain labor policy writes, M06 decisions, temporary PIN or identity changes');
+
+$assert(str_contains($accessSource, 'return self::authorizeSystemsTechnicalCapability($requestedLocalityId, $permission)')
+    && !str_contains(substr($accessSource, strpos($accessSource, 'public static function authorizeScheduling'), 3300), 'authorizeRemoteAttendance($requestedLocalityId)'),
+    'weekly schedule uses its own read or edit capability and explicit Systems station scope, separate from remote attendance');
+
+$assert(str_contains($accessSource, 'ChecadorV2PermissionService::ATTENDANCE_POLICY_EDIT')
+    && str_contains($accessSource, 'return self::authorizeSystemsTechnicalCapability($requestedLocalityId, $permission)')
+    && !in_array(ChecadorV2PermissionService::ATTENDANCE_POLICY_EDIT, $systemTechnicalKeys, true),
+    'Systems policy consultation does not grant policy writes or incidence authorization rules');
+
+$assert(str_contains($accessSource, 'authorizeSystemsTechnicalCapability(')
+    && str_contains($accessSource, 'ChecadorV2PermissionService::TEMPLATE_ADMIN')
+    && str_contains($templateWriterSource, 'authorizeTemplateAdministration($workplaceId)'),
+    'station template writes use the existing template capability and keep the Encargado M04 gate intact');
+
+$assert(str_contains($deviceSource, 'authorizeAdministrativeDevices($workplaceId)')
+    && str_contains($deviceSource, 'authorizeSystemsTechnicalCapability($workplaceId, self::TOKEN_PERMISSION)')
+    && str_contains($deviceSource, 'authorizeSystemsTechnicalCapability($workplaceId, self::GRANT_PERMISSION)'),
+    'device reads and mutations require DEVICE_READ plus their specific link and device-grant capabilities');
+
+$assert(str_contains($deviceSource, 'neither grant creates an employee fingerprint')
+    && str_contains($grantSource, 'no autoriza escrituras de huellas de personal')
+    && !str_contains($deviceSource, 'fingerprint_enroll'),
+    'device biometric authorization is not treated as worker fingerprint enrollment');
+
+$assert(str_contains($configWriteSource, 'authorizeReaderProfiles($workplaceId, \'editar\')')
+    && str_contains($configReadSource, 'authorizeReaderProfiles($workplaceId, \'leer\')')
+    && str_contains($accessSource, 'systems_technical_read_permission_required'),
+    'reader profile edits retain read-before-write and operation-specific server authorization');
+
+$assert(str_contains($controllerSource, 'private function buildSystemsModuleNavigation(?int $workplaceId)')
+    && str_contains($controllerSource, 'authorizeAttendancePolicy($workplaceId, \'leer\')')
+    && str_contains($controllerSource, 'authorizeAdministrativeDevices($workplaceId)')
+    && str_contains($controllerSource, 'authorizeTemplateAdministration($workplaceId)'),
+    'Systems navigation contains only sections whose effective capabilities currently authorize them');
+
+$assert(str_contains($controllerSource, "'systems_workspace_not_available'")
+    && str_contains($controllerSource, "!in_array(\$workspace, ['daily-attendance', 'schedule-week'], true)"),
+    'direct dashboard routes for journeys, incidences and temporary access remain closed to Systems');
+
+$assert(str_contains($configViewSource, 'if (!$systemsTechnicalMode || $canReadAdministrativeDevices || $canReadReaderProfiles)')
+    && str_contains($configViewSource, 'if (!$systemsTechnicalMode || $canReadAdministrativePin || !empty($temporaryAccessAvailable))')
+    && str_contains($configViewSource, 'if (!$systemsTechnicalMode || $scheduleHistoryHref !== null)'),
+    'configuration hides unsupported schedule, reader, PIN and credential entry points for Systems');
+
+$assert(str_contains($controllerSource, 'authorizeSystemsAdministrativeRead($workplaceId)')
+    && str_contains($controllerSource, 'systems_technical_capability_required')
+    && str_contains($controllerSource, 'ChecadorConfigurationWriteService())->updateReaderProfile'),
+    'direct configuration reads and POST paths revalidate the authenticated Systems locality and exact capability');
+
+$assert(str_contains($controllerSource, 'authorizeIncidenceAuthorizationRules($workplaceId)')
+    && str_contains($accessSource, 'direction_rules_permission_required')
+    && str_contains($accessSource, 'lifecyclePositionAllows($positionId, $lifecycleAction)'),
+    'Direction retains labor authorization and M06 role constraints');
+
+$assert(str_contains($grantSource, 'private function targetIsInScope')
+    && str_contains($grantSource, 'actor_privilege_expansion')
+    && str_contains($grantSource, 'private static function capabilityApplies'),
+    'the institutional grants panel retains target scope, capability eligibility and anti-self-grant protections');
+
+$assert(str_contains($configWriteSource, "'actor_portal_user_id' => \$actorId")
+    && str_contains($configWriteSource, 'function audit('),
+    'configuration audit persists the authenticated actor identity');
+
+$assert(str_contains($configReadSource, 'last_communication_not_in_link_read_scope')
+    && str_contains($configReadSource, "'completeness' => 'UNKNOWN'"),
+    'device readback does not invent telemetry or integrity completeness');
+
+$assert(str_contains($controllerSource, "'capabilityGrantHref' => \$systemsPath")
+    && str_contains($controllerSource, "'/configuracion/checador/permisos-capacidades'")
+    && str_contains($grantSource, "if (\$principalType === 'USER')"),
+    'the separate permission panel link respects the independent systems ACL and its existing anti-self-grant flow');
+
+$assert(str_contains($configViewSource, 'La modificación de reglas laborales y autorizaciones permanece en la responsabilidad de Dirección.')
+    && str_contains($grantSource, "'checador-v2-dispositivos.leer'")
+    && str_contains($grantSource, 'SYSTEMS_PERMISSION_KEY'),
+    'the visible copy separates technical administration from labor policy and broad RH access');
+
+printf("SYSTEMS_TECHNICAL_RESULT: %d PASS / %d FAIL / 0 SKIPPED\n", $passes, $fails);
+exit($fails === 0 ? 0 : 1);

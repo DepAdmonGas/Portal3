@@ -270,6 +270,13 @@ if (empty($identityUserTargetPanel['visible']) || empty($identityUserTargetItem[
     echo 'SYSTEMS_SELF_SCOPE_DIAGNOSTIC ' . json_encode(['user_visible'=>$identityUserTargetPanel['visible']??null,'user_identity'=>$identityUserTargetItem,'position_visible'=>$identityPositionTargetPanel['visible']??null,'position_identity'=>$identityPositionItems['checador.identidad.trabajador.vincular']??null,'self_code'=>$systemSelfGrant['code']??null,'role_code'=>$systemRoleGrant['code']??null,'remote_role_code'=>$systemRemoteRoleGrant['code']??null],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR).PHP_EOL;
 }
 $userPanel = $service->userPanel(100, 200);
+$legacyDevice = array_values(array_filter($userPanel['items'], static fn(array $item): bool =>
+    $item['key'] === App\Services\ChecadorV2PermissionService::DEVICE_READ))[0] ?? null;
+$systemsDevice = array_values(array_filter($systemsPeerPanel['items'], static fn(array $item): bool =>
+    $item['key'] === App\Services\ChecadorV2PermissionService::DEVICE_READ))[0] ?? null;
+$assert($legacyDevice !== null && $legacyDevice['applicable'] && !$legacyDevice['auth_capability']
+    && $systemsDevice !== null && $systemsDevice['applicable'] && $systemsDevice['auth_capability'],
+    'device grant administration preserves legacy decisions and requires validity for Systems');
 $emit = array_values(array_filter($userPanel['items'], static fn(array $item): bool => $item['key'] === 'checador.admin_pin.emitir'))[0] ?? null;
 $assert($userPanel['visible'] && $emit !== null && $emit['effective_state'] === 'Denegado' && $emit['effective_source'] === 'Individual', 'individual explicit denial overrides an allowing position grant');
 $inactivePanel = $service->userPanel(100, 201);
@@ -367,8 +374,8 @@ $selfUserPanel = $service->userPanel(100, 100);
 $selfPositionPanel = $service->positionPanel(100, 13);
 $assert(!$selfUserPanel['visible'] && $selfPositionPanel['visible'] && !$selfPositionPanel['can_write'],
     'administrator cannot open their own user grant and can only inspect their own position');
-$assert($service->update(100, 'USER', 100, 'checador.admin_pin.emitir', 'allow', 'Cambio aprobado por RH', str_repeat('a', 64))['code'] === 'principal_out_of_scope'
-    && $service->update(100, 'POSITION', 13, 'checador-v2-dispositivos.leer', 'allow', 'Cambio aprobado por RH', str_repeat('a', 64))['code'] === 'principal_out_of_scope', 'direct and position-mediated self-grants are rejected server-side');
+$assert($service->update(100, 'USER', 100, 'checador.admin_pin.emitir', 'allow', 'Cambio aprobado por RH', str_repeat('a', 64), '2026-12-15T00:00:00Z', '2027-01-01T00:00:00Z')['code'] === 'principal_out_of_scope'
+    && $service->update(100, 'POSITION', 13, 'checador-v2-dispositivos.leer', 'allow', 'Cambio aprobado por RH', str_repeat('a', 64), '2026-12-15T00:00:00Z', '2027-01-01T00:00:00Z')['code'] === 'principal_out_of_scope', 'direct and position-mediated self-grants are rejected server-side after valid grant windows are provided');
 $assert($service->update(100, 'USER', 202, 'checador.configuracion.incidencias_autorizacion.editar', 'allow', 'Habilitar política M11', str_repeat('a', 64))['code'] === 'invalid_validity'
     && $service->update(100, 'USER', 200, 'checador.configuracion.incidencias_autorizacion.editar', 'allow', 'Habilitar política M11', str_repeat('a', 64), '2026-12-15T00:00:00Z', '2027-01-01T00:00:00Z')['code'] === 'capability_not_applicable',
     'M11 authorization-rule capability requires an explicit UTC window and cannot be granted to Encargado');

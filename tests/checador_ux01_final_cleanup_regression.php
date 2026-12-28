@@ -35,6 +35,7 @@ echo "=== CHECADOR UX-01-FINAL-CLEANUP Regression ===\n";
 $renderConfig = static function (array $overrides = []): string {
     $selectedWorkplaceId = 1;
     $selectedWorkplaceName = 'Interlomas';
+    $workplaces = [['id' => 1, 'nombre' => 'Interlomas']];
     $demoMode = false;
     $canConfigurePeriods = true;
     $canReadScheduleHistory = true;
@@ -68,18 +69,22 @@ $renderConfig = static function (array $overrides = []): string {
         'can_manage' => true,
         'items' => [
             [
-                'device' => ['id' => 11, 'name' => 'Lector Principal', 'persisted_status' => 'ACTIVE'],
+                'device' => ['id' => 11, 'uuid' => 'synthetic-device-11', 'name' => 'Lector Principal', 'persisted_status' => 'ACTIVE'],
                 'station' => ['id' => 1, 'name' => 'Interlomas'],
                 'link_status' => 'LINKED',
                 'biometric_grant_status' => 'AUTHORIZED',
+                'active_credential_count' => 1,
+                'active_grant_count' => 1,
                 'last_linked_at_utc' => '2026-12-15 18:00:00',
                 'pending_token_expires_at_utc' => null,
             ],
             [
-                'device' => ['id' => 12, 'name' => 'Lector Compartido', 'persisted_status' => 'ACTIVE'],
+                'device' => ['id' => 12, 'uuid' => 'synthetic-device-12', 'name' => 'Lector Compartido', 'persisted_status' => 'ACTIVE'],
                 'station' => ['id' => 2, 'name' => 'Palo Solo'],
                 'link_status' => 'LINKED',
                 'biometric_grant_status' => 'AUTHORIZED',
+                'active_credential_count' => 1,
+                'active_grant_count' => 1,
                 'last_linked_at_utc' => '2026-12-15 18:00:00',
                 'pending_token_expires_at_utc' => null,
             ],
@@ -87,6 +92,14 @@ $renderConfig = static function (array $overrides = []): string {
     ];
     $configuration = [
         'workplace_kind' => 'station',
+        'api_templates' => [
+            'status' => 'ready',
+            'items' => [[
+                'id' => 31, 'clave' => 'SYNTHETIC-ACTIVE', 'version' => 1,
+                'scope' => 'STATION', 'id_estacion' => 1, 'es_activo' => 1,
+                'segments' => [['ordinal' => 1, 'tipo_segmento' => 'WORK']],
+            ]],
+        ],
         'permissions' => [
             'policy_read' => true, 'policy_edit' => true, 'schedule_read' => true,
             'v2_schedule_edit' => true, 'station_template_edit' => true,
@@ -169,6 +182,12 @@ $renderConfig = static function (array $overrides = []): string {
             'session_state' => 'ACTIVE',
         ]],
     ];
+    if (isset($overrides['api_templates']) && is_array($overrides['api_templates'])) {
+        $configuration['api_templates'] = $overrides['api_templates'];
+    }
+    if (isset($overrides['device_items']) && is_array($overrides['device_items'])) {
+        $deviceLink['items'] = $overrides['device_items'];
+    }
 
     ob_start();
     require __DIR__ . '/../app/Views/departamento-operativo/2-recursos-humanos/checador/configuration.php';
@@ -187,6 +206,47 @@ $assert(
     && str_contains($cfgText, '15/12/2026 · 12:00'),
     'Readers section consolidates vinculación, biometría, estado del dispositivo, asignación y última comunicación en hora local'
 );
+$assert(str_contains($cfgText, 'Estado de configuración de la estación')
+    && str_contains($cfgText, 'No verificable')
+    && str_contains($cfgText, 'Capacidades del Encargado de la estación')
+    && str_contains($cfgText, 'Enrolamiento de huellas de trabajadores')
+    && str_contains($cfgText, 'Procesamiento y última comunicación'),
+    'station readiness summarizes only evidence available to the current account and leaves unverified sources explicit');
+$readinessStateFor = static function (string $html, string $component): ?string {
+    $label = preg_quote(htmlspecialchars($component, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), '~');
+    $pattern = '~<tr>\s*<th scope="row" class="fw-semibold">' . $label
+        . '</th>\s*<td><span\b[^>]*>([^<]+)</span>~';
+    return preg_match($pattern, $html, $matches) === 1 ? trim($matches[1]) : null;
+};
+$assert($readinessStateFor($cfgHtml, 'Plantillas de turno') === 'Configurado',
+    'a fully read active template with segments is reported as configured');
+$incompleteTemplateHtml = $renderConfig(['api_templates' => [
+    'status' => 'ready',
+    'items' => [[
+        'id' => 32, 'clave' => 'SYNTHETIC-INCOMPLETE', 'version' => 1,
+        'scope' => 'STATION', 'id_estacion' => 1, 'es_activo' => 1,
+        'segments' => [],
+    ]],
+]]);
+$inactiveTemplateHtml = $renderConfig(['api_templates' => [
+    'status' => 'ready',
+    'items' => [[
+        'id' => 33, 'clave' => 'SYNTHETIC-INACTIVE', 'version' => 1,
+        'scope' => 'STATION', 'id_estacion' => 1, 'es_activo' => 0,
+        'segments' => [['ordinal' => 1]],
+    ]],
+]]);
+$incompleteDeviceHtml = $renderConfig(['device_items' => [[
+    'device' => ['id' => 14, 'uuid' => '', 'name' => 'Lector incompleto', 'persisted_status' => 'UNKNOWN'],
+    'link_status' => 'UNKNOWN', 'biometric_grant_status' => 'UNKNOWN',
+    'active_credential_count' => null, 'active_grant_count' => null,
+]]]);
+$assert($readinessStateFor($incompleteTemplateHtml, 'Plantillas de turno') === 'Inconsistente'
+    && $readinessStateFor($inactiveTemplateHtml, 'Plantillas de turno') === 'Pendiente',
+    'incomplete and inactive templates are not reported as configured');
+$assert($readinessStateFor($incompleteDeviceHtml, 'Registro de dispositivos') === 'Inconsistente'
+    && $readinessStateFor($incompleteDeviceHtml, 'Vinculación de dispositivos') === 'No verificable',
+    'incomplete device records cannot be reported as configured or linked');
 $assert(
     str_contains($cfgHtml, '<details class="card border shadow-sm mb-4" id="m11-devices"')
     && !str_contains($cfgHtml, 'id="m11-station-readers"')

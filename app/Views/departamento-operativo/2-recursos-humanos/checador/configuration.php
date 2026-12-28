@@ -88,6 +88,8 @@ $canReadPositionCatalog = !empty($permissions['positions_read']);
 $canEditPositionCatalog = !empty($permissions['positions_edit']);
 $m11ConfigurationPostEnabled = !empty($m11ConfigurationWritesEnabled);
 $canReadAdministrativeDevices = !empty($permissions['device_read']);
+$systemsTechnicalMode = ($systemsTechnicalMode ?? false) === true;
+$canReadAdministrativePin = !empty($canReadAdministrativePin);
 $m11ConfigurationFeedback = is_array($configurationFeedback ?? null) ? $configurationFeedback : null;
 $administrativeDevicesDataUrl = '';
 $effectivePermissionRead = [
@@ -114,6 +116,10 @@ foreach ($effectivePermissionLabels as $permissionKey => [$moduleLabel, $actionL
 $m11AuditRead = is_array($config['audit_history'] ?? null)
     ? $config['audit_history']
     : ['status' => 'unavailable', 'items' => [], 'pagination' => []];
+$canReadConfigurationAudit = ($m11AuditRead['status'] ?? '') === 'ready';
+$readersInitialTab = $canReadAdministrativeDevices
+    ? 'devices'
+    : ($canReadReaderProfiles ? 'legacy' : 'pin');
 $m11HistoryEvents = is_array($m11AuditRead['items'] ?? null) ? $m11AuditRead['items'] : [];
 $m11HistoryPagination = is_array($m11AuditRead['pagination'] ?? null) ? $m11AuditRead['pagination'] : [];
 $readerProfiles = is_array($config['reader_profiles'] ?? null) ? $config['reader_profiles'] : [];
@@ -278,6 +284,9 @@ $canReadResponsibilities = ($canReadResponsibilities ?? false) === true;
 $canConfigureResponsibilities = ($canConfigureResponsibilities ?? false) === true;
 $canReadPositions = !empty($canReadPositionCatalog) && !empty($permissions['positions_read']);
 $canAccessCapabilities = !empty($capabilityGrantAccess['can_read']);
+$capabilityGrantHref = is_string($capabilityGrantHref ?? null) && $capabilityGrantHref !== ''
+    ? $capabilityGrantHref
+    : '/departamento-operativo/recursos-humanos/checador/configuracion/permisos-capacidades';
 $positionItemsJson = htmlspecialchars(
     json_encode(
         ($positions['status'] ?? '') === 'current_catalog' && $canReadPositions
@@ -318,6 +327,7 @@ $policyBadgeClass = match ($attendancePolicyState['status'] ?? '') {
     default => 'bg-warning-subtle text-warning border border-warning-subtle',
 };
 $readersBadgeLabel = match (true) {
+    $systemsTechnicalMode && !$canReadAdministrativeDevices && $canReadReaderProfiles => 'Perfil técnico',
     ($config['workplace_kind'] ?? '') === 'department' && ($readerProfiles['status'] ?? '') === 'not_applicable' => 'No aplica',
     ($deviceLinkRead['status'] ?? '') === 'ready' && $deviceLinkItems !== [] => count($deviceLinkItems) . ' ' . (count($deviceLinkItems) === 1 ? 'dispositivo' : 'dispositivos'),
     ($deviceLinkRead['status'] ?? '') === 'ready' => 'Sin dispositivos',
@@ -333,6 +343,191 @@ $readersBadgeClass = match (true) {
 };
 $isDepartmentWithoutPolicy = ($config['workplace_kind'] ?? '') === 'department' && ($policy['status'] ?? '') === 'not_applicable';
 $isDepartmentWithoutReader = ($config['workplace_kind'] ?? '') === 'department' && ($readerProfiles['status'] ?? '') === 'not_applicable';
+
+$readinessLabels = [
+    'configured' => 'Configurado',
+    'pending' => 'Pendiente',
+    'inconsistent' => 'Inconsistente',
+    'not_verifiable' => 'No verificable',
+    'not_applicable' => 'No aplica',
+];
+$readinessClasses = [
+    'configured' => 'bg-success-subtle text-success border border-success-subtle',
+    'pending' => 'bg-warning-subtle text-warning border border-warning-subtle',
+    'inconsistent' => 'bg-danger-subtle text-danger border border-danger-subtle',
+    'not_verifiable' => 'bg-secondary-subtle text-secondary border border-secondary-subtle',
+    'not_applicable' => 'bg-body-secondary text-body-secondary border',
+];
+$readinessRows = [];
+$addReadinessRow = static function (string $label, string $state, string $detail) use (&$readinessRows): void {
+    if (!in_array($state, ['configured', 'pending', 'inconsistent', 'not_verifiable', 'not_applicable'], true)) {
+        $state = 'not_verifiable';
+    }
+    $readinessRows[] = ['label' => $label, 'state' => $state, 'detail' => $detail];
+};
+$selectedWorkplaceIsInScope = $selectedWorkplaceId !== null
+    && in_array((int) $selectedWorkplaceId, array_map('intval', array_column(is_array($workplaces ?? null) ? $workplaces : [], 'id')), true)
+    && trim((string) ($selectedWorkplaceName ?? '')) !== '';
+$workplaceKind = (string) ($config['workplace_kind'] ?? 'unknown');
+$addReadinessRow(
+    'Estación activa',
+    $selectedWorkplaceIsInScope ? 'configured' : 'not_verifiable',
+    $selectedWorkplaceIsInScope
+        ? 'La estación seleccionada superó la validación activa y el alcance del servidor.'
+        : 'No hay una estación activa seleccionada y verificada en esta consulta.'
+);
+$addReadinessRow(
+    'Mapeo canónico',
+    $selectedWorkplaceIsInScope && $workplaceKind === 'station' ? 'configured'
+        : ($workplaceKind === 'department' ? 'not_applicable' : 'not_verifiable'),
+    $selectedWorkplaceIsInScope && $workplaceKind === 'station'
+        ? 'La consulta resolvió una localidad canónica dentro del selector autorizado.'
+        : ($workplaceKind === 'department' ? 'El contexto seleccionado es un departamento, no una estación.'
+            : 'No se pudo verificar el mapeo para la selección actual.')
+);
+$addReadinessRow('Zona horaria vigente', 'not_verifiable',
+    'Esta vista no confirma de forma independiente el intervalo vigente de la zona horaria por localidad.');
+$addReadinessRow('Padrón actual de personal', 'not_verifiable',
+    'Esta vista no carga el padrón completo de la estación ni confirma su estado actual.');
+$addReadinessRow('Adscripciones canónicas', 'not_verifiable',
+    'No se validan aquí las vigencias de cada persona mediante el resolvedor canónico.');
+$addReadinessRow('Periodicidad laboral', 'not_verifiable',
+    'No se consulta una versión institucional vigente para una fecha laboral seleccionada.');
+$policyVersionState = (string) ($attendancePolicy['status'] ?? '');
+$policyReadState = (string) ($policy['status'] ?? '');
+$policyReadinessState = match (true) {
+    $policyReadState === 'not_applicable' => 'not_applicable',
+    $policyReadState === 'ready' && $policyVersionState === 'VERSIONED' => 'configured',
+    $policyReadState === 'ready' && $policyVersionState === 'LEGACY_UNVERSIONED' => 'pending',
+    in_array($policyVersionState, ['INVALID', 'INCONSISTENT', 'CONFLICT'], true) => 'inconsistent',
+    default => 'not_verifiable',
+};
+$policyReadinessDetail = match ($policyReadinessState) {
+    'configured' => 'La consulta autorizada encontró una versión vigente de reglas de asistencia.',
+    'pending' => 'La consulta no encontró una versión institucional de reglas para la fecha actual.',
+    'not_applicable' => 'Las reglas de asistencia no aplican al contexto seleccionado.',
+    'inconsistent' => 'La fuente reportó una inconsistencia; no se presenta como configurada.',
+    default => 'No se pudo verificar la política con la consulta y los permisos disponibles.',
+};
+$addReadinessRow('Política de asistencia', $policyReadinessState, $policyReadinessDetail);
+$templateReadState = (string) ($config['api_templates']['status'] ?? '');
+$templateItems = is_array($config['api_templates']['items'] ?? null) ? $config['api_templates']['items'] : [];
+$activeTemplateItems = array_values(array_filter($templateItems, static fn(mixed $template): bool =>
+    is_array($template) && (int) ($template['es_activo'] ?? 0) === 1));
+$activeTemplateIncomplete = count(array_filter($activeTemplateItems, static function (array $template): bool {
+    $segments = $template['segments'] ?? $template['segmentos'] ?? null;
+    $scope = strtoupper((string) ($template['scope'] ?? ''));
+    return (int) ($template['id'] ?? 0) < 1
+        || trim((string) ($template['clave'] ?? '')) === ''
+        || (int) ($template['version'] ?? 0) < 1
+        || !in_array($scope, ['GLOBAL', 'STATION'], true)
+        || !is_array($segments)
+        || $segments === [];
+})) > 0;
+$templateReadinessState = match (true) {
+    $templateReadState === 'ready' && $activeTemplateItems !== [] && !$activeTemplateIncomplete => 'configured',
+    $templateReadState === 'ready' && $activeTemplateIncomplete => 'inconsistent',
+    $templateReadState === 'ready' => 'pending',
+    $templateReadState === 'partial' => 'inconsistent',
+    $templateReadState === 'not_applicable' => 'not_applicable',
+    default => 'not_verifiable',
+};
+$templateReadinessDetail = match ($templateReadinessState) {
+    'configured' => 'La lectura autorizada confirmó al menos una plantilla activa con sus segmentos completos.',
+    'pending' => 'La lectura autorizada no encontró plantillas activas para la estación.',
+    'inconsistent' => 'Hay plantillas activas incompletas o una lectura parcial; se requiere revisión.',
+    'not_applicable' => 'El catálogo no aplica al contexto seleccionado.',
+    default => 'No se pudo confirmar el catálogo con los permisos disponibles.',
+};
+$addReadinessRow('Plantillas de turno', $templateReadinessState, $templateReadinessDetail);
+$addReadinessRow('Programación de personal', 'not_verifiable',
+    'No se consulta aquí la programación de todas las personas para un periodo laboral concreto.');
+$effectivePermissionCount = count(array_filter($permissions, static fn(mixed $value): bool => $value === true));
+$addReadinessRow(
+    'Capacidades efectivas del usuario actual',
+    $effectivePermissionCount > 0 ? 'configured' : 'pending',
+    $effectivePermissionCount > 0
+        ? 'La cuenta actual tiene permisos efectivos para esta localidad; esos permisos no se aplican a otras personas.'
+        : 'La cuenta actual no tiene permisos efectivos para esta localidad.'
+);
+$addReadinessRow('Capacidades del Encargado de la estación', 'not_verifiable',
+    'La cuenta y los permisos efectivos del Encargado no se consultan en esta pantalla.');
+$readerProfileState = (string) ($readerProfiles['status'] ?? '');
+$readerProfileCount = count(is_array($readerProfiles['items'] ?? null) ? $readerProfiles['items'] : []);
+$readerReadinessState = match (true) {
+    $readerProfileState === 'not_applicable' => 'not_applicable',
+    $readerProfileState === 'station_scoped' && $readerProfileCount > 0 => 'configured',
+    $readerProfileState === 'station_scoped' => 'pending',
+    default => 'not_verifiable',
+};
+$addReadinessRow('Perfil técnico del lector', $readerReadinessState, match ($readerReadinessState) {
+    'configured' => 'Se confirmó un perfil técnico activo en la estación.',
+    'pending' => 'La lectura autorizada no encontró un perfil técnico activo.',
+    'not_applicable' => 'El perfil del lector no aplica al contexto seleccionado.',
+    default => 'No se pudo verificar el perfil técnico con los permisos disponibles.',
+});
+$deviceStates = array_map(static fn(array $item): array => [
+    'id' => (int) ($item['device']['id'] ?? 0),
+    'uuid' => trim((string) ($item['device']['uuid'] ?? '')),
+    'name' => trim((string) ($item['device']['name'] ?? '')),
+    'persisted_status' => strtoupper((string) ($item['device']['persisted_status'] ?? 'UNKNOWN')),
+    'link_status' => strtoupper((string) ($item['link_status'] ?? 'UNKNOWN')),
+    'biometric_status' => strtoupper((string) ($item['biometric_grant_status'] ?? 'UNKNOWN')),
+    'active_credential_count' => isset($item['active_credential_count']) && is_numeric($item['active_credential_count'])
+        ? (int) $item['active_credential_count'] : null,
+    'active_grant_count' => isset($item['active_grant_count']) && is_numeric($item['active_grant_count'])
+        ? (int) $item['active_grant_count'] : null,
+], array_values(array_filter($deviceLinkItems, 'is_array')));
+$deviceReadState = (string) ($deviceLinkRead['status'] ?? '');
+$deviceHasIncompleteRecord = count(array_filter($deviceStates, static fn(array $state): bool =>
+    $state['id'] < 1 || $state['uuid'] === '' || $state['name'] === ''
+    || !in_array($state['persisted_status'], ['ACTIVE', 'INACTIVE'], true))) > 0;
+$deviceHasConflict = count(array_filter($deviceStates, static fn(array $state): bool =>
+    $state['link_status'] === 'CONFLICT' || $state['active_credential_count'] > 1 || $state['active_grant_count'] > 1)) > 0;
+$deviceLinkEvidenceIncomplete = count(array_filter($deviceStates, static fn(array $state): bool =>
+    !in_array($state['link_status'], ['LINKED', 'TOKEN_PENDING', 'NOT_LINKED', 'CONFLICT'], true)
+    || !is_int($state['active_credential_count']) || $state['active_credential_count'] < 0)) > 0;
+$deviceGrantEvidenceIncomplete = count(array_filter($deviceStates, static fn(array $state): bool =>
+    !in_array($state['biometric_status'], ['AUTHORIZED', 'REVOKED_OR_MISSING', 'CONFLICT'], true)
+    || !is_int($state['active_grant_count']) || $state['active_grant_count'] < 0)) > 0;
+$deviceRegistryState = match (true) {
+    $deviceReadState !== 'ready' => 'not_verifiable',
+    $deviceHasConflict || $deviceHasIncompleteRecord => 'inconsistent',
+    $deviceStates !== [] => 'configured',
+    default => 'pending',
+};
+$addReadinessRow('Registro de dispositivos', $deviceRegistryState, match ($deviceRegistryState) {
+    'configured' => 'La lectura autorizada confirmó registros con identificador, UUID, nombre y estado persistido.',
+    'pending' => 'La consulta autorizada no encontró dispositivos registrados para esta estación.',
+    'inconsistent' => 'Hay registros incompletos o credenciales duplicadas que requieren revisión.',
+    default => 'No se pudo consultar el registro de dispositivos con los permisos disponibles.',
+});
+$linkedDeviceCount = count(array_filter($deviceStates, static fn(array $state): bool => $state['link_status'] === 'LINKED' && $state['active_credential_count'] === 1));
+$addReadinessRow('Vinculación de dispositivos', match (true) {
+    $deviceReadState !== 'ready' => 'not_verifiable',
+    $deviceHasConflict => 'inconsistent',
+    $deviceLinkEvidenceIncomplete || $deviceHasIncompleteRecord => 'not_verifiable',
+    $linkedDeviceCount > 0 => 'configured',
+    default => 'pending',
+}, $deviceReadState !== 'ready' ? 'No se pudo verificar la vinculación con los permisos disponibles.'
+    : ($deviceHasConflict ? 'La fuente reportó credenciales múltiples; no se confirma una vinculación única.'
+        : ($linkedDeviceCount > 0 ? 'Existe al menos una credencial activa vinculada; esto no confirma que el lector se comunique.'
+            : 'No existe una credencial activa vinculada en la lectura actual.')));
+$biometricGrantCount = count(array_filter($deviceStates, static fn(array $state): bool => $state['biometric_status'] === 'AUTHORIZED' && $state['active_grant_count'] === 1));
+$addReadinessRow('Autorización biométrica del dispositivo', match (true) {
+    $deviceReadState !== 'ready' => 'not_verifiable',
+    $deviceHasConflict => 'inconsistent',
+    $deviceGrantEvidenceIncomplete || $deviceHasIncompleteRecord => 'not_verifiable',
+    $biometricGrantCount > 0 => 'configured',
+    default => 'pending',
+}, $deviceReadState !== 'ready' ? 'No se pudo verificar el grant biométrico con los permisos disponibles.'
+    : ($deviceHasConflict ? 'La fuente reportó grants múltiples; no se confirma una autorización única.'
+        : ($biometricGrantCount > 0 ? 'Existe una autorización biométrica vigente para un dispositivo; no autoriza huellas de trabajadores.'
+            : 'No existe una autorización biométrica vigente confirmada.')));
+$addReadinessRow('Enrolamiento de huellas de trabajadores', 'not_verifiable',
+    'Esta pantalla no confirma el procedimiento autorizado para registrar o actualizar huellas.');
+$addReadinessRow('Procesamiento y última comunicación', 'not_verifiable',
+    'La lectura disponible no incluye una comprobación verificable de comunicación ni del procesamiento del lector.');
 ?>
 
 <style>
@@ -353,7 +548,7 @@ $isDepartmentWithoutReader = ($config['workplace_kind'] ?? '') === 'department' 
      x-data="{
         activeSection: 'directory',
         rulesTab: 'policy',
-        readersTab: 'devices',
+        readersTab: <?= json_encode($readersInitialTab, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>,
         init() {
             const hash = (window.location.hash || '').toLowerCase();
             if (hash === '#reglas-asistencia' || hash === '#attendance-policy-v2' || hash === '#incidence-authorization-rules') {
@@ -363,11 +558,15 @@ $isDepartmentWithoutReader = ($config['workplace_kind'] ?? '') === 'department' 
             } else if (hash === '#permisos-efectivos' || hash === '#m11-effective-permissions' || hash === '#m11-change-history') {
                 this.activeSection = 'rules'; this.rulesTab = 'audit';
             } else if (hash === '#lectores-biometricos' || hash === '#m11-reader-link' || hash === '#m11-devices' || hash === '#m11-station-readers') {
-                this.activeSection = 'readers'; this.readersTab = 'devices';
+                this.activeSection = 'readers'; this.readersTab = <?= json_encode($readersInitialTab, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>;
             } else if (hash === '#pin-administrativo') {
+                <?php if ($canReadAdministrativePin || !empty($temporaryAccessAvailable)): ?>
                 this.activeSection = 'readers'; this.readersTab = 'pin';
+                <?php endif; ?>
             } else if (hash === '#compatibilidad-lector' || hash === '#reader-access') {
+                <?php if (!$systemsTechnicalMode || $canReadReaderProfiles): ?>
                 this.activeSection = 'readers'; this.readersTab = 'legacy';
+                <?php endif; ?>
             }
         },
         openSection(section, tab) {
@@ -423,6 +622,40 @@ $isDepartmentWithoutReader = ($config['workplace_kind'] ?? '') === 'department' 
             </div>
         </div>
 
+        <?php if ($selectedWorkplaceId !== null): ?>
+        <section class="card border shadow-sm mb-4" id="station-readiness" aria-labelledby="station-readiness-heading">
+            <div class="card-header bg-primary text-white d-flex flex-wrap align-items-center justify-content-between gap-2">
+                <div>
+                    <h2 class="h5 mb-1 text-white" id="station-readiness-heading">Estado de configuración de la estación</h2>
+                    <p class="small text-white-50 mb-0"><?= $esc($selectedWorkplaceName ?: 'Estación seleccionada') ?></p>
+                </div>
+                <span class="badge rounded-pill bg-light text-primary border border-light">Consulta</span>
+            </div>
+            <div class="card-body">
+                <p class="small text-body-secondary mb-3">
+                    Cada estado refleja únicamente la evidencia que la cuenta actual pudo consultar. «No verificable» no confirma que un componente falte; esta sección no declara que la estación esté lista para operar.
+                </p>
+                <div class="table-responsive">
+                    <table class="table table-sm align-middle mb-0">
+                        <caption class="visually-hidden">Estado verificable de los componentes de configuración de la estación</caption>
+                        <thead class="table-light">
+                            <tr><th scope="col">Componente</th><th scope="col">Estado</th><th scope="col">Evidencia disponible</th></tr>
+                        </thead>
+                        <tbody>
+                        <?php foreach ($readinessRows as $readinessRow): ?>
+                            <tr>
+                                <th scope="row" class="fw-semibold"><?= $esc($readinessRow['label']) ?></th>
+                                <td><span class="badge rounded-pill fw-semibold <?= $esc($readinessClasses[$readinessRow['state']] ?? $readinessClasses['not_verifiable']) ?>"><?= $esc($readinessLabels[$readinessRow['state']] ?? $readinessLabels['not_verifiable']) ?></span></td>
+                                <td class="small text-body-secondary"><?= $esc($readinessRow['detail']) ?></td>
+                            </tr>
+                        <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+        <?php endif; ?>
+
         <div class="row row-cols-1 row-cols-md-2 row-cols-xl-3 g-3 mb-4" aria-label="Grupos de configuración del Checador">
             <!-- 1. Periodos laborales -->
             <?php if ($canConfigurePeriods): ?>
@@ -461,6 +694,7 @@ $isDepartmentWithoutReader = ($config['workplace_kind'] ?? '') === 'department' 
             <?php endif; ?>
 
             <!-- 2. Horarios y turnos -->
+            <?php if (!$systemsTechnicalMode || $scheduleHistoryHref !== null): ?>
             <div class="col" data-checador-config-group="horarios-turnos">
                 <?php if ($scheduleHistoryHref !== null): ?>
                     <a href="<?= $esc($scheduleHistoryHref) ?>" class="d-block h-100 text-decoration-none focus-ring focus-ring-primary rounded-3">
@@ -493,8 +727,10 @@ $isDepartmentWithoutReader = ($config['workplace_kind'] ?? '') === 'department' 
                     </a>
                 <?php endif; ?>
             </div>
+            <?php endif; ?>
 
             <!-- 3. Reglas de asistencia -->
+            <?php if (!$systemsTechnicalMode || $canReadAttendancePolicy): ?>
             <div class="col" data-checador-config-group="reglas-asistencia">
                 <button type="button"
                         class="btn p-0 border-0 text-start d-block w-100 h-100 focus-ring focus-ring-primary rounded-3"
@@ -509,11 +745,16 @@ $isDepartmentWithoutReader = ($config['workplace_kind'] ?? '') === 'department' 
                                     <h2 class="card-title fs-5 fw-bolder mb-0 text-body">Reglas de asistencia</h2>
                                     <span class="badge rounded-pill fw-semibold <?= $esc($policyBadgeClass) ?>"><?= $esc($policyBadgeLabel) ?></span>
                                 </div>
-                                <p class="small text-body-secondary mb-3 fw-normal">Gestiona tolerancias, retardos, umbrales de posible falta, políticas de autorización de incidencias y catálogo de puestos.</p>
+                                <p class="small text-body-secondary mb-3 fw-normal"><?= $systemsTechnicalMode ? 'Consulta la política laboral vigente de la localidad. La modificación de reglas laborales y autorizaciones permanece en la responsabilidad de Dirección.' : 'Gestiona tolerancias, retardos, umbrales de posible falta, políticas de autorización de incidencias y catálogo de puestos.' ?></p>
                                 <ul class="list-unstyled d-flex flex-wrap gap-1 mt-auto mb-0" aria-label="Funciones de reglas de asistencia">
-                                    <li><span class="badge rounded-pill bg-primary-subtle text-primary fw-semibold px-2 py-1">Tolerancias</span></li>
-                                    <li><span class="badge rounded-pill bg-primary-subtle text-primary fw-semibold px-2 py-1">Autorización</span></li>
-                                    <li><span class="badge rounded-pill bg-primary-subtle text-primary fw-semibold px-2 py-1">Puestos</span></li>
+                                    <?php if ($systemsTechnicalMode): ?>
+                                        <li><span class="badge rounded-pill bg-primary-subtle text-primary fw-semibold px-2 py-1">Consulta</span></li>
+                                        <li><span class="badge rounded-pill bg-primary-subtle text-primary fw-semibold px-2 py-1">Vigencia</span></li>
+                                    <?php else: ?>
+                                        <li><span class="badge rounded-pill bg-primary-subtle text-primary fw-semibold px-2 py-1">Tolerancias</span></li>
+                                        <li><span class="badge rounded-pill bg-primary-subtle text-primary fw-semibold px-2 py-1">Autorización</span></li>
+                                        <li><span class="badge rounded-pill bg-primary-subtle text-primary fw-semibold px-2 py-1">Puestos</span></li>
+                                    <?php endif; ?>
                                 </ul>
                             </div>
                             <i class="ti ti-chevron-right fs-6 text-primary align-self-center flex-shrink-0" aria-hidden="true"></i>
@@ -521,6 +762,34 @@ $isDepartmentWithoutReader = ($config['workplace_kind'] ?? '') === 'department' 
                     </article>
                 </button>
             </div>
+            <?php endif; ?>
+
+            <?php if ($systemsTechnicalMode && $canReadConfigurationAudit): ?>
+            <div class="col" data-checador-config-group="auditoria-tecnica">
+                <button type="button" class="btn p-0 border-0 text-start d-block w-100 h-100 focus-ring focus-ring-primary rounded-3"
+                    @click="openSection('rules', 'audit')">
+                    <article class="card bg-body border rounded-3 shadow-sm card-hover h-100 mb-0">
+                        <div class="card-body d-flex align-items-start gap-3 p-3 p-lg-4">
+                            <span class="rounded-3 bg-primary-subtle text-primary p-3 d-inline-flex align-items-center justify-content-center flex-shrink-0">
+                                <i class="ti ti-history fs-8" aria-hidden="true"></i>
+                            </span>
+                            <div class="d-flex flex-column flex-grow-1 h-100 min-w-0">
+                                <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-1">
+                                    <h2 class="card-title fs-5 fw-bolder mb-0 text-body">Auditoría técnica</h2>
+                                    <span class="badge rounded-pill bg-primary-subtle text-primary fw-semibold">Consulta autorizada</span>
+                                </div>
+                                <p class="small text-body-secondary mb-3 fw-normal">Consulta únicamente eventos de configuración de los lectores dentro de la localidad autorizada.</p>
+                                <ul class="list-unstyled d-flex flex-wrap gap-1 mt-auto mb-0" aria-label="Funciones de auditoría técnica">
+                                    <li><span class="badge rounded-pill bg-primary-subtle text-primary fw-semibold px-2 py-1">Trazabilidad</span></li>
+                                    <li><span class="badge rounded-pill bg-primary-subtle text-primary fw-semibold px-2 py-1">Estación</span></li>
+                                </ul>
+                            </div>
+                            <i class="ti ti-chevron-right fs-6 text-primary align-self-center flex-shrink-0" aria-hidden="true"></i>
+                        </div>
+                    </article>
+                </button>
+            </div>
+            <?php endif; ?>
 
             <!-- 4. Responsabilidades administrativas -->
             <?php if ($canReadResponsibilities): ?>
@@ -553,7 +822,7 @@ $isDepartmentWithoutReader = ($config['workplace_kind'] ?? '') === 'department' 
             <!-- 5. Permisos y capacidades: consulta o administración según el permiso efectivo -->
             <?php if ($canAccessCapabilities): ?>
             <div class="col" data-checador-config-group="permisos-capacidades" id="checador-capability-grants" data-checador-module-card>
-                <a href="/departamento-operativo/recursos-humanos/checador/configuracion/permisos-capacidades" class="d-block h-100 text-decoration-none focus-ring focus-ring-primary rounded-3">
+                <a href="<?= $esc($capabilityGrantHref) ?>" class="d-block h-100 text-decoration-none focus-ring focus-ring-primary rounded-3">
                 <article class="card bg-body border rounded-3 shadow-sm card-hover h-100 mb-0">
                     <div class="card-body d-flex align-items-center gap-3 p-3 p-lg-4">
                         <span class="rounded-3 bg-primary-subtle text-primary p-3 d-inline-flex align-items-center justify-content-center flex-shrink-0">
@@ -579,10 +848,11 @@ $isDepartmentWithoutReader = ($config['workplace_kind'] ?? '') === 'department' 
             <?php endif; ?>
 
             <!-- 6. Lectores biométricos -->
+            <?php if (!$systemsTechnicalMode || $canReadAdministrativeDevices || $canReadReaderProfiles): ?>
             <div class="col" data-checador-config-group="lectores-biometricos">
                 <button type="button"
                         class="btn p-0 border-0 text-start d-block w-100 h-100 focus-ring focus-ring-primary rounded-3"
-                        @click="openSection('readers', 'devices')">
+                        @click="openSection('readers', '<?= $esc($readersInitialTab) ?>')">
                     <article class="card bg-body border rounded-3 shadow-sm card-hover h-100 mb-0">
                         <div class="card-body d-flex align-items-start gap-3 p-3 p-lg-4">
                             <span class="rounded-3 bg-primary-subtle text-primary p-3 d-inline-flex align-items-center justify-content-center flex-shrink-0">
@@ -593,11 +863,16 @@ $isDepartmentWithoutReader = ($config['workplace_kind'] ?? '') === 'department' 
                                     <h2 class="card-title fs-5 fw-bolder mb-0 text-body">Lectores biométricos</h2>
                                     <span class="badge rounded-pill fw-semibold <?= $esc($readersBadgeClass) ?>"><?= $esc($readersBadgeLabel) ?></span>
                                 </div>
-                                <p class="small text-body-secondary mb-3 fw-normal">Gestiona vinculación, inventario de lectores, PIN de configuración, accesos temporales y credenciales anteriores.</p>
+                                <p class="small text-body-secondary mb-3 fw-normal"><?= $systemsTechnicalMode ? 'Consulta el inventario autorizado, administra vínculos del dispositivo o actualiza el perfil técnico cuando cada permiso esté vigente.' : 'Gestiona vinculación, inventario de lectores, PIN de configuración, accesos temporales y credenciales anteriores.' ?></p>
                                 <ul class="list-unstyled d-flex flex-wrap gap-1 mt-auto mb-0" aria-label="Funciones de lectores biométricos">
-                                    <li><span class="badge rounded-pill bg-primary-subtle text-primary fw-semibold px-2 py-1">Vinculación</span></li>
-                                    <li><span class="badge rounded-pill bg-primary-subtle text-primary fw-semibold px-2 py-1">Inventario</span></li>
-                                    <li><span class="badge rounded-pill bg-primary-subtle text-primary fw-semibold px-2 py-1">PIN y accesos</span></li>
+                                    <?php if ($systemsTechnicalMode): ?>
+                                        <?php if ($canReadAdministrativeDevices): ?><li><span class="badge rounded-pill bg-primary-subtle text-primary fw-semibold px-2 py-1">Inventario</span></li><?php endif; ?>
+                                        <?php if ($canReadReaderProfiles): ?><li><span class="badge rounded-pill bg-primary-subtle text-primary fw-semibold px-2 py-1">Perfil técnico</span></li><?php endif; ?>
+                                    <?php else: ?>
+                                        <li><span class="badge rounded-pill bg-primary-subtle text-primary fw-semibold px-2 py-1">Vinculación</span></li>
+                                        <li><span class="badge rounded-pill bg-primary-subtle text-primary fw-semibold px-2 py-1">Inventario</span></li>
+                                        <li><span class="badge rounded-pill bg-primary-subtle text-primary fw-semibold px-2 py-1">PIN y accesos</span></li>
+                                    <?php endif; ?>
                                 </ul>
                             </div>
                             <i class="ti ti-chevron-right fs-6 text-primary align-self-center flex-shrink-0" aria-hidden="true"></i>
@@ -605,6 +880,7 @@ $isDepartmentWithoutReader = ($config['workplace_kind'] ?? '') === 'department' 
                     </article>
                 </button>
             </div>
+            <?php endif; ?>
         </div>
     </div>
 
@@ -631,11 +907,13 @@ $isDepartmentWithoutReader = ($config['workplace_kind'] ?? '') === 'department' 
                                 </button>
                             </li>
                         <?php endif; ?>
+                        <?php if (!$systemsTechnicalMode || $canReadConfigurationAudit): ?>
                         <li class="nav-item" role="presentation">
                             <button type="button" class="nav-link py-2 px-3 fw-semibold" :class="rulesTab === 'audit' ? 'active' : ''" @click="openSection('rules', 'audit')">
                                 <i class="ti ti-history me-1" aria-hidden="true"></i>Permisos e historial
                             </button>
                         </li>
+                        <?php endif; ?>
                     </ul>
                 </div>
                 <button type="button" class="btn btn-sm btn-light border text-body fw-semibold" @click="openSection('directory')">
@@ -656,21 +934,27 @@ $isDepartmentWithoutReader = ($config['workplace_kind'] ?? '') === 'department' 
                         <span class="text-body">Lectores biométricos</span>
                     </span>
                     <ul class="nav nav-pills flex-nowrap overflow-x-auto text-nowrap gap-2" role="tablist" aria-label="Secciones de Lectores biométricos">
+                        <?php if (!$systemsTechnicalMode || $canReadAdministrativeDevices): ?>
                         <li class="nav-item" role="presentation">
                             <button type="button" class="nav-link py-2 px-3 fw-semibold" :class="readersTab === 'devices' ? 'active' : ''" @click="openSection('readers', 'devices')">
                                 <i class="ti ti-link me-1" aria-hidden="true"></i>Vinculación e inventario
                             </button>
                         </li>
+                        <?php endif; ?>
+                        <?php if (!$systemsTechnicalMode || $canReadAdministrativePin || !empty($temporaryAccessAvailable)): ?>
                         <li class="nav-item" role="presentation">
                             <button type="button" class="nav-link py-2 px-3 fw-semibold" :class="readersTab === 'pin' ? 'active' : ''" @click="openSection('readers', 'pin')">
                                 <i class="ti ti-key me-1" aria-hidden="true"></i>PIN y accesos temporales
                             </button>
                         </li>
+                        <?php endif; ?>
+                        <?php if (!$systemsTechnicalMode || $canReadReaderProfiles): ?>
                         <li class="nav-item" role="presentation">
                             <button type="button" class="nav-link py-2 px-3 fw-semibold" :class="readersTab === 'legacy' ? 'active' : ''" @click="openSection('readers', 'legacy')">
-                                <i class="ti ti-archive me-1" aria-hidden="true"></i>Credenciales anteriores
+                                <i class="ti ti-archive me-1" aria-hidden="true"></i><?= $systemsTechnicalMode ? 'Perfil técnico del lector' : 'Credenciales anteriores' ?>
                             </button>
                         </li>
+                        <?php endif; ?>
                     </ul>
                 </div>
                 <button type="button" class="btn btn-sm btn-light border text-body fw-semibold" @click="openSection('directory')">
@@ -1296,6 +1580,7 @@ $isDepartmentWithoutReader = ($config['workplace_kind'] ?? '') === 'department' 
 
         <!-- Sub-pestaña 2: PIN administrativo y accesos temporales -->
         <div x-show="readersTab === 'pin'" x-cloak>
+            <?php if (!$systemsTechnicalMode || $canReadAdministrativePin || !empty($temporaryAccessAvailable)): ?>
             <div class="card border shadow-sm mb-4">
                 <div class="card-header bg-primary text-white d-flex align-items-center gap-3">
                     <span class="rounded-circle bg-white text-primary d-inline-flex align-items-center justify-content-center p-2" aria-hidden="true"><i class="ti ti-key fs-5"></i></span>
@@ -1318,6 +1603,7 @@ $isDepartmentWithoutReader = ($config['workplace_kind'] ?? '') === 'department' 
                     <?php endif; ?>
                 </div>
             </div>
+            <?php endif; ?>
         </div>
 
         <!-- Sub-pestaña 3 (secundaria): Credenciales anteriores del lector -->

@@ -12,6 +12,7 @@ use App\Models\ModuloSubDptoOperativo;
 use App\Models\MultiestacionUsuario;
 use App\Models\Operativo\RhLocalidad;
 use App\Models\Usuario;
+use Illuminate\Database\Capsule\Manager as Capsule;
 use DateTimeImmutable;
 use DateTimeZone;
 use Throwable;
@@ -29,10 +30,21 @@ final class ChecadorAccessService
     private const ENCARGADO_PUESTO_ID = 6;
     private const ASISTENTE_ADMINISTRATIVO_PUESTO_ID = 7;
     private const DIRECCION_OPERACIONES_PUESTO_ID = 13;
-    private const SYSTEMS_PUESTO_ID = 25;
+    public const SYSTEMS_PUESTO_ID = 25;
     private const PALO_SOLO_LOCALITY_ID = 2;
     public const AUTOLAVADO_LOCALITY_ID = 9;
     public const SYSTEMS_REMOTE_POLICY_VERSION = 'SYSTEMS_REMOTE_ATTENDANCE_V1';
+    private const SYSTEMS_TECHNICAL_CAPABILITIES = [
+        ChecadorV2PermissionService::SCHEDULE_READ,
+        ChecadorV2PermissionService::SCHEDULE_EDIT,
+        ChecadorV2PermissionService::TEMPLATE_ADMIN,
+        ChecadorV2PermissionService::ATTENDANCE_POLICY_READ,
+        ChecadorV2PermissionService::READER_PROFILE_READ,
+        ChecadorV2PermissionService::READER_PROFILE_EDIT,
+        ChecadorV2PermissionService::DEVICE_READ,
+        ChecadorV2PermissionService::DEVICE_LINK,
+        ChecadorV2PermissionService::DEVICE_BIOMETRIC_ADMIN,
+    ];
 
     /**
      * Resolve Department Systems membership through Portal3's canonical
@@ -147,6 +159,209 @@ final class ChecadorAccessService
         } catch (Throwable) {
             return self::scopeDenied('authorization_lookup_failed');
         }
+    }
+
+    /**
+     * Narrow read-only Checador entry for an explicitly authorized Systems
+     * account. Localities must be in both the active Checador station selector
+     * and an explicit active multi-station allowlist for the user or position.
+     * This method intentionally does not alter authorize(), which remains the
+     * gate for existing administrative and write workflows.
+     *
+     * @return array<string,mixed>
+     */
+    public static function authorizeSystemsAdministrativeRead(?int $requestedLocalityId = null): array
+    {
+        if ($requestedLocalityId !== null && $requestedLocalityId < 1) {
+            return self::scopeDenied('invalid_station_selection');
+        }
+
+        try {
+            $authenticatedUser = Auth::user();
+            if (!$authenticatedUser || !Auth::check()) return self::scopeDenied('unauthenticated');
+
+            $user = Usuario::query()->where('id', (int) $authenticatedUser->id)
+                ->where('estatus', 0)->first(['id', 'id_puesto']);
+            if ($user === null) return self::scopeDenied('inactive_user');
+            $positionId = (int) ($user->id_puesto ?? 0);
+            if ($positionId !== self::SYSTEMS_PUESTO_ID
+                || !Capsule::connection('default')->table('tb_puestos')
+                    ->where('id', $positionId)->where('estatus', 0)->exists()) {
+                return self::scopeDenied('systems_position_required');
+            }
+
+            $grant = ChecadorV2PermissionService::resolveEffectiveGrantAt(
+                (int) $user->id,
+                $positionId,
+                ChecadorV2PermissionService::SYSTEMS_ADMIN_READ,
+                new DateTimeImmutable('now', new DateTimeZone('UTC'))
+            );
+            if (empty($grant['allowed']) || empty($grant['validity_supported'])
+                || !is_string($grant['valid_from_utc'] ?? null)
+                || trim((string) $grant['valid_from_utc']) === '') {
+                return self::scopeDenied('systems_read_capability_denied');
+            }
+
+            $parentQuery = ModuloDptoOperativo::query()->where('clave', self::PARENT_KEY)->where('activo', 1);
+            if ($parentQuery->count() !== 1) return self::scopeDenied('parent_module_unavailable');
+            $parentId = (int) $parentQuery->value('id');
+            $submoduleQuery = ModuloSubDptoOperativo::query()->where('id_modulo', $parentId)
+                ->where('clave', self::MODULE_KEY)->where('activo', 1);
+            if ($submoduleQuery->count() !== 1) return self::scopeDenied('submodule_unavailable');
+
+            $moduleConfigQuery = ModuloConfig::query()->where('modulo_key', self::MODULE_KEY)->where('activo', 1);
+            if ($moduleConfigQuery->count() !== 1) return self::scopeDenied('station_configuration_missing');
+            $moduleConfig = $moduleConfigQuery->first();
+            if ($moduleConfig === null || (bool) $moduleConfig->allow_all) {
+                return self::scopeDenied('station_configuration_invalid');
+            }
+            $configType = (string) ($moduleConfig->tipo ?? '');
+            $departmentType = (string) ($moduleConfig->tipo_departamento ?? '');
+            $supportsLocalityDepartments = $configType === 'stations_and_departments'
+                && $departmentType === 'localidades';
+            if (!$supportsLocalityDepartments) {
+                return self::scopeDenied('station_configuration_invalid');
+            }
+            $supportedStationIds = self::positiveIdList($moduleConfig->estaciones_soportadas);
+            if ($supportedStationIds === null) return self::scopeDenied('empty_station_scope');
+            $explicitLocalityIds = self::positiveIdList($moduleConfig->departamentos_soportados);
+            if ($explicitLocalityIds === null) return self::scopeDenied('empty_locality_scope');
+
+            $userScopes = MultiestacionUsuario::query()->where('id_usuario', (int) $user->id)
+                ->where('activo', 1)->get(['estaciones']);
+            if ($userScopes->count() > 1) return self::scopeDenied('multi_station_scope_ambiguous');
+            if ($userScopes->count() === 1) {
+                $explicitStationIds = self::positiveIdList($userScopes->first()->estaciones);
+            } else {
+                $positionScopes = \App\Models\MultiestacionPuesto::query()->where('id_puesto', $positionId)
+                    ->where('activo', 1)->get(['estaciones']);
+                if ($positionScopes->count() !== 1) return self::scopeDenied('multi_station_scope_missing');
+                $explicitStationIds = self::positiveIdList($positionScopes->first()->estaciones);
+            }
+            if ($explicitStationIds === null) return self::scopeDenied('multi_station_scope_invalid');
+
+            $candidateStationIds = array_values(array_intersect($supportedStationIds, $explicitStationIds));
+            if ($candidateStationIds === []) return self::scopeDenied('empty_station_scope');
+            $activeStationIds = Estacion::query()->whereIn('id', $candidateStationIds)->where('estatus', 0)
+                ->orderBy('id')->pluck('id')->map(static fn($id): int => (int) $id)->all();
+            if ($activeStationIds === []) return self::scopeDenied('no_active_authorized_stations');
+
+            $stationWorkplaces = self::mapStationIdsToUniqueLocalities($activeStationIds);
+            if (count($stationWorkplaces) !== count($activeStationIds)) {
+                return self::scopeDenied('station_mapping_unavailable');
+            }
+            $stationWorkplaces = array_values(array_filter(
+                $stationWorkplaces,
+                static fn(array $workplace): bool => in_array((int) ($workplace['id'] ?? 0), $explicitLocalityIds, true)
+            ));
+            if ($stationWorkplaces === []) return self::scopeDenied('empty_authorized_locality_scope');
+            if ($requestedLocalityId !== null) {
+                $stationWorkplaces = array_values(array_filter(
+                    $stationWorkplaces,
+                    static fn(array $workplace): bool => (int) ($workplace['id'] ?? 0) === $requestedLocalityId
+                ));
+                if ($stationWorkplaces === []) return self::scopeDenied('requested_station_out_of_scope');
+            }
+
+            return [
+                'allowed' => true,
+                'reason' => 'authorized_systems_administrative_read',
+                'policy_source' => 'SYSTEMS_EXPLICIT_TEMPORAL_GRANT_AND_MULTI_STATION_SCOPE',
+                'policy_version' => 'PROD_SYS_02_V1',
+                'capability' => ChecadorV2PermissionService::SYSTEMS_ADMIN_READ,
+                'read_only' => true,
+                'position_id' => $positionId,
+                'workplaces' => $stationWorkplaces,
+                'station_workplaces' => $stationWorkplaces,
+                'department_workplaces' => [],
+                'descargar' => false,
+            ];
+        } catch (Throwable) {
+            return self::scopeDenied('systems_read_authorization_lookup_failed');
+        }
+    }
+
+    /**
+     * Resolve one individually granted, time-bounded technical capability for
+     * an already authorized Systems account and locality. The entry/read key
+     * never substitutes for this operation-specific grant.
+     *
+     * @return array<string,mixed>
+     */
+    public static function authorizeSystemsTechnicalCapability(?int $requestedLocalityId, string $permission): array
+    {
+        if (!in_array($permission, self::SYSTEMS_TECHNICAL_CAPABILITIES, true)) {
+            return self::scopeDenied('systems_technical_capability_not_allowed');
+        }
+        if (in_array($permission, [
+            ChecadorV2PermissionService::SCHEDULE_EDIT,
+            ChecadorV2PermissionService::READER_PROFILE_EDIT,
+        ], true)) {
+            $readPermission = $permission === ChecadorV2PermissionService::SCHEDULE_EDIT
+                ? ChecadorV2PermissionService::SCHEDULE_READ
+                : ChecadorV2PermissionService::READER_PROFILE_READ;
+            if (empty(self::authorizeSystemsTechnicalCapability($requestedLocalityId, $readPermission)['allowed'])) {
+                return self::scopeDenied('systems_technical_read_permission_required');
+            }
+        }
+        $scope = self::authorizeSystemsAdministrativeRead($requestedLocalityId);
+        if (empty($scope['allowed'])) return $scope;
+
+        try {
+            $authenticatedUser = Auth::user();
+            if (!$authenticatedUser || !Auth::check()) return self::scopeDenied('unauthenticated');
+            $user = Usuario::query()->where('id', (int) $authenticatedUser->id)
+                ->where('estatus', 0)->first(['id', 'id_puesto']);
+            if ($user === null || (int) ($user->id_puesto ?? 0) !== self::SYSTEMS_PUESTO_ID) {
+                return self::scopeDenied('systems_position_required');
+            }
+            $grant = ChecadorV2PermissionService::resolveEffectiveGrantAt(
+                (int) $user->id,
+                self::SYSTEMS_PUESTO_ID,
+                $permission,
+                new DateTimeImmutable('now', new DateTimeZone('UTC'))
+            );
+            if (empty($grant['allowed']) || empty($grant['validity_supported'])
+                || !is_string($grant['valid_from_utc'] ?? null)
+                || trim((string) $grant['valid_from_utc']) === ''
+                || ($grant['principal_type'] ?? null) !== 'USER') {
+                return self::scopeDenied('systems_technical_capability_denied');
+            }
+
+            return array_replace($scope, [
+                'reason' => 'authorized_systems_technical_capability',
+                'policy_source' => 'SYSTEMS_ENTRY_PLUS_INDIVIDUAL_TECHNICAL_CAPABILITY_AND_MULTI_STATION_SCOPE',
+                'capability' => $permission,
+                'capability_grant_id' => $grant['grant_id'] ?? null,
+                'capability_valid_from_utc' => $grant['valid_from_utc'] ?? null,
+                'capability_valid_until_utc' => $grant['valid_until_utc'] ?? null,
+                'read_only' => !in_array($permission, [
+                    ChecadorV2PermissionService::SCHEDULE_EDIT,
+                    ChecadorV2PermissionService::TEMPLATE_ADMIN,
+                    ChecadorV2PermissionService::READER_PROFILE_EDIT,
+                    ChecadorV2PermissionService::DEVICE_LINK,
+                    ChecadorV2PermissionService::DEVICE_BIOMETRIC_ADMIN,
+                ], true),
+                'descargar' => false,
+            ]);
+        } catch (Throwable) {
+            return self::scopeDenied('systems_technical_authorization_lookup_failed');
+        }
+    }
+
+    /** Existing Checador access plus the separately gated Systems read surfaces. */
+    public static function authorizeAdministrativeConsultation(
+        ?int $requestedLocalityId = null,
+        string $surface = 'entry'
+    ): array {
+        if (!in_array($surface, ['entry', 'daily-attendance', 'module-context'], true)) {
+            return self::scopeDenied('read_surface_not_allowed');
+        }
+
+        $existing = self::authorize($requestedLocalityId);
+        if (!empty($existing['allowed'])) return $existing;
+
+        return self::authorizeSystemsAdministrativeRead($requestedLocalityId);
     }
 
     /**
@@ -507,9 +722,9 @@ final class ChecadorAccessService
         if (!in_array($action, ['leer', 'editar'], true)) {
             return ['allowed' => false, 'reason' => 'unknown_scheduling_action', 'workplaces' => []];
         }
-        // Position 25 needs individual schedule permission plus the separately
-        // granted remote capability and explicit Systems ACL. Membership alone
-        // does not authorize schedule reads or writes.
+        // Systems scheduling is authorized by the Checador entry capability,
+        // this specific temporal schedule grant, and the explicit station
+        // allowlist. Remote-attendance authority is a separate workflow.
         try {
             $authenticated = Auth::user();
             if ($authenticated === null || !Auth::check()) {
@@ -522,45 +737,10 @@ final class ChecadorAccessService
                 $permission = $action === 'editar'
                     ? ChecadorV2PermissionService::SCHEDULE_EDIT
                     : ChecadorV2PermissionService::SCHEDULE_READ;
-                $scheduleGrant = ChecadorV2PermissionService::resolveEffectiveGrantAt(
-                    (int) $user->id,
-                    self::SYSTEMS_PUESTO_ID,
-                    $permission,
-                    new DateTimeImmutable('now', new DateTimeZone('UTC'))
-                );
-                if (empty($scheduleGrant['allowed']) || ($scheduleGrant['principal_type'] ?? null) !== 'USER') {
-                    return ['allowed' => false, 'reason' => 'scheduling_permission_denied', 'workplaces' => []];
-                }
                 if ($requestedLocalityId === null || $requestedLocalityId < 1) {
                     return ['allowed' => false, 'reason' => 'requested_station_required', 'workplaces' => []];
                 }
-                $remoteScope = self::authorizeRemoteAttendance($requestedLocalityId);
-                if (empty($remoteScope['allowed'])) return $remoteScope;
-                $authorized = array_values(array_filter(
-                    $remoteScope['workplaces'] ?? [],
-                    static fn(array $place): bool => (int) ($place['id'] ?? 0) === $requestedLocalityId
-                ));
-                if ($authorized === []) {
-                    return ['allowed' => false, 'reason' => 'requested_station_out_of_scope', 'workplaces' => []];
-                }
-                return [
-                    'allowed' => true,
-                    'reason' => 'authorized_systems_remote_schedule_policy',
-                    'policy_source' => 'SYSTEMS_EXPLICIT_GRANT_AND_ACL',
-                    'policy_version' => self::SYSTEMS_REMOTE_POLICY_VERSION,
-                    'actor_is_target_account' => false,
-                    'position_id' => (int) $user->id_puesto,
-                    'workplaces' => $authorized,
-                    'station_workplaces' => array_values(array_filter(
-                        $remoteScope['station_workplaces'] ?? [],
-                        static fn(array $place): bool => (int) ($place['id'] ?? 0) === $requestedLocalityId
-                    )),
-                    'department_workplaces' => array_values(array_filter(
-                        $remoteScope['department_workplaces'] ?? [],
-                        static fn(array $place): bool => (int) ($place['id'] ?? 0) === $requestedLocalityId
-                    )),
-                    'descargar' => false,
-                ];
+                return self::authorizeSystemsTechnicalCapability($requestedLocalityId, $permission);
             }
         } catch (Throwable) {
             return ['allowed' => false, 'reason' => 'authorization_lookup_failed', 'workplaces' => []];
@@ -626,6 +806,73 @@ final class ChecadorAccessService
         } catch (Throwable) {
             return ['allowed' => false, 'reason' => 'authorization_lookup_failed', 'workplaces' => []];
         }
+    }
+
+    /** Resolve scheduling inside the separately authorized Asistencia remota workflow. */
+    public static function authorizeRemoteScheduling(?int $requestedLocalityId, string $action): array
+    {
+        if (!in_array($action, ['leer', 'editar'], true)) {
+            return ['allowed' => false, 'reason' => 'unknown_scheduling_action', 'workplaces' => []];
+        }
+        // Position 25 needs individual schedule permission plus the separately
+        // granted remote capability and explicit Systems ACL. Membership alone
+        // does not authorize schedule reads or writes.
+        try {
+            $authenticated = Auth::user();
+            if ($authenticated === null || !Auth::check()) {
+                return ['allowed' => false, 'reason' => 'unauthenticated', 'workplaces' => []];
+            }
+            $user = Usuario::query()->where('id', (int) $authenticated->id)
+                ->where('estatus', 0)->first(['id', 'id_puesto']);
+            if ($user === null) return ['allowed' => false, 'reason' => 'inactive_user', 'workplaces' => []];
+            if ((int) ($user->id_puesto ?? 0) === self::SYSTEMS_PUESTO_ID) {
+                $permission = $action === 'editar'
+                    ? ChecadorV2PermissionService::SCHEDULE_EDIT
+                    : ChecadorV2PermissionService::SCHEDULE_READ;
+                $scheduleGrant = ChecadorV2PermissionService::resolveEffectiveGrantAt(
+                    (int) $user->id,
+                    self::SYSTEMS_PUESTO_ID,
+                    $permission,
+                    new DateTimeImmutable('now', new DateTimeZone('UTC'))
+                );
+                if (empty($scheduleGrant['allowed']) || ($scheduleGrant['principal_type'] ?? null) !== 'USER') {
+                    return ['allowed' => false, 'reason' => 'scheduling_permission_denied', 'workplaces' => []];
+                }
+                if ($requestedLocalityId === null || $requestedLocalityId < 1) {
+                    return ['allowed' => false, 'reason' => 'requested_station_required', 'workplaces' => []];
+                }
+                $remoteScope = self::authorizeRemoteAttendance($requestedLocalityId);
+                if (empty($remoteScope['allowed'])) return $remoteScope;
+                $authorized = array_values(array_filter(
+                    $remoteScope['workplaces'] ?? [],
+                    static fn(array $place): bool => (int) ($place['id'] ?? 0) === $requestedLocalityId
+                ));
+                if ($authorized === []) {
+                    return ['allowed' => false, 'reason' => 'requested_station_out_of_scope', 'workplaces' => []];
+                }
+                return [
+                    'allowed' => true,
+                    'reason' => 'authorized_systems_remote_schedule_policy',
+                    'policy_source' => 'SYSTEMS_EXPLICIT_GRANT_AND_ACL',
+                    'policy_version' => self::SYSTEMS_REMOTE_POLICY_VERSION,
+                    'actor_is_target_account' => false,
+                    'position_id' => (int) $user->id_puesto,
+                    'workplaces' => $authorized,
+                    'station_workplaces' => array_values(array_filter(
+                        $remoteScope['station_workplaces'] ?? [],
+                        static fn(array $place): bool => (int) ($place['id'] ?? 0) === $requestedLocalityId
+                    )),
+                    'department_workplaces' => array_values(array_filter(
+                        $remoteScope['department_workplaces'] ?? [],
+                        static fn(array $place): bool => (int) ($place['id'] ?? 0) === $requestedLocalityId
+                    )),
+                    'descargar' => false,
+                ];
+            }
+        } catch (Throwable) {
+            return ['allowed' => false, 'reason' => 'authorization_lookup_failed', 'workplaces' => []];
+        }
+        return self::authorizeScheduling($requestedLocalityId, $action);
     }
 
     /**
@@ -722,6 +969,32 @@ final class ChecadorAccessService
     {
         if ($requestedLocalityId === null || $requestedLocalityId < 1) {
             return ['allowed' => false, 'reason' => 'invalid_workplace', 'workplaces' => []];
+        }
+
+        $authenticated = Auth::user();
+        if (Auth::check() && $authenticated !== null
+            && (int) ($authenticated->id_puesto ?? 0) === self::SYSTEMS_PUESTO_ID) {
+            $scheduleRead = self::authorizeSystemsTechnicalCapability(
+                $requestedLocalityId,
+                ChecadorV2PermissionService::SCHEDULE_READ
+            );
+            $templateAdmin = self::authorizeSystemsTechnicalCapability(
+                $requestedLocalityId,
+                ChecadorV2PermissionService::TEMPLATE_ADMIN
+            );
+            if (empty($scheduleRead['allowed']) && empty($templateAdmin['allowed'])) {
+                return ['allowed' => false, 'reason' => 'systems_template_read_permission_denied', 'workplaces' => []];
+            }
+            $scope = !empty($templateAdmin['allowed']) ? $templateAdmin : $scheduleRead;
+            return [
+                'allowed' => true,
+                'reason' => 'authorized_systems_station_template_read',
+                'catalog_workplace_id' => $requestedLocalityId,
+                'workplaces' => $scope['workplaces'] ?? [],
+                'include_global_templates' => !empty($templateAdmin['allowed']),
+                'position_id' => self::SYSTEMS_PUESTO_ID,
+                'descargar' => false,
+            ];
         }
 
         $requestedScope = self::authorize($requestedLocalityId);
@@ -833,6 +1106,21 @@ final class ChecadorAccessService
         }
     }
 
+    /** Systems may administer station templates only with their individual technical grant. */
+    public static function authorizeTemplateAdministration(?int $requestedLocalityId = null): array
+    {
+        $authenticated = Auth::user();
+        if (Auth::check() && $authenticated !== null
+            && (int) ($authenticated->id_puesto ?? 0) === self::SYSTEMS_PUESTO_ID) {
+            return self::authorizeSystemsTechnicalCapability(
+                $requestedLocalityId,
+                ChecadorV2PermissionService::TEMPLATE_ADMIN
+            );
+        }
+
+        return self::authorizeStationTemplateAdministration($requestedLocalityId);
+    }
+
     /** Dedicated M11 attendance-policy capability; it never inherits Biométricos ACL. */
     public static function authorizeAttendancePolicy(?int $requestedLocalityId, string $action = 'leer'): array
     {
@@ -938,6 +1226,12 @@ final class ChecadorAccessService
             'station_workplaces' => [],
         ];
         if (!in_array($action, ['leer', 'editar'], true)) return $deny($capability . '_action_invalid');
+        $sessionUser = Auth::user();
+        if (Auth::check() && $sessionUser !== null
+            && (int) ($sessionUser->id_puesto ?? 0) === self::SYSTEMS_PUESTO_ID) {
+            $permission = $action === 'editar' ? $editPermission : $readPermission;
+            return self::authorizeSystemsTechnicalCapability($requestedLocalityId, $permission);
+        }
         $scope = self::authorize($requestedLocalityId);
         if (!($scope['allowed'] ?? false)) return $scope;
         try {

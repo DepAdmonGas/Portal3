@@ -28,6 +28,8 @@ final class ChecadorWeeklyScheduleSqlWriteService
     private $clock;
     /** @var callable(Usuario,int,array):array */
     private $rotationPreview;
+    /** @var callable(int):array */
+    private $auditAuthorization;
 
     /**
      * @param callable(Usuario,int):bool|null $authorizeWrite
@@ -35,13 +37,15 @@ final class ChecadorWeeklyScheduleSqlWriteService
      * @param callable(string):bool|null $testLock
      * @param callable():DateTimeImmutable|null $clock
      * @param callable(Usuario,int,array):array|null $rotationPreview Test seam; production rebuilds through the canonical preview service.
+     * @param callable(int):array|null $auditAuthorization Decision from the workflow that invoked the writer.
      */
     public function __construct(
         ?callable $authorizeWrite = null,
         ?callable $membership = null,
         ?callable $testLock = null,
         ?callable $clock = null,
-        ?callable $rotationPreview = null
+        ?callable $rotationPreview = null,
+        ?callable $auditAuthorization = null
     )
     {
         $this->authorizeWrite = $authorizeWrite ?? static function (Usuario $user, int $workplaceId): bool {
@@ -55,6 +59,8 @@ final class ChecadorWeeklyScheduleSqlWriteService
         $this->clock = $clock ?? static fn(): DateTimeImmutable => new DateTimeImmutable('now', new DateTimeZone('UTC'));
         $this->rotationPreview = $rotationPreview ?? static fn(Usuario $actor, int $workplaceId, array $input): array =>
             (new ChecadorScheduleRotationPreviewService())->preview($actor, $workplaceId, $input);
+        $this->auditAuthorization = $auditAuthorization ?? static fn(int $workplaceId): array =>
+            ChecadorAccessService::authorizeScheduling($workplaceId, 'editar');
     }
 
     public static function enabled(): bool
@@ -1469,7 +1475,7 @@ final class ChecadorWeeklyScheduleSqlWriteService
             // Identity is optional for non-remote M03 use; the assignment audit still records the actor.
         }
         $systemsPolicy = ChecadorAccessService::systemsDepartmentPolicy($actorId, $targetAccountId);
-        $scheduleDecision = ChecadorAccessService::authorizeScheduling($workplaceId, 'editar');
+        $scheduleDecision = ($this->auditAuthorization)($workplaceId);
         $details = json_encode($extra + [
             'idempotency_key_hash' => $keyHash, 'payload_fingerprint' => $fingerprint,
             'writer' => 'portal3_m03_sql_v1',

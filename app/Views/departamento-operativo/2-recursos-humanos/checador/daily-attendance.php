@@ -37,6 +37,7 @@ $syntheticDemoMode = ($demoMode ?? false) === true || $syntheticDetailPreviewMod
 $persistentQaFixtureMode = ($persistentQaFixtureMode ?? false) === true;
 $attendanceRoster = is_array($attendanceRoster ?? null) ? $attendanceRoster : [];
 $attendanceRosterFallbackAllowed = ($attendanceRosterFallbackAllowed ?? false) === true;
+$systemsAdministrativeReadOnly = ($systemsAdministrativeReadOnly ?? false) === true;
 $administrativeIncidences = is_array($administrativeIncidences ?? null) ? $administrativeIncidences : [];
 $administrativeErrors = is_array($administrativeErrors ?? null) ? $administrativeErrors : [];
 $baseUrl = '/departamento-operativo/recursos-humanos/checador/asistencia';
@@ -936,10 +937,12 @@ if ($selectedWorkerId !== null) {
                                                     <button type="button" class="dropdown-item pointer" data-bs-toggle="modal" data-bs-target="#<?= $esc($viewRow['modal_id']) ?>"><i class="ti ti-eye me-1" aria-hidden="true"></i> Ver detalle</button>
                                                 <?php else: ?>
                                                     <button type="button" class="dropdown-item pointer" data-bs-toggle="modal" data-bs-target="#<?= $esc($viewRow['modal_id']) ?>"><i class="ti ti-eye me-1" aria-hidden="true"></i> Ver detalle</button>
+                                                    <?php if (!$systemsAdministrativeReadOnly): ?>
                                                     <form method="post" action="<?= $journeyBaseUrl ?>" class="m-0"><input type="hidden" name="_csrf_token" value="<?= $esc(\App\Core\CsrfToken::token()) ?>"><input type="hidden" name="workplace_id" value="<?= (int) ($selectedWorkplaceId ?? 0) ?>"><input type="hidden" name="worker_id" value="<?= (int) $viewRow['worker_id'] ?>"><input type="hidden" name="start_date" value="<?= $esc($selectedDate) ?>"><input type="hidden" name="end_date" value="<?= $esc($selectedDate) ?>"><input type="hidden" name="detail_view" value="1"><button class="dropdown-item pointer" type="submit"><i class="ti ti-calendar-time me-1" aria-hidden="true"></i> Ver resultado</button></form>
                                                     <?php if ($viewRow['report_href'] !== null): ?><form method="post" action="<?= $reportBaseUrl ?>" class="m-0"><input type="hidden" name="_csrf_token" value="<?= $esc(\App\Core\CsrfToken::token()) ?>"><input type="hidden" name="workplace_id" value="<?= (int) ($selectedWorkplaceId ?? 0) ?>"><input type="hidden" name="worker_id" value="<?= (int) $viewRow['worker_id'] ?>"><input type="hidden" name="from_date" value="<?= $esc($selectedDate) ?>"><input type="hidden" name="to_date" value="<?= $esc($selectedDate) ?>"><input type="hidden" name="source_work_date" value="<?= $esc($selectedDate) ?>"><input type="hidden" name="source_worker_id" value="<?= (int) $viewRow['worker_id'] ?>"><button class="dropdown-item pointer" type="submit"><i class="ti ti-list-details me-1" aria-hidden="true"></i> Marcaciones</button></form><?php endif; ?>
                                                     <?php if (!$viewRow['incidence_access_denied']): ?>
                                                         <form method="post" action="<?= $incidenceBaseUrl ?>" class="m-0"><input type="hidden" name="_csrf_token" value="<?= $esc(\App\Core\CsrfToken::token()) ?>"><input type="hidden" name="workplace_id" value="<?= (int) ($selectedWorkplaceId ?? 0) ?>"><input type="hidden" name="worker_id" value="<?= (int) $viewRow['worker_id'] ?>"><input type="hidden" name="date" value="<?= $esc($selectedDate) ?>"><input type="hidden" name="detail_view" value="1"><button class="dropdown-item pointer" type="submit"><i class="ti <?= $viewRow['can_create_incidence'] ? 'ti-plus' : 'ti-alert-circle' ?> me-1" aria-hidden="true"></i> <?= $viewRow['can_create_incidence'] ? 'Registrar incidencia' : 'Incidencias' ?></button></form>
+                                                    <?php endif; ?>
                                                     <?php endif; ?>
                                                 <?php endif; ?>
                                             </div>

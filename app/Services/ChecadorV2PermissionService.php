@@ -30,6 +30,7 @@ final class ChecadorV2PermissionService
     public const INCIDENCE_CONFIGURE = 'checador.incidencias.configurar';
     public const PORTAL_WORKER_IDENTITY_MANAGE = 'checador.identidad.trabajador.vincular';
     public const REMOTE_ATTENDANCE_MANAGE = 'checador.asistencia.remota.administrar';
+    public const SYSTEMS_ADMIN_READ = 'checador.sistemas.consultar';
     public const READER_PROFILE_READ = 'checador.configuracion.lectores.leer';
     public const READER_PROFILE_EDIT = 'checador.configuracion.lectores.editar';
     public const POSITION_CATALOG_READ = 'checador.configuracion.puestos.leer';
@@ -44,8 +45,8 @@ final class ChecadorV2PermissionService
     public const COMODINES_APPROVE = 'checador.comodines.aprobar';
     public const COMODINES_CANCEL = 'checador.comodines.cancelar';
 
-    /** Capabilities whose grants are evaluated against their UTC validity window. */
-    public const TEMPORAL_CAPABILITIES = [
+    /** Existing temporal checks apply to every eligible position. */
+    private const COMMON_TEMPORAL_CAPABILITIES = [
         self::INCIDENCE_READ,
         self::INCIDENCE_CREATE,
         self::INCIDENCE_REVISE,
@@ -58,6 +59,21 @@ final class ChecadorV2PermissionService
         self::REMOTE_ATTENDANCE_MANAGE,
     ];
 
+    /** Systems technical capabilities use the same grant catalog and require validity. */
+    public const TEMPORAL_CAPABILITIES = [
+        ...self::COMMON_TEMPORAL_CAPABILITIES,
+        self::SCHEDULE_READ,
+        self::SCHEDULE_EDIT,
+        self::TEMPLATE_ADMIN,
+        self::ATTENDANCE_POLICY_READ,
+        self::SYSTEMS_ADMIN_READ,
+        self::READER_PROFILE_READ,
+        self::READER_PROFILE_EDIT,
+        self::DEVICE_READ,
+        self::DEVICE_LINK,
+        self::DEVICE_BIOMETRIC_ADMIN,
+    ];
+
     private const PERMISSIONS = [
         self::SCHEDULE_READ, self::SCHEDULE_EDIT, self::TEMPLATE_ADMIN, self::STATION_TEMPLATE_ADMIN, self::JOURNEY_READ,
         self::ATTENDANCE_POLICY_READ, self::ATTENDANCE_POLICY_EDIT, self::INCIDENCE_AUTHORIZATION_EDIT,
@@ -66,6 +82,7 @@ final class ChecadorV2PermissionService
         self::INCIDENCE_REJECT, self::INCIDENCE_REVOKE, self::INCIDENCE_CONFIGURE,
         self::PORTAL_WORKER_IDENTITY_MANAGE,
         self::REMOTE_ATTENDANCE_MANAGE,
+        self::SYSTEMS_ADMIN_READ,
         self::READER_PROFILE_READ, self::READER_PROFILE_EDIT,
         self::POSITION_CATALOG_READ, self::POSITION_CATALOG_EDIT,
         self::DEVICE_READ, self::DEVICE_LINK, self::DEVICE_BIOMETRIC_ADMIN,
@@ -79,7 +96,7 @@ final class ChecadorV2PermissionService
             return false;
         }
 
-        if (in_array($permission, self::TEMPORAL_CAPABILITIES, true)) {
+        if (in_array($permission, self::temporalCapabilitiesForPosition($positionId), true)) {
             $now = new DateTimeImmutable('now', new DateTimeZone('UTC'));
             return !empty(self::resolveEffectiveGrantAt($userId, $positionId, $permission, $now)['allowed']);
         }
@@ -109,6 +126,14 @@ final class ChecadorV2PermissionService
         } catch (Throwable) {
             return false;
         }
+    }
+
+    /** @return list<string> */
+    public static function temporalCapabilitiesForPosition(int $positionId): array
+    {
+        return $positionId === ChecadorAccessService::SYSTEMS_PUESTO_ID
+            ? self::TEMPORAL_CAPABILITIES
+            : self::COMMON_TEMPORAL_CAPABILITIES;
     }
 
     /**
