@@ -8,4 +8,6 @@ Desde la raíz exportada, valide `sha256sum -c docs/release/2026-12-29/PRODUCTIO
 
 FIX01 reemplaza `TarFile.extractall(filter='data')` por extracción manual limitada a directorios y archivos regulares. No depende del parámetro `filter`, restaura propietarios ni aplica permisos del tar. Antes del preflight, ejecute `VERIFY_TAR_SECURITY.py RUTA_API --require-python-3112-no-filter` con el `/usr/bin/python3` confirmado en Plesk.
 
+FIX02 prepara `@@SESSION.sql_mode` después de verificar la identidad SQL y confirma su valor exacto antes del preflight. La configuración es por conexión y no cambia el modo global.
+
 El manifiesto identifica cada archivo ejecutado. Las firmas resultan del catálogo MariaDB y cubren tablas, columnas, índices, FK, CHECK, expresiones generadas, triggers y la rutina API. Cada fila del inventario incluye el archivo que introdujo o modificó el objeto en el plan.

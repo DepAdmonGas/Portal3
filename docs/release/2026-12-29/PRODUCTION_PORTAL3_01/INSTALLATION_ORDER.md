@@ -29,6 +29,8 @@ python3 "$P3/INSTALL.py" preflight --api-archive "$API_ARCHIVE" \
 
 El instalador revalida la identidad, obtiene el cerrojo compartido con el instalador API, comprueba los objetos y exige confirmación literal antes del primer DDL. Usa la misma conexión durante la ejecución. La preflight limpia presenta únicamente las faltas previstas de adscripción en el control congelado de API. Después de crear adscripción se exige la guarda BASE íntegra, sin faltas. Se mantienen las comprobaciones de FK, UNIQUE y CHECK activas. Los modos de lectura no ejecutan DDL.
 
+FIX02 verifica primero la identidad SQL y luego ejecuta `SET SESSION sql_mode` con `STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION`. Lee de vuelta el valor exacto antes de iniciar preflight. Esta inicialización ocurre dentro del callback de la conexión única del instalador delegado. Cada invocación de preflight, install o postflight prepara y verifica su propia conexión; nunca modifica `@@GLOBAL.sql_mode`.
+
 Al primer error, aplicar [PARTIAL_RECOVERY.md](PARTIAL_RECOVERY.md). La publicación de código y la activación operativa tienen sus propias revisiones.
 
 ## Preflight Plesk confirmado — FIX01

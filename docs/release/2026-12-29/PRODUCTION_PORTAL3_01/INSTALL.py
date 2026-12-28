@@ -29,6 +29,7 @@ HISTORY_BLOCKERS = {
 }
 CLIENT = ['mariadb', '--no-defaults', '--protocol=socket', '--skip-reconnect',
           '--unbuffered', '--batch', '--skip-column-names', '--default-character-set=utf8mb4']
+SQL_MODE_REQUIRED = 'STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION'
 MAX_ARCHIVE_MEMBERS = 4096
 MAX_ARCHIVE_FILE_BYTES = 128 * 1024 * 1024
 MAX_ARCHIVE_TOTAL_BYTES = 512 * 1024 * 1024
@@ -228,6 +229,23 @@ def check_identity(query, hostname, server_id, socket, account):
             'Versión MariaDB incompatible')
 
 
+def require_session_sql_mode(query):
+    actual = query('SELECT @@SESSION.sql_mode;').rstrip('\n')
+    require(actual == SQL_MODE_REQUIRED,
+            'sql_mode de sesión incompatible: ' + actual)
+    return actual
+
+
+def initialize_session_sql_mode(query):
+    query("SET SESSION sql_mode = '" + SQL_MODE_REQUIRED + "';")
+    return require_session_sql_mode(query)
+
+
+def prepare_session(query, hostname, server_id, socket, account):
+    check_identity(query, hostname, server_id, socket, account)
+    return initialize_session_sql_mode(query)
+
+
 def check_clean(query, api):
     issues = query((HERE / 'PREFLIGHT_READ_ONLY.sql').read_text()).splitlines()
     # API BASE exige adscripción. En un esquema limpio aparecen estas faltas exactas.
@@ -297,7 +315,7 @@ def main():
         api = api_module(extract_api(args.api_archive, Path(directory)))
         batches = plan(api)
         def execute(query):
-            check_identity(query, args.hostname, args.server_id, args.socket, args.account)
+            prepare_session(query, args.hostname, args.server_id, args.socket, args.account)
             if args.mode == 'postflight':
                 verify_final(query, api)
                 print('POSTFLIGHT OK')

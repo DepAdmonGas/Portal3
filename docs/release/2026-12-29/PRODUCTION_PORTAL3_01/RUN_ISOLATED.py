@@ -15,6 +15,7 @@ import INSTALL as release
 
 IMAGE = 'docker.io/library/mariadb:10.11.19'
 SCHEMA = release.SCHEMA
+PLESK_SQL_MODE = 'ERROR_FOR_DIVISION_BY_ZERO,NO_AUTO_CREATE_USER,NO_ENGINE_SUBSTITUTION'
 OBJECT_SQL = """
 SELECT 'TABLE',TABLE_NAME,'','' FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()
 UNION ALL SELECT 'INDEX',CONCAT(TABLE_NAME,'.',INDEX_NAME),TABLE_NAME,
@@ -82,8 +83,36 @@ def exercise(api, batches, cid, record, runtime_socket=None):
     release.check_identity(sql, *identity)
     reject(lambda: release.check_identity(lambda q: sql(q, 'mysql'), *identity), 'Identidad SQL')
     reject(lambda: release.check_identity(sql, 'wrong-host', *identity[1:]), 'Identidad SQL')
-    release.check_clean(sql, api)
-    checkpoint('preflight, identidad de servidor y esquema incorrecto')
+    initial_mode = sql('SELECT @@SESSION.sql_mode,@@GLOBAL.sql_mode;')
+    expected_initial_mode = PLESK_SQL_MODE + '\t' + PLESK_SQL_MODE + '\n'
+    release.require(initial_mode == expected_initial_mode, 'No se reprodujo el sql_mode inicial de Plesk: ' + initial_mode)
+    reject(lambda: release.require_session_sql_mode(sql), 'sql_mode de sesión incompatible')
+    checkpoint('bloqueo original sql_mode de Plesk reproducido')
+
+    def prepared_preflight(query):
+        set_statements = []
+        def observe(statement):
+            if statement.lstrip().upper().startswith('SET SESSION SQL_MODE'):
+                set_statements.append(statement)
+            return query(statement)
+        reject(lambda: release.prepare_session(observe, 'wrong-host', *identity[1:]), 'Identidad SQL')
+        release.require(not set_statements, 'Identidad incorrecta alcanzó SET SESSION')
+        release.require(query('SELECT @@SESSION.sql_mode;').strip() == PLESK_SQL_MODE,
+                        'La identidad incorrecta cambió sql_mode')
+        global_before = query('SELECT @@GLOBAL.sql_mode;').strip()
+        release.require(global_before == PLESK_SQL_MODE, 'sql_mode global inicial incorrecto')
+        configured = release.prepare_session(query, *identity)
+        release.require(configured == release.SQL_MODE_REQUIRED, 'Readback de sql_mode incorrecto')
+        release.require(query('SELECT @@GLOBAL.sql_mode;').strip() == global_before,
+                        'La inicialización cambió el sql_mode global')
+        release.require(sql('SELECT @@SESSION.sql_mode,@@GLOBAL.sql_mode;') == expected_initial_mode,
+                        'Una conexión independiente heredó incorrectamente el sql_mode de sesión')
+        release.check_clean(query, api)
+        release.require(release.require_session_sql_mode(query) == release.SQL_MODE_REQUIRED,
+                        'El preflight perdió sql_mode en su conexión')
+        checkpoint('preflight completo, identidad antes de SET SESSION y global intacto')
+
+    api.session(base + [SCHEMA], prepared_preflight)
 
     sql('CREATE DATABASE incompatible COLLATE utf8mb3_general_ci;', None)
     sql(fixture, 'incompatible')
@@ -128,15 +157,41 @@ def exercise(api, batches, cid, record, runtime_socket=None):
         original_verify = release.verify_portal
         release.verify_portal = lambda query, tables: None
     try:
-        api.session(base + [SCHEMA], lambda query: release.install(
-            lambda body: tracked(query, body), api, batches, after_base=after_base))
+        def install_in_one_session(query):
+            global_before = query('SELECT @@GLOBAL.sql_mode;').strip()
+            release.prepare_session(query, *identity)
+            release.require(release.require_session_sql_mode(query) == release.SQL_MODE_REQUIRED,
+                            'sql_mode de instalación no quedó inicializado')
+            release.require(query('SELECT @@GLOBAL.sql_mode;').strip() == global_before == PLESK_SQL_MODE,
+                            'sql_mode global cambió al preparar instalación')
+            release.check_clean(query, api)
+            release.install(lambda body: tracked(query, body), api, batches, after_base=after_base)
+            release.verify_final(query, api)
+            release.require(release.require_session_sql_mode(query) == release.SQL_MODE_REQUIRED,
+                            'La instalación o postflight perdió sql_mode en la misma conexión')
+            release.require(query('SELECT @@GLOBAL.sql_mode;').strip() == global_before,
+                            'La instalación modificó sql_mode global')
+
+        api.session(base + [SCHEMA], install_in_one_session)
     finally:
         if record:
             release.verify_portal = original_verify
     signatures = sql((release.HERE / 'POSTFLIGHT_READ_ONLY.sql').read_text())
     if record:
         (release.HERE / 'PORTAL3_SIGNATURES.tsv').write_text(signatures)
-    release.verify_final(sql, api)
+    release.require(sql('SELECT @@SESSION.sql_mode,@@GLOBAL.sql_mode;') == expected_initial_mode,
+                    'Una conexión nueva heredó sql_mode de la conexión de instalación')
+
+    def separate_postflight(query):
+        global_before = query('SELECT @@GLOBAL.sql_mode;').strip()
+        release.prepare_session(query, *identity)
+        release.verify_final(query, api)
+        release.require(release.require_session_sql_mode(query) == release.SQL_MODE_REQUIRED,
+                        'Postflight en conexión nueva perdió sql_mode')
+        release.require(query('SELECT @@GLOBAL.sql_mode;').strip() == global_before == PLESK_SQL_MODE,
+                        'Postflight modificó sql_mode global')
+
+    api.session(base + [SCHEMA], separate_postflight)
     checkpoint('47 migraciones y firmas API BASE/FINAL y Portal3')
 
     release.require(before_erp == snapshot(sql, tables), 'ERP modificado')
@@ -197,10 +252,16 @@ def exercise(api, batches, cid, record, runtime_socket=None):
     sql((release.HERE / 'ESMEGAS_READ_ONLY.sql').read_text())
     checkpoint('consultas Esmegas de solo lectura compiladas')
 
-    reject(lambda: release.check_clean(sql, api), 'Preflight bloqueado')
+    def second_install(query):
+        release.prepare_session(query, *identity)
+        reject(lambda: release.check_clean(query, api), 'Preflight bloqueado')
+    api.session(base + [SCHEMA], second_install)
     reject(lambda: api.guard(sql, 'REMOTE'), 'Diferencia estructural BASE')
     sql('ALTER TABLE op_rh_v2_calculos_jornada ADD COLUMN fixture_drift INT NULL;')
-    reject(lambda: release.verify_final(sql, api), 'Diferencia estructural FINAL')
+    def partial_postflight(query):
+        release.prepare_session(query, *identity)
+        reject(lambda: release.verify_final(query, api), 'Diferencia estructural FINAL')
+    api.session(base + [SCHEMA], partial_postflight)
     checkpoint('segunda instalación y estructura parcial rechazadas')
 
     fields = ('owner','kind','object','phase','file','sha256','status','dependencies','catalog_detail','verification','partial_risk')
@@ -240,7 +301,7 @@ def main():
             runtime_socket = socket_dir / 'db.sock'
         cid = pod('run','--rm','-d','--pull=never','--network=none', *mount,
                   '--hostname','checador-prod-synthetic','-e','MARIADB_ALLOW_EMPTY_ROOT_PASSWORD=yes',
-                  IMAGE,'--skip-networking','--port=0', *socket_arg)
+                  IMAGE,'--skip-networking','--port=0','--sql-mode=' + PLESK_SQL_MODE, *socket_arg)
         try:
             for _ in range(120):
                 logs = sp.run(['podman','logs',cid], capture_output=True, text=True)
