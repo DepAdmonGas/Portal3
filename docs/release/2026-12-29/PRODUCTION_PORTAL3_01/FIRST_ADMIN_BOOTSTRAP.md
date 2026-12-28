@@ -1,0 +1,7 @@
+# Primer administrador
+
+El contrato institucional está en `docs/v2/CHECADOR_CONFIG02A_FIX02_GRANT_SECURITY.md`. El responsable actual del ACL identifica una cuenta activa y su puesto, conserva evidencia de la designación, y concede mediante el flujo institucional lectura y edición de RH, entrada al Checador y el alcance completo configurado que exige el panel operativo. El panel **Checador → Configuración → Permisos y capacidades** verifica esa identidad y ese alcance en el servidor, de forma independiente de los grants AUTH que administra.
+
+La persona designada inicia sesión con su cuenta y verifica que puede abrir el panel. Otra cuenta autorizada debe realizar cualquier concesión a la propia cuenta o puesto de esa persona. Confirmar la precedencia de las denegaciones, la vigencia local convertida a UTC, el alcance y el registro anterior/posterior en auditoría. Limitar cada grant a una función aprobada.
+
+Usar Sistemas solo por el canal institucional existente, si su ACL independiente `configuracion-checador-capacidades` ya está configurado y vigente. La pertenencia a Sistemas por sí sola no otorga esa capacidad. El servicio histórico de bootstrap CLI está restringido al entorno local y su tabla de auditoría no es una dependencia de instalación productiva. Si falta el responsable con ACL o el módulo requiere alta institucional, resolver la designación antes de acceder a la configuración.

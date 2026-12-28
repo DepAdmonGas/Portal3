@@ -1,0 +1,532 @@
+/*
+ * Mi asistencia — Estilos encapsulados del módulo.
+ * Basado exclusivamente en variables y componentes de Modernize (Blue_Theme) y Portal3.
+ * Alcance limitado a #employee-remote-attendance y #employee-capture-modal.
+ */
+
+#employee-remote-attendance,
+#employee-capture-modal {
+  --ma-accent: var(--bs-primary, #5d87ff);
+  --ma-accent-rgb: var(--bs-primary-rgb, 93, 135, 255);
+  --ma-surface-soft: rgba(var(--bs-primary-rgb, 93, 135, 255), 0.07);
+  --ma-surface-soft-border: rgba(var(--bs-primary-rgb, 93, 135, 255), 0.16);
+  --ma-radius: 12px;
+}
+
+/* Tarjeta protagonista de reloj y registro */
+#employee-remote-attendance .ma-hero-card {
+  border: 1px solid rgba(var(--bs-primary-rgb, 93, 135, 255), 0.22);
+  border-radius: var(--ma-radius);
+  overflow: hidden;
+  background: var(--bs-card-bg, var(--bs-body-bg));
+  box-shadow: 0 4px 18px rgba(var(--bs-primary-rgb, 93, 135, 255), 0.08);
+}
+
+#employee-remote-attendance .ma-hero-main {
+  position: relative;
+  background: linear-gradient(
+    135deg,
+    rgba(var(--bs-primary-rgb, 93, 135, 255), 0.12) 0%,
+    rgba(var(--bs-primary-rgb, 93, 135, 255), 0.04) 55%,
+    rgba(var(--bs-primary-rgb, 93, 135, 255), 0.01) 100%
+  );
+  border-top: 3px solid var(--ma-accent);
+}
+
+html[data-bs-theme="dark"] #employee-remote-attendance .ma-hero-main {
+  background: linear-gradient(
+    135deg,
+    rgba(var(--bs-primary-rgb, 93, 135, 255), 0.2) 0%,
+    rgba(var(--bs-primary-rgb, 93, 135, 255), 0.07) 58%,
+    transparent 100%
+  );
+}
+
+#employee-remote-attendance .ma-identity-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding-bottom: 1rem;
+  margin-bottom: 1.15rem;
+  border-bottom: 1px solid rgba(var(--bs-primary-rgb, 93, 135, 255), 0.14);
+}
+
+#employee-remote-attendance .ma-avatar-initials {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  background: var(--ma-accent);
+  color: #fff;
+  font-weight: 700;
+  font-size: 0.9rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  letter-spacing: 0.03em;
+  box-shadow: 0 0 0 3px rgba(var(--bs-primary-rgb, 93, 135, 255), 0.18);
+}
+
+/* Reloj digital protagonista (64–80 px en escritorio, adaptativo en móvil) */
+#employee-remote-attendance .ma-clock-readout {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.035em;
+  line-height: 1;
+  font-weight: 700;
+  font-size: clamp(2.85rem, 5.4vw, 4.5rem);
+  color: var(--bs-emphasis-color);
+}
+
+#employee-remote-attendance .ma-clock-seconds {
+  font-size: 0.42em;
+  font-weight: 600;
+  color: var(--bs-secondary-color);
+  margin-left: 0.18rem;
+  vertical-align: baseline;
+}
+
+#employee-remote-attendance .ma-clock-date {
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--bs-emphasis-color);
+}
+
+#employee-remote-attendance .ma-clock-tz {
+  font-size: 0.8rem;
+  color: var(--bs-secondary-color);
+}
+
+/* Indicador único de estado */
+#employee-remote-attendance .ma-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.35rem 0.8rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+#employee-remote-attendance .ma-status-pill--ready {
+  background: rgba(19, 222, 185, 0.15);
+  color: #0b876e;
+}
+
+html[data-bs-theme="dark"] #employee-remote-attendance .ma-status-pill--ready {
+  color: #3fe6c8;
+}
+
+#employee-remote-attendance .ma-status-pill--pending {
+  background: rgba(255, 174, 31, 0.16);
+  color: #9a6500;
+}
+
+html[data-bs-theme="dark"] #employee-remote-attendance .ma-status-pill--pending {
+  color: #ffca63;
+}
+
+#employee-remote-attendance .ma-status-pill--rest {
+  background: rgba(73, 190, 255, 0.16);
+  color: #0b6ea8;
+}
+
+html[data-bs-theme="dark"] #employee-remote-attendance .ma-status-pill--rest {
+  color: #6ccbff;
+}
+
+#employee-remote-attendance .ma-status-pill--danger {
+  background: rgba(250, 137, 107, 0.18);
+  color: #b43c1f;
+}
+
+html[data-bs-theme="dark"] #employee-remote-attendance .ma-status-pill--danger {
+  color: #ff9c84;
+}
+
+#employee-remote-attendance .ma-status-pill--muted {
+  background: var(--bs-secondary-bg);
+  color: var(--bs-secondary-color);
+}
+
+#employee-remote-attendance .ma-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+#employee-remote-attendance .ma-status-pill--ready .ma-status-dot {
+  box-shadow: 0 0 0 4px rgba(19, 222, 185, 0.25);
+}
+
+/* Indicador discreto de Telegram */
+#employee-remote-attendance .ma-telegram-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.3rem 0.75rem;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  border: 1px solid var(--bs-border-color);
+  background: var(--bs-body-bg);
+  color: var(--bs-body-color);
+  text-decoration: none;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+#employee-remote-attendance .ma-telegram-chip--verified i {
+  color: #13deb9;
+}
+
+#employee-remote-attendance .ma-telegram-chip--pending {
+  border-color: rgba(255, 174, 31, 0.5);
+  color: #9a6500;
+}
+
+html[data-bs-theme="dark"] #employee-remote-attendance .ma-telegram-chip--pending {
+  color: #ffca63;
+}
+
+#employee-remote-attendance .ma-telegram-chip--pending:hover {
+  background: rgba(255, 174, 31, 0.1);
+}
+
+/* Panel dominante de acción principal */
+#employee-remote-attendance .ma-cta-panel {
+  background: var(--bs-body-bg);
+  border: 1px solid var(--bs-border-color);
+  border-radius: 12px;
+  padding: 1.1rem 1.15rem;
+}
+
+#employee-remote-attendance .ma-primary-cta {
+  min-height: 52px;
+  font-size: 1rem;
+  font-weight: 600;
+  border-radius: 10px;
+  box-shadow: 0 6px 16px rgba(var(--bs-primary-rgb, 93, 135, 255), 0.28);
+  transition: transform 120ms ease, box-shadow 140ms ease;
+}
+
+#employee-remote-attendance .ma-primary-cta:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 8px 20px rgba(var(--bs-primary-rgb, 93, 135, 255), 0.36);
+}
+
+#employee-remote-attendance .ma-primary-cta:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+/* Franja integrada de última marcación */
+#employee-remote-attendance .ma-hero-footer {
+  background: var(--bs-tertiary-bg);
+  border-top: 1px solid var(--bs-border-color);
+  padding: 0.7rem 1.25rem;
+  font-size: 0.84rem;
+}
+
+/* Lista compacta de requisitos pendientes */
+#employee-remote-attendance .ma-requirements-card {
+  border: 1px solid rgba(var(--bs-primary-rgb, 93, 135, 255), 0.2);
+  border-left: 4px solid var(--bs-warning, #ffae1f);
+  border-radius: var(--ma-radius);
+  background: var(--bs-card-bg, var(--bs-body-bg));
+}
+
+#employee-remote-attendance .ma-req-item {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.45rem 0;
+}
+
+#employee-remote-attendance .ma-req-item + .ma-req-item {
+  border-top: 1px dashed var(--bs-border-color);
+}
+
+#employee-remote-attendance .ma-req-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-size: 1rem;
+}
+
+/* Línea de tiempo visual del horario laboral */
+#employee-remote-attendance .ma-shift-track {
+  display: flex;
+  width: 100%;
+  height: 14px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--bs-tertiary-bg);
+  gap: 3px;
+}
+
+#employee-remote-attendance .ma-shift-seg {
+  height: 100%;
+  border-radius: 999px;
+  min-width: 16px;
+}
+
+#employee-remote-attendance .ma-shift-seg--work {
+  background: var(--ma-accent);
+}
+
+#employee-remote-attendance .ma-shift-seg--meal {
+  background: #49beff;
+}
+
+#employee-remote-attendance .ma-shift-milestones {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(115px, 1fr));
+  gap: 0.5rem;
+  margin-top: 0.9rem;
+}
+
+#employee-remote-attendance .ma-milestone {
+  background: var(--bs-tertiary-bg);
+  border: 1px solid var(--bs-border-color);
+  border-radius: 9px;
+  padding: 0.55rem 0.65rem;
+}
+
+#employee-remote-attendance .ma-milestone-label {
+  font-size: 0.72rem;
+  color: var(--bs-secondary-color);
+  line-height: 1.2;
+  margin-bottom: 0.15rem;
+}
+
+#employee-remote-attendance .ma-milestone-time {
+  font-size: 0.9rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--bs-emphasis-color);
+}
+
+#employee-remote-attendance .ma-milestone--meal {
+  border-color: rgba(73, 190, 255, 0.42);
+  background: rgba(73, 190, 255, 0.08);
+}
+
+/* Tira semanal compacta (cuando el backend entrega week_schedule) */
+#employee-remote-attendance .ma-week-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 0.4rem;
+}
+
+#employee-remote-attendance .ma-week-day {
+  text-align: center;
+  padding: 0.5rem 0.25rem;
+  border-radius: 9px;
+  border: 1px solid var(--bs-border-color);
+  background: var(--bs-body-bg);
+}
+
+#employee-remote-attendance .ma-week-day-name {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--bs-secondary-color);
+}
+
+#employee-remote-attendance .ma-week-day-hours {
+  font-size: 0.72rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  margin-top: 0.2rem;
+  color: var(--bs-emphasis-color);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#employee-remote-attendance .ma-week-day--rest {
+  background: var(--bs-tertiary-bg);
+  border-style: dashed;
+}
+
+#employee-remote-attendance .ma-week-day--rest .ma-week-day-hours {
+  color: var(--bs-secondary-color);
+  font-weight: 500;
+}
+
+#employee-remote-attendance .ma-week-day--today {
+  background: var(--ma-accent);
+  border-color: var(--ma-accent);
+  color: #fff;
+  box-shadow: 0 4px 10px rgba(var(--bs-primary-rgb, 93, 135, 255), 0.25);
+}
+
+#employee-remote-attendance .ma-week-day--today .ma-week-day-name,
+#employee-remote-attendance .ma-week-day--today .ma-week-day-hours {
+  color: #fff;
+}
+
+/* Línea de tiempo de marcaciones del día (Modernize .timeline-widget) */
+#employee-remote-attendance .ma-marks-timeline {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+#employee-remote-attendance .ma-marks-timeline .timeline-item {
+  min-height: 54px;
+}
+
+#employee-remote-attendance .ma-marks-timeline .timeline-time {
+  width: 68px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  font-size: 0.9rem;
+  padding-top: 2px;
+  padding-right: 12px;
+}
+
+#employee-remote-attendance .ma-marks-timeline .timeline-item:last-child .timeline-badge-border {
+  display: none !important;
+}
+
+#employee-remote-attendance .ma-marks-timeline .timeline-desc {
+  padding-left: 12px;
+  padding-bottom: 14px;
+  flex: 1;
+}
+
+/* Estados vacíos y descansos compactos */
+#employee-remote-attendance .ma-empty-compact {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  padding: 0.9rem 1rem;
+  border-radius: 10px;
+  background: var(--bs-tertiary-bg);
+  border: 1px dashed var(--bs-border-color);
+}
+
+#employee-remote-attendance .ma-empty-centered {
+  text-align: center;
+  padding: 1.25rem 1rem;
+  border-radius: 10px;
+  background: var(--bs-tertiary-bg);
+  border: 1px dashed var(--bs-border-color);
+}
+
+#employee-remote-attendance .ma-empty-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: rgba(var(--bs-primary-rgb, 93, 135, 255), 0.12);
+  color: var(--ma-accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-size: 1.25rem;
+}
+
+#employee-remote-attendance .ma-rest-panel {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 1rem 1.1rem;
+  border-radius: 10px;
+  background: rgba(73, 190, 255, 0.1);
+  border: 1px solid rgba(73, 190, 255, 0.25);
+}
+
+/* Modal de verificación por Telegram */
+#employee-capture-modal .ma-otp-header-badge {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  background: rgba(var(--bs-primary-rgb, 93, 135, 255), 0.12);
+  color: var(--ma-accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.65rem;
+}
+
+#employee-capture-modal .ma-otp-input {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.42em;
+  font-size: 1.5rem;
+  font-weight: 700;
+  padding-left: 0.9rem;
+  min-height: 54px;
+  border-radius: 10px;
+}
+
+#employee-capture-modal .ma-otp-input::placeholder {
+  letter-spacing: 0.35em;
+  color: var(--bs-secondary-color);
+  opacity: 0.35;
+}
+
+#employee-capture-modal .ma-countdown-bar {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--bs-tertiary-bg);
+  overflow: hidden;
+}
+
+#employee-capture-modal .ma-countdown-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--ma-accent);
+  transition: width 400ms linear, background-color 200ms ease;
+}
+
+#employee-capture-modal .ma-modal-state-icon {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.85rem;
+}
+
+/* Ajustes responsivos prioritarios para móvil (360px - 767px) */
+@media (max-width: 767.98px) {
+  #employee-remote-attendance .ma-identity-bar {
+    padding-bottom: 0.75rem;
+    margin-bottom: 0.85rem;
+  }
+
+  #employee-remote-attendance .ma-cta-panel {
+    padding: 0.9rem;
+  }
+
+  #employee-remote-attendance .ma-shift-milestones {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  #employee-remote-attendance .ma-week-grid {
+    gap: 0.25rem;
+  }
+
+  #employee-remote-attendance .ma-week-day {
+    padding: 0.4rem 0.1rem;
+  }
+
+  #employee-remote-attendance .ma-week-day-hours {
+    font-size: 0.65rem;
+  }
+
+  #employee-remote-attendance .ma-hero-footer {
+    padding: 0.65rem 1rem;
+  }
+}

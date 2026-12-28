@@ -118,9 +118,15 @@ $assert(($unknownWithVerifiedDimension['data']['window_level2_status'] ?? '') ==
 // P3B15-P3B20: zero events/completeness are not attendance or payroll conclusions.
 $assert(!str_contains($viewSource, 'SIN MARCACIÓN'), 'P3B15 zero events + UNKNOWN does not produce SIN MARCACIÓN');
 $assert(!str_contains($viewSource, 'SIN MARCACIÓN'), 'P3B16 zero events + INCOMPLETE does not produce SIN MARCACIÓN');
-$assert(!str_contains($administrativeViewSource, 'authorize_falta') && str_contains($viewSource, 'Sin clasificación de ausencia'), 'P3B17 empty events do not grant or infer FALTA in SQL-backed presentation');
+$assert(!str_contains($administrativeViewSource, 'authorize_falta')
+    && str_contains($viewSource, "\$confirmedAbsence = \$evaluationStatus === 'FALTA'")
+    && str_contains($viewSource, "\$humanReviewStatus !== 'REVIEWED_REJECTED'")
+    && !str_contains($viewSource, "\$confirmedAbsence = (\$attendanceRow['observed_count'] ?? null) === 0"),
+    'P3B17 empty events do not grant or infer FALTA; the label needs a persisted administrative evaluation');
 $assert(!str_contains($viewSource, 'has_zero_governed_events') || !str_contains($viewSource, 'AUSENTE'), 'P3B18 has_zero_governed_events does not produce absence');
-$assert(!str_contains($viewSource, 'RETARDO'), 'P3B19 no RETARDO inference is rendered');
+$assert(str_contains($viewSource, "\$latenessStatus === 'RETARDO'")
+    && !str_contains($viewSource, 'has_zero_governed_events'),
+    'P3B19 RETARDO presentation requires persisted lateness status and ignores zero-event metadata');
 $assert(!preg_match('/n[oó]mina|payroll|descuento/i', $viewSource), 'P3B20 no payroll conclusion is rendered');
 
 // P3B21-P3B25: transport/domain errors remain separate and fail closed.

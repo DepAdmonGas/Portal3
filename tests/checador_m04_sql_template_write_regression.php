@@ -112,20 +112,31 @@ $writer = new ChecadorShiftTemplateSqlWriteService(
 );
 $base = [
     'operation' => 'create', 'confirm_action' => '1', 'template_name' => 'Turno local mañana', 'template_type' => 'REGULAR',
-    'idempotency_key' => 'm04-create-normal-0001', 'segments' => [[
+    'idempotency_key' => 'm04-create-normal-0001', 'reason' => 'Configuración remota aprobada para fixture', 'segments' => [[
         'tipo_segmento' => 'WORK', 'hora_inicio_local' => '08:00', 'hora_fin_local' => '17:00',
         'dia_offset_inicio' => 0, 'dia_offset_fin' => 0,
     ]],
 ];
 $created = $writer->write($user, 1, $base);
+$createAudit = Capsule::table('op_rh_v2_turnos_audit_log')->where('entity_id', $created['template']['id'] ?? 0)
+    ->where('operacion', 'CREATE')->first(['detalle_json']);
+$createAuditDetails = is_object($createAudit) ? json_decode((string) $createAudit->detalle_json, true) : null;
 $assert(($created['ok'] ?? false) && count($created['template']['segmentos'] ?? []) === 1,
     'create writes a WORK segment and confirms its persisted SQL readback');
 $id = (int) ($created['template']['id'] ?? 0);
 $assert(Capsule::table('op_rh_v2_turnos_audit_log')->where('entity_id', $id)->where('operacion', 'CREATE')->exists(),
     'template creation includes its mandatory audit row');
+$assert(($createAuditDetails['reason'] ?? '') === 'Configuración remota aprobada para fixture',
+    'optional operator reason is persisted in M04 template audit details');
 $replay = $writer->write($user, 1, $base);
 $assert(($replay['ok'] ?? false) && ($replay['replayed'] ?? false) && (int) $replay['template']['id'] === $id,
     'same idempotency key and payload returns the existing persisted template');
+$reasonOnlyRetry = $base;
+$reasonOnlyRetry['reason'] = 'Texto de motivo corregido';
+$reasonOnlyReplay = $writer->write($user, 1, $reasonOnlyRetry);
+$assert(($reasonOnlyReplay['ok'] ?? false) && ($reasonOnlyReplay['replayed'] ?? false)
+    && (int) ($reasonOnlyReplay['template']['id'] ?? 0) === $id,
+    'operator reason remains audit evidence and does not break the existing M04 idempotency contract');
 $changedRetry = $base;
 $changedRetry['template_name'] = 'Nombre distinto';
 $assert(($writer->write($user, 1, $changedRetry)['error'] ?? '') === 'idempotency_conflict',
@@ -163,6 +174,34 @@ $night = $writer->write($user, 1, $overnight);
 $assert(($night['ok'] ?? false) && ($night['template']['segmentos'][0]['dia_offset_fin'] ?? null) === 1
     && ($night['template']['segmentos'][1]['tipo_segmento'] ?? '') === 'BREAK',
     'night shift and explicit break offsets are persisted and read back');
+
+$remoteMeal = $base;
+$remoteMeal['template_name'] = 'Horario remoto 22:00–06:00 · comida 02:00–02:30';
+$remoteMeal['template_type'] = 'FIJO';
+$remoteMeal['idempotency_key'] = 'm04-remote-meal-immutable-0001';
+$remoteMeal['segments'] = [
+    ['ordinal' => 1, 'tipo_segmento' => 'WORK', 'hora_inicio_local' => '22:00', 'hora_fin_local' => '02:00', 'dia_offset_inicio' => 0, 'dia_offset_fin' => 1],
+    ['ordinal' => 2, 'tipo_segmento' => 'BREAK', 'hora_inicio_local' => '02:00', 'hora_fin_local' => '02:30', 'dia_offset_inicio' => 1, 'dia_offset_fin' => 1],
+    ['ordinal' => 3, 'tipo_segmento' => 'WORK', 'hora_inicio_local' => '02:30', 'hora_fin_local' => '06:00', 'dia_offset_inicio' => 1, 'dia_offset_fin' => 1],
+];
+$remoteMeal['source_metadata'] = ['purpose' => 'REMOTE_ATTENDANCE_SCHEDULE', 'meal_segment_ordinal' => 2];
+$remoteMealResult = $writer->write($user, 1, $remoteMeal);
+$remoteMealAudit = Capsule::table('op_rh_v2_turnos_audit_log')->where('entity_id', $remoteMealResult['template']['id'] ?? 0)
+    ->where('operacion', 'CREATE')->value('detalle_json');
+$remoteMealDetail = is_string($remoteMealAudit) ? json_decode($remoteMealAudit, true) : null;
+$assert(($remoteMealResult['ok'] ?? false)
+    && ($remoteMealDetail['source_metadata'] ?? null) === $remoteMeal['source_metadata']
+    && ($remoteMealDetail['segments'][1]['tipo_segmento'] ?? '') === 'BREAK',
+    'remote meal semantic marker and exact overnight interval are recorded with the immutable M04 audit event');
+$remoteMealReplay = $writer->write($user, 1, $remoteMeal);
+$assert(($remoteMealReplay['ok'] ?? false) && ($remoteMealReplay['replayed'] ?? false)
+    && (int) ($remoteMealReplay['template']['id'] ?? 0) === (int) ($remoteMealResult['template']['id'] ?? 0),
+    'remote meal template retry is idempotent and returns the same persisted profile');
+$remoteMealWrongMarker = $remoteMeal;
+$remoteMealWrongMarker['idempotency_key'] = 'm04-remote-meal-wrong-marker-001';
+$remoteMealWrongMarker['source_metadata'] = ['purpose' => 'REMOTE_ATTENDANCE_SCHEDULE', 'meal_segment_ordinal' => 1];
+$assert(($writer->write($user, 1, $remoteMealWrongMarker)['error'] ?? '') === 'invalid_input',
+    'M04 rejects meal metadata unless it points to the explicit BREAK segment');
 
 $customize = [
     'operation' => 'customize', 'template_name' => 'Global local personalizado', 'template_type' => 'REGULAR',

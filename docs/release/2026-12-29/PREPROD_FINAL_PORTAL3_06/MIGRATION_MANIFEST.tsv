@@ -1,0 +1,4 @@
+order	classification	status	canonical_source	sha256	creates_or_changes	depends_on
+1	required	core	database/migrations/2026_12_17_000001_create_op_rh_v2_portal_worker_identity.sql	bfecf5f4cf486faccc1e7eff3cdb76044a4bba65833a90c6fbc4a934f20e5965	identity+identity_audit; 7 triggers; no data backfill	InnoDB tb_usuarios/op_rh_personal with signed INT ids
+2	required	core	database/migrations/2026_12_17_000002_create_op_rh_v2_portal_remote_attendance_authorizations.sql	40055cf5e4b795f5306adee0a5a0beb994d0fad4429a5b46c1e302783addf719	remote_authorizations+authorization_audit; 7 triggers; no data backfill	step 1; signed INT op_rh_localidades.id
+3	optional	limited-accounts	database/migrations/2026_12_18_000002_create_op_rh_v2_portal_limited_accounts.sql	bbd6ce697d2f630f2098d7932d85cf521bb8f6f8d055044248c0239b1a407291	2 limited-account tables+7 triggers; DATE nullable change; STANDARD profile default	step 1; tb_usuarios.fecha_nacimiento must already be DATE

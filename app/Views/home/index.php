@@ -30,7 +30,7 @@
                     <a href="<?= $mimodulo['ruta'] ?>" class="text-decoration-none">
                         <div class="card body-container-do overflow-hidden card-hover shadow-sm">
                             <?php $rutaModuloHome = rtrim((string) ($mimodulo['ruta'] ?? ''), '/'); ?>
-                            <?php $conteoBadge = (int) ($conteoSolicitudesHome[$rutaModuloHome] ?? 0); ?>
+                            <?php $conteoBadge = $clave === 'checador.mi_asistencia' ? 0 : (int) ($conteoSolicitudesHome[$rutaModuloHome] ?? 0); ?>
 
                             <div class="d-flex flex-row align-items-center">
 

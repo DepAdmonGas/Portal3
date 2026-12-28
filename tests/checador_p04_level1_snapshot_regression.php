@@ -142,13 +142,17 @@ $assert(($failed->readDailyPunchSnapshotPage($user, 'failed')['error']['kind'] ?
 // P420-P424 and P431: observed-only wording and integrity preservation.
 $assert(!str_contains($viewSource, 'SIN MARCACIÓN'), 'P420 successful empty snapshot does not render SIN MARCACIÓN');
 $assert(str_contains($viewSource, 'Una celda vacía no confirma una ausencia.')
-    && str_contains($viewSource, 'Pendiente de clasificación')
-    && !preg_match('/\bFALTA\b|\bAUSENTE\b/i', $viewSource), 'P421 daily attendance keeps empty reads neutral and never infers absence');
+    && str_contains($viewSource, "'classification_pending' => ['Pendiente de clasificación'")
+    && str_contains($viewSource, "\$confirmedAbsence = \$evaluationStatus === 'FALTA'")
+    && !str_contains($viewSource, "\$confirmedAbsence = (\$attendanceRow['observed_count'] ?? null) === 0"),
+    'P421 empty reads remain neutral; an absence label requires persisted administrative evaluation');
 $assert(!str_contains($viewSource, 'AUSENTE'), 'P422 successful empty snapshot does not render AUSENTE');
 $assert(!preg_match('/n[oó]mina|payroll|descuento/i', $viewSource), 'P423 no payroll conclusion is rendered');
 $assert(str_contains((string) $punchReportViewSource, 'punch-detail-integrity'), 'P424 API-reported integrity remains available in the raw report detail');
 $assert(str_contains($viewSource, 'Cobertura no confirmada')
-    && str_contains($viewSource, 'no confirma que se hayan recibido todas las marcaciones'), 'P431 attendance presents source-completeness uncertainty without a false completeness claim');
+    && str_contains($viewSource, 'Una celda vacía no confirma una ausencia.')
+    && str_contains($viewSource, "\$showCoverageIndicator && !\$successfulM01SqlRead"),
+    'P431 attendance labels uncertain coverage without claiming source completeness');
 
 // P425-P430 and P432: Portal3 boundary, fail-closed scope, and P03 preservation.
 $assert(str_contains($controllerSource, 'ChecadorAccessService::authorize($requestedWorkplace)'), 'P425 current Portal3 authorization is revalidated on page requests');

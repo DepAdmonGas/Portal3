@@ -529,6 +529,9 @@ final class ChecadorWeeklyScheduleSqlWriteService
         $periodEnd = is_string($input['period_end'] ?? null) ? trim($input['period_end']) : '';
         $mode = strtolower(trim((string) ($input['mode'] ?? '')));
         $key = is_string($input['idempotency_key'] ?? null) ? trim($input['idempotency_key']) : '';
+        $reason = is_string($input['reason'] ?? null) ? trim($input['reason']) : '';
+        if (mb_strlen($reason, 'UTF-8') > 500) return self::failure('invalid_request', 422);
+        $auditReason = $reason !== '' ? $reason : 'ROL HABITUAL';
         $workerInput = $input['workers'] ?? null;
         if ($workplaceId === false || !self::isDate($periodStart) || !self::isDate($periodEnd)
             || $periodEnd < $periodStart || !in_array($mode, ['initial', 'update'], true)
@@ -576,7 +579,8 @@ final class ChecadorWeeklyScheduleSqlWriteService
 
         $payload = [
             'kind' => 'save_habitual_role_batch', 'mode' => $mode, 'workplace_id' => (int) $workplaceId,
-            'period_start' => $periodStart, 'period_end' => $periodEnd, 'workers' => array_values($workers),
+            'period_start' => $periodStart, 'period_end' => $periodEnd, 'reason' => $auditReason,
+            'workers' => array_values($workers),
         ];
         $encoded = json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
         $fingerprint = hash('sha256', $encoded);
@@ -599,7 +603,10 @@ final class ChecadorWeeklyScheduleSqlWriteService
                 }
                 $confirmed = [];
                 foreach ($snapshots as $snapshot) {
-                    $row = is_array($snapshot) ? $this->readAssignment((int) ($snapshot['id'] ?? 0), (int) $workplaceId, (int) ($snapshot['id_personal'] ?? 0)) : null;
+                    $row = is_array($snapshot) ? $this->readAssignment(
+                        (int) ($snapshot['id'] ?? 0), (int) $workplaceId, (int) ($snapshot['id_personal'] ?? 0),
+                        array_key_exists('motivo', $snapshot)
+                    ) : null;
                     if ($row === null || $row !== $snapshot) return self::failure('idempotency_readback_failed', 502);
                     if ((int) ($row['es_activo'] ?? 0) === 1) $confirmed[] = $row;
                 }
@@ -607,7 +614,8 @@ final class ChecadorWeeklyScheduleSqlWriteService
             }
 
             $created = $connection->transaction(function () use (
-                $connection, $user, $actorId, $mode, $workplaceId, $periodStart, $periodEnd, $workers, $weekdays, $keyHash, $fingerprint
+                $connection, $user, $actorId, $mode, $workplaceId, $periodStart, $periodEnd, $workers, $weekdays,
+                $keyHash, $fingerprint, $auditReason
             ): array {
                 $locality = $connection->table('op_rh_localidades')->where('id', (int) $workplaceId)
                     ->lockForUpdate()->first(['id']);
@@ -715,9 +723,9 @@ final class ChecadorWeeklyScheduleSqlWriteService
                         'dia_semana' => (string) $plan['weekday'], 'valido_desde' => (string) $plan['target_date'],
                         'valido_hasta' => $plan['valid_to'], 'es_activo' => 1,
                         'creado_at' => self::utcExpression($connection), 'registrado_at_utc' => self::utcExpression($connection),
-                        'creado_por_usuario_id' => $actorId, 'motivo' => 'ROL HABITUAL',
+                        'creado_por_usuario_id' => $actorId, 'motivo' => $auditReason,
                     ]);
-                    $createdRow = $this->readAssignment($id, (int) $workplaceId, $workerId);
+                    $createdRow = $this->readAssignment($id, (int) $workplaceId, $workerId, true);
                     if ($createdRow === null || (int) $createdRow['es_activo'] !== 1
                         || ($createdRow['id_plantilla'] ?? null) !== $plan['template_id']
                         || $createdRow['valido_desde'] !== $plan['target_date']
@@ -728,7 +736,7 @@ final class ChecadorWeeklyScheduleSqlWriteService
                 $snapshots = array_values(array_map(static fn(array $event): array => $event['snapshot'], $events));
                 $manifest = [
                     'mode' => $mode, 'period_start' => $periodStart, 'period_end' => $periodEnd,
-                    'snapshots' => $snapshots,
+                    'reason' => $auditReason, 'snapshots' => $snapshots,
                 ];
                 foreach ($events as $event) {
                     $snapshot = $event['snapshot'];
@@ -1452,9 +1460,26 @@ final class ChecadorWeeklyScheduleSqlWriteService
         string $type, string $from, ?string $to, ?int $templateId, ?int $templateVersion,
         string $keyHash, string $fingerprint, array $extra): void
     {
+        $targetAccountId = null;
+        try {
+            $target = $connection->table('op_rh_v2_portal_worker_identity')->where('id_personal', $workerId)
+                ->where('estado', 'ACTIVE')->orderByDesc('id')->value('id_usuario');
+            $targetAccountId = filter_var($target, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: null;
+        } catch (Throwable) {
+            // Identity is optional for non-remote M03 use; the assignment audit still records the actor.
+        }
+        $systemsPolicy = ChecadorAccessService::systemsDepartmentPolicy($actorId, $targetAccountId);
+        $scheduleDecision = ChecadorAccessService::authorizeScheduling($workplaceId, 'editar');
         $details = json_encode($extra + [
             'idempotency_key_hash' => $keyHash, 'payload_fingerprint' => $fingerprint,
             'writer' => 'portal3_m03_sql_v1',
+            'authorization_policy' => !empty($scheduleDecision['allowed'])
+                && is_string($scheduleDecision['policy_source'] ?? null)
+                ? $scheduleDecision['policy_source'] : 'M03_SCHEDULE_CAPABILITY',
+            'policy_version' => !empty($scheduleDecision['allowed'])
+                ? ($scheduleDecision['policy_version'] ?? null) : null,
+            'actor_is_target_account' => !empty($systemsPolicy['allowed'])
+                && !empty($systemsPolicy['actor_is_target_account']),
         ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
         if (!is_string($details)) throw new RuntimeException('database_write_failed');
         $connection->table('op_rh_v2_turnos_audit_log')->insert([
@@ -1631,20 +1656,23 @@ final class ChecadorWeeklyScheduleSqlWriteService
             ->count();
     }
 
-    private function readAssignment(int $id, int $workplaceId, int $workerId): ?array
+    private function readAssignment(int $id, int $workplaceId, int $workerId, bool $includeReason = false): ?array
     {
         $row = Capsule::table('op_rh_v2_turnos_asignaciones')->where('id', $id)->where('id_estacion', $workplaceId)
             ->where('id_personal', $workerId)->first([
                 'id', 'id_personal', 'id_estacion', 'id_plantilla', 'tipo_asignacion', 'dia_semana',
                 'valido_desde', 'valido_hasta', 'es_activo', 'creado_por_usuario_id', 'actualizado_por_usuario_id', 'motivo',
             ]);
-        return $row === null ? null : [
+        if ($row === null) return null;
+        $assignment = [
             'id' => (int) $row->id, 'id_personal' => (int) $row->id_personal, 'id_estacion' => (int) $row->id_estacion,
             'id_plantilla' => $row->id_plantilla === null ? null : (int) $row->id_plantilla,
             'tipo_asignacion' => (string) $row->tipo_asignacion, 'dia_semana' => (string) $row->dia_semana,
             'valido_desde' => (string) $row->valido_desde, 'valido_hasta' => $row->valido_hasta === null ? null : (string) $row->valido_hasta,
             'es_activo' => (int) $row->es_activo,
         ];
+        if ($includeReason) $assignment['motivo'] = $row->motivo === null ? null : (string) $row->motivo;
+        return $assignment;
     }
 
     /** @return array<string,mixed>|null One active HABITUAL row for this date, or null on ambiguity. */

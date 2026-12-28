@@ -12,6 +12,10 @@ use App\Services\SoporteEstacionesService;
 use App\Services\SoporteActividadesService;
 use App\Services\SoporteService;
 use App\Services\TutorialBienvenidaService;
+use App\Services\ChecadorAccessService;
+use App\Services\ChecadorV2PermissionService;
+use App\Services\ChecadorEmployeeRemoteAttendanceService;
+use App\Services\LimitedPortalAccountAccessService;
 
 class HomeController extends BaseController
 {
@@ -20,6 +24,30 @@ class HomeController extends BaseController
     {
         // Resetear contextos de estaciones al salir de módulos
         ModuleStationService::resetAllContexts();
+
+        $userId = (int) (Auth::id() ?? 0);
+        if (LimitedPortalAccountAccessService::isLimited($userId)) {
+            $attendanceCard = (new ChecadorEmployeeRemoteAttendanceService())->homeCard($userId);
+            if (!empty($attendanceCard['eligible'])) {
+                header('Location: /mi-asistencia', true, 303);
+                exit;
+            }
+            $modules = [];
+            if (!empty($attendanceCard['eligible'])) {
+                $modules['checador.mi_asistencia'] = [
+                    'nombre' => 'Mi asistencia', 'ruta' => '/mi-asistencia', 'icono' => 'ti-clock-check',
+                    'leer' => 1, 'crear' => 0, 'editar' => 0, 'eliminar' => 0, 'descargar' => 0,
+                ];
+            }
+            View::render('home/index', [
+                'title' => 'Home', 'modulo' => '', 'modulousuario' => $modules,
+                'attendanceHomeCard' => $attendanceCard,
+                'passwordCumpleRequisitos' => $this->filtro_usuario['password_cumple_requisitos'] ?? null,
+                'conteoSolicitudesHome' => [], 'tutorialDisponible' => false,
+                'tutorialPendiente' => false, 'mostrarNovedades' => false,
+            ], 'main');
+            return;
+        }
 
         // Obtener módulos con permisos
         $modulos = Session::get('permisos');
@@ -57,6 +85,30 @@ class HomeController extends BaseController
             $conteoSolicitudes[SoporteService::RUTA] = SoporteService::getContadorHome();
         }
 
+        // This feature is granted through the Checador capability resolver,
+        // not the general Home module ACL. Resolve it afresh for this request
+        // and render it through the same institutional Home card collection.
+        $modulos = is_array($modulos) ? $modulos : [];
+        $modulos = self::withRemoteAttendanceCard(
+            $modulos,
+            ChecadorAccessService::authorizeRemoteAttendance()
+        );
+        $attendanceCard = (new ChecadorEmployeeRemoteAttendanceService())->homeCard((int) (Auth::id() ?? 0));
+        if (!empty($attendanceCard['eligible'])) {
+            $modulos['checador.mi_asistencia'] = [
+                'nombre' => 'Mi asistencia',
+                'ruta' => '/mi-asistencia',
+                'icono' => 'ti-clock-check',
+                'leer' => 1,
+                'crear' => 0,
+                'editar' => 0,
+                'eliminar' => 0,
+                'descargar' => 0,
+            ];
+        } else {
+            unset($modulos['checador.mi_asistencia']);
+        }
+
         $tutorialEstado = TutorialBienvenidaService::estado((int) (Auth::id() ?? 0));
         $tutorialPendiente = $tutorialEstado === 'pending';
         $tutorialDisponible = in_array($tutorialEstado, ['pending', 'completed'], true);
@@ -68,6 +120,7 @@ class HomeController extends BaseController
             'title'   => 'Home',
             'modulo' => '',
             'modulousuario' => $modulos,
+            'attendanceHomeCard' => $attendanceCard,
             'passwordCumpleRequisitos' => $this->filtro_usuario['password_cumple_requisitos'] ?? null,
             'conteoSolicitudesHome' => $conteoSolicitudes,
             'tutorialPendiente' => $tutorialPendiente,
@@ -92,5 +145,37 @@ class HomeController extends BaseController
         ];
 
         View::render('home/index', $data, 'main');
+    }
+
+    /** Add a Home card only for a capability grant with a non-empty authorized locality scope. */
+    private static function withRemoteAttendanceCard(array $modules, array $authorization): array
+    {
+        $permission = ChecadorV2PermissionService::REMOTE_ATTENDANCE_MANAGE;
+        $route = '/departamento-operativo/recursos-humanos/checador/asistencia-remota';
+        foreach ($modules as $key => $module) {
+            if ((string) $key === $permission
+                || (is_array($module) && ($module['ruta'] ?? null) === $route)) {
+                unset($modules[$key]);
+            }
+        }
+
+        if (empty($authorization['allowed']) || empty($authorization['workplaces'])) {
+            return $modules;
+        }
+
+        // Deliberately omit workplace_id: the destination renders the canonical
+        // selector from its freshly resolved authorized scope.
+        $modules[$permission] = [
+            'nombre' => 'Asistencia remota',
+            'ruta' => $route,
+            'icono' => 'ti-device-mobile-message',
+            'leer' => 1,
+            'crear' => 0,
+            'editar' => 0,
+            'eliminar' => 0,
+            'descargar' => 0,
+        ];
+
+        return $modules;
     }
 }

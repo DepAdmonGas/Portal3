@@ -28,6 +28,8 @@ final class ChecadorV2PermissionService
     public const INCIDENCE_REJECT = 'checador.incidencias.rechazar';
     public const INCIDENCE_REVOKE = 'checador.incidencias.revocar';
     public const INCIDENCE_CONFIGURE = 'checador.incidencias.configurar';
+    public const PORTAL_WORKER_IDENTITY_MANAGE = 'checador.identidad.trabajador.vincular';
+    public const REMOTE_ATTENDANCE_MANAGE = 'checador.asistencia.remota.administrar';
     public const READER_PROFILE_READ = 'checador.configuracion.lectores.leer';
     public const READER_PROFILE_EDIT = 'checador.configuracion.lectores.editar';
     public const POSITION_CATALOG_READ = 'checador.configuracion.puestos.leer';
@@ -52,6 +54,8 @@ final class ChecadorV2PermissionService
         self::INCIDENCE_REVOKE,
         self::INCIDENCE_CONFIGURE,
         self::INCIDENCE_AUTHORIZATION_EDIT,
+        self::PORTAL_WORKER_IDENTITY_MANAGE,
+        self::REMOTE_ATTENDANCE_MANAGE,
     ];
 
     private const PERMISSIONS = [
@@ -60,6 +64,8 @@ final class ChecadorV2PermissionService
         self::INCIDENCE_READ,
         self::INCIDENCE_CREATE, self::INCIDENCE_REVISE, self::INCIDENCE_APPROVE,
         self::INCIDENCE_REJECT, self::INCIDENCE_REVOKE, self::INCIDENCE_CONFIGURE,
+        self::PORTAL_WORKER_IDENTITY_MANAGE,
+        self::REMOTE_ATTENDANCE_MANAGE,
         self::READER_PROFILE_READ, self::READER_PROFILE_EDIT,
         self::POSITION_CATALOG_READ, self::POSITION_CATALOG_EDIT,
         self::DEVICE_READ, self::DEVICE_LINK, self::DEVICE_BIOMETRIC_ADMIN,
