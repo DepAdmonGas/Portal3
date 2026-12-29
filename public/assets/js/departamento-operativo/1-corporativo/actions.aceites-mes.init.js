@@ -12,6 +12,7 @@ totalDias: 0,
 nombreEstacion: '',
 
 loading: false,
+errorCargaReporte: false,
 rows: [],
 selectedRowId: null,
 totals: {},
@@ -25,7 +26,12 @@ tempValues: {},
 saveCounters: new WeakMap(),
 saveIndicators: new WeakMap(),
 saveParentStates: new Map(),
-saveTimeouts: new WeakMap(),
+saveTimeouts: new Map(),
+saveRequests: new Set(),
+saveRequestByInput: new WeakMap(),
+saveFailures: new Map(),
+saveLastNoticeAt: 0,
+finalizandoInventario: false,
 documentoEditId: null,
 documentoEdit: {},
 documentoFiles: { ficha_deposito: null, imagen_bodega: null, factura_venta: null },
@@ -65,17 +71,18 @@ this.cargarDiferencias();
 
 async cargarDatos() {
 this.loading = true;
+this.errorCargaReporte = false;
 try {
 const resp = await axios.get('/departamento-operativo/aceites-mes/data', {
 params: { id_mes: this.idMesDb }
 });
-if (resp.data.success) {
+if (resp.data?.success !== true) throw new Error('No fue posible cargar el resumen de aceites.');
 this.rows = resp.data.data;
 this.totals = resp.data.totals;
 this.finalizado = resp.data.finalizado;
 this.initTempValues();
-}
 } catch (err) {
+this.errorCargaReporte = true;
 console.error('Error cargando datos de aceites', err);
 } finally {
 this.loading = false;
@@ -248,6 +255,7 @@ let counter = this.saveCounters.get(input) || 0;
 let indicator = this.saveIndicators.get(input);
 
 if (active) {
+this.limpiarErrorGuardado(input);
 counter++;
 this.saveCounters.set(input, counter);
 if (!indicator) {
@@ -287,31 +295,105 @@ this.saveParentStates.delete(parent);
 }
 },
 
-guardarCampo(row, campo, input = null) {
-if (this.finalizado || !this.puedeEditar) return;
+limpiarErrorGuardado(input) {
+if (!input) return;
+input.classList.remove('is-invalid');
+input.removeAttribute('aria-invalid');
+input.removeAttribute('title');
+},
+
+marcarErrorGuardado(input, error) {
+const agotado = error?.code === 'ECONNABORTED' || error?.code === 'ETIMEDOUT';
+const mensaje = agotado
+? 'El servidor tardó más de 15 segundos y no confirmó el guardado. El valor pudo haberse procesado; actualiza la página antes de volver a capturarlo.'
+: (error?.response?.data?.message || error?.message || 'No fue posible confirmar el guardado. Actualiza la página antes de volver a capturar el valor.');
+
+if (input) {
+input.classList.add('is-invalid');
+input.setAttribute('aria-invalid', 'true');
+input.setAttribute('title', mensaje);
+}
+
+const ahora = Date.now();
+if (ahora - this.saveLastNoticeAt > 3000) {
+this.saveLastNoticeAt = ahora;
+Notify['error'](agotado ? mensaje : 'No se confirmó el guardado. Revisa el campo marcado.');
+}
+},
+
+persistirCampoPendiente(input, token) {
+const pendiente = this.saveTimeouts.get(input);
+if (!pendiente || pendiente.token !== token) return Promise.resolve();
+this.saveTimeouts.delete(input);
+
+const anterior = this.saveRequestByInput.get(input) || Promise.resolve();
+let request;
+request = anterior.catch(() => {}).then(async () => {
+const resp = await axios.post('/departamento-operativo/aceites-mes/editar-campo', {
+id: pendiente.id,
+campo: pendiente.campo,
+valor: pendiente.valor,
+log: 1
+}, { timeout: 15000 });
+if (resp.data?.success !== true) throw new Error(resp.data?.message || 'Error al actualizar el campo');
+const valores = this.tempValues[pendiente.id];
+if (valores && valores[pendiente.campo] === pendiente.captura && typeof resp.data.valor === 'number') {
+const fila = this.rows.find(row => row.id === pendiente.id);
+if (fila) fila[pendiente.campo] = resp.data.valor;
+valores[pendiente.campo] = resp.data.valor;
+}
+this.saveFailures.delete(input);
+this.limpiarErrorGuardado(input);
+}).catch(error => {
+this.saveFailures.set(input, error);
+this.marcarErrorGuardado(input, error);
+throw error;
+}).finally(() => {
+this.saveRequests.delete(request);
+if (this.saveRequestByInput.get(input) === request) this.saveRequestByInput.delete(input);
+this.setInputSaving(input, false);
+});
+
+this.saveRequestByInput.set(input, request);
+this.saveRequests.add(request);
+return request;
+},
+
+async esperarGuardadosPendientes() {
+const pendientes = [...this.saveTimeouts.entries()];
+for (const [input, pendiente] of pendientes) {
+clearTimeout(pendiente.timer);
+this.persistirCampoPendiente(input, pendiente.token);
+}
+
+await Promise.allSettled([...this.saveRequests]);
+if (this.saveFailures.size > 0) {
+throw this.saveFailures.values().next().value;
+}
+},
+
+guardarCampo(row, campo, input) {
+if (this.finalizado || this.finalizandoInventario || !this.puedeEditar) return;
 const tv = this.tempValues[row.id];
 if (!tv) return;
-const valor = parseFloat(String(tv[campo] ?? '').replace(/,/g, '')) || 0;
+const captura = tv[campo];
+const valor = parseFloat(String(captura ?? '').replace(/,/g, '')) || 0;
 row[campo] = valor;
-if (input) {
 const previousTimeout = this.saveTimeouts.get(input);
 if (previousTimeout) {
-clearTimeout(previousTimeout);
+clearTimeout(previousTimeout.timer);
+this.saveTimeouts.delete(input);
 this.setInputSaving(input, false);
 }
+this.saveFailures.delete(input);
 this.setInputSaving(input, true);
-const timeout = setTimeout(() => {
-this.saveTimeouts.delete(input);
-axios.post('/departamento-operativo/aceites-mes/editar-campo', {
-id: row.id, campo: campo, valor: valor, log: 1
-}).catch(err => console.error('Error editando campo', err)).finally(() => this.setInputSaving(input, false));
+// Alpine devuelve una versión reactiva del objeto guardado en el Map.
+const token = Symbol();
+const pendiente = { id: row.id, campo, captura, valor, token, timer: null };
+pendiente.timer = setTimeout(() => {
+this.persistirCampoPendiente(input, token).catch(err => console.error('Error editando campo', err));
 }, 400);
-this.saveTimeouts.set(input, timeout);
-return;
-}
-axios.post('/departamento-operativo/aceites-mes/editar-campo', {
-id: row.id, campo: campo, valor: valor, log: 1
-}).catch(err => console.error('Error editando campo', err));
+this.saveTimeouts.set(input, pendiente);
 },
 
 abrirModalDocumentos() { this.cargarDocumentos(); new bootstrap.Modal(this.$refs.modalDocumentos).show(); },
@@ -535,11 +617,40 @@ this.loading = false;
 },
 
 async finalizarInventario() {
-if (this.loading) return;
+if (this.loading || this.errorCargaReporte || !this.puedeEditar) return;
 if (this.finalizado) { Notify['error']('El inventario ya fue finalizado'); return; }
+
+const conInventarioCalculado = this.rows.filter(row => this.inventarioFinal(row) > 0);
+const cierreFisicoPendiente = conInventarioCalculado.filter(row => this.fisicoFinal(row) === 0);
+const mensajeCierre = 'Al finalizar, el resumen queda cerrado para edición.';
+let contenidoConfirmacion = { text: mensajeCierre };
+
+if (cierreFisicoPendiente.length) {
+const detalleCierre = document.createElement('div');
+detalleCierre.className = 'text-start';
+detalleCierre.innerHTML = `
+<p class="mb-3">${mensajeCierre}</p>
+<p class="mb-2"><strong>Atención</strong></p>
+<ul class="list-unstyled mb-3" role="list">
+<li class="d-flex gap-2 mb-1"><span aria-hidden="true">•</span><span><strong>${conInventarioCalculado.length}</strong> con inventario calculado positivo</span></li>
+<li class="d-flex gap-2 mb-1"><span aria-hidden="true">•</span><span><strong>${this.rows.length - conInventarioCalculado.length}</strong> con inventario calculado en cero o negativo</span></li>
+<li class="d-flex gap-2">
+<span aria-hidden="true">•</span>
+<div>De los que tienen inventario positivo, <strong>${cierreFisicoPendiente.length}</strong> con cierre físico en cero
+<small class="d-block text-break" data-aceites-pendientes></small></div>
+</li>
+</ul>
+<p class="mb-0">Revisa esos ceros antes de finalizar. El cierre físico pasa al mes siguiente.</p>
+`;
+const conceptos = cierreFisicoPendiente.slice(0, 8).map(row => row.concepto).join(', ');
+detalleCierre.querySelector('[data-aceites-pendientes]').textContent =
+`${conceptos}${cierreFisicoPendiente.length > 8 ? ', …' : ''}`;
+contenidoConfirmacion = { html: detalleCierre };
+}
+
 const result = await Swal.fire({
 title: '¿Finalizar inventario?',
-text: 'Una vez finalizado no podrá editar los campos',
+...contenidoConfirmacion,
 icon: 'warning',
 showCancelButton: true,
 confirmButtonText: 'Sí, finalizar',
@@ -559,19 +670,67 @@ confirmButtonColor: '#28a745',
 if (!warning.isConfirmed) return;
 
 this.loading = true;
+this.finalizandoInventario = true;
 try {
+await this.esperarGuardadosPendientes();
 const resp = await axios.post('/departamento-operativo/aceites-mes/finalizar', { id_mes: this.idMesDb });
 if (resp.data.success) {
-Notify['success'](resp.data.message);
+const traspaso = resp.data.traspaso;
+let detalleFinalizacion = { text: resp.data.message };
+if (traspaso) {
+const nombresMeses = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
+const resumen = document.createElement('div');
+resumen.className = 'text-start';
+const introduccion = document.createElement('p');
+introduccion.className = 'mb-3';
+introduccion.textContent = 'El inventario quedó finalizado. El mes siguiente recibirá:';
+resumen.appendChild(introduccion);
+
+const lista = document.createElement('ul');
+lista.className = 'list-unstyled mb-0';
+const elementos = [
+['Mes siguiente', `${nombresMeses[Number(traspaso.mes) - 1] || traspaso.mes} ${traspaso.year}`],
+['Aceites transferidos', traspaso.aceites],
+['Bodega', traspaso.bodega],
+['Exhibidores', traspaso.exhibidores],
+['Total de unidades', traspaso.total],
+];
+for (const [etiqueta, valor] of elementos) {
+const item = document.createElement('li');
+item.className = 'd-flex gap-2 mb-2';
+const viñeta = document.createElement('span');
+viñeta.setAttribute('aria-hidden', 'true');
+viñeta.textContent = '•';
+const texto = document.createElement('span');
+const cantidad = document.createElement('strong');
+cantidad.textContent = String(valor);
+texto.append(`${etiqueta}: `, cantidad);
+item.append(viñeta, texto);
+lista.appendChild(item);
+}
+resumen.appendChild(lista);
+detalleFinalizacion = { html: resumen };
+}
+await Swal.fire({
+icon: 'success',
+title: 'Inventario finalizado',
+...detalleFinalizacion,
+confirmButtonText: 'Aceptar',
+confirmButtonColor: '#28a745',
+});
 this.finalizado = true;
 await this.cargarDatos();
 } else {
 Notify['error'](resp.data.message);
 }
 } catch (err) {
-Notify['error']('Error al finalizar');
+console.error('Error finalizando inventario de aceites', err);
+Notify['error'](this.saveFailures.size > 0
+? 'Hay campos sin confirmación de guardado. Revisa los valores antes de finalizar.'
+: 'No fue posible finalizar el inventario.');
 } finally {
 this.loading = false;
+this.finalizandoInventario = false;
 }
 },
 

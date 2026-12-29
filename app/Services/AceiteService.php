@@ -17,6 +17,7 @@ use App\Models\EventoPortal2025;
 use App\Models\Estacion;
 use App\Core\Auth;
 use App\Core\Session;
+use Illuminate\Database\Capsule\Manager as Capsule;
 
 class AceiteService
 {
@@ -63,7 +64,13 @@ $corteMes = CorteMes::where('id_year', $corteYear->id)
 return $corteMes ? $corteMes->id : null;
 }
 
-public static function asegurarRegistros(int $idMes, int $idEstacion, int $idYear, int $idMesNum): void
+public static function mesDeEstacion(int $idMes, int $idEstacion): bool
+{
+    return CorteMes::whereKey($idMes)
+        ->whereHas('year', fn ($query) => $query->where('id_estacion', $idEstacion))->exists();
+}
+
+private static function asegurarRegistros(int $idMes, int $idEstacion): void
 {
 $aceites = InventarioAceite::where('id_estacion', $idEstacion)
 ->where('id_mes', $idMes)
@@ -74,7 +81,7 @@ $aceites = InventarioAceite::where('id_estacion', $idEstacion)
 
 foreach ($aceites as $a) {
 $existe = AceiteLubricanteReporte::where('id_mes', $idMes)
-->where('concepto', $a->concepto)
+->where('id_aceite', $a->id_aceite)
 ->exists();
 
 if (!$existe) {
@@ -93,6 +100,93 @@ AceiteLubricanteReporte::create([
 ]);
 }
 }
+}
+
+public static function mesAnteriorFinalizado(int $idEstacion, int $year, int $mes): ?int
+{
+    $id = self::getMesId($idEstacion, $mes === 1 ? $year - 1 : $year, $mes === 1 ? 12 : $mes - 1);
+    return $id && self::estaFinalizado($id) ? $id : null;
+}
+
+public static function prepararReporteMensual(int $idEstacion, int $year, int $mes): ?int
+{
+    $idAnterior = self::getMesId($idEstacion, $mes === 1 ? $year - 1 : $year, $mes === 1 ? 12 : $mes - 1);
+
+    return Capsule::transaction(function () use ($idEstacion, $year, $mes, $idAnterior): ?int {
+        if ($idAnterior) {
+            CorteMes::lockForUpdate()->findOrFail($idAnterior);
+        }
+        $anteriorCerrado = $idAnterior && self::estaFinalizado($idAnterior, true);
+        $idMes = $anteriorCerrado
+            ? self::obtenerOCrearMes($idEstacion, $year, $mes)
+            : self::getMesId($idEstacion, $year, $mes);
+        if (!$idMes) return null;
+
+        CorteMes::lockForUpdate()->findOrFail($idMes);
+        if (self::estaFinalizado($idMes, true)) return $idMes;
+
+        if ($anteriorCerrado) {
+            self::traspasarApertura($idAnterior, $idMes, $idEstacion, true);
+        }
+        self::asegurarRegistros($idMes, $idEstacion);
+        return $idMes;
+    });
+}
+
+private static function obtenerOCrearMes(int $idEstacion, int $year, int $mes): int
+{
+    $corteYear = CorteYear::firstOrCreate(['id_estacion' => $idEstacion, 'year' => $year]);
+    return CorteMes::firstOrCreate(['id_year' => $corteYear->id, 'mes' => $mes])->id;
+}
+
+private static function traspasarApertura(int $idOrigen, int $idDestino, int $idEstacion, bool $soloReparar = false): array
+{
+    $cierres = AceiteLubricanteReporte::where('id_mes', $idOrigen)
+        ->where('id_aceite', '>', 0)->orderBy('id')->get()->unique('id_aceite');
+    $catalogo = Aceite::whereIn('id_aceite', $cierres->pluck('id_aceite'))
+        ->orderBy('id')->get()->unique('id_aceite')->keyBy('id_aceite');
+    $inventarios = InventarioAceite::where('id_mes', $idDestino)
+        ->where('id_estacion', $idEstacion)->get()->keyBy('id_aceite');
+    $aperturas = AceiteLubricanteReporte::where('id_mes', $idDestino)->get()->keyBy('id_aceite');
+    $totales = ['aceites' => 0, 'bodega' => 0, 'exhibidores' => 0];
+
+    foreach ($cierres as $cierre) {
+        $aceite = $catalogo->get($cierre->id_aceite);
+        if (!$aceite) continue;
+
+        $inventario = $inventarios->get($aceite->id);
+        $apertura = $aperturas->get($cierre->id_aceite);
+        $bodega = (int) $cierre->inventario_bodega;
+        $exhibidores = (int) $cierre->inventario_exibidores;
+
+        // En meses ya abiertos, conservar las aperturas que ya tienen cantidades.
+        if ($soloReparar) {
+            if ($inventario && ($inventario->bodega || $inventario->exhibidores)) {
+                $bodega = $inventario->bodega;
+                $exhibidores = $inventario->exhibidores;
+            } elseif ($apertura && ($apertura->bodega || $apertura->exibidores)) {
+                $bodega = $apertura->bodega;
+                $exhibidores = $apertura->exibidores;
+            }
+        }
+
+        $inventario ??= new InventarioAceite([
+            'id_mes' => $idDestino, 'id_estacion' => $idEstacion, 'id_aceite' => $aceite->id,
+        ]);
+        $inventario->fill(['bodega' => $bodega, 'exhibidores' => $exhibidores]);
+        if ($inventario->isDirty()) $inventario->save();
+
+        if ($apertura && (!$soloReparar || (!$apertura->bodega && !$apertura->exibidores))) {
+            $apertura->fill(['bodega' => $bodega, 'exibidores' => $exhibidores]);
+            if ($apertura->isDirty()) $apertura->save();
+        }
+
+        $totales['aceites']++;
+        $totales['bodega'] += $bodega;
+        $totales['exhibidores'] += $exhibidores;
+    }
+
+    return $totales;
 }
 
 public static function getReporte(int $idMes): array
@@ -256,26 +350,35 @@ $aceite = Aceite::where('id_aceite', $idAceite)->first();
 return $aceite ? (int)$aceite->piezas : 0;
 }
 
-public static function guardarCampo(int $id, string $campo, $valor, bool $log = false): mixed
+public static function guardarCampo(int $id, int $idEstacion, string $campo, $valor, bool $log = false): ?float
 {
 $permitidos = ['pedido', 'inventario_bodega', 'inventario_exibidores',
-'producto_facturado', 'factura_venta_mostrador',
-'bodega', 'exibidores'];
-if (!in_array($campo, $permitidos)) return false;
-
-$reporte = AceiteLubricanteReporte::find($id);
-if (!$reporte) return false;
+'producto_facturado', 'factura_venta_mostrador'];
+if (!in_array($campo, $permitidos, true)) return null;
 
 $valor = is_string($valor) ? str_replace(',', '', $valor) : $valor;
-if (!is_numeric($valor)) return false;
-$reporte->$campo = $valor;
-$saved = $reporte->save();
+if (!is_numeric($valor) || !is_finite((float) $valor)) return null;
 
-if ($saved && $log) {
-self::guardarLog($id, $campo, $valor);
+$reporte = AceiteLubricanteReporte::find($id);
+if (!$reporte) return null;
+
+$guardado = Capsule::transaction(function () use ($reporte, $idEstacion, $campo, $valor): ?float {
+    $idMes = $reporte->id_mes;
+    $mes = CorteMes::whereHas('year', fn ($query) => $query->where('id_estacion', $idEstacion))
+        ->lockForUpdate()->find($idMes);
+    if (!$mes || self::estaFinalizado($idMes, true)) return null;
+
+    $actual = AceiteLubricanteReporte::where('id_mes', $idMes)->find($reporte->id);
+    if (!$actual) return null;
+    $actual->$campo = $valor;
+    return $actual->save() ? (float) $actual->refresh()->$campo : null;
+});
+
+if ($guardado !== null && $log) {
+    self::guardarLog($id, $campo, $guardado);
 }
 
-return $saved;
+return $guardado;
 }
 
 private static function guardarLog(int $idReporte, string $campo, $valor): void
@@ -570,64 +673,64 @@ private static function archivoAceiteDisponible(string $tipo, string $nombre): b
 return self::resolverArchivoAceite($tipo, $nombre) !== null;
 }
 
-public static function finalizarInventario(int $idMes): array
+public static function finalizarInventario(int $idMes, int $idEstacion): array
 {
-$yaFinalizado = AceiteLubricanteReporteFinalizar::where('id_mes', $idMes)->exists();
-if ($yaFinalizado) {
-return ['success' => false, 'message' => 'El inventario ya ha sido finalizado'];
+$contexto = null;
+try {
+    Capsule::transaction(function () use ($idMes, $idEstacion, &$contexto): void {
+        $corteMes = CorteMes::with('year')
+            ->whereHas('year', fn ($query) => $query->where('id_estacion', $idEstacion))
+            ->lockForUpdate()->find($idMes);
+        if (!$corteMes || !$corteMes->year) {
+            throw new \DomainException('El mes no corresponde a la estación seleccionada.');
+        }
+        if (self::estaFinalizado($idMes, true)) {
+            throw new \DomainException('El inventario ya ha sido finalizado.');
+        }
+
+        $yearNum = (int) $corteMes->year->year;
+        $mesNum = (int) $corteMes->mes;
+        $nextMes = $mesNum === 12 ? 1 : $mesNum + 1;
+        $nextYear = $mesNum === 12 ? $yearNum + 1 : $yearNum;
+
+        $idSiguiente = self::obtenerOCrearMes($idEstacion, $nextYear, $nextMes);
+        CorteMes::lockForUpdate()->findOrFail($idSiguiente);
+        if (self::estaFinalizado($idSiguiente, true)) {
+            throw new \DomainException('El mes siguiente ya está cerrado. No se puede cambiar su apertura.');
+        }
+
+        $traspaso = self::traspasarApertura($idMes, $idSiguiente, $idEstacion);
+        if ($traspaso['aceites'] === 0) {
+            throw new \DomainException('No hay productos para traspasar al mes siguiente.');
+        }
+        self::asegurarRegistros($idSiguiente, $idEstacion);
+        self::aplicarDiferenciasMesSiguiente($idMes, $idSiguiente);
+
+        AceiteLubricanteReporteFinalizar::create([
+            'id_mes' => $idMes,
+            'fecha' => date('Y-m-d H:i:s'),
+        ]);
+
+        $contexto = [
+            $idEstacion,
+            $yearNum,
+            $mesNum,
+            $nextYear,
+            $nextMes,
+            $traspaso['aceites'],
+            $traspaso['bodega'],
+            $traspaso['exhibidores'],
+        ];
+    });
+} catch (\Throwable $e) {
+    error_log('Error al finalizar inventario de aceites #' . $idMes . ': ' . $e->getMessage());
+    return [
+        'success' => false,
+        'message' => $e instanceof \DomainException ? $e->getMessage() : 'No fue posible finalizar el inventario.',
+    ];
 }
 
-$corteMes = CorteMes::with('year')->find($idMes);
-if (!$corteMes || !$corteMes->year) {
-return ['success' => false, 'message' => 'Registro de mes no encontrado'];
-}
-
-$idEstacion = $corteMes->year->id_estacion;
-$yearNum = (int) $corteMes->year->year;
-$mesNum = (int) $corteMes->mes;
-
-if ($mesNum == 12) {
-$nextMes = 1;
-$nextYear = $yearNum + 1;
-} else {
-$nextMes = $mesNum + 1;
-$nextYear = $yearNum;
-}
-
-$nextCorteYear = CorteYear::firstOrCreate(
-['id_estacion' => $idEstacion, 'year' => $nextYear],
-['id_estacion' => $idEstacion, 'year' => $nextYear]
-);
-
-$nextCorteMes = CorteMes::firstOrCreate(
-['id_year' => $nextCorteYear->id, 'mes' => $nextMes],
-['id_year' => $nextCorteYear->id, 'mes' => $nextMes]
-);
-
-InventarioAceite::where('id_mes', $nextCorteMes->id)
-->where('id_estacion', $idEstacion)
-->delete();
-
-$reportes = AceiteLubricanteReporte::where('id_mes', $idMes)->get();
-foreach ($reportes as $r) {
-$aceite = Aceite::where('id_aceite', $r->id_aceite)->first();
-if ($aceite) {
-InventarioAceite::create([
-'id_mes' => $nextCorteMes->id,
-'id_estacion' => $idEstacion,
-'id_aceite' => $aceite->id,
-'exhibidores' => (int) $r->inventario_exibidores,
-'bodega' => (int) $r->inventario_bodega,
-]);
-}
-}
-
-self::aplicarDiferenciasMesSiguiente($idMes, $nextCorteMes->id);
-
-AceiteLubricanteReporteFinalizar::create([
-'id_mes' => $idMes,
-'fecha' => date('Y-m-d H:i:s'),
-]);
+[$idEstacion, $yearNum, $mesNum, $nextYear, $nextMes, $aceitesTransferidos, $totalBodegaTransferida, $totalExhibidoresTransferidos] = $contexto;
 
 $usuario = Auth::user();
 $nombreUsuario = $usuario ? ($usuario->nombre . ' ' . $usuario->apellidos) : 'Sistema';
@@ -638,12 +741,30 @@ register_shutdown_function(function () use ($idEstacion, $idUsuario, $nombreUsua
 self::notificarFinalizarAceite($idEstacion, $idUsuario, $nombreUsuario, $yearNum, $mesNum);
 });
 
-return ['success' => true, 'message' => 'Inventario finalizado correctamente'];
+$mesSiguienteNombre = nombremes($nextMes) . ' ' . $nextYear;
+$totalTransferido = $totalBodegaTransferida + $totalExhibidoresTransferidos;
+$message = 'Inventario finalizado. Para ' . $mesSiguienteNombre . ' se transfirieron '
+    . $aceitesTransferidos . ' aceites: Bodega ' . $totalBodegaTransferida
+    . ', Exhibidores ' . $totalExhibidoresTransferidos . ' (total ' . $totalTransferido . ').';
+
+return [
+    'success' => true,
+    'message' => $message,
+    'traspaso' => [
+        'year' => $nextYear,
+        'mes' => $nextMes,
+        'aceites' => $aceitesTransferidos,
+        'bodega' => $totalBodegaTransferida,
+        'exhibidores' => $totalExhibidoresTransferidos,
+        'total' => $totalTransferido,
+    ],
+];
 }
 
-public static function estaFinalizado(int $idMes): bool
+public static function estaFinalizado(int $idMes, bool $bloquear = false): bool
 {
-return AceiteLubricanteReporteFinalizar::where('id_mes', $idMes)->exists();
+$consulta = AceiteLubricanteReporteFinalizar::where('id_mes', $idMes);
+return $bloquear ? $consulta->lockForUpdate()->first(['id']) !== null : $consulta->exists();
 }
 
 private static function aplicarDiferenciasMesSiguiente(int $idMesActual, int $idMesSiguiente): void
@@ -657,14 +778,15 @@ $nextReporte = AceiteLubricanteReporte::where('id_mes', $idMesSiguiente)
 ->where('id_aceite', $diff->nomaceite)
 ->first();
 
-if ($nextReporte) {
+if (!$nextReporte) continue;
+
 $nextReporte->inventario_bodega = (int)$nextReporte->inventario_bodega + (int)$diff->diferencia;
 $nextReporte->save();
-}
 
 $diff->estado = 1;
 $diff->save();
 }
+
 }
 
 public static function notificarFinalizarAceite(int $idEstacion, int $idUsuario, string $nombreUsuario, int $yearNum, int $mesNum): void
