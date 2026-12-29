@@ -52,7 +52,8 @@ $assert(str_contains($controller, '$scheduleHistoryMode')
 $assert(str_contains($writer, "'id_estacion' => \$workplaceId")
     && str_contains($writer, "'id_estacion' => \$workplaceId, 'source_global_clave'")
     && str_contains($writer, "'id_usuario_actor' => (int) \$actor->id, 'id_estacion' => \$workplaceId")
-    && str_contains($writer, 'ChecadorAccessService::authorizeStationTemplateAdministration($workplaceId)'),
+    && str_contains($writer, 'ChecadorAccessService::authorizeTemplateAdministration($workplaceId)')
+    && str_contains($access, 'return self::authorizeStationTemplateAdministration($requestedLocalityId);'),
     'Template versions, lineage and audit use the authorized canonical target locality');
 $assert(str_contains($weeklyWriter, 'authorizeScheduling($workplaceId, \'editar\')')
     && !str_contains($weeklyWriter, 'authorizeStationTemplateAdministration'),

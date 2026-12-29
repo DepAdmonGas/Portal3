@@ -199,6 +199,10 @@ $assert($selectFailureWasRejected, 'missing effective SELECT permission rejects 
 $authorizedReader = new ChecadorDailyAttendanceSqlReadService($connection, static fn(int $id): bool => $id === 1);
 $profileMethod = new ReflectionMethod(ChecadorDailyAttendanceSqlReadService::class, 'approvedRuntimeProfile');
 $profileMethod->setAccessible(true);
+$profileDecisionMethod = new ReflectionMethod(ChecadorDailyAttendanceSqlReadService::class, 'runtimeProfileDecision');
+$profileDecisionMethod->setAccessible(true);
+$safeDiagnosticMethod = new ReflectionMethod(ChecadorDailyAttendanceSqlReadService::class, 'safeGuardDiagnosticCode');
+$safeDiagnosticMethod->setAccessible(true);
 $fedoraIdentity = (object) ['schema_name' => 'bd_admongas', 'server_hostname' => 'fedora', 'server_port' => 3306, 'principal' => 'dev@localhost'];
 $preprodIdentity = (object) ['schema_name' => 'bd_admongas_v2_preprod', 'server_hostname' => 'preprod-db', 'server_port' => 3306, 'principal' => 'portal3@localhost'];
 $fedoraProfile = $profileMethod->invoke(null, 'dev', [
@@ -249,6 +253,34 @@ $assert($profileMethod->invoke(null, 'staging', [
     'driver' => 'mysql', 'database' => 'admongas_portal', 'host' => '82e9a5d.online-server.cloud', 'port' => 3306,
     'username' => 'fixture_sql_user',
 ], $productionIdentity) === null, 'staging cannot open the production database profile');
+$principalMismatch = $profileDecisionMethod->invoke(null, 'prod', [
+    'driver' => 'mysql', 'database' => 'admongas_portal', 'host' => '82e9a5d.online-server.cloud', 'port' => 3306,
+    'username' => 'fixture_sql_user',
+], (object) ['schema_name' => 'admongas_portal', 'server_hostname' => '82e9a5d.online-server.cloud',
+    'server_port' => 3306, 'principal' => 'another_fixture_user@localhost']);
+$wrongConfiguredDatabase = $profileDecisionMethod->invoke(null, 'prod', [
+    'driver' => 'mysql', 'database' => 'synthetic_arbitrary_schema', 'host' => '82e9a5d.online-server.cloud', 'port' => 3306,
+    'username' => 'fixture_sql_user',
+], (object) ['schema_name' => 'synthetic_arbitrary_schema', 'server_hostname' => '82e9a5d.online-server.cloud',
+    'server_port' => 3306, 'principal' => 'fixture_sql_user@localhost']);
+$wrongConfiguredHost = $profileDecisionMethod->invoke(null, 'prod', [
+    'driver' => 'mysql', 'database' => 'admongas_portal', 'host' => 'unapproved.example.invalid', 'port' => 3306,
+    'username' => 'fixture_sql_user',
+], $productionIdentity);
+$missingEnvironment = $profileDecisionMethod->invoke(null, '', [
+    'driver' => 'mysql', 'database' => 'admongas_portal', 'host' => 'localhost', 'port' => 3306,
+    'username' => 'fixture_sql_user',
+], (object) ['schema_name' => 'admongas_portal', 'server_hostname' => '82e9a5d.online-server.cloud',
+    'server_port' => 3306, 'principal' => 'fixture_sql_user@localhost']);
+$assert(($principalMismatch['reason'] ?? null) === 'effective_principal_mismatch'
+    && ($wrongConfiguredDatabase['reason'] ?? null) === 'configured_database_not_approved'
+    && ($wrongConfiguredHost['reason'] ?? null) === 'configured_host_not_approved'
+    && ($missingEnvironment['reason'] ?? null) === 'environment_missing',
+    'M01 rejection diagnostics identify principal, configured schema, configured host, and missing environment without returning identity values');
+$assert($safeDiagnosticMethod->invoke(null, new RuntimeException('M01_SQL_GUARD:effective_principal_mismatch'))
+    === 'm01_effective_principal_mismatch'
+    && $safeDiagnosticMethod->invoke(null, new RuntimeException('password=synthetic-value')) === null,
+    'M01 logs only an allowlisted diagnostic code and suppresses exception text');
 $assert($profileMethod->invoke(null, 'development', [
     'driver' => 'mysql', 'database' => 'bd_admongas_v2_preprod', 'host' => 'db.example.invalid', 'port' => 3306,
 ], $preprodIdentity) === null,

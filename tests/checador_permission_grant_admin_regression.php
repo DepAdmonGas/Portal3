@@ -552,6 +552,61 @@ $assert($checadorConfigurationRoute[0] === FastRoute\Dispatcher::FOUND
     'the capability card uses existing Checador classes and keeps disabled ARIA states on the controls that need them');
 $assert(!str_contains($configController, 'updatePuestoChecadorCapabilities') && !str_contains($configController, 'updateUsuarioChecadorCapabilities'), 'General Configuration controller no longer exposes Checador capability mutation handlers');
 
+$targetSixPanel = $service->userPanel(100, 200);
+$targetSixItems = array_column($targetSixPanel['items'] ?? [], null, 'key');
+$stationAdminKey = App\Services\ChecadorV2PermissionService::STATION_TEMPLATE_ADMIN;
+$scheduleReadKey = App\Services\ChecadorV2PermissionService::SCHEDULE_READ;
+$scheduleEditKey = App\Services\ChecadorV2PermissionService::SCHEDULE_EDIT;
+$stationPositionPanel = $service->positionPanel(100, 6);
+$stationPositionItem = array_values(array_filter(
+    $stationPositionPanel['items'] ?? [], static fn(array $item): bool => $item['key'] === $stationAdminKey
+))[0] ?? null;
+$requestedCapabilities = [$scheduleReadKey, $scheduleEditKey, $stationAdminKey];
+$individualGrantResults = [];
+foreach ($requestedCapabilities as $permissionKey) {
+    $item = $targetSixItems[$permissionKey] ?? null;
+    $individualGrantResults[$permissionKey] = $item !== null && !empty($item['applicable'])
+        ? $service->update(100, 'USER', 200, $permissionKey, 'allow', 'Activación individual aprobada', (string) $item['expected_state'])
+        : ['ok' => false, 'code' => 'capability_not_applicable'];
+}
+$stationPositionAttempt = $service->update(
+    100, 'POSITION', 6, $stationAdminKey, 'allow', 'Intento por puesto rechazado',
+    (string) (($stationPositionItem['expected_state'] ?? '') ?: str_repeat('a', 64))
+);
+$stationTemplatePanelAfterGrant = $service->userPanel(100, 200);
+$stationTemplateItemAfterGrant = array_values(array_filter(
+    $stationTemplatePanelAfterGrant['items'] ?? [], static fn(array $item): bool => $item['key'] === $stationAdminKey
+))[0] ?? null;
+$auditRowsForScheduleSetup = (int) $db->table('op_rh_v2_m11_configuration_audit')
+    ->where('entity_type', 'CHECADOR_PERMISSION')->whereIn('permission_key', $requestedCapabilities)->count();
+$peerStationItem = array_values(array_filter(
+    $service->userPanel(100, 201)['items'] ?? [], static fn(array $item): bool => $item['key'] === $stationAdminKey
+))[0] ?? null;
+$systemsTemplateKey = App\Services\ChecadorV2PermissionService::TEMPLATE_ADMIN;
+$systemsTemplateItem = $targetSixItems[$systemsTemplateKey] ?? null;
+$systemsTemplateAttempt = $service->update(
+    100, 'USER', 200, $systemsTemplateKey, 'allow', 'Intento de Sistemas rechazado',
+    (string) (($systemsTemplateItem['expected_state'] ?? '') ?: str_repeat('b', 64))
+);
+$assert(count($individualGrantResults) === 3
+    && count(array_filter($individualGrantResults, static fn(array $result): bool => !empty($result['ok']))) === 3
+    && App\Services\ChecadorV2PermissionService::allows(200, 6, $scheduleReadKey)
+    && App\Services\ChecadorV2PermissionService::allows(200, 6, $scheduleEditKey)
+    && App\Services\ChecadorV2PermissionService::allows(200, 6, $stationAdminKey)
+    && empty($stationPositionItem['applicable'])
+    && ($stationPositionAttempt['code'] ?? '') === 'capability_not_applicable'
+    && ($systemsTemplateAttempt['code'] ?? '') === 'capability_not_applicable'
+    && !(bool) $db->table('op_rh_v2_permission_grants')->where('permission_key', $stationAdminKey)
+        ->where('principal_type', 'POSITION')->where('principal_id', 6)->exists()
+    && !(bool) $db->table('op_rh_v2_permission_grants')->whereIn('permission_key', [$scheduleReadKey, $scheduleEditKey])
+        ->where('principal_type', 'POSITION')->where('principal_id', 6)->exists()
+    && $auditRowsForScheduleSetup === 3
+    && !empty($stationTemplateItemAfterGrant['applicable'])
+    && $peerStationItem !== null && empty($peerStationItem['effective_allowed'])
+    && !(bool) $db->table('op_rh_v2_permission_grants')->where('permission_key', $systemsTemplateKey)
+        ->where('principal_type', 'USER')->where('principal_id', 200)->exists(),
+    'Encargado schedule and station-template capabilities can be granted to one active user with audit; station-template role grants, extra global schedule grants, and peer inheritance stay closed');
+
 $assert(!$service->userPanel(100, 100)['visible'], 'self administration stays unavailable in the rendered capability panel');
 
 echo "SUMMARY {$passes} PASS / {$fails} FAIL (isolated SQLite only; no operational DB writes)\n";

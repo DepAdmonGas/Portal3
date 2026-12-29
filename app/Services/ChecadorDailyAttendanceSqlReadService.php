@@ -677,10 +677,11 @@ final class ChecadorDailyAttendanceSqlReadService
         $identity = $connection->selectOne(
             'SELECT DATABASE() AS schema_name, @@hostname AS server_hostname, @@port AS server_port, CURRENT_USER() AS principal'
         );
-        if (self::approvedRuntimeProfile(self::environment(), $config, $identity) === null) {
+        $profileDecision = self::runtimeProfileDecision(self::environment(), $config, $identity);
+        if ($profileDecision['profile'] === null) {
             if (getenv('CHECADOR_E2E_ISOLATED') !== '1' || getenv('APP_ENV') !== 'test'
                 || ($config['driver'] ?? '') !== 'mysql' || ($config['database'] ?? '') !== 'checador_batch_isolated_v1') {
-                throw new \RuntimeException('M01 SQL connection identity is outside the approved runtime profiles.');
+                throw new \RuntimeException('M01_SQL_GUARD:' . $profileDecision['reason']);
             }
             $fixtureIdentity = $connection->selectOne(
                 'SELECT DATABASE() AS db, @@socket AS socket, @@datadir AS datadir, @@port AS port, @@skip_networking AS skip_networking, @@pid_file AS pid_file, CURRENT_USER() AS principal'
@@ -689,7 +690,7 @@ final class ChecadorDailyAttendanceSqlReadService
             if (($config['host'] ?? '') !== 'localhost'
                 || (!empty($config['unix_socket']) && $config['unix_socket'] !== $socket)
                 || !ChecadorE2EIsolation::verify((array) $fixtureIdentity, $socket)) {
-                throw new \RuntimeException('M01 SQL connection identity is outside the approved runtime profiles.');
+                throw new \RuntimeException('M01_SQL_GUARD:e2e_identity_not_isolated');
             }
         }
         self::verifySelectPermissions($connection);
@@ -712,6 +713,12 @@ final class ChecadorDailyAttendanceSqlReadService
      */
     private static function approvedRuntimeProfile(string $environment, array $config, object $identity): ?string
     {
+        return self::runtimeProfileDecision($environment, $config, $identity)['profile'];
+    }
+
+    /** @return array{profile:?string,reason:string} */
+    private static function runtimeProfileDecision(string $environment, array $config, object $identity): array
+    {
         $environment = strtolower(trim($environment));
         $driver = strtolower(trim((string) ($config['driver'] ?? '')));
         $configuredDatabase = trim((string) ($config['database'] ?? ''));
@@ -721,43 +728,71 @@ final class ChecadorDailyAttendanceSqlReadService
         $effectivePort = (int) ($identity->server_port ?? 0);
         $serverHostname = strtolower(trim((string) ($identity->server_hostname ?? '')));
         $principal = trim((string) ($identity->principal ?? ''));
-        if ($driver !== 'mysql'
-            || $configuredDatabase === ''
-            || $effectiveDatabase !== $configuredDatabase
-            || $serverHostname === ''
-            || $principal === ''
-            || $effectivePort !== $configuredPort) {
-            return null;
-        }
+        if ($driver !== 'mysql') return ['profile' => null, 'reason' => 'driver_not_mysql'];
+        if ($configuredDatabase === '') return ['profile' => null, 'reason' => 'configured_database_empty'];
+        if ($effectiveDatabase !== $configuredDatabase) return ['profile' => null, 'reason' => 'effective_database_mismatch'];
+        if ($serverHostname === '') return ['profile' => null, 'reason' => 'effective_hostname_missing'];
+        if ($principal === '') return ['profile' => null, 'reason' => 'effective_principal_missing'];
+        if ($effectivePort !== $configuredPort) return ['profile' => null, 'reason' => 'effective_port_mismatch'];
+        if ($environment === '') return ['profile' => null, 'reason' => 'environment_missing'];
 
         $configuredHost = strtolower(trim((string) ($config['host'] ?? '')));
         if (in_array($environment, ['dev', 'development', 'local'], true)
-            && $configuredDatabase === 'bd_admongas'
-            && in_array($configuredHost, ['localhost', '127.0.0.1', '::1'], true)
-            && $serverHostname === 'fedora'
-            && $configuredPort === 3306
-            && $effectivePort === 3306) {
-            return 'fedora';
-        }
-
-        if (in_array($environment, ['prod', 'production'], true)
-            && $configuredDatabase === self::PRODUCTION_DATABASE
-            && $effectiveDatabase === self::PRODUCTION_DATABASE
-            && in_array($configuredHost, [self::PRODUCTION_SQL_HOSTNAME, 'localhost', '127.0.0.1', '::1'], true)
-            && $serverHostname === self::PRODUCTION_SQL_HOSTNAME
-            && $configuredPort === self::PRODUCTION_SQL_PORT
-            && $effectivePort === self::PRODUCTION_SQL_PORT
-            && self::principalMatchesConfiguredUsername($principal, (string) ($config['username'] ?? ''))) {
-            return 'production';
+            && $configuredDatabase === 'bd_admongas') {
+            if (!in_array($configuredHost, ['localhost', '127.0.0.1', '::1'], true)) {
+                return ['profile' => null, 'reason' => 'configured_host_not_approved'];
+            }
+            if ($serverHostname !== 'fedora') return ['profile' => null, 'reason' => 'effective_server_not_approved'];
+            if ($configuredPort !== 3306 || $effectivePort !== 3306) {
+                return ['profile' => null, 'reason' => 'fedora_port_not_approved'];
+            }
+            return ['profile' => 'fedora', 'reason' => ''];
         }
 
         if (in_array($environment, ['preprod', 'preproduction', 'staging', 'prod', 'production'], true)
             && $configuredDatabase === 'bd_admongas_v2_preprod'
             && $effectiveDatabase === 'bd_admongas_v2_preprod') {
-            return 'preproduction';
+            return ['profile' => 'preproduction', 'reason' => ''];
         }
 
-        return null;
+        if (in_array($environment, ['prod', 'production'], true)) {
+            if ($configuredDatabase !== self::PRODUCTION_DATABASE) {
+                return ['profile' => null, 'reason' => 'configured_database_not_approved'];
+            }
+            if (!in_array($configuredHost, [self::PRODUCTION_SQL_HOSTNAME, 'localhost', '127.0.0.1', '::1'], true)) {
+                return ['profile' => null, 'reason' => 'configured_host_not_approved'];
+            }
+            if ($serverHostname !== self::PRODUCTION_SQL_HOSTNAME) {
+                return ['profile' => null, 'reason' => 'effective_server_not_approved'];
+            }
+            if ($configuredPort !== self::PRODUCTION_SQL_PORT || $effectivePort !== self::PRODUCTION_SQL_PORT) {
+                return ['profile' => null, 'reason' => 'production_port_not_approved'];
+            }
+            if (!self::principalMatchesConfiguredUsername($principal, (string) ($config['username'] ?? ''))) {
+                return ['profile' => null, 'reason' => 'effective_principal_mismatch'];
+            }
+            return ['profile' => 'production', 'reason' => ''];
+        }
+
+        return ['profile' => null, 'reason' => 'environment_profile_not_approved'];
+    }
+
+    /** Convert only the fixed guard enum into a log-safe diagnostic value. */
+    private static function safeGuardDiagnosticCode(Throwable $exception): ?string
+    {
+        if (!$exception instanceof \RuntimeException
+            || preg_match('/\AM01_SQL_GUARD:([a-z0-9_]{1,64})\z/', $exception->getMessage(), $matches) !== 1) {
+            return null;
+        }
+        $allowed = [
+            'driver_not_mysql', 'configured_database_empty', 'effective_database_mismatch',
+            'effective_hostname_missing', 'effective_principal_missing', 'effective_port_mismatch',
+            'configured_host_not_approved', 'effective_server_not_approved', 'fedora_port_not_approved',
+            'configured_database_not_approved', 'production_port_not_approved',
+            'effective_principal_mismatch', 'environment_missing', 'environment_profile_not_approved',
+            'e2e_identity_not_isolated',
+        ];
+        return in_array($matches[1], $allowed, true) ? 'm01_' . $matches[1] : null;
     }
 
     private static function principalMatchesConfiguredUsername(string $principal, string $configuredUsername): bool
@@ -780,6 +815,7 @@ final class ChecadorDailyAttendanceSqlReadService
                 'stage' => $stage,
                 'reason' => $exception instanceof \Illuminate\Database\QueryException ? 'sql_read_failed' : 'read_unavailable',
                 'exception_class' => $exception::class,
+                'diagnostic_code' => self::safeGuardDiagnosticCode($exception),
                 'sqlstate' => preg_match('/\A[A-Z0-9]{5}\z/', $sqlState) === 1 ? $sqlState : null,
                 'locality_id' => $localityId,
                 'work_date' => $date,
