@@ -13,6 +13,9 @@ use Throwable;
 /** M01-only, read-only access to persisted raw events and historical time zones. */
 final class ChecadorDailyAttendanceSqlReadService
 {
+    private const PRODUCTION_DATABASE = 'admongas_portal';
+    private const PRODUCTION_SQL_HOSTNAME = '82e9a5d.online-server.cloud';
+    private const PRODUCTION_SQL_PORT = 3306;
     private const RAW_TABLE = 'op_rh_v2_marcaciones_crudas';
     private const MAX_EVENTS = 4000;
     private const MAX_COVERAGE_REVISIONS = 1000;
@@ -677,7 +680,7 @@ final class ChecadorDailyAttendanceSqlReadService
         if (self::approvedRuntimeProfile(self::environment(), $config, $identity) === null) {
             if (getenv('CHECADOR_E2E_ISOLATED') !== '1' || getenv('APP_ENV') !== 'test'
                 || ($config['driver'] ?? '') !== 'mysql' || ($config['database'] ?? '') !== 'checador_batch_isolated_v1') {
-                throw new \RuntimeException('M01 SQL connection identity is outside the approved Fedora/preproduction targets.');
+                throw new \RuntimeException('M01 SQL connection identity is outside the approved runtime profiles.');
             }
             $fixtureIdentity = $connection->selectOne(
                 'SELECT DATABASE() AS db, @@socket AS socket, @@datadir AS datadir, @@port AS port, @@skip_networking AS skip_networking, @@pid_file AS pid_file, CURRENT_USER() AS principal'
@@ -686,7 +689,7 @@ final class ChecadorDailyAttendanceSqlReadService
             if (($config['host'] ?? '') !== 'localhost'
                 || (!empty($config['unix_socket']) && $config['unix_socket'] !== $socket)
                 || !ChecadorE2EIsolation::verify((array) $fixtureIdentity, $socket)) {
-                throw new \RuntimeException('M01 SQL connection identity is outside the approved Fedora/preproduction targets.');
+                throw new \RuntimeException('M01 SQL connection identity is outside the approved runtime profiles.');
             }
         }
         self::verifySelectPermissions($connection);
@@ -702,8 +705,8 @@ final class ChecadorDailyAttendanceSqlReadService
     }
 
     /**
-     * Validate the configured and effective identity for one of the two approved destinations.
-     * Preproduction is bound to its exact schema and approved runtime environment, not to a host name.
+     * Validate the configured and effective identity for an approved destination.
+     * Production is bound to the explicitly authorized Plesk database and SQL server.
      *
      * @param array<string,mixed> $config
      */
@@ -737,6 +740,17 @@ final class ChecadorDailyAttendanceSqlReadService
             return 'fedora';
         }
 
+        if (in_array($environment, ['prod', 'production'], true)
+            && $configuredDatabase === self::PRODUCTION_DATABASE
+            && $effectiveDatabase === self::PRODUCTION_DATABASE
+            && in_array($configuredHost, [self::PRODUCTION_SQL_HOSTNAME, 'localhost', '127.0.0.1', '::1'], true)
+            && $serverHostname === self::PRODUCTION_SQL_HOSTNAME
+            && $configuredPort === self::PRODUCTION_SQL_PORT
+            && $effectivePort === self::PRODUCTION_SQL_PORT
+            && self::principalMatchesConfiguredUsername($principal, (string) ($config['username'] ?? ''))) {
+            return 'production';
+        }
+
         if (in_array($environment, ['preprod', 'preproduction', 'staging', 'prod', 'production'], true)
             && $configuredDatabase === 'bd_admongas_v2_preprod'
             && $effectiveDatabase === 'bd_admongas_v2_preprod') {
@@ -744,6 +758,16 @@ final class ChecadorDailyAttendanceSqlReadService
         }
 
         return null;
+    }
+
+    private static function principalMatchesConfiguredUsername(string $principal, string $configuredUsername): bool
+    {
+        $principal = trim($principal);
+        $configuredUsername = trim($configuredUsername);
+        if ($principal === '' || $configuredUsername === '') return false;
+        $separator = strrpos($principal, '@');
+        $effectiveUsername = $separator === false ? $principal : substr($principal, 0, $separator);
+        return hash_equals($configuredUsername, $effectiveUsername);
     }
 
     private function logFailure(string $stage, int $localityId, ?string $date, Throwable $exception): void

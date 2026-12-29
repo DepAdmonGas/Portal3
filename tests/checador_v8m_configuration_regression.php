@@ -152,6 +152,19 @@ try {
 }
 
 $assert($renderError === null && str_contains($html, 'id="attendance-policy-v2"'), 'configuration view renders from an authorized synthetic projection');
+$configurationJs = file_get_contents(dirname(__DIR__) . '/public/assets/js/departamento-operativo/2-recursos-humanos/checador.configuration.datatable.init.js') ?: '';
+$configurationController = file_get_contents(dirname(__DIR__) . '/app/Controllers/ChecadorController.php') ?: '';
+$assert(str_contains($html, 'x-data="checadorConfigurationWorkspace()"')
+    && !str_contains($html, 'x-init="init()"')
+    && str_contains($html, 'data-readers-initial-tab=')
+    && str_contains($html, 'data-can-open-administrative-pin=')
+    && str_contains($html, 'data-can-open-legacy-reader=')
+    && str_contains($configurationJs, 'window.checadorConfigurationWorkspace = function')
+    && str_contains($configurationJs, 'data.canOpenAdministrativePin === \'1\'')
+    && str_contains($configurationJs, 'data.canOpenLegacyReader === \'1\'')
+    && str_contains($configurationJs, 'typeof window.jQuery.fn.dataTable.tables === \'function\'')
+    && str_contains($configurationController, 'checador.configuration.datatable.init.js?v=20261229-1'),
+    'configuration loads its cache-busted Alpine component and preserves permission-gated deep links');
 $sectionIds = ['attendance-policy-v2', 'people-positions', 'reader-access', 'm11-reader-link', 'm11-devices', 'm11-effective-permissions', 'm11-change-history'];
 $sectionOrder = array_map(static fn(string $id): int|false => strpos($html, 'id="' . $id . '"'), $sectionIds);
 $sortedSectionOrder = $sectionOrder;

@@ -70,9 +70,45 @@ $readPageEnd = strpos($reader, 'public function localReportContext(', $readPageS
 $payrollReadPage = $readPageStart !== false && $readPageEnd !== false ? substr($reader, $readPageStart, $readPageEnd - $readPageStart) : '';
 $assert(str_contains($reader, "['preprod', 'preproduction', 'staging', 'prod', 'production']")
     && str_contains($reader, "'bd_admongas_v2_preprod'")
+    && str_contains($reader, "'admongas_portal'")
     && str_contains($reader, 'CURRENT_USER() AS principal')
     && str_contains($reader, 'verifyReportSelectPermissions($connection)')
-    && str_contains($reader, 'M01 report profile'), 'preproduction M01 profile verifies environment, configured/effective schema, SQL principal, port and report column SELECTs');
+    && str_contains($reader, 'approvedProductionReportProfile')
+    && str_contains($reader, 'M01 report profile'), 'preproduction and exact production M01 profiles verify environment, configured/effective SQL identity, port and report column SELECTs');
+$productionProfileMethod = new ReflectionMethod(App\Services\ChecadorRawPunchReadService::class, 'approvedProductionReportProfile');
+$productionProfileMethod->setAccessible(true);
+$productionProfileConfig = [
+    'driver' => 'mysql', 'database' => 'admongas_portal', 'host' => '82e9a5d.online-server.cloud', 'port' => 3306,
+    'username' => 'fixture_sql_user',
+];
+$productionProfileIdentity = (object) [
+    'schema_name' => 'admongas_portal', 'server_hostname' => '82e9a5d.online-server.cloud',
+    'server_port' => 3306, 'principal' => 'fixture_sql_user@localhost',
+];
+$assert($productionProfileMethod->invoke(null, 'prod', $productionProfileConfig, $productionProfileIdentity) === true,
+    'raw M01 report accepts the exact production database, server, port and fixture principal');
+$assert($productionProfileMethod->invoke(null, 'prod', array_replace($productionProfileConfig, ['database' => 'arbitrary_schema']), $productionProfileIdentity) === false,
+    'raw M01 report rejects an arbitrary production database');
+$assert($productionProfileMethod->invoke(null, 'prod', $productionProfileConfig, (object) [
+    'schema_name' => 'admongas_portal', 'server_hostname' => 'unapproved-host', 'server_port' => 3306,
+    'principal' => 'fixture_sql_user@localhost',
+]) === false, 'raw M01 report rejects a different effective SQL server');
+$assert($productionProfileMethod->invoke(null, 'prod', array_replace($productionProfileConfig, ['host' => 'unapproved-host']), $productionProfileIdentity) === false,
+    'raw M01 report rejects a different configured SQL host');
+$assert($productionProfileMethod->invoke(null, 'prod', $productionProfileConfig, (object) [
+    'schema_name' => 'admongas_portal', 'server_hostname' => '82e9a5d.online-server.cloud', 'server_port' => 3306,
+    'principal' => 'other_fixture_user@localhost',
+]) === false, 'raw M01 report rejects a different effective SQL principal');
+$assert($productionProfileMethod->invoke(null, 'prod', array_replace($productionProfileConfig, ['port' => 3307]), $productionProfileIdentity) === false,
+    'raw M01 report rejects a different configured SQL port');
+$assert($productionProfileMethod->invoke(null, 'prod', $productionProfileConfig, (object) [
+    'schema_name' => 'admongas_portal', 'server_hostname' => '82e9a5d.online-server.cloud', 'server_port' => 3307,
+    'principal' => 'fixture_sql_user@localhost',
+]) === false, 'raw M01 report rejects a different effective SQL port');
+$assert($productionProfileMethod->invoke(null, 'development', $productionProfileConfig, $productionProfileIdentity) === false,
+    'raw M01 report never opens the production profile from a development environment');
+$assert($productionProfileMethod->invoke(null, 'staging', $productionProfileConfig, $productionProfileIdentity) === false,
+    'raw M01 report does not open the production database profile from staging');
 $assert(str_contains($payrollReadPage, '$this->authorizedReadConnection()')
     && !str_contains($payrollReadPage, '$this->authorizedReadConnection(true)'), 'M02 readPage remains on its prior profile and does not inherit the M01 Plesk allowance');
 $assert(str_contains($reader, 'NOT_VERIFIED_BY_PORTAL3') && str_contains($reader, 'OCCURRENCE_TIME_UNRESOLVED'), 'reader marks integrity and unresolved occurrence without asserting validity');

@@ -545,43 +545,10 @@ $addReadinessRow('Procesamiento y última comunicación', 'not_verifiable',
 
 <div id="container"
      class="mt-2 mb-5"
-     x-data="{
-        activeSection: 'directory',
-        rulesTab: 'policy',
-        readersTab: <?= json_encode($readersInitialTab, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>,
-        init() {
-            const hash = (window.location.hash || '').toLowerCase();
-            if (hash === '#reglas-asistencia' || hash === '#attendance-policy-v2' || hash === '#incidence-authorization-rules') {
-                this.activeSection = 'rules'; this.rulesTab = 'policy';
-            } else if (hash === '#puestos' || hash === '#people-positions') {
-                this.activeSection = 'rules'; this.rulesTab = 'positions';
-            } else if (hash === '#permisos-efectivos' || hash === '#m11-effective-permissions' || hash === '#m11-change-history') {
-                this.activeSection = 'rules'; this.rulesTab = 'audit';
-            } else if (hash === '#lectores-biometricos' || hash === '#m11-reader-link' || hash === '#m11-devices' || hash === '#m11-station-readers') {
-                this.activeSection = 'readers'; this.readersTab = <?= json_encode($readersInitialTab, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>;
-            } else if (hash === '#pin-administrativo') {
-                <?php if ($canReadAdministrativePin || !empty($temporaryAccessAvailable)): ?>
-                this.activeSection = 'readers'; this.readersTab = 'pin';
-                <?php endif; ?>
-            } else if (hash === '#compatibilidad-lector' || hash === '#reader-access') {
-                <?php if (!$systemsTechnicalMode || $canReadReaderProfiles): ?>
-                this.activeSection = 'readers'; this.readersTab = 'legacy';
-                <?php endif; ?>
-            }
-        },
-        openSection(section, tab) {
-            this.activeSection = section;
-            if (section === 'rules' && tab) this.rulesTab = tab;
-            if (section === 'readers' && tab) this.readersTab = tab;
-            if (window.jQuery && window.jQuery.fn && window.jQuery.fn.dataTable) {
-                setTimeout(() => {
-                    try { window.jQuery.fn.dataTable.tables({ visible: true, api: true }).columns.adjust(); } catch (e) {}
-                }, 80);
-            }
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-        }
-     }"
-     x-init="init()">
+     x-data="checadorConfigurationWorkspace()"
+     data-readers-initial-tab="<?= $esc($readersInitialTab) ?>"
+     data-can-open-administrative-pin="<?= ($canReadAdministrativePin || !empty($temporaryAccessAvailable)) ? '1' : '0' ?>"
+     data-can-open-legacy-reader="<?= (!$systemsTechnicalMode || $canReadReaderProfiles) ? '1' : '0' ?>">
 
     <?php if (($demoMode ?? false) === true): ?>
         <div class="alert alert-secondary py-2 mb-3 d-flex align-items-center gap-2" role="status">

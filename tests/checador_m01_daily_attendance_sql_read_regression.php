@@ -209,6 +209,46 @@ $preprodProfile = $profileMethod->invoke(null, 'production', [
     'driver' => 'mysql', 'database' => 'bd_admongas_v2_preprod', 'host' => 'db.example.invalid', 'port' => 3306,
 ], $preprodIdentity);
 $assert($preprodProfile === 'preproduction', 'approved production APP_ENV is accepted only with the exact preproduction database identity');
+$productionIdentity = (object) [
+    'schema_name' => 'admongas_portal', 'server_hostname' => '82e9a5d.online-server.cloud',
+    'server_port' => 3306, 'principal' => 'fixture_sql_user@localhost',
+];
+$productionProfile = $profileMethod->invoke(null, 'prod', [
+    'driver' => 'mysql', 'database' => 'admongas_portal', 'host' => '82e9a5d.online-server.cloud', 'port' => 3306,
+    'username' => 'fixture_sql_user',
+], $productionIdentity);
+$assert($productionProfile === 'production', 'the exact production database, server, port and fixture principal are accepted');
+$assert($profileMethod->invoke(null, 'prod', [
+    'driver' => 'mysql', 'database' => 'arbitrary_schema', 'host' => '82e9a5d.online-server.cloud', 'port' => 3306,
+    'username' => 'fixture_sql_user',
+], $productionIdentity) === null, 'production rejects an arbitrary configured database');
+$assert($profileMethod->invoke(null, 'prod', [
+    'driver' => 'mysql', 'database' => 'admongas_portal', 'host' => '82e9a5d.online-server.cloud', 'port' => 3306,
+    'username' => 'fixture_sql_user',
+], (object) ['schema_name' => 'admongas_portal', 'server_hostname' => 'unapproved-host', 'server_port' => 3306, 'principal' => 'fixture_sql_user@localhost']) === null,
+    'production rejects a different effective SQL server');
+$assert($profileMethod->invoke(null, 'prod', [
+    'driver' => 'mysql', 'database' => 'admongas_portal', 'host' => 'unapproved-host', 'port' => 3306,
+    'username' => 'fixture_sql_user',
+], $productionIdentity) === null, 'production rejects a different configured SQL host');
+$assert($profileMethod->invoke(null, 'prod', [
+    'driver' => 'mysql', 'database' => 'admongas_portal', 'host' => '82e9a5d.online-server.cloud', 'port' => 3306,
+    'username' => 'fixture_sql_user',
+], (object) ['schema_name' => 'admongas_portal', 'server_hostname' => '82e9a5d.online-server.cloud', 'server_port' => 3306, 'principal' => 'other_fixture_user@localhost']) === null,
+    'production rejects a different effective SQL principal');
+$assert($profileMethod->invoke(null, 'prod', [
+    'driver' => 'mysql', 'database' => 'admongas_portal', 'host' => '82e9a5d.online-server.cloud', 'port' => 3307,
+    'username' => 'fixture_sql_user',
+], $productionIdentity) === null, 'production rejects a different configured SQL port');
+$assert($profileMethod->invoke(null, 'prod', [
+    'driver' => 'mysql', 'database' => 'admongas_portal', 'host' => '82e9a5d.online-server.cloud', 'port' => 3306,
+    'username' => 'fixture_sql_user',
+], (object) ['schema_name' => 'admongas_portal', 'server_hostname' => '82e9a5d.online-server.cloud', 'server_port' => 3307, 'principal' => 'fixture_sql_user@localhost']) === null,
+    'production rejects a different effective SQL port');
+$assert($profileMethod->invoke(null, 'staging', [
+    'driver' => 'mysql', 'database' => 'admongas_portal', 'host' => '82e9a5d.online-server.cloud', 'port' => 3306,
+    'username' => 'fixture_sql_user',
+], $productionIdentity) === null, 'staging cannot open the production database profile');
 $assert($profileMethod->invoke(null, 'development', [
     'driver' => 'mysql', 'database' => 'bd_admongas_v2_preprod', 'host' => 'db.example.invalid', 'port' => 3306,
 ], $preprodIdentity) === null,
@@ -227,10 +267,11 @@ $assert($profileMethod->invoke(null, 'production', [
     'effective SQL port mismatch fails closed');
 $serviceSource = file_get_contents(__DIR__ . '/../app/Services/ChecadorDailyAttendanceSqlReadService.php') ?: '';
 $assert(str_contains($serviceSource, "'bd_admongas_v2_preprod'")
+    && str_contains($serviceSource, "'admongas_portal'")
     && str_contains($serviceSource, 'self::verifySelectPermissions($connection)')
     && str_contains($serviceSource, "selectRaw('1')->limit(0)->get()")
     && str_contains($serviceSource, 'Capsule::connection(\'default\')'),
-    'preproduction profile probes effective SELECT on each required table through the existing default connection');
+    'approved SQL profiles probe effective SELECT on each required table through the existing default connection');
 $positive = $authorizedReader->readDay(1, '2026-11-23', [1]);
 $assert(($positive['ok'] ?? false) === true && count($positive['events'] ?? []) === 1,
     'positive fixture reads only persisted events for the authorized canonical locality');

@@ -9,15 +9,18 @@ use Illuminate\Database\Connection;
 use Throwable;
 
 /**
- * Development-only raw PunchEvent reader for the Checador MVP report.
+ * Read-only raw PunchEvent reader for the Checador M01 report and authorized legacy reads.
  *
  * This repository contains SELECT statements only. The caller must pass the
  * locality ID returned by ChecadorAccessService after checking the current
- * user and requested station. This reader is restricted to the approved local
- * MVP report and the verified Portal3 development database.
+ * user and requested station. Production identity checks apply only when the
+ * explicit M01 report boundary requests its approved read-only profile.
  */
 final class ChecadorRawPunchReadService
 {
+    private const PRODUCTION_DATABASE = 'admongas_portal';
+    private const PRODUCTION_SQL_HOSTNAME = '82e9a5d.online-server.cloud';
+    private const PRODUCTION_SQL_PORT = 3306;
     public const DEFAULT_PAGE_SIZE = 50;
     public const MAX_PAGE_SIZE = 200;
     public const DATATABLE_PAGE_SIZES = [10, 25, 50, 75, 100];
@@ -694,7 +697,7 @@ final class ChecadorRawPunchReadService
 
         if (!$m01Report || !in_array($environment, ['preprod', 'preproduction', 'staging', 'prod', 'production'], true)
             || ($config['driver'] ?? '') !== 'mysql'
-            || ($config['database'] ?? null) !== 'bd_admongas_v2_preprod'
+            || !in_array(($config['database'] ?? null), ['bd_admongas_v2_preprod', self::PRODUCTION_DATABASE], true)
             || (int) ($config['port'] ?? 0) < 1) {
             throw new \RuntimeException('Raw read target is not an approved M01 report profile.');
         }
@@ -702,15 +705,44 @@ final class ChecadorRawPunchReadService
         $identity = $connection->selectOne(
             'SELECT DATABASE() AS schema_name, @@hostname AS server_hostname, @@port AS server_port, CURRENT_USER() AS principal'
         );
-        if (($identity->schema_name ?? null) !== 'bd_admongas_v2_preprod'
-            || trim((string) ($identity->server_hostname ?? '')) === ''
-            || trim((string) ($identity->principal ?? '')) === ''
-            || (int) ($identity->server_port ?? 0) !== (int) $config['port']) {
-            throw new \RuntimeException('Raw report SQL identity did not match the approved preproduction profile.');
+        $isPreproductionProfile = ($config['database'] ?? null) === 'bd_admongas_v2_preprod'
+            && ($identity->schema_name ?? null) === 'bd_admongas_v2_preprod'
+            && trim((string) ($identity->server_hostname ?? '')) !== ''
+            && trim((string) ($identity->principal ?? '')) !== ''
+            && (int) ($identity->server_port ?? 0) === (int) $config['port'];
+        $isProductionProfile = self::approvedProductionReportProfile($environment, $config, $identity);
+        if (!$isPreproductionProfile && !$isProductionProfile) {
+            throw new \RuntimeException('Raw report SQL identity did not match an approved M01 report profile.');
         }
 
         self::verifyReportSelectPermissions($connection);
         return $connection;
+    }
+
+    /** Production access is limited to the approved Plesk database and effective SQL identity. */
+    private static function approvedProductionReportProfile(string $environment, array $config, object $identity): bool
+    {
+        $environment = strtolower(trim($environment));
+        $configuredHost = strtolower(trim((string) ($config['host'] ?? '')));
+        $configuredUsername = trim((string) ($config['username'] ?? ''));
+        $effectivePrincipal = trim((string) ($identity->principal ?? ''));
+        if (!in_array($environment, ['prod', 'production'], true)
+            || strtolower(trim((string) ($config['driver'] ?? ''))) !== 'mysql'
+            || trim((string) ($config['database'] ?? '')) !== self::PRODUCTION_DATABASE
+            || trim((string) ($identity->schema_name ?? '')) !== self::PRODUCTION_DATABASE
+            || !in_array($configuredHost, [self::PRODUCTION_SQL_HOSTNAME, 'localhost', '127.0.0.1', '::1'], true)
+            || strtolower(trim((string) ($identity->server_hostname ?? ''))) !== self::PRODUCTION_SQL_HOSTNAME
+            || (int) ($config['port'] ?? 0) !== self::PRODUCTION_SQL_PORT
+            || (int) ($identity->server_port ?? 0) !== self::PRODUCTION_SQL_PORT
+            || $configuredUsername === '' || $effectivePrincipal === '') {
+            return false;
+        }
+
+        $separator = strrpos($effectivePrincipal, '@');
+        $effectiveUsername = $separator === false
+            ? $effectivePrincipal
+            : substr($effectivePrincipal, 0, $separator);
+        return hash_equals($configuredUsername, $effectiveUsername);
     }
 
     /** Check effective column-level SELECT on the exact M01 raw report sources. */
