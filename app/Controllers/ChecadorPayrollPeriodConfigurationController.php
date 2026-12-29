@@ -101,7 +101,7 @@ final class ChecadorPayrollPeriodConfigurationController extends BaseController
             JsonResponse::send(['success' => false, 'code' => 'locality_out_of_scope', 'message' => 'No tienes autorización para configurar esa localidad.'], 403, ['Cache-Control' => 'private, no-store']);
         }
         $actor = $authorization['user'] ?? Auth::user();
-        if ($actor === null || (int) ($actor->id ?? 0) < 1 || (int) ($actor->id_puesto ?? 0) !== 13) {
+        if ($actor === null || (int) ($actor->id ?? 0) < 1) {
             JsonResponse::send(['success' => false, 'code' => 'period_configuration_permission_denied', 'message' => 'No tienes permiso para configurar periodos.'], 403, ['Cache-Control' => 'private, no-store']);
         }
 

@@ -39,6 +39,7 @@ final class ChecadorAccessService
         ChecadorV2PermissionService::SCHEDULE_EDIT,
         ChecadorV2PermissionService::TEMPLATE_ADMIN,
         ChecadorV2PermissionService::ATTENDANCE_POLICY_READ,
+        ChecadorV2PermissionService::PERIOD_CONFIGURATION_EDIT,
         ChecadorV2PermissionService::READER_PROFILE_READ,
         ChecadorV2PermissionService::READER_PROFILE_EDIT,
         ChecadorV2PermissionService::POSITION_CATALOG_READ,
@@ -164,11 +165,10 @@ final class ChecadorAccessService
     }
 
     /**
-     * Narrow read-only Checador entry for an explicitly authorized Systems
-     * account. Localities must be in both the active Checador station selector
-     * and an explicit active multi-station allowlist for the user or position.
-     * This method intentionally does not alter authorize(), which remains the
-     * gate for existing administrative and write workflows.
+     * Read-only Checador entry for an active Systems user whose effective
+     * Portal3 Recursos Humanos/Checador ACL is enabled. Localities must also
+     * be in both the active Checador selector and an explicit multi-station
+     * allowlist. Operation-specific writes keep their separate capabilities.
      *
      * @return array<string,mixed>
      */
@@ -192,24 +192,29 @@ final class ChecadorAccessService
                 return self::scopeDenied('systems_position_required');
             }
 
-            $grant = ChecadorV2PermissionService::resolveEffectiveGrantAt(
-                (int) $user->id,
-                $positionId,
-                ChecadorV2PermissionService::SYSTEMS_ADMIN_READ,
-                new DateTimeImmutable('now', new DateTimeZone('UTC'))
-            );
-            if (empty($grant['allowed']) || empty($grant['validity_supported'])
-                || !is_string($grant['valid_from_utc'] ?? null)
-                || trim((string) $grant['valid_from_utc']) === '') {
-                return self::scopeDenied('systems_read_capability_denied');
-            }
-
             $parentQuery = ModuloDptoOperativo::query()->where('clave', self::PARENT_KEY)->where('activo', 1);
             if ($parentQuery->count() !== 1) return self::scopeDenied('parent_module_unavailable');
             $parentId = (int) $parentQuery->value('id');
             $submoduleQuery = ModuloSubDptoOperativo::query()->where('id_modulo', $parentId)
                 ->where('clave', self::MODULE_KEY)->where('activo', 1);
             if ($submoduleQuery->count() !== 1) return self::scopeDenied('submodule_unavailable');
+
+            // Reuse Portal3's effective USER-over-POSITION resolver. A direct
+            // individual configuration remains authoritative for this user;
+            // missing/denied parent or Checador submodule access fails closed.
+            $parentAccess = ModuloDptoOperativoService::getPermiso((int) $user->id, self::PARENT_KEY);
+            if ((int) ($parentAccess['id_modulo'] ?? 0) !== $parentId
+                || (int) ($parentAccess['leer'] ?? 0) !== 1) {
+                return self::scopeDenied('parent_module_denied');
+            }
+            $hasEffectiveChecadorSubmodule = false;
+            foreach (($parentAccess['submenus'] ?? []) as $submenu) {
+                if (is_array($submenu) && (string) ($submenu['clave'] ?? '') === self::MODULE_KEY) {
+                    $hasEffectiveChecadorSubmodule = true;
+                    break;
+                }
+            }
+            if (!$hasEffectiveChecadorSubmodule) return self::scopeDenied('submodule_denied');
 
             $moduleConfigQuery = ModuloConfig::query()->where('modulo_key', self::MODULE_KEY)->where('activo', 1);
             if ($moduleConfigQuery->count() !== 1) return self::scopeDenied('station_configuration_missing');
@@ -268,9 +273,9 @@ final class ChecadorAccessService
             return [
                 'allowed' => true,
                 'reason' => 'authorized_systems_administrative_read',
-                'policy_source' => 'SYSTEMS_EXPLICIT_TEMPORAL_GRANT_AND_MULTI_STATION_SCOPE',
-                'policy_version' => 'PROD_SYS_02_V1',
-                'capability' => ChecadorV2PermissionService::SYSTEMS_ADMIN_READ,
+                'policy_source' => 'PORTAL3_EFFECTIVE_RH_CHECADOR_ACL_AND_EXPLICIT_MULTI_STATION_SCOPE',
+                'policy_version' => 'PROD_SYS_05_PORTAL_ACL_V1',
+                'module_permissions' => $parentAccess,
                 'read_only' => true,
                 'position_id' => $positionId,
                 'workplaces' => $stationWorkplaces,
@@ -329,7 +334,7 @@ final class ChecadorAccessService
             if (empty($grant['allowed']) || empty($grant['validity_supported'])
                 || !is_string($grant['valid_from_utc'] ?? null)
                 || trim((string) $grant['valid_from_utc']) === ''
-                || ($grant['principal_type'] ?? null) !== 'USER') {
+                || !in_array($grant['principal_type'] ?? null, ['USER', 'POSITION'], true)) {
                 return self::scopeDenied('systems_technical_capability_denied');
             }
 
@@ -342,6 +347,7 @@ final class ChecadorAccessService
                 'capability_valid_until_utc' => $grant['valid_until_utc'] ?? null,
                 'read_only' => !in_array($permission, [
                     ChecadorV2PermissionService::SCHEDULE_EDIT,
+                    ChecadorV2PermissionService::PERIOD_CONFIGURATION_EDIT,
                     ChecadorV2PermissionService::TEMPLATE_ADMIN,
                     ChecadorV2PermissionService::READER_PROFILE_EDIT,
                     ChecadorV2PermissionService::DEVICE_LINK,
@@ -1129,6 +1135,13 @@ final class ChecadorAccessService
     /** Dedicated M11 attendance-policy capability; it never inherits Biométricos ACL. */
     public static function authorizeAttendancePolicy(?int $requestedLocalityId, string $action = 'leer'): array
     {
+        $authenticated = Auth::user();
+        if (Auth::check() && $authenticated !== null
+            && (int) ($authenticated->id_puesto ?? 0) === self::SYSTEMS_PUESTO_ID
+            && $action === 'leer') {
+            $permission = ChecadorV2PermissionService::ATTENDANCE_POLICY_READ;
+            return self::authorizeSystemsTechnicalCapability($requestedLocalityId, $permission);
+        }
         return self::authorizeM11StationCapability(
             $requestedLocalityId,
             $action,

@@ -740,7 +740,7 @@ $assert(($remoteScheduleReadGranted['allowed'] ?? false)
     && !($remoteScheduleOutsideScope['allowed'] ?? false),
     'explicit user schedule grants allow read and edit only inside the remote administrator locality scope');
 $assert(($remoteScheduleReadGranted['policy_source'] ?? '') === 'SYSTEMS_EXPLICIT_GRANT_AND_ACL'
-    && ChecadorAccessService::authorizeScheduling(1, 'leer')['reason'] === 'systems_read_capability_denied'
+    && !(ChecadorAccessService::authorizeScheduling(1, 'leer')['allowed'] ?? false)
     && !ChecadorAccessService::authorizeScheduling(1, 'editar')['allowed'],
     'remote authorization and individual schedule grants do not grant access to the administrative schedule workspace');
 $assert($db->table('modulos_puestos_do')->where('id_puesto', 25)->doesntExist()

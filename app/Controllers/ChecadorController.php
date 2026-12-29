@@ -2699,7 +2699,7 @@ final class ChecadorController extends BaseController
             if (!empty($grantAdmin['show_entry']) && !empty($grantAdmin['can_read'])) {
                 $entries[] = [
                     'label' => 'Permisos y capacidades',
-                    'description' => 'Consulta y administra concesiones de terceros solo con el ACL institucional independiente.',
+                    'description' => 'Consulta y administra concesiones de terceros con los permisos efectivos de Configuración y Recursos Humanos/Checador.',
                     'utility' => 'Alcance · Vigencias · Historial',
                     'action' => !empty($grantAdmin['can_write']) ? 'Administrar capacidades' : 'Consultar capacidades',
                     'icon' => 'ti-shield-lock',

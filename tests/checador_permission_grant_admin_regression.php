@@ -135,32 +135,35 @@ $db->table('tb_usuarios')->insert([
 ]);
 $db->table('modulos_dpto_operativo')->insert(['id' => 2, 'nombre' => 'Recursos Humanos', 'clave' => 'recursos-humanos', 'ruta' => '/recursos-humanos', 'activo' => 1]);
 $db->table('modulos_sub_dpto_operativo')->insert(['id' => 63, 'id_modulo' => 2, 'nombre' => 'Checador', 'clave' => 'checador', 'ruta' => '/checador', 'activo' => 1]);
+$configurationModuleId = (int) $db->table('modulos')->insertGetId([
+    'nombre' => 'Configuración', 'clave' => 'configuracion', 'ruta' => '/configuracion',
+    'icono' => 'ti ti-settings', 'activo' => 1,
+]);
+$db->table('roles_modulos')->insert([
+    'modulo_id' => $configurationModuleId, 'puesto_id' => 25, 'leer' => 1, 'editar' => 1,
+    'crear' => 0, 'eliminar' => 0, 'descargar' => 0,
+]);
 $db->table('modulos_puestos_do')->insert(['id_modulo' => 2, 'id_puesto' => 13, 'leer' => 1, 'editar' => 1]);
 $db->table('modulos_sub_puestos_do')->insert(['id_sub_modulo' => 63, 'id_puesto' => 13]);
+$db->table('modulos_puestos_do')->insert(['id_modulo' => 2, 'id_puesto' => 25, 'leer' => 1, 'editar' => 1]);
+$db->table('modulos_sub_puestos_do')->insert(['id_sub_modulo' => 63, 'id_puesto' => 25]);
 $db->table('modulos_usuarios_do')->insert([
     ['id_modulo' => 2, 'id_usuario' => 101, 'leer' => 1, 'editar' => 0],
     ['id_modulo' => 2, 'id_usuario' => 102, 'leer' => 0, 'editar' => 0],
     ['id_modulo' => 2, 'id_usuario' => 103, 'leer' => 1, 'editar' => 1],
     ['id_modulo' => 2, 'id_usuario' => 105, 'leer' => 1, 'editar' => 1],
+    ['id_modulo' => 2, 'id_usuario' => 107, 'leer' => 1, 'editar' => 0],
+    ['id_modulo' => 2, 'id_usuario' => 108, 'leer' => 0, 'editar' => 0],
 ]);
 $db->table('modulos_sub_usuarios_do')->insert([
     ['id_sub_modulo' => 63, 'id_usuario' => 101],
     ['id_sub_modulo' => 63, 'id_usuario' => 102],
     ['id_sub_modulo' => 63, 'id_usuario' => 103],
     ['id_sub_modulo' => 63, 'id_usuario' => 105],
-]);
-$systemsModuleId = (int) $db->table('modulos')->insertGetId([
-    'nombre' => 'Administración de capacidades del Checador',
-    'clave' => ChecadorPermissionGrantAdminService::SYSTEMS_PERMISSION_KEY,
-    'ruta' => '/configuracion/checador/permisos-capacidades',
-    'icono' => 'ti ti-shield-lock', 'activo' => 1,
-]);
-$db->table('roles_modulos')->insert([
-    'modulo_id' => $systemsModuleId, 'puesto_id' => 25, 'leer' => 1, 'editar' => 1,
-    'crear' => 0, 'eliminar' => 0, 'descargar' => 0,
+    ['id_sub_modulo' => 63, 'id_usuario' => 107],
 ]);
 $db->table('usuarios_modulos')->insert([
-    'modulo_id' => $systemsModuleId, 'usuario_id' => 107, 'leer' => 1, 'editar' => 0,
+    'modulo_id' => $configurationModuleId, 'usuario_id' => 107, 'leer' => 1, 'editar' => 0,
     'crear' => 0, 'eliminar' => 0, 'descargar' => 0,
 ]);
 $db->table('tb_modulos_config')->insert([
@@ -187,11 +190,26 @@ $db->table('op_rh_v2_permission_grants')->insert([
     ['permission_key' => 'checador.admin_pin.emitir', 'principal_type' => 'USER', 'principal_id' => 201, 'granted' => 1, 'active' => 0, 'reason' => 'Decisión inactiva', 'source_task' => 'fixture', 'updated_by_user_id' => 100, 'created_at_utc' => '2026-11-25 12:00:00', 'updated_at_utc' => '2026-11-25 12:00:00'],
 ]);
 $db->table('op_rh_v2_permission_grants')->insert([
-    ['permission_key' => ChecadorV2PermissionService::SYSTEMS_ADMIN_READ, 'principal_type' => 'USER', 'principal_id' => 106, 'granted' => 1, 'active' => 1, 'reason' => 'Acceso individual de Sistemas', 'source_task' => 'fixture', 'updated_by_user_id' => 100, 'valid_from_utc' => '2026-01-01 00:00:00.000000', 'valid_until_utc' => '2030-01-01 00:00:00.000000', 'created_at_utc' => '2026-11-25 12:00:00', 'updated_at_utc' => '2026-11-25 12:00:00'],
-    ['permission_key' => ChecadorV2PermissionService::SYSTEMS_ADMIN_READ, 'principal_type' => 'USER', 'principal_id' => 107, 'granted' => 1, 'active' => 1, 'reason' => 'Acceso individual de Sistemas', 'source_task' => 'fixture', 'updated_by_user_id' => 100, 'valid_from_utc' => '2026-01-01 00:00:00.000000', 'valid_until_utc' => '2030-01-01 00:00:00.000000', 'created_at_utc' => '2026-11-25 12:00:00', 'updated_at_utc' => '2026-11-25 12:00:00'],
+    ['permission_key' => ChecadorV2PermissionService::SCHEDULE_READ, 'principal_type' => 'POSITION', 'principal_id' => 25,
+        'granted' => 1, 'active' => 1, 'reason' => 'Capacidad técnica del puesto', 'source_task' => 'fixture',
+        'updated_by_user_id' => 100, 'valid_from_utc' => '2020-01-01 00:00:00.000000', 'valid_until_utc' => null,
+        'created_at_utc' => '2026-11-25 12:00:00', 'updated_at_utc' => '2026-11-25 12:00:00'],
+    ['permission_key' => ChecadorV2PermissionService::SCHEDULE_READ, 'principal_type' => 'USER', 'principal_id' => 107,
+        'granted' => 0, 'active' => 1, 'reason' => 'Excepción individual aprobada', 'source_task' => 'fixture',
+        'updated_by_user_id' => 100, 'valid_from_utc' => '2020-01-01 00:00:00.000000', 'valid_until_utc' => null,
+        'created_at_utc' => '2026-11-25 12:00:00', 'updated_at_utc' => '2026-11-25 12:00:00'],
 ]);
 
 $service = new ChecadorPermissionGrantAdminService();
+$positionScheduleGrant = ChecadorV2PermissionService::resolveEffectiveGrantAt(
+    106, 25, ChecadorV2PermissionService::SCHEDULE_READ, new DateTimeImmutable('now', new DateTimeZone('UTC'))
+);
+$individualScheduleDeny = ChecadorV2PermissionService::resolveEffectiveGrantAt(
+    107, 25, ChecadorV2PermissionService::SCHEDULE_READ, new DateTimeImmutable('now', new DateTimeZone('UTC'))
+);
+$assert(!empty($positionScheduleGrant['allowed']) && ($positionScheduleGrant['principal_type'] ?? '') === 'POSITION'
+    && empty($individualScheduleDeny['allowed']) && ($individualScheduleDeny['principal_type'] ?? '') === 'USER',
+    'POSITION 25 technical capability inherits to members while an explicit USER denial remains authoritative');
 $loginAs = static function (int $id): void {
     Session::set('usuario', ['id' => $id]);
     Auth::forget();
@@ -218,27 +236,36 @@ $assert(isset($encargadoCapabilities[ChecadorV2PermissionService::STATION_TEMPLA
     'the missing catalog capabilities are explicit and the Encargado does not inherit the institution-wide position catalog');
 $grantServiceSource = file_get_contents(__DIR__ . '/../app/Services/ChecadorPermissionGrantAdminService.php');
 $loginAs(106);
+$systemsRouteAccess = App\Services\ChecadorAccessService::authorizeSystemsAdministrativeRead(1);
+$systemsOutOfScope = App\Services\ChecadorAccessService::authorizeSystemsAdministrativeRead(999);
 $systemsModuleAccess = $service->actorAccess(106, ChecadorPermissionGrantAdminService::CONTEXT_SYSTEMS);
 $systemsOperationalAccess = $service->actorAccess(106);
 $loginAs(107);
 $systemsReadOnlyAccess = $service->actorAccess(107, ChecadorPermissionGrantAdminService::CONTEXT_SYSTEMS);
 $loginAs(105);
 $systemsNoGrantAccess = $service->actorAccess(108, ChecadorPermissionGrantAdminService::CONTEXT_SYSTEMS);
-$db->table('modulos')->where('id', $systemsModuleId)->update(['activo' => 0]);
+$db->table('modulos')->where('id', $configurationModuleId)->update(['activo' => 0]);
 $loginAs(106);
 $systemsInactiveModuleAccess = $service->actorAccess(106, ChecadorPermissionGrantAdminService::CONTEXT_SYSTEMS);
-$db->table('modulos')->where('id', $systemsModuleId)->update(['activo' => 1]);
+$db->table('modulos')->where('id', $configurationModuleId)->update(['activo' => 1]);
 $loginAs(100);
 $assert(!empty($systemsModuleAccess['can_read']) && !empty($systemsModuleAccess['can_write'])
+    && !empty($systemsRouteAccess['allowed']) && empty($systemsOutOfScope['allowed'])
     && empty($systemsOperationalAccess['can_read'])
     && !empty($systemsReadOnlyAccess['can_read']) && empty($systemsReadOnlyAccess['can_write'])
     && !empty($systemsReadOnlyAccess['show_entry']) && empty($systemsNoGrantAccess['can_read'])
     && !$systemsNoGrantAccess['show_entry'] && empty($systemsInactiveModuleAccess['can_read']),
     'Systems access uses effective module ACL, honors read-only overrides, and denies missing/inactive configuration');
+$systemsContextStart = strpos($grantServiceSource, "if (\$context === self::CONTEXT_SYSTEMS) {");
+$systemsRemoteStart = strpos($grantServiceSource, "if (\$context === self::CONTEXT_SYSTEMS_REMOTE)", $systemsContextStart ?: 0);
+$systemsContextSource = is_int($systemsContextStart) && is_int($systemsRemoteStart)
+    ? substr($grantServiceSource, $systemsContextStart, $systemsRemoteStart - $systemsContextStart)
+    : '';
 $assert(str_contains($grantServiceSource, "'recursos-humanos'")
-    && str_contains($grantServiceSource, 'SYSTEMS_PERMISSION_KEY')
-    && str_contains($grantServiceSource, 'ChecadorAccessService::configuredWorkplaceScope()'),
-    'operational RH gate remains isolated and Systems uses a separate explicit permission plus complete configured scope');
+    && str_contains($systemsContextSource, "ModuloService::getPermiso(\$actorId, 'configuracion')")
+    && str_contains($systemsContextSource, 'authorizeSystemsAdministrativeRead()')
+    && !str_contains($systemsContextSource, 'SYSTEMS_PERMISSION_KEY'),
+    'operational and Systems capability panels reuse effective Configuración/RH ACL without a special module grant');
 $loginAs(106);
 $systemsDirectory = $service->targetDirectory(106, ChecadorPermissionGrantAdminService::CONTEXT_SYSTEMS);
 $systemsTargetPanel = $service->userPanel(106, 200, ChecadorPermissionGrantAdminService::CONTEXT_SYSTEMS);
@@ -261,9 +288,8 @@ $assert(!empty($systemsDirectory['ok']) && count($systemsDirectory['positions'])
     && in_array(107, array_column($systemsDirectory['users'], 'id'), true)
     && !in_array(106, array_column($systemsDirectory['users'], 'id'), true)
     && !$service->userPanel(106, 106, ChecadorPermissionGrantAdminService::CONTEXT_SYSTEMS)['visible']
-    && (int) $db->table('op_rh_v2_permission_grants')->where('principal_type', 'USER')->where('principal_id', 106)->count() === 1
-    && (string) $db->table('op_rh_v2_permission_grants')->where('principal_type', 'USER')->where('principal_id', 106)->value('permission_key') === ChecadorV2PermissionService::SYSTEMS_ADMIN_READ,
-    'Systems requires the individual systems-read grant and full selector scope; self-user target stays excluded and missing audit schema keeps writes closed');
+    && (int) $db->table('op_rh_v2_permission_grants')->where('principal_type', 'USER')->where('principal_id', 106)->count() === 0,
+    'position ACL opens the Systems panel without a user grant; self-user target stays excluded and missing audit schema keeps writes closed');
 $db->table('op_rh_v2_permission_grants')->insert([
     'permission_key' => ChecadorV2PermissionService::POSITION_CATALOG_READ,
     'principal_type' => 'USER', 'principal_id' => 106, 'granted' => 1, 'active' => 1,

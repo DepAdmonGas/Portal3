@@ -46,6 +46,7 @@ $systemTechnicalKeys = [
     ChecadorV2PermissionService::SCHEDULE_EDIT,
     ChecadorV2PermissionService::TEMPLATE_ADMIN,
     ChecadorV2PermissionService::ATTENDANCE_POLICY_READ,
+    ChecadorV2PermissionService::PERIOD_CONFIGURATION_EDIT,
     ChecadorV2PermissionService::READER_PROFILE_READ,
     ChecadorV2PermissionService::READER_PROFILE_EDIT,
     ChecadorV2PermissionService::POSITION_CATALOG_READ,
@@ -61,27 +62,30 @@ $assert(is_array($allPermissionKeys) && is_array($temporalKeys)
     && count(array_diff($systemTechnicalKeys, $temporalKeys)) === 0,
     'existing technical capabilities are registered, supported and resolved against UTC validity');
 
-$userOnlySystemCapabilities = [
+$positionSystemCapabilities = [
+    ChecadorV2PermissionService::SCHEDULE_READ,
+    ChecadorV2PermissionService::SCHEDULE_EDIT,
     ChecadorV2PermissionService::TEMPLATE_ADMIN,
     ChecadorV2PermissionService::ATTENDANCE_POLICY_READ,
+    ChecadorV2PermissionService::PERIOD_CONFIGURATION_EDIT,
     ChecadorV2PermissionService::READER_PROFILE_READ,
     ChecadorV2PermissionService::READER_PROFILE_EDIT,
     ChecadorV2PermissionService::DEVICE_READ,
     ChecadorV2PermissionService::DEVICE_LINK,
     ChecadorV2PermissionService::DEVICE_BIOMETRIC_ADMIN,
-    ChecadorV2PermissionService::POSITION_CATALOG_READ,
-    ChecadorV2PermissionService::POSITION_CATALOG_EDIT,
 ];
-$catalogAllowsOnlyIndividualSystems = true;
-foreach ($userOnlySystemCapabilities as $key) {
+$catalogAllowsPositionSystems = true;
+foreach ($positionSystemCapabilities as $key) {
     $definition = $grantCatalog[$key] ?? null;
-    if (!is_array($definition) || !in_array(25, $definition['individual_positions'] ?? [], true)
-        || in_array(25, $definition['positions'] ?? [], true)) {
-        $catalogAllowsOnlyIndividualSystems = false;
+    if (!is_array($definition) || !in_array(25, $definition['positions'] ?? [], true)
+        || !in_array(25, $definition['individual_positions'] ?? [], true)) {
+        $catalogAllowsPositionSystems = false;
     }
 }
-$assert($catalogAllowsOnlyIndividualSystems,
-    'technical grants for Systems are individually assignable and cannot become role-wide grants');
+$assert($catalogAllowsPositionSystems
+    && !in_array(25, $grantCatalog[ChecadorV2PermissionService::ATTENDANCE_POLICY_EDIT]['positions'] ?? [], true)
+    && !in_array(25, $grantCatalog[ChecadorV2PermissionService::POSITION_CATALOG_READ]['positions'] ?? [], true),
+    'approved technical capabilities support POSITION 25 while labor policy writes and global position catalog stay separate');
 $journeyDefinition = $grantCatalog[ChecadorV2PermissionService::JOURNEY_READ] ?? null;
 $assert(is_array($journeyDefinition)
     && in_array(25, $journeyDefinition['individual_positions'] ?? [], true)
@@ -97,7 +101,7 @@ $technicalMethod = is_int($technicalMethodStart) && is_int($technicalMethodEnd)
 $assert(str_contains($technicalMethod, 'SYSTEMS_TECHNICAL_CAPABILITIES')
     && str_contains($technicalMethod, 'authorizeSystemsAdministrativeRead($requestedLocalityId)')
     && str_contains($technicalMethod, 'resolveEffectiveGrantAt(')
-    && str_contains($technicalMethod, "!== 'USER'")
+    && str_contains($technicalMethod, "in_array(\$grant['principal_type'] ?? null, ['USER', 'POSITION'], true)")
     && str_contains($technicalMethod, 'validity_supported')
     && str_contains($technicalMethod, "trim((string) \$grant['valid_from_utc']) === ''"),
     'each Systems operation requires active Systems entry, a valid individual grant and the selected station scope');
@@ -114,10 +118,10 @@ $assert(str_contains($accessSource, 'return self::authorizeSystemsTechnicalCapab
     && !str_contains(substr($accessSource, strpos($accessSource, 'public static function authorizeScheduling'), 3300), 'authorizeRemoteAttendance($requestedLocalityId)'),
     'weekly schedule uses its own read or edit capability and explicit Systems station scope, separate from remote attendance');
 
-$assert(str_contains($accessSource, 'ChecadorV2PermissionService::ATTENDANCE_POLICY_EDIT')
-    && str_contains($accessSource, 'return self::authorizeSystemsTechnicalCapability($requestedLocalityId, $permission)')
-    && !in_array(ChecadorV2PermissionService::ATTENDANCE_POLICY_EDIT, $systemTechnicalKeys, true),
-    'Systems policy consultation does not grant policy writes or incidence authorization rules');
+$assert(str_contains($accessSource, 'ChecadorV2PermissionService::ATTENDANCE_POLICY_READ')
+    && !in_array(ChecadorV2PermissionService::ATTENDANCE_POLICY_EDIT, $systemTechnicalKeys, true)
+    && !in_array(ChecadorV2PermissionService::INCIDENCE_AUTHORIZATION_EDIT, $systemTechnicalKeys, true),
+    'Systems policy consultation remains read-only and does not grant labor-rule or incidence-authorization writes');
 
 $assert(str_contains($accessSource, 'authorizeSystemsTechnicalCapability(')
     && str_contains($accessSource, 'ChecadorV2PermissionService::TEMPLATE_ADMIN')
@@ -194,7 +198,7 @@ $assert(str_contains($configReadSource, 'last_communication_not_in_link_read_sco
 $assert(str_contains($controllerSource, "'capabilityGrantHref' => \$systemsPath")
     && str_contains($controllerSource, "'/configuracion/checador/permisos-capacidades'")
     && str_contains($grantSource, "if (\$principalType === 'USER')"),
-    'the separate permission panel link respects the independent systems ACL and its existing anti-self-grant flow');
+    'the permission panel link follows existing Configuración/RH ACL and keeps its anti-self-grant flow');
 
 $assert(str_contains($configViewSource, 'La modificación de reglas laborales y autorizaciones permanece en la responsabilidad de Dirección.')
     && str_contains($grantSource, "'checador-v2-dispositivos.leer'")

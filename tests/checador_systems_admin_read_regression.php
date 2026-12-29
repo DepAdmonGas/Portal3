@@ -34,7 +34,7 @@ $checadorControllerSource = (string) file_get_contents($root . '/app/Controllers
 $dailyViewSource = (string) file_get_contents($root . '/app/Views/departamento-operativo/2-recursos-humanos/checador/daily-attendance.php');
 $homeSource = (string) file_get_contents($root . '/app/Controllers/HomeController.php');
 $systemsMethodStart = strpos($accessSource, 'public static function authorizeSystemsAdministrativeRead');
-$systemsMethodEnd = strpos($accessSource, 'public static function authorizeAdministrativeConsultation', $systemsMethodStart ?: 0);
+$systemsMethodEnd = strpos($accessSource, 'public static function authorizeSystemsTechnicalCapability', $systemsMethodStart ?: 0);
 $systemsMethodSource = is_int($systemsMethodStart) && is_int($systemsMethodEnd)
     ? substr($accessSource, $systemsMethodStart, $systemsMethodEnd - $systemsMethodStart)
     : '';
@@ -45,19 +45,20 @@ $permissions = (new ReflectionClass(ChecadorV2PermissionService::class))->getCon
 $assert(is_array($temporal) && in_array($key, $temporal, true)
     && is_array($permissions) && in_array($key, $permissions, true)
     && str_contains($permissionSource, 'self::SYSTEMS_ADMIN_READ'),
-    'new Systems consultation key is registered for effective timed grant resolution');
+    'legacy Systems consultation key remains cataloged but is not the Portal ACL entry prerequisite');
 
 $catalogConstant = (new ReflectionClass(ChecadorPermissionGrantAdminService::class))->getReflectionConstant('CATALOG');
 $catalog = $catalogConstant === false ? [] : $catalogConstant->getValue();
 $assert(is_array($catalog[$key] ?? null) && ($catalog[$key]['positions'] ?? []) === [25],
     'the existing capabilities panel exposes consultation only to the canonical Systems position');
 
-$assert(str_contains($accessSource, 'resolveEffectiveGrantAt(')
-    && str_contains($accessSource, 'SYSTEMS_PUESTO_ID')
-    && str_contains($accessSource, '->where(\'estatus\', 0)')
-    && str_contains($accessSource, 'validity_supported')
-    && str_contains($systemsMethodSource, "trim((string) \$grant['valid_from_utc']) === ''"),
-    'access requires an active authenticated account, canonical position and a currently valid effective grant');
+$assert(str_contains($systemsMethodSource, 'SYSTEMS_PUESTO_ID')
+    && str_contains($systemsMethodSource, 'ModuloDptoOperativoService::getPermiso')
+    && str_contains($systemsMethodSource, '$parentAccess')
+    && str_contains($systemsMethodSource, '$submenu')
+    && !str_contains($systemsMethodSource, 'SYSTEMS_ADMIN_READ')
+    && !str_contains($systemsMethodSource, 'resolveEffectiveGrantAt('),
+    'active Systems access follows effective Portal3 parent/submodule ACL without an individual Checador grant');
 
 $assert(str_contains($accessSource, 'positiveIdList($moduleConfig->estaciones_soportadas)')
     && str_contains($accessSource, 'positiveIdList($moduleConfig->departamentos_soportados)')

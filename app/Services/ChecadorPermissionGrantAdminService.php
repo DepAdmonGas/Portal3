@@ -39,13 +39,19 @@ final class ChecadorPermissionGrantAdminService
         ChecadorV2PermissionService::ATTENDANCE_POLICY_READ => [
             'label' => 'Consultar reglas de asistencia',
             'description' => 'Consultar la política laboral vigente de una localidad autorizada; no concede facultad para crear versiones.',
-            'positions' => [6, 13],
+            'positions' => [6, 13, 25],
             'individual_positions' => [25],
         ],
         ChecadorV2PermissionService::ATTENDANCE_POLICY_EDIT => [
             'label' => 'Editar reglas de asistencia',
             'description' => 'Registrar una nueva vigencia de retardo e incidencias conforme a las responsabilidades autorizadas.',
             'positions' => [6, 13],
+        ],
+        ChecadorV2PermissionService::PERIOD_CONFIGURATION_EDIT => [
+            'label' => 'Configurar periodicidad laboral',
+            'description' => 'Registrar versiones de periodicidad por localidad; no modifica las reglas de asistencia M11.',
+            'positions' => [25],
+            'individual_positions' => [25],
         ],
         ChecadorV2PermissionService::JOURNEY_READ => [
             'label' => 'Consultar jornadas laborales',
@@ -56,13 +62,13 @@ final class ChecadorPermissionGrantAdminService
         ChecadorV2PermissionService::SCHEDULE_READ => [
             'label' => 'Consultar horarios laborales',
             'description' => 'Consultar horarios por localidad con alcance Checador vigente.',
-            'positions' => [6, 13],
+            'positions' => [6, 13, 25],
             'individual_positions' => [25],
         ],
         ChecadorV2PermissionService::SCHEDULE_EDIT => [
             'label' => 'Editar horarios laborales',
             'description' => 'Crear y actualizar horarios futuros por localidad con alcance Checador vigente.',
-            'positions' => [6, 13],
+            'positions' => [6, 13, 25],
             'individual_positions' => [25],
         ],
         ChecadorV2PermissionService::STATION_TEMPLATE_ADMIN => [
@@ -74,19 +80,19 @@ final class ChecadorPermissionGrantAdminService
         ChecadorV2PermissionService::TEMPLATE_ADMIN => [
             'label' => 'Administrar plantillas de turno de estación',
             'description' => 'Crear versiones y personalizar plantillas solo para estaciones autorizadas; no autoriza programación, reglas laborales ni cambios a plantillas globales.',
-            'positions' => [],
+            'positions' => [25],
             'individual_positions' => [25],
         ],
         ChecadorV2PermissionService::READER_PROFILE_READ => [
             'label' => 'Consultar perfil técnico del lector',
             'description' => 'Consultar la configuración no secreta del lector en una estación autorizada.',
-            'positions' => [6, 13],
+            'positions' => [6, 13, 25],
             'individual_positions' => [25],
         ],
         ChecadorV2PermissionService::READER_PROFILE_EDIT => [
             'label' => 'Editar perfil técnico del lector',
             'description' => 'Actualizar el perfil de conexión del lector en una estación autorizada; los secretos permanecen de escritura única y no se exponen.',
-            'positions' => [6, 13],
+            'positions' => [6, 13, 25],
             'individual_positions' => [25],
         ],
         ChecadorV2PermissionService::POSITION_CATALOG_READ => [
@@ -120,19 +126,19 @@ final class ChecadorPermissionGrantAdminService
         'checador-v2-dispositivos.leer' => [
             'label' => 'Consultar dispositivos',
             'description' => 'Consultar el estado de dispositivos dentro del alcance Checador autorizado.',
-            'positions' => [6, 13],
+            'positions' => [6, 13, 25],
             'individual_positions' => [25],
         ],
         'checador.dispositivos.vincular' => [
             'label' => 'Vincular dispositivos',
             'description' => 'Generar, renovar o revocar la vinculación dentro de la estación autorizada.',
-            'positions' => [6],
+            'positions' => [6, 25],
             'individual_positions' => [25],
         ],
         'checador.dispositivos.biometria.administrar' => [
             'label' => 'Administrar autorización biométrica del dispositivo',
             'description' => 'Administrar el grant biométrico del dispositivo; requiere además vinculación de dispositivo y no autoriza escrituras de huellas de personal.',
-            'positions' => [6],
+            'positions' => [6, 25],
             'individual_positions' => [25],
         ],
         'checador.admin_pin.emitir' => [
@@ -163,7 +169,43 @@ final class ChecadorPermissionGrantAdminService
                 return $denied;
             }
 
-            if (in_array($context, [self::CONTEXT_SYSTEMS, self::CONTEXT_SYSTEMS_REMOTE], true)) {
+            if ($context === self::CONTEXT_SYSTEMS) {
+                // Existing Configuración plus effective RH/Checador ACL is the
+                // bootstrap path for this panel; no special module record or
+                // SYSTEMS_ADMIN_READ grant is required to manage capabilities.
+                if (!Modulo::query()->where('clave', 'configuracion')->where('activo', 1)->exists()) {
+                    $denied['reason'] = 'configuration_module_unavailable';
+                    return $denied;
+                }
+                $configurationPermissions = ModuloService::getPermiso($actorId, 'configuracion');
+                if ((int) ($configurationPermissions['leer'] ?? 0) !== 1) {
+                    $denied['reason'] = 'configuration_acl_read_denied';
+                    return $denied;
+                }
+                $systemsScope = ChecadorAccessService::authorizeSystemsAdministrativeRead();
+                if (empty($systemsScope['allowed'])) {
+                    $denied['reason'] = (string) ($systemsScope['reason'] ?? 'systems_scope_denied');
+                    return $denied;
+                }
+                if (!ChecadorAccessService::hasCompleteConfiguredWorkplaceScope($systemsScope)) {
+                    $denied['reason'] = 'global_scope_required';
+                    return $denied;
+                }
+                $parentPermissions = is_array($systemsScope['module_permissions'] ?? null)
+                    ? $systemsScope['module_permissions']
+                    : [];
+                $canWrite = (int) ($configurationPermissions['editar'] ?? 0) === 1
+                    && (int) ($parentPermissions['editar'] ?? 0) === 1;
+                return [
+                    'show_entry' => true,
+                    'can_read' => true,
+                    'can_write' => $canWrite,
+                    'reason' => $canWrite ? 'authorized' : 'read_only',
+                    'workplaces' => $systemsScope['workplaces'] ?? [],
+                ];
+            }
+
+            if ($context === self::CONTEXT_SYSTEMS_REMOTE) {
                 if (!Modulo::query()->where('clave', self::SYSTEMS_PERMISSION_KEY)->where('activo', 1)->exists()) {
                     $denied['reason'] = 'systems_capability_admin_unconfigured';
                     return $denied;

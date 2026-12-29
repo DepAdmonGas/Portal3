@@ -272,11 +272,22 @@ final class ChecadorPayrollPeriodConfigurationService
         }
     }
 
-    /** Server-side admin permission: active Checador identity, puesto 13, and requested locality scope. */
+    /** Direction retains its legacy path; Systems needs an explicit temporal grant and the same locality scope. */
     public static function authorizeConfiguration(?int $localityId = null): array
     {
         $user = \App\Core\Auth::user();
         if ($user === null || (int) ($user->id ?? 0) < 1) return ['allowed' => false, 'reason' => 'unauthenticated', 'workplaces' => []];
+        if ((int) ($user->id_puesto ?? 0) === ChecadorAccessService::SYSTEMS_PUESTO_ID) {
+            $scope = ChecadorAccessService::authorizeSystemsTechnicalCapability(
+                $localityId,
+                ChecadorV2PermissionService::PERIOD_CONFIGURATION_EDIT
+            );
+            if (empty($scope['allowed'])) {
+                return ['allowed' => false, 'reason' => (string) ($scope['reason'] ?? 'period_configuration_permission_denied'), 'workplaces' => []];
+            }
+            return ['allowed' => true, 'reason' => 'authorized_systems_period_configuration', 'user' => $user,
+                'access' => $scope, 'workplaces' => is_array($scope['workplaces'] ?? null) ? $scope['workplaces'] : []];
+        }
         if ((int) ($user->id_puesto ?? 0) !== self::OPERATIONS_DIRECTOR_POSITION) {
             return ['allowed' => false, 'reason' => 'period_configuration_permission_denied', 'workplaces' => []];
         }
