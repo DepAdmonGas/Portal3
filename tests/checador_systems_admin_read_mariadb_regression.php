@@ -71,6 +71,10 @@ try {
         'CREATE TABLE tb_puestos (id INT PRIMARY KEY, estatus TINYINT NOT NULL, tipo_puesto VARCHAR(80) NOT NULL) ENGINE=InnoDB',
         'CREATE TABLE modulos_dpto_operativo (id INT PRIMARY KEY, clave VARCHAR(100) NOT NULL, activo TINYINT NOT NULL) ENGINE=InnoDB',
         'CREATE TABLE modulos_sub_dpto_operativo (id INT PRIMARY KEY, id_modulo INT NOT NULL, clave VARCHAR(100) NOT NULL, activo TINYINT NOT NULL) ENGINE=InnoDB',
+        'CREATE TABLE modulos_puestos_do (id INT AUTO_INCREMENT PRIMARY KEY, id_modulo INT, id_puesto INT, leer INT, editar INT, crear INT DEFAULT 0, eliminar INT DEFAULT 0, descargar INT DEFAULT 0) ENGINE=InnoDB',
+        'CREATE TABLE modulos_usuarios_do (id INT AUTO_INCREMENT PRIMARY KEY, id_modulo INT, id_usuario INT, leer INT, editar INT, crear INT DEFAULT 0, eliminar INT DEFAULT 0, descargar INT DEFAULT 0) ENGINE=InnoDB',
+        'CREATE TABLE modulos_sub_puestos_do (id_sub_modulo INT, id_puesto INT) ENGINE=InnoDB',
+        'CREATE TABLE modulos_sub_usuarios_do (id_sub_modulo INT, id_usuario INT) ENGINE=InnoDB',
         'CREATE TABLE tb_modulos_config (id INT AUTO_INCREMENT PRIMARY KEY, modulo_key VARCHAR(100) NOT NULL, tipo VARCHAR(80) NOT NULL, estaciones_soportadas JSON NULL, departamentos_soportados JSON NULL, tipo_departamento VARCHAR(80) NOT NULL, allow_all TINYINT NOT NULL DEFAULT 0, activo TINYINT NOT NULL DEFAULT 1) ENGINE=InnoDB',
         'CREATE TABLE tb_multiestacion_usuario (id INT AUTO_INCREMENT PRIMARY KEY, id_usuario INT NOT NULL, estaciones JSON NULL, departamentos_puestos JSON NULL, departamentos_localidades JSON NULL, activo TINYINT NOT NULL) ENGINE=InnoDB',
         'CREATE TABLE tb_multiestacion_puesto (id INT AUTO_INCREMENT PRIMARY KEY, id_puesto INT NOT NULL, estaciones JSON NULL, departamentos_puestos JSON NULL, departamentos_localidades JSON NULL, activo TINYINT NOT NULL) ENGINE=InnoDB',
@@ -91,10 +95,12 @@ try {
     ]);
     $db->table('modulos_dpto_operativo')->insert(['id' => 1, 'clave' => 'recursos-humanos', 'activo' => 1]);
     $db->table('modulos_sub_dpto_operativo')->insert(['id' => 2, 'id_modulo' => 1, 'clave' => 'checador', 'activo' => 1]);
+    $db->table('modulos_puestos_do')->insert(['id_modulo' => 1, 'id_puesto' => 25, 'leer' => 1, 'editar' => 1]);
+    $db->table('modulos_sub_puestos_do')->insert(['id_sub_modulo' => 2, 'id_puesto' => 25]);
     $db->table('tb_modulos_config')->insert([
         'modulo_key' => 'checador', 'tipo' => 'stations_and_departments',
         'estaciones_soportadas' => json_encode([11, 12, 13, 14, 15], JSON_THROW_ON_ERROR),
-        'departamentos_soportados' => json_encode([101, 102], JSON_THROW_ON_ERROR),
+        'departamentos_soportados' => json_encode([], JSON_THROW_ON_ERROR),
         'tipo_departamento' => 'localidades', 'allow_all' => 0, 'activo' => 1,
     ]);
     $db->table('tb_multiestacion_puesto')->insert([
@@ -133,20 +139,21 @@ try {
     );
     $assert(!empty($grantDecision['allowed']) && !empty($grantDecision['validity_supported']),
         'synthetic grant is recognized by the canonical temporal permission resolver');
+    $db->table('op_rh_v2_permission_grants')->where('permission_key', ChecadorV2PermissionService::SYSTEMS_ADMIN_READ)->delete();
     $scope = ChecadorAccessService::authorizeSystemsAdministrativeRead();
-    $assert(!empty($scope['allowed']) && array_column($scope['workplaces'] ?? [], 'id') === [101, 102],
+    $assert(!empty($scope['allowed']) && array_column($scope['workplaces'] ?? [], 'id') === [101, 102, 103],
         'authorized Systems position receives only active explicitly scoped canonical localities');
     $assert(!empty(ChecadorAccessService::authorizeSystemsAdministrativeRead(101)['allowed']),
         'requested authorized locality is accepted');
     $assert(!empty(ChecadorAccessService::authorizeSystemsAdministrativeRead(102)['allowed']),
         'second explicitly authorized locality can be selected without expanding the scope');
-    $assert(empty(ChecadorAccessService::authorizeSystemsAdministrativeRead(103)['allowed']),
-        'requested locality outside configured locality allowlist is rejected');
+    $assert(!empty(ChecadorAccessService::authorizeSystemsAdministrativeRead(103)['allowed']),
+        'a mapped station does not need its canonical locality duplicated in the department selector');
     $assert(empty(ChecadorAccessService::authorizeSystemsAdministrativeRead(104)['allowed']),
         'inactive station cannot provide access');
 
     $assert(empty(ChecadorAccessService::authorizeScheduling(101, 'leer')['allowed']),
-        'the Systems consultation entry grant alone does not authorize schedule access');
+        'the institutional read ACL alone does not authorize schedule access');
 
     $putGrant = static function (string $key, string $principalType, int $principalId, int $granted, string $from, string $until) use ($db): void {
         $db->table('op_rh_v2_permission_grants')->insert([
@@ -165,7 +172,7 @@ try {
     $putGrant(ChecadorV2PermissionService::SCHEDULE_EDIT, 'USER', 100, 1, $from, $until);
     $assert(!empty(ChecadorAccessService::authorizeScheduling(101, 'editar')['allowed']),
         'a separate current schedule-edit grant enables only the selected authorized station');
-    $assert(empty(ChecadorAccessService::authorizeScheduling(103, 'editar')['allowed']),
+    $assert(empty(ChecadorAccessService::authorizeScheduling(104, 'editar')['allowed']),
         'a schedule capability cannot escape the Systems locality allowlist');
     $assert(empty(ChecadorAccessService::authorizeSystemsTechnicalCapability(
         101,
@@ -275,33 +282,17 @@ try {
         'an inactive-only station allowlist has no effective scope');
 
     $db->table('tb_multiestacion_puesto')->update(['estaciones' => json_encode([11, 12, 13], JSON_THROW_ON_ERROR)]);
-    $db->table('op_rh_v2_permission_grants')->update(['valid_until_utc' => $now->modify('-1 second')->format('Y-m-d H:i:s.u')]);
+    $db->table('op_rh_v2_permission_grants')->delete();
     Auth::forget();
+    $assert(!empty(ChecadorAccessService::authorizeSystemsAdministrativeRead()['allowed']),
+        'no operational grant is required for the institutional entry');
+    $db->table('modulos_usuarios_do')->insert(['id_modulo' => 1, 'id_usuario' => 100, 'leer' => 0, 'editar' => 0]);
     $assert(empty(ChecadorAccessService::authorizeSystemsAdministrativeRead()['allowed']),
-        'expired temporal Systems capability is rejected');
-    $db->table('op_rh_v2_permission_grants')->update([
-        'valid_from_utc' => $now->modify('+1 hour')->format('Y-m-d H:i:s.u'),
-        'valid_until_utc' => $now->modify('+2 days')->format('Y-m-d H:i:s.u'),
-    ]);
-    Auth::forget();
+        'individual RH denial overrides the inherited entry ACL');
+    $db->table('modulos_usuarios_do')->where('id_usuario', 100)->delete();
+    $db->table('modulos_sub_puestos_do')->where('id_puesto', 25)->delete();
     $assert(empty(ChecadorAccessService::authorizeSystemsAdministrativeRead()['allowed']),
-        'future temporal Systems capability is rejected');
-
-    $db->table('op_rh_v2_permission_grants')->update([
-        'valid_from_utc' => $from, 'valid_until_utc' => $until,
-    ]);
-    $db->table('op_rh_v2_permission_grants')->insert([
-        'permission_key' => 'checador.sistemas.consultar', 'principal_type' => 'USER', 'principal_id' => 100,
-        'granted' => 0, 'active' => 1, 'valid_from_utc' => $from, 'valid_until_utc' => $until,
-    ]);
-    Auth::forget();
-    $assert(empty(ChecadorAccessService::authorizeSystemsAdministrativeRead()['allowed']),
-        'individual denial overrides an inherited position grant');
-    $db->table('op_rh_v2_permission_grants')->where('principal_type', 'USER')->delete();
-    $db->table('op_rh_v2_permission_grants')->where('principal_type', 'POSITION')->delete();
-    Auth::forget();
-    $assert(empty(ChecadorAccessService::authorizeSystemsAdministrativeRead()['allowed']),
-        'missing effective capability does not authorize the Systems position');
+        'position membership alone cannot replace the Checador submodule ACL');
 
     $_SESSION = ['usuario' => ['id' => 101]];
     Auth::forget();

@@ -183,7 +183,7 @@ class HomeController extends BaseController
         return $modules;
     }
 
-    /** Add the dedicated Home entry only while the Systems read grant and scope are effective. */
+    /** Add the dedicated Home entry only while the effective Checador ACL and locality scope allow it. */
     private static function withSystemsChecadorCard(array $modules, array $authorization): array
     {
         $key = \App\Services\ChecadorV2PermissionService::SYSTEMS_ADMIN_READ;

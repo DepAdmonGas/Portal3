@@ -68,6 +68,9 @@ final class ChecadorController extends BaseController
     /** Dedicated M04 route; only canonical, safe filters are accepted. */
     public function scheduleHistory(): void
     {
+        if ((int) (Auth::user()?->id_puesto ?? 0) === ChecadorAccessService::SYSTEMS_PUESTO_ID) {
+            $this->normalizeLegacyWorkplaceUrl(true);
+        }
         $navigation = $this->readOnlyNavigation(['worker_id', 'date', 'page']);
         $query = $navigation['filters'];
         $navigationStateRestored = $navigation['restored'];
@@ -2674,21 +2677,26 @@ final class ChecadorController extends BaseController
             ];
         }
 
-        $technicalConfigurationAllowed = (ChecadorAccessService::authorizeAttendancePolicy($workplaceId, 'leer')['allowed'] ?? false)
-            || (ChecadorAccessService::authorizeTemplateAdministration($workplaceId)['allowed'] ?? false)
-            || (ChecadorAccessService::authorizeReaderProfiles($workplaceId, 'leer')['allowed'] ?? false)
-            || (ChecadorAccessService::authorizeAdministrativeDevices($workplaceId)['allowed'] ?? false);
-        if ($technicalConfigurationAllowed) {
+        if (ChecadorAccessService::authorizeShiftTemplateCatalogRead($workplaceId)['allowed'] ?? false) {
             $entries[] = [
-                'label' => 'Configuración técnica',
-                'description' => 'Consulta únicamente catálogos y perfiles técnicos autorizados para la estación seleccionada.',
-                'utility' => 'Plantillas · Lector · Dispositivos · Reglas',
-                'action' => 'Abrir configuración',
-                'icon' => 'ti-settings',
-                'href' => $base . '/configuracion' . $query,
+                'label' => 'Horarios y turnos',
+                'description' => 'Consulta las plantillas de la estación seleccionada.',
+                'utility' => 'Plantillas · Estación autorizada',
+                'action' => 'Abrir horarios',
+                'icon' => 'ti-calendar-time',
+                'href' => $base . '/horarios-turnos',
                 'available' => true,
             ];
         }
+        $entries[] = [
+            'label' => 'Configuración técnica',
+            'description' => 'Consulta los catálogos y perfiles técnicos autorizados para la estación seleccionada.',
+            'utility' => 'Plantillas · Lector · Dispositivos · Periodos',
+            'action' => 'Abrir configuración',
+            'icon' => 'ti-settings',
+            'href' => $base . '/configuracion',
+            'available' => true,
+        ];
 
         $actor = Auth::user();
         if ($actor instanceof \App\Models\Usuario) {
@@ -4217,8 +4225,8 @@ final class ChecadorController extends BaseController
         $canConfigureResponsibilities = $canReadResponsibilities && $user !== null
             && !empty((new \App\Services\ChecadorResponsibilityUiService())
                 ->evaluateConfigureCapability($user)['can_configure']);
-        $canConfigurePeriods = !$systemsPath && !empty(
-            \App\Services\ChecadorPayrollPeriodConfigurationService::authorizeConfiguration($workplaceId)['allowed']
+        $canConfigurePeriods = !empty(
+            \App\Services\ChecadorPayrollPeriodConfigurationService::authorizeConfiguration($workplaceId, 'leer')['allowed']
         );
         $capabilityGrantAccess = $user !== null
             ? (new ChecadorPermissionGrantAdminService())->actorAccess(
@@ -4311,19 +4319,26 @@ final class ChecadorController extends BaseController
         );
     }
 
+    private function operationalCapabilityContext(): string
+    {
+        return (int) (Auth::user()?->id_puesto ?? 0) === ChecadorAccessService::SYSTEMS_PUESTO_ID
+            ? ChecadorPermissionGrantAdminService::CONTEXT_SYSTEMS
+            : ChecadorPermissionGrantAdminService::CONTEXT_OPERATIONAL;
+    }
+
     public function capabilityGrantIndex(): void
     {
-        $this->renderCapabilityGrantAdmin(null, null);
+        $this->renderCapabilityGrantAdmin(null, null, $this->operationalCapabilityContext());
     }
 
     public function capabilityGrantPosition(string $positionId): void
     {
-        $this->renderCapabilityGrantAdmin('POSITION', $positionId);
+        $this->renderCapabilityGrantAdmin('POSITION', $positionId, $this->operationalCapabilityContext());
     }
 
     public function capabilityGrantUser(string $userId): void
     {
-        $this->renderCapabilityGrantAdmin('USER', $userId);
+        $this->renderCapabilityGrantAdmin('USER', $userId, $this->operationalCapabilityContext());
     }
 
     public function systemsCapabilityGrantIndex(): void
@@ -4448,12 +4463,12 @@ final class ChecadorController extends BaseController
 
     public function updatePositionCapabilityGrant(string $positionId): void
     {
-        $this->updateCapabilityGrant('POSITION', $positionId);
+        $this->updateCapabilityGrant('POSITION', $positionId, $this->operationalCapabilityContext());
     }
 
     public function updateUserCapabilityGrant(string $userId): void
     {
-        $this->updateCapabilityGrant('USER', $userId);
+        $this->updateCapabilityGrant('USER', $userId, $this->operationalCapabilityContext());
     }
 
     public function updateSystemsPositionCapabilityGrant(string $positionId): void
@@ -6038,7 +6053,7 @@ final class ChecadorController extends BaseController
         if (array_diff(array_keys($input), $allowedKeys) !== []) $deny('invalid_request', 'La consulta contiene datos no admitidos.', 422);
         $user = Auth::user();
         $rawWorkplaceId = self::positiveInteger($input['workplace_id'] ?? null);
-        $workplaceId = $this->requestWorkplaceId($input);
+        $workplaceId = $this->requestWorkplaceId($input, true);
         if ($user === null) $deny('unauthenticated', 'La sesión ya no es válida.', 401);
         if ($workplaceId === null || $rawWorkplaceId !== $workplaceId
             || !(ChecadorAccessService::authorizeScheduling($workplaceId, 'editar')['allowed'] ?? false)) {
@@ -6166,7 +6181,7 @@ final class ChecadorController extends BaseController
     {
         $query = Request::query();
         $workerId = self::positiveInteger($query['worker_id'] ?? null);
-        $workplaceId = $this->requestWorkplaceId($query);
+        $workplaceId = $this->requestWorkplaceId($query, true);
         $weekStart = is_string($query['week_start'] ?? null) ? trim($query['week_start']) : '';
         $effectiveStart = is_string($query['effective_start_date'] ?? null) ? trim($query['effective_start_date']) : '';
         $weekDates = \App\Services\ChecadorWeeklyScheduleService::dates($weekStart);
@@ -6292,7 +6307,7 @@ final class ChecadorController extends BaseController
     /** Execute only the gated Portal3 SQL writer; no HTTP fallback exists. */
     private function handleM03SqlWrite(string $operation, array $input): never
     {
-        $workplaceId = $this->requestWorkplaceId($input);
+        $workplaceId = $this->requestWorkplaceId($input, true);
         $rawWorkplaceId = self::positiveInteger($input['workplace_id'] ?? null);
         $weekStart = is_string($input['week_start'] ?? null) ? trim($input['week_start']) : '';
         $user = Auth::user();
@@ -6397,7 +6412,7 @@ final class ChecadorController extends BaseController
         }
         $user = Auth::user();
         $rawWorkplaceId = self::positiveInteger($input['workplace_id'] ?? null);
-        $workplaceId = $this->requestWorkplaceId($input);
+        $workplaceId = $this->requestWorkplaceId($input, true);
         $year = self::positiveInteger($input['period_year'] ?? null);
         $number = self::positiveInteger($input['period_number'] ?? null);
         $periodStart = is_string($input['period_start'] ?? null) ? trim($input['period_start']) : '';
@@ -6558,7 +6573,7 @@ final class ChecadorController extends BaseController
         }
         $user = Auth::user();
         $requested = self::positiveInteger($input['workplace_id'] ?? null);
-        $workplaceId = $this->requestWorkplaceId($input);
+        $workplaceId = $this->requestWorkplaceId($input, true);
         if ($user === null) $deny('unauthenticated', 'La sesión ya no es válida.', 401);
         if ($requested === null || $workplaceId === null || $requested !== $workplaceId) {
             $deny('permission_denied', 'No tienes autorización para modificar esta localidad.', 403);
@@ -9141,20 +9156,31 @@ final class ChecadorController extends BaseController
         // can only be removed while preserving filters when they match the
         // already authorized canonical locality in this user's session.
         $legacyId = self::positiveInteger($params['workplace_id']);
-        $access = ChecadorAccessService::authorize(null);
+        $systemsNavigation = (int) (Auth::user()?->id_puesto ?? 0) === ChecadorAccessService::SYSTEMS_PUESTO_ID
+            && in_array($path, [$base, $base . '/configuracion', $base . '/horarios-turnos'], true);
+        $access = $systemsNavigation
+            ? ChecadorAccessService::authorizeSystemsAdministrativeRead()
+            : ChecadorAccessService::authorize(null);
         if (empty($access['allowed'])) {
             self::renderAccessDenied((string) ($access['reason'] ?? 'authorization_lookup_failed'), null);
             exit;
         }
+        if ($systemsNavigation && ($legacyId === null
+            || !in_array($legacyId, array_column($access['workplaces'], 'id'), true))) {
+            self::renderAccessDenied('requested_station_out_of_scope', $legacyId);
+            exit;
+        }
         $context = ModuleStationService::getContext(ChecadorAccessService::MODULE_KEY);
-        $sessionId = $m04TemplateScope
+        $sessionId = $m04TemplateScope && !$systemsNavigation
             ? (ModuleStationService::getChecadorM04TemplateWorkplaceContext()
                 ?? self::positiveInteger($context['id_depto'] ?? $context['id_estacion'] ?? null))
             : $this->sessionWorkplaceId($access);
         if ($sessionId !== null) {
-            $stationAccess = $m04TemplateScope && $sessionId === ChecadorAccessService::AUTOLAVADO_LOCALITY_ID
-                ? ChecadorAccessService::authorizeShiftTemplateCatalogRead($sessionId)
-                : ChecadorAccessService::authorize($sessionId);
+            $stationAccess = $systemsNavigation
+                ? ChecadorAccessService::authorizeSystemsAdministrativeRead($sessionId)
+                : ($m04TemplateScope && $sessionId === ChecadorAccessService::AUTOLAVADO_LOCALITY_ID
+                    ? ChecadorAccessService::authorizeShiftTemplateCatalogRead($sessionId)
+                    : ChecadorAccessService::authorize($sessionId));
             if (empty($stationAccess['allowed'])) {
                 self::renderAccessDenied((string) ($stationAccess['reason'] ?? 'requested_station_out_of_scope'), $sessionId);
                 exit;
@@ -9193,10 +9219,12 @@ final class ChecadorController extends BaseController
         self::redirect($location);
     }
 
-    /** Resolve the report locality only from the current authorized session context. */
-    private function requestWorkplaceId(array $input): ?int
+    /** Resolve the target from the authorized session, including multi-station technical scheduling. */
+    private function requestWorkplaceId(array $input, bool $technicalScheduling = false): ?int
     {
-        $access = ChecadorAccessService::authorize(null);
+        $access = $technicalScheduling
+            ? ChecadorAccessService::authorizeAdministrativeConsultation(null, 'module-context')
+            : ChecadorAccessService::authorize(null);
         if (empty($access['allowed'])) return null;
         $sessionId = $this->sessionWorkplaceId($access);
         if ($sessionId === null) return null;
@@ -9209,7 +9237,8 @@ final class ChecadorController extends BaseController
     private function requestM04TemplateWorkplaceId(array $input): ?int
     {
         $departmentId = ModuleStationService::getChecadorM04TemplateWorkplaceContext();
-        if ($departmentId === ChecadorAccessService::AUTOLAVADO_LOCALITY_ID) {
+        if ($departmentId === ChecadorAccessService::AUTOLAVADO_LOCALITY_ID
+            && (int) (Auth::user()?->id_puesto ?? 0) !== ChecadorAccessService::SYSTEMS_PUESTO_ID) {
             $requestedId = self::positiveInteger($input['workplace_id'] ?? null);
             if ($requestedId !== ChecadorAccessService::AUTOLAVADO_LOCALITY_ID
                 || !(ChecadorAccessService::authorizeStationTemplateAdministration($departmentId)['allowed'] ?? false)) {
@@ -9218,7 +9247,7 @@ final class ChecadorController extends BaseController
             return $departmentId;
         }
 
-        return $this->requestWorkplaceId($input);
+        return $this->requestWorkplaceId($input, true);
     }
 
     /** Resolve the report locality only from the current authorized session context. */

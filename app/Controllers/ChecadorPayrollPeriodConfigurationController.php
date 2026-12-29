@@ -15,14 +15,14 @@ use App\Services\ChecadorPayrollPeriodService;
 use DateTimeImmutable;
 use DateTimeZone;
 
-/** Period configuration UI; every read/write rechecks puesto 13 and Checador locality scope. */
+/** Period configuration UI; read and write recheck the effective Checador locality scope. */
 final class ChecadorPayrollPeriodConfigurationController extends BaseController
 {
     private const BASE = '/departamento-operativo/recursos-humanos/checador/configuracion-periodos';
 
     public function index(): void
     {
-        $authorization = ChecadorPayrollPeriodConfigurationService::authorizeConfiguration();
+        $authorization = ChecadorPayrollPeriodConfigurationService::authorizeConfiguration(null, 'leer');
         if (empty($authorization['allowed'])) {
             http_response_code(($authorization['reason'] ?? '') === 'unauthenticated' ? 401 : 403);
             View::renderPartial('errors/403');
@@ -54,6 +54,7 @@ final class ChecadorPayrollPeriodConfigurationController extends BaseController
                 'effective_from' => (string) ($configuration['effective_from'] ?? ''),
                 'effective_to_exclusive' => (string) ($configuration['effective_to_exclusive'] ?? ''),
                 'next_compatible_date' => $nextCompatible ?? '',
+                'can_edit' => !empty(ChecadorPayrollPeriodConfigurationService::authorizeConfiguration($localityId)['allowed']),
                 'history_status' => (string) ($history['status'] ?? 'unavailable'),
             ];
         }
@@ -133,7 +134,7 @@ final class ChecadorPayrollPeriodConfigurationController extends BaseController
         if ($csrf === '' || !CsrfToken::validate($csrf)) {
             JsonResponse::send(['success' => false, 'code' => 'csrf_invalid', 'message' => 'La sesión venció. Actualiza la página.'], 419, ['Cache-Control' => 'private, no-store']);
         }
-        if ($localityId === null || empty(ChecadorPayrollPeriodConfigurationService::authorizeConfiguration($localityId)['allowed'])) {
+        if ($localityId === null || empty(ChecadorPayrollPeriodConfigurationService::authorizeConfiguration($localityId, 'leer')['allowed'])) {
             JsonResponse::send(['success' => false, 'code' => 'locality_out_of_scope', 'message' => 'No tienes autorización para consultar esa localidad.'], 403, ['Cache-Control' => 'private, no-store']);
         }
         $history = ChecadorPayrollPeriodConfigurationService::historyForLocality($localityId);

@@ -222,52 +222,59 @@ final class ChecadorAccessService
             if ($moduleConfig === null || (bool) $moduleConfig->allow_all) {
                 return self::scopeDenied('station_configuration_invalid');
             }
-            $configType = (string) ($moduleConfig->tipo ?? '');
-            $departmentType = (string) ($moduleConfig->tipo_departamento ?? '');
+            $configType = (string) $moduleConfig->tipo;
+            $departmentType = (string) $moduleConfig->tipo_departamento;
             $supportsLocalityDepartments = $configType === 'stations_and_departments'
                 && $departmentType === 'localidades';
-            if (!$supportsLocalityDepartments) {
+            if (!$supportsLocalityDepartments && !($configType === 'stations_only' && $departmentType === 'puestos')) {
                 return self::scopeDenied('station_configuration_invalid');
             }
-            $supportedStationIds = self::positiveIdList($moduleConfig->estaciones_soportadas);
-            if ($supportedStationIds === null) return self::scopeDenied('empty_station_scope');
-            $explicitLocalityIds = self::positiveIdList($moduleConfig->departamentos_soportados);
-            if ($explicitLocalityIds === null) return self::scopeDenied('empty_locality_scope');
 
-            $userScopes = MultiestacionUsuario::query()->where('id_usuario', (int) $user->id)
-                ->where('activo', 1)->get(['estaciones']);
-            if ($userScopes->count() > 1) return self::scopeDenied('multi_station_scope_ambiguous');
-            if ($userScopes->count() === 1) {
-                $explicitStationIds = self::positiveIdList($userScopes->first()->estaciones);
-            } else {
-                $positionScopes = \App\Models\MultiestacionPuesto::query()->where('id_puesto', $positionId)
-                    ->where('activo', 1)->get(['estaciones']);
-                if ($positionScopes->count() !== 1) return self::scopeDenied('multi_station_scope_missing');
-                $explicitStationIds = self::positiveIdList($positionScopes->first()->estaciones);
+            $userScopeCount = MultiestacionUsuario::query()->where('id_usuario', (int) $user->id)
+                ->where('activo', 1)->count();
+            $positionScopeCount = \App\Models\MultiestacionPuesto::query()->where('id_puesto', $positionId)
+                ->where('activo', 1)->count();
+            if ($userScopeCount > 1 || $positionScopeCount > 1) {
+                return self::scopeDenied('multi_station_scope_ambiguous');
             }
-            if ($explicitStationIds === null) return self::scopeDenied('multi_station_scope_invalid');
+            $multiStation = MultiestacionService::getConfig($user);
+            if ($multiStation === null) return self::scopeDenied('multi_station_scope_missing');
 
+            // The selector keeps station IDs and department locality IDs in separate lists.
+            // A wildcard in Multiestación does not grant Checador scope.
+            $supportedStationIds = self::positiveIdList($moduleConfig->estaciones_soportadas) ?? [];
+            $explicitStationIds = self::positiveIdList($multiStation['estaciones']) ?? [];
             $candidateStationIds = array_values(array_intersect($supportedStationIds, $explicitStationIds));
-            if ($candidateStationIds === []) return self::scopeDenied('empty_station_scope');
             $activeStationIds = Estacion::query()->whereIn('id', $candidateStationIds)->where('estatus', 0)
                 ->orderBy('id')->pluck('id')->map(static fn($id): int => (int) $id)->all();
-            if ($activeStationIds === []) return self::scopeDenied('no_active_authorized_stations');
-
             $stationWorkplaces = self::mapStationIdsToUniqueLocalities($activeStationIds);
             if (count($stationWorkplaces) !== count($activeStationIds)) {
                 return self::scopeDenied('station_mapping_unavailable');
             }
-            $stationWorkplaces = array_values(array_filter(
-                $stationWorkplaces,
-                static fn(array $workplace): bool => in_array((int) ($workplace['id'] ?? 0), $explicitLocalityIds, true)
-            ));
-            if ($stationWorkplaces === []) return self::scopeDenied('empty_authorized_locality_scope');
+
+            $departmentWorkplaces = [];
+            if ($supportsLocalityDepartments) {
+                $departmentIds = array_intersect(
+                    self::positiveIdList($moduleConfig->departamentos_soportados) ?? [],
+                    self::positiveIdList($multiStation['departamentos_localidades']) ?? []
+                );
+                if ($departmentIds !== []) {
+                    $configured = self::configuredWorkplaceScope();
+                    if (empty($configured['allowed'])) return self::scopeDenied('station_configuration_invalid');
+                    $departmentWorkplaces = array_values(array_filter(
+                        $configured['department_workplaces'],
+                        static fn(array $place): bool => in_array($place['id'], $departmentIds, true)
+                    ));
+                }
+            }
+            $workplaces = self::mergeWorkplaceGroups($stationWorkplaces, $departmentWorkplaces);
+            if ($workplaces === []) return self::scopeDenied('empty_authorized_locality_scope');
             if ($requestedLocalityId !== null) {
-                $stationWorkplaces = array_values(array_filter(
-                    $stationWorkplaces,
-                    static fn(array $workplace): bool => (int) ($workplace['id'] ?? 0) === $requestedLocalityId
-                ));
-                if ($stationWorkplaces === []) return self::scopeDenied('requested_station_out_of_scope');
+                $matches = static fn(array $place): bool => $place['id'] === $requestedLocalityId;
+                $workplaces = array_values(array_filter($workplaces, $matches));
+                if ($workplaces === []) return self::scopeDenied('requested_station_out_of_scope');
+                $stationWorkplaces = array_values(array_filter($stationWorkplaces, $matches));
+                $departmentWorkplaces = array_values(array_filter($departmentWorkplaces, $matches));
             }
 
             return [
@@ -278,9 +285,9 @@ final class ChecadorAccessService
                 'module_permissions' => $parentAccess,
                 'read_only' => true,
                 'position_id' => $positionId,
-                'workplaces' => $stationWorkplaces,
+                'workplaces' => $workplaces,
                 'station_workplaces' => $stationWorkplaces,
-                'department_workplaces' => [],
+                'department_workplaces' => $departmentWorkplaces,
                 'descargar' => false,
             ];
         } catch (Throwable) {
@@ -289,9 +296,9 @@ final class ChecadorAccessService
     }
 
     /**
-     * Resolve one individually granted, time-bounded technical capability for
-     * an already authorized Systems account and locality. The entry/read key
-     * never substitutes for this operation-specific grant.
+     * Resolve a time-bounded technical capability for
+     * an authorized Systems account and locality. The module ACL and the
+     * operation-specific grant must both permit the action.
      *
      * @return array<string,mixed>
      */
@@ -317,6 +324,10 @@ final class ChecadorAccessService
         $scope = self::authorizeSystemsAdministrativeRead($requestedLocalityId);
         if (empty($scope['allowed'])) return $scope;
 
+        $scope['workplaces'] = $scope['station_workplaces'];
+        $scope['department_workplaces'] = [];
+        if ($scope['workplaces'] === []) return self::scopeDenied('systems_technical_station_required');
+
         try {
             $authenticatedUser = Auth::user();
             if (!$authenticatedUser || !Auth::check()) return self::scopeDenied('unauthenticated');
@@ -338,21 +349,33 @@ final class ChecadorAccessService
                 return self::scopeDenied('systems_technical_capability_denied');
             }
 
+            $canWrite = in_array($permission, [
+                ChecadorV2PermissionService::SCHEDULE_EDIT,
+                ChecadorV2PermissionService::PERIOD_CONFIGURATION_EDIT,
+                ChecadorV2PermissionService::TEMPLATE_ADMIN,
+                ChecadorV2PermissionService::READER_PROFILE_EDIT,
+                ChecadorV2PermissionService::POSITION_CATALOG_EDIT,
+                ChecadorV2PermissionService::DEVICE_LINK,
+                ChecadorV2PermissionService::DEVICE_BIOMETRIC_ADMIN,
+            ], true);
+            if ($canWrite && (int) ($scope['module_permissions']['editar'] ?? 0) !== 1) {
+                return self::scopeDenied('parent_module_edit_denied');
+            }
+            if (in_array($permission, [
+                ChecadorV2PermissionService::POSITION_CATALOG_READ,
+                ChecadorV2PermissionService::POSITION_CATALOG_EDIT,
+            ], true) && $grant['principal_type'] !== 'USER') {
+                return self::scopeDenied('systems_technical_capability_denied');
+            }
+
             return array_replace($scope, [
                 'reason' => 'authorized_systems_technical_capability',
-                'policy_source' => 'SYSTEMS_ENTRY_PLUS_INDIVIDUAL_TECHNICAL_CAPABILITY_AND_MULTI_STATION_SCOPE',
+                'policy_source' => 'PORTAL3_ACL_AND_EFFECTIVE_TECHNICAL_CAPABILITY',
                 'capability' => $permission,
                 'capability_grant_id' => $grant['grant_id'] ?? null,
                 'capability_valid_from_utc' => $grant['valid_from_utc'] ?? null,
                 'capability_valid_until_utc' => $grant['valid_until_utc'] ?? null,
-                'read_only' => !in_array($permission, [
-                    ChecadorV2PermissionService::SCHEDULE_EDIT,
-                    ChecadorV2PermissionService::PERIOD_CONFIGURATION_EDIT,
-                    ChecadorV2PermissionService::TEMPLATE_ADMIN,
-                    ChecadorV2PermissionService::READER_PROFILE_EDIT,
-                    ChecadorV2PermissionService::DEVICE_LINK,
-                    ChecadorV2PermissionService::DEVICE_BIOMETRIC_ADMIN,
-                ], true),
+                'read_only' => !$canWrite,
                 'descargar' => false,
             ]);
         } catch (Throwable) {
@@ -369,10 +392,9 @@ final class ChecadorAccessService
             return self::scopeDenied('read_surface_not_allowed');
         }
 
-        $existing = self::authorize($requestedLocalityId);
-        if (!empty($existing['allowed'])) return $existing;
-
-        return self::authorizeSystemsAdministrativeRead($requestedLocalityId);
+        return (int) (Auth::user()?->id_puesto ?? 0) === self::SYSTEMS_PUESTO_ID
+            ? self::authorizeSystemsAdministrativeRead($requestedLocalityId)
+            : self::authorize($requestedLocalityId);
     }
 
     /**

@@ -95,11 +95,13 @@ $sourceLabel = static fn(string $value): string => match ($value) {
                                             Acciones
                                         </button>
                                         <ul class="dropdown-menu dropdown-menu-end shadow-sm">
+                                            <?php if (!empty($item['can_edit'])): ?>
                                             <li>
                                                 <button type="button" class="dropdown-item" data-period-config-open <?= ($schemaAvailability ?? '') !== 'ready' ? 'disabled' : '' ?>>
                                                     <i class="ti ti-edit text-primary me-2" aria-hidden="true"></i>Configurar
                                                 </button>
                                             </li>
+                                            <?php endif; ?>
                                             <li>
                                                 <button type="button" class="dropdown-item" data-period-history-open>
                                                     <i class="ti ti-history text-body-secondary me-2" aria-hidden="true"></i>Ver historial

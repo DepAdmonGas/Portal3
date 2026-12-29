@@ -63,10 +63,12 @@ $assert(str_contains($systemsMethodSource, 'SYSTEMS_PUESTO_ID')
 $assert(str_contains($accessSource, 'positiveIdList($moduleConfig->estaciones_soportadas)')
     && str_contains($accessSource, 'positiveIdList($moduleConfig->departamentos_soportados)')
     && str_contains($accessSource, 'if ($moduleConfig === null || (bool) $moduleConfig->allow_all)')
-    && str_contains($accessSource, "in_array((int) (\$workplace['id'] ?? 0), \$explicitLocalityIds, true)")
+    && str_contains($systemsMethodSource, 'MultiestacionService::getConfig($user)')
+    && str_contains($systemsMethodSource, 'array_intersect($supportedStationIds, $explicitStationIds)')
+    && str_contains($systemsMethodSource, "positiveIdList(\$multiStation['departamentos_localidades'])")
     && str_contains($accessSource, 'MultiestacionUsuario::query()')
     && str_contains($accessSource, 'MultiestacionPuesto::query()'),
-    'scope intersects the active Checador station selector, explicit multi-station allowlist and configured locality allowlist');
+    'scope intersects the active Checador station selector, explicit multi-station allowlist separately from locality departments');
 
 $assert(str_contains($accessSource, 'mapStationIdsToUniqueLocalities($activeStationIds)')
     && str_contains($accessSource, 'count($stationWorkplaces) !== count($activeStationIds)')
@@ -74,7 +76,7 @@ $assert(str_contains($accessSource, 'mapStationIdsToUniqueLocalities($activeStat
     'active stations must map uniquely to canonical RH localities and requested locality is rechecked');
 
 $assert(str_contains($accessSource, "['entry', 'daily-attendance', 'module-context']")
-    && str_contains($accessSource, '$existing = self::authorize($requestedLocalityId)')
+    && str_contains($accessSource, ': self::authorize($requestedLocalityId)')
     && !str_contains($accessSource, "'schedule-write'")
     && !str_contains($accessSource, "'incidence-write'"),
     'the separate consultation resolver has a closed read-only surface allowlist');
@@ -94,7 +96,7 @@ $assert(str_contains($checadorControllerSource, 'authorizeSystemsAdministrativeR
 
 $assert(str_contains($checadorControllerSource, 'private function buildSystemsModuleNavigation(?int $workplaceId)')
     && str_contains($checadorControllerSource, 'authorizeScheduling($workplaceId, \'leer\')')
-    && str_contains($checadorControllerSource, 'authorizeReaderProfiles($workplaceId, \'leer\')')
+    && str_contains($checadorControllerSource, 'authorizeShiftTemplateCatalogRead($workplaceId)')
     && str_contains($checadorControllerSource, "'/configuracion/checador/permisos-capacidades'"),
     'Systems navigation reuses existing attendance, schedule, configuration and independently authorized grants screens');
 

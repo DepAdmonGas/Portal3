@@ -136,11 +136,11 @@ $assert(str_contains($service, 'OPERATIONS_DIRECTOR_POSITION = 13')
     && str_contains($service, 'ChecadorAccessService::authorize($localityId)')
     && str_contains($controller, 'CsrfToken::validate')
     && str_contains($routes, 'ChecadorPayrollPeriodConfigurationController')
-    && strpos($historyController, 'authorizeConfiguration($localityId)') < strpos($historyController, 'historyForLocality($localityId)'),
+    && strpos($historyController, "authorizeConfiguration(\$localityId, 'leer')") < strpos($historyController, 'historyForLocality($localityId)'),
     'server route checks Dirección and locality scope before returning period history names');
 
 $items = [
-    ['locality_id' => 1, 'name' => 'Interlomas', 'status' => 'legacy_compatibility', 'source' => 'legacy_compatibility', 'cadence' => 'SEMANAL', 'revision_no' => 0],
+    ['locality_id' => 1, 'name' => 'Interlomas', 'status' => 'legacy_compatibility', 'source' => 'legacy_compatibility', 'cadence' => 'SEMANAL', 'revision_no' => 0, 'can_edit' => true],
     ['locality_id' => 1000, 'name' => 'Localidad nueva', 'status' => 'unconfigured', 'source' => 'none', 'cadence' => '', 'revision_no' => 0],
 ];
 $todayLocal = $todayForWrite->format('Y-m-d');

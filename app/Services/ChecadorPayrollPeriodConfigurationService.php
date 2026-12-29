@@ -273,15 +273,16 @@ final class ChecadorPayrollPeriodConfigurationService
     }
 
     /** Direction retains its legacy path; Systems needs an explicit temporal grant and the same locality scope. */
-    public static function authorizeConfiguration(?int $localityId = null): array
+    public static function authorizeConfiguration(?int $localityId = null, string $action = 'editar'): array
     {
         $user = \App\Core\Auth::user();
         if ($user === null || (int) ($user->id ?? 0) < 1) return ['allowed' => false, 'reason' => 'unauthenticated', 'workplaces' => []];
         if ((int) ($user->id_puesto ?? 0) === ChecadorAccessService::SYSTEMS_PUESTO_ID) {
-            $scope = ChecadorAccessService::authorizeSystemsTechnicalCapability(
-                $localityId,
-                ChecadorV2PermissionService::PERIOD_CONFIGURATION_EDIT
-            );
+            $scope = $action === 'leer'
+                ? ChecadorAccessService::authorizeSystemsAdministrativeRead($localityId)
+                : ChecadorAccessService::authorizeSystemsTechnicalCapability(
+                    $localityId, ChecadorV2PermissionService::PERIOD_CONFIGURATION_EDIT
+                );
             if (empty($scope['allowed'])) {
                 return ['allowed' => false, 'reason' => (string) ($scope['reason'] ?? 'period_configuration_permission_denied'), 'workplaces' => []];
             }

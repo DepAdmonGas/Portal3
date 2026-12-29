@@ -152,10 +152,10 @@ $assert(str_contains($configWriteSource, 'authorizeReaderProfiles($workplaceId, 
     'reader profile edits retain read-before-write and operation-specific server authorization');
 
 $assert(str_contains($controllerSource, 'private function buildSystemsModuleNavigation(?int $workplaceId)')
-    && str_contains($controllerSource, 'authorizeAttendancePolicy($workplaceId, \'leer\')')
-    && str_contains($controllerSource, 'authorizeAdministrativeDevices($workplaceId)')
-    && str_contains($controllerSource, 'authorizeTemplateAdministration($workplaceId)'),
-    'Systems navigation contains only sections whose effective capabilities currently authorize them');
+    && str_contains($controllerSource, 'authorizeShiftTemplateCatalogRead($workplaceId)')
+    && str_contains($configReadSource, 'authorizeAttendancePolicy($workplaceId')
+    && str_contains($configReadSource, 'authorizeAdministrativeDevices($workplaceId)'),
+    'Systems navigation opens the configuration shell while its technical panels keep their own permissions');
 $assert(str_contains($systemsControllerSource, 'authorizeSystemsAdministrativeRead()')
     && str_contains($systemsHomeViewSource, "if (!empty(\$canAccessChecadorConfiguration))")
     && str_contains($systemsHomeViewSource, '/departamento-operativo/recursos-humanos/checador/configuracion')

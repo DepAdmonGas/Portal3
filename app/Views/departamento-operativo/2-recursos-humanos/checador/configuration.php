@@ -642,7 +642,7 @@ $addReadinessRow('Procesamiento y última comunicación', 'not_verifiable',
                                     <?= $canConfigurePeriods ? 'Disponible' : 'Solo Dirección' ?>
                                 </span>
                             </div>
-                            <p class="small text-body-secondary mb-3">Configura periodicidad semanal o quincenal por localidad, vigencias e historial de cambios.</p>
+                            <p class="small text-body-secondary mb-3">Consulta la periodicidad por localidad, sus vigencias y el historial de cambios.</p>
                             <ul class="list-unstyled d-flex flex-wrap gap-1 mt-auto mb-0" aria-label="Funciones de periodos laborales">
                                 <li><span class="badge rounded-pill bg-primary-subtle text-primary fw-semibold px-2 py-1">Periodicidad</span></li>
                                 <li><span class="badge rounded-pill bg-primary-subtle text-primary fw-semibold px-2 py-1">Vigencias</span></li>
