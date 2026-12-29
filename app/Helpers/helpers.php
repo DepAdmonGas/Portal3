@@ -304,46 +304,8 @@ if (!function_exists('mkdir_safe')) {
 if (!function_exists('telegramBotToken')) {
     function telegramBotToken(): string
     {
-        $readEnvironmentValue = static function (string $key): string {
-            // Prefer non-empty values exposed by PHP/Plesk. Empty values must
-            // not hide a value stored in the project's .env file.
-            foreach ([
-                $_SERVER[$key] ?? null,
-                $_ENV[$key] ?? null,
-                getenv($key),
-            ] as $value) {
-                if (is_string($value) && trim($value) !== '') {
-                    return trim($value);
-                }
-            }
-
-            // Dotenv::createImmutable() intentionally does not override an
-            // already-defined (even empty) process variable. Read the same
-            // project .env as public/index.php as a fallback for that case.
-            static $dotenvValues = null;
-            if ($dotenvValues === null) {
-                $dotenvPath = dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . '.env';
-                $dotenvValues = [];
-
-                if (is_readable($dotenvPath)) {
-                    $contents = file_get_contents($dotenvPath);
-                    if (is_string($contents) && class_exists(\Dotenv\Dotenv::class)) {
-                        try {
-                            $dotenvValues = \Dotenv\Dotenv::parse($contents);
-                        } catch (\Throwable) {
-                            $dotenvValues = [];
-                        }
-                    }
-                }
-            }
-
-            $dotenvValue = $dotenvValues[$key] ?? null;
-            if (is_string($dotenvValue) && trim($dotenvValue) !== '') {
-                return trim($dotenvValue);
-            }
-
-            return '';
-        };
+        $readEnvironmentValue = static fn(string $key): string =>
+            \App\Core\RuntimeEnvironment::value($key);
 
         $profile = strtoupper($readEnvironmentValue('TELEGRAM_BOT_PROFILE'));
 

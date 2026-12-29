@@ -650,7 +650,7 @@ final class ChecadorRawPunchReadService
     /** Select the approved target; the Plesk profile is granted only to M01 report methods. */
     private function authorizedReadConnection(bool $m01Report = false): Connection
     {
-        $environment = strtolower(trim((string) ($_ENV['APP_ENV'] ?? getenv('APP_ENV') ?: '')));
+        $environment = strtolower(trim(\App\Core\RuntimeEnvironment::value('APP_ENV')));
         $connection = Capsule::connection('default');
         $config = $connection->getConfig();
         $host = strtolower(trim((string) ($config['host'] ?? '')));

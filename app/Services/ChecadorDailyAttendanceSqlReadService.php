@@ -6,6 +6,7 @@ namespace App\Services;
 
 use App\Core\Auth;
 use App\Core\Logger;
+use App\Core\RuntimeEnvironment;
 use Illuminate\Database\Capsule\Manager as Capsule;
 use Illuminate\Database\Connection;
 use Throwable;
@@ -816,6 +817,8 @@ final class ChecadorDailyAttendanceSqlReadService
                 'reason' => $exception instanceof \Illuminate\Database\QueryException ? 'sql_read_failed' : 'read_unavailable',
                 'exception_class' => $exception::class,
                 'diagnostic_code' => self::safeGuardDiagnosticCode($exception),
+                'environment_source' => RuntimeEnvironment::resolve('APP_ENV')['source'],
+                'environment_class' => self::safeEnvironmentClass(RuntimeEnvironment::value('APP_ENV')),
                 'sqlstate' => preg_match('/\A[A-Z0-9]{5}\z/', $sqlState) === 1 ? $sqlState : null,
                 'locality_id' => $localityId,
                 'work_date' => $date,
@@ -849,7 +852,19 @@ final class ChecadorDailyAttendanceSqlReadService
 
     private static function environment(): string
     {
-        return (string) ($_ENV['APP_ENV'] ?? getenv('APP_ENV') ?: '');
+        return RuntimeEnvironment::value('APP_ENV');
+    }
+
+    private static function safeEnvironmentClass(string $environment): string
+    {
+        return match (strtolower(trim($environment))) {
+            'prod', 'production' => 'production',
+            'preprod', 'preproduction', 'staging' => 'preproduction',
+            'dev', 'development', 'local' => 'development',
+            'test', 'testing' => 'test',
+            '' => 'missing',
+            default => 'unknown',
+        };
     }
 
     private static function positiveInteger(mixed $value): ?int
