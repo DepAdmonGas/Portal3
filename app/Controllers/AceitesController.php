@@ -5,6 +5,8 @@ namespace App\Controllers;
 use App\Core\View;
 use App\Core\Breadcrumb;
 use App\Core\Session;
+use App\Core\JsonResponse;
+use App\Core\Request;
 use App\Models\Operativo\AceiteDocumento;
 use App\Models\Operativo\AceiteFactura;
 use App\Services\AceiteService;
@@ -27,9 +29,19 @@ View::render('errors/403', [], 'departamento-operativo');
 return;
 }
 
-$validados = DropdownYearMesService::validarYearMes($idYear, $idMes);
-$idYear = $validados['idYear'];
-$idMes = $validados['idMes'];
+$idYear = (int) $idYear;
+$idMes = (int) $idMes;
+if (!checkdate($idMes, 1, $idYear)) {
+    View::render('errors/404', [], 'departamento-operativo');
+    return;
+}
+
+$idEstacion = $this->estacionResumen();
+if ($idYear * 12 + $idMes > (int) date('Y') * 12 + (int) date('n')
+    && (!$idEstacion || !AceiteService::mesAnteriorFinalizado($idEstacion, $idYear, $idMes))) {
+    View::render('errors/404', [], 'departamento-operativo');
+    return;
+}
 $origenNavegacion = $this->resolverOrigenNavegacion('aceites-mes');
 $title = 'Resumen Aceites, ' . nombremes($idMes) . ' ' . $idYear;
 
@@ -45,8 +57,9 @@ Breadcrumb::add('<span class="breadcrumb-item active">Resumen Aceites (' . nombr
 Breadcrumb::add(DropdownYearMesService::dropdownMes($idYear, $idMes), '');
 Breadcrumb::add(DropdownYearMesService::dropdownYearManual($idYear, $idMes), '');
 
-$moduleCtx = ModuleStationService::getContext('corte-diario');
-$idEstacion = $moduleCtx['id_estacion'];
+if (!$this->guardModuleAccess('corte-diario', $title, 'departamento-operativo')) {
+return;
+}
 
 if (!$idEstacion) {
 $data = [
@@ -67,23 +80,17 @@ View::render('departamento-operativo/1-corporativo/aceites-mes/index', $data, 'd
 return;
 }
 
-$idMesDb = AceiteService::getMesId($idEstacion, $idYear, $idMes);
+$idMesDb = AceiteService::prepararReporteMensual($idEstacion, $idYear, $idMes);
 if (!$idMesDb) {
 View::render('errors/404', [], 'departamento-operativo');
 return;
 }
-
-AceiteService::asegurarRegistros($idMesDb, $idEstacion, $idYear, $idMes);
 
 $permisos = AceiteService::getPermisos();
 $finalizado = AceiteService::estaFinalizado($idMesDb);
 
 $nombreEstacion = AceiteService::getNombreEstacion($idEstacion);
 $diasEnMes = (int) date('t', mktime(0, 0, 0, (int) $idMes, 1, (int) $idYear));
-
-if (!$this->guardModuleAccess('corte-diario', $title, 'departamento-operativo')) {
-return;
-}
 
 $data = [
 'title' => $title,
@@ -112,6 +119,25 @@ $data = [
 View::render('departamento-operativo/1-corporativo/aceites-mes/index', $data, 'departamento-operativo');
 }
 
+private function estacionResumen(): int
+{
+    $estacion = (int) (ModuleStationService::getContext('corte-diario')['id_estacion'] ?? 0);
+    foreach (ModuleStationService::getAvailableStations('corte-diario') as $permitida) {
+        if ((int) $permitida['id'] === $estacion) return $estacion;
+    }
+    return 0;
+}
+
+private function estacionParaEditarResumen(): int
+{
+    $permisos = AceiteService::getPermisos();
+    $estacion = $this->estacionResumen();
+    if (!$estacion || !$permisos['puedeEditar'] || $permisos['multiestacion']) {
+        JsonResponse::forbidden('No tienes permisos para editar este resumen.');
+    }
+    return $estacion;
+}
+
 public function data()
 {
 header('Content-Type: application/json; charset=utf-8');
@@ -120,6 +146,11 @@ $idMes = (int) ($_GET['id_mes'] ?? 0);
 if (!$idMes) {
 echo json_encode(['success' => false, 'data' => [], 'totals' => []]);
 exit;
+}
+
+$estacion = $this->estacionResumen();
+if (!$estacion || !AceiteService::getPermisos()['puedeLeer'] || !AceiteService::mesDeEstacion($idMes, $estacion)) {
+    JsonResponse::forbidden('No tienes acceso a este resumen.');
 }
 
 $reporte = AceiteService::getReporte($idMes);
@@ -154,26 +185,26 @@ exit;
 
 public function editarCampo()
 {
-header('Content-Type: application/json; charset=utf-8');
-
-$input = json_decode(file_get_contents('php://input'), true) ?: $_POST;
+$estacion = $this->estacionParaEditarResumen();
+$input = Request::all();
 $id = (int) ($input['id'] ?? 0);
 $campo = $input['campo'] ?? '';
-$valor = $input['valor'] ?? 0;
-$log = (int) ($input['log'] ?? $input['log'] ?? 0);
+$valor = $input['valor'] ?? null;
 
-if (!$id || !$campo) {
-echo json_encode(['success' => false, 'message' => 'Datos incompletos']);
-exit;
+if ($id <= 0 || !is_string($campo) || $campo === '' || $valor === null) {
+    JsonResponse::validation('Datos incompletos.');
 }
 
-$result = AceiteService::guardarCampo($id, $campo, $valor, (bool) $log);
-
-echo json_encode([
-'success' => $result !== false,
-'message' => $result !== false ? 'Campo actualizado' : 'Error al actualizar',
-]);
-exit;
+try {
+    $guardado = AceiteService::guardarCampo($id, $estacion, $campo, $valor, !empty($input['log']));
+} catch (\Throwable $e) {
+    error_log('Error al guardar un campo de aceites #' . $id . ': ' . $e->getMessage());
+    JsonResponse::error('No fue posible guardar el campo.', 500);
+}
+if ($guardado === null) {
+    JsonResponse::validation('Revisa el valor y que el resumen siga abierto para tu estación.');
+}
+JsonResponse::success('Campo actualizado', ['valor' => $guardado]);
 }
 
 public function getDocumentos()
@@ -484,6 +515,7 @@ public function finalizar()
 {
 header('Content-Type: application/json; charset=utf-8');
 
+$estacion = $this->estacionParaEditarResumen();
 $input = json_decode(file_get_contents('php://input'), true);
 $idMes = (int) ($input['id_mes'] ?? 0);
 
@@ -492,7 +524,7 @@ echo json_encode(['success' => false, 'message' => 'ID de mes requerido']);
 exit;
 }
 
-$result = AceiteService::finalizarInventario($idMes);
+$result = AceiteService::finalizarInventario($idMes, $estacion);
 echo json_encode($result);
 exit;
 }

@@ -28,12 +28,10 @@ x-data="aceitesMesComponent()"
 <div class="float-end ">
 
 <div class="d-flex gap-2">
-<template x-if="!finalizado">
-<template x-if="!multiestacion">
-<button class="btn btn-success" @click="finalizarInventario()" :disabled="loading">
+<template x-if="!finalizado && !multiestacion && puedeEditar">
+<button class="btn btn-primary" @click="finalizarInventario()" :disabled="loading || errorCargaReporte || rows.length === 0">
 <i class="ti ti-check"></i>    
 Finalizar Resumen</button>
-</template>
 </template>
 <template x-if="finalizado">
 <span class="badge bg-success d-flex align-items-center px-3">
@@ -110,11 +108,14 @@ Finalizar Resumen</button>
 <p class="mt-2 text-muted">Cargando datos...</p>
 </div>
 
-<div x-show="!loading && rows.length === 0" class="alert alert-secondary border-0 text-center text-muted py-4 ">
+<div x-show="!loading && errorCargaReporte" x-cloak class="alert alert-danger" role="alert">
+No se pudo cargar el resumen de aceites. <button type="button" class="btn btn-sm btn-outline-danger ms-2" @click="cargarDatos()">Volver a cargar</button>
+</div>
+<div x-show="!loading && !errorCargaReporte && rows.length === 0" class="alert alert-secondary border-0 text-center text-muted py-4 ">
 No hay registros de aceites para este mes
 </div>
 
-<div class="table-responsive" x-show="!loading && rows.length > 0" style="overflow-x:auto;">
+<div class="table-responsive" x-show="!loading && !errorCargaReporte && rows.length > 0" style="overflow-x:auto;">
 <table id="table-aceites-mes" class="table table-striped table-bordered mb-0 text-nowrap align-middle">
 <thead>
 <tr>
@@ -170,7 +171,7 @@ No hay registros de aceites para este mes
 <template x-if="!finalizado && puedeEditar">
 <div class="position-relative">
 <input class="form-control border-0 text-end shadow-none p-3 pe-5" type="text" inputmode="decimal"
-:value="formatInputNumber(tempValues[row.id].pedido)" @input="formatNumericInput($event, row, 'pedido')" @change="guardarCampo(row, 'pedido', $event.target)">
+:value="formatInputNumber(tempValues[row.id].pedido)" :disabled="finalizandoInventario" @input="formatNumericInput($event, row, 'pedido')" @change="guardarCampo(row, 'pedido', $event.target)">
 </div>
 </template>
 <template x-if="finalizado || !puedeEditar">
@@ -188,7 +189,7 @@ No hay registros de aceites para este mes
 <template x-if="!finalizado && puedeEditar">
 <div class="position-relative">
 <input class="form-control border-0 text-end shadow-none p-3 pe-5" type="text" inputmode="decimal"
-:value="formatInputNumber(tempValues[row.id].inventario_bodega)" @input="formatNumericInput($event, row, 'inventario_bodega')"
+:value="formatInputNumber(tempValues[row.id].inventario_bodega)" :disabled="finalizandoInventario" @input="formatNumericInput($event, row, 'inventario_bodega')"
 @change="guardarCampo(row, 'inventario_bodega', $event.target)">
 </div>
 </template>
@@ -205,7 +206,7 @@ No hay registros de aceites para este mes
 <template x-if="!finalizado && puedeEditar">
 <div class="position-relative">
 <input class="form-control border-0 text-end shadow-none p-3 pe-5" type="text" inputmode="decimal"
-:value="formatInputNumber(tempValues[row.id].inventario_exibidores)" @input="formatNumericInput($event, row, 'inventario_exibidores')"
+:value="formatInputNumber(tempValues[row.id].inventario_exibidores)" :disabled="finalizandoInventario" @input="formatNumericInput($event, row, 'inventario_exibidores')"
 @change="guardarCampo(row, 'inventario_exibidores', $event.target)">
 </div>
 </template>
@@ -241,7 +242,7 @@ title="Agregar diferencia de pago"></i>
 <template x-if="!finalizado && puedeEditar">
 <div class="position-relative">
 <input class="form-control border-0 text-end shadow-none p-3 pe-5" type="text" inputmode="decimal"
-:value="formatInputNumber(tempValues[row.id].producto_facturado)" @input="formatNumericInput($event, row, 'producto_facturado')"
+:value="formatInputNumber(tempValues[row.id].producto_facturado)" :disabled="finalizandoInventario" @input="formatNumericInput($event, row, 'producto_facturado')"
 @change="guardarCampo(row, 'producto_facturado', $event.target)">
 </div>
 </template>
@@ -258,7 +259,7 @@ title="Agregar diferencia de pago"></i>
 <template x-if="!finalizado && puedeEditar">
 <div class="position-relative">
 <input class="form-control border-0 text-end shadow-none p-3 pe-5" type="text" inputmode="decimal"
-:value="formatInputNumber(tempValues[row.id].factura_venta_mostrador)" @input="formatNumericInput($event, row, 'factura_venta_mostrador')"
+:value="formatInputNumber(tempValues[row.id].factura_venta_mostrador)" :disabled="finalizandoInventario" @input="formatNumericInput($event, row, 'factura_venta_mostrador')"
 @change="guardarCampo(row, 'factura_venta_mostrador', $event.target)">
 </div>
 </template>
@@ -666,28 +667,46 @@ Cancelar
 
 <!-- Modal Pago de Diferencia -->
 <div class="modal fade" id="modalPagoDiferencia" tabindex="-1" data-bs-backdrop="static" data-bs-keyboard="false" x-ref="modalPagoDiferencia">
-<div class="modal-dialog modal-lg">
+<div class="modal-dialog modal-dialog-centered modal-lg">
 <div class="modal-content">
-<div class="modal-header">
-<h5 class="modal-title">Pago de diferencia</h5>
-<button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+<div class="modal-header bg-primary">
+<h5 class="modal-title text-white">
+<i class="ti ti-cash me-1" aria-hidden="true"></i>
+Pago de diferencia</h5>
+<button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Cerrar"></button>
 </div>
 <div class="modal-body">
-<div class="alert alert-warning text-center" role="alert">Solo cuentas con <b>5 días </b> para realizar el pago de diferencias.</div>
-<div>Se debe pagar la cantidad de <strong class="text-danger" x-text="Math.abs(diferenciaForm.diferencia) + 'pzs'"></strong>, del siguiente aceite o lubricante: </div>
-<span class="badge rounded-pill bg-primary mt-1"><strong x-text="diferenciaForm.concepto"></strong></span>
+<div class="alert alert-warning d-flex align-items-center gap-2 mb-3" role="alert">
+<i class="ti ti-clock-exclamation fs-5 flex-shrink-0" aria-hidden="true"></i>
+<span>Solo cuentas con <strong>5 días</strong> para realizar el pago de diferencias.</span>
+</div>
+<p class="mb-1">Se debe pagar la cantidad de <strong class="text-primary" x-text="Math.abs(diferenciaForm.diferencia) + ' pzs'"></strong>, del siguiente aceite o lubricante:</p>
+<span class="badge rounded-pill bg-primary mb-3"><strong x-text="diferenciaForm.concepto"></strong></span>
 
-<h6 class="mt-3">* Documento de pago (PDF):</h6>
-<input type="file" class="form-control mt-1 mb-3" id="docDiferencia" accept=".pdf" @change="limpiarErrorCampo($event.target)">
-<h6>* Comentarios:</h6>
-<textarea class="form-control mt-1" id="diferencia-comentario" x-model="diferenciaForm.comentario" rows="4" @input="limpiarErrorCampo($event.target)"></textarea>
+<div class="mb-3">
+<label for="docDiferencia" class="form-label">* Documento de pago (PDF):</label>
+<input type="file" class="form-control" id="docDiferencia" accept=".pdf" @change="limpiarErrorCampo($event.target)">
+</div>
+<div>
+<label for="diferencia-comentario" class="form-label">* Comentarios:</label>
+<textarea class="form-control" id="diferencia-comentario" x-model="diferenciaForm.comentario" rows="4" @input="limpiarErrorCampo($event.target)"></textarea>
+</div>
 </div>
 <div class="modal-footer">
-<button type="button" class="btn btn-danger" data-bs-dismiss="modal">Cancelar</button>
+<div class="row g-0 ms-auto w-100 justify-content-end">
+<div class="col-12 col-md-auto d-grid mb-1 mb-md-0">
+<button type="button" class="btn bg-danger-subtle text-danger" data-bs-dismiss="modal">
+<i class="ti ti-x" aria-hidden="true"></i> Cancelar
+</button>
+ </div>
+<div class="col-12 col-md-auto d-grid ms-0 ms-md-2">
 <button type="button" class="btn btn-success" @click="pagarDiferencia()" :disabled="loading">
 <span x-show="loading" class="spinner-border spinner-border-sm me-1"></span>
-<i x-show="!loading"></i>Guardar
+<i x-show="!loading" class="ti ti-check" aria-hidden="true"></i>
+<span x-text="loading ? 'Guardando...' : 'Guardar'"></span>
 </button>
+</div>
+</div>
 </div>
 </div>
 </div>
@@ -695,21 +714,27 @@ Cancelar
 
 <!-- Modal Detalle Pago de Diferencia -->
 <div class="modal fade" id="modalDetalleDiferencia" tabindex="-1" data-bs-backdrop="static" data-bs-keyboard="false" x-ref="modalDetalleDiferencia">
-<div class="modal-dialog modal-lg">
+<div class="modal-dialog modal-dialog-centered modal-lg">
 <div class="modal-content">
-<div class="modal-header">
-<h5 class="modal-title">Detalle pago de diferencia</h5>
-<button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+<div class="modal-header bg-primary">
+<h5 class="modal-title text-white">
+<i class="ti ti-file-dollar me-1" aria-hidden="true"></i>
+Detalle pago de diferencia</h5>
+<button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Cerrar"></button>
 </div>
 <div class="modal-body">
-<h6 x-text="detalleDiferencia.fecha_formateada || detalleDiferencia.fecha || ''"></h6>
-<div>Se pagó la cantidad de <strong class="text-success" x-text="Math.abs(detalleDiferencia.diferencia) + 'pzs'"></strong>, del siguiente aceite o lubricante</div>
-<span class="badge rounded-pill bg-primary mt-1 mb-3"><strong x-text="detalleDiferencia.concepto"></strong></span>
+<div class="mb-3">
+<label class="form-label mb-1">Fecha de pago:</label>
+<div x-text="detalleDiferencia.fecha_formateada || detalleDiferencia.fecha || ''"></div>
+</div>
+<p class="mb-1">Se pagó la cantidad de <strong class="text-success" x-text="Math.abs(detalleDiferencia.diferencia) + ' pzs'"></strong>, del siguiente aceite o lubricante:</p>
+<span class="badge rounded-pill bg-primary mb-3"><strong x-text="detalleDiferencia.concepto"></strong></span>
 
-<h6>Ficha de pago:</h6>
+<div class="mb-3">
+<label class="form-label mb-1">Ficha de pago:</label>
 <template x-if="detalleDiferencia.documento && detalleDiferencia.documento_disponible">
 <span x-data="actions()">
-<a href="" @click.prevent="download('aceites-diferencias', detalleDiferencia.documento)">
+<a href="" class="d-block mt-1" @click.prevent="download('aceites-diferencias', detalleDiferencia.documento)">
 <i class="ti ti-download fs-6"></i> Descargar Documento
 </a>
 </span>
@@ -723,11 +748,20 @@ Cancelar
 </button>
 </div>
 </template>
-<div class="mt-2 mb-1"><small>Comentario</small></div>
-<div class="p-2 border rounded" x-text="detalleDiferencia.comentario || 'S/C'"></div>
+</div>
+<div class="mb-3">
+<label class="form-label mb-1">Comentario:</label>
+<div x-text="detalleDiferencia.comentario || 'S/C'"></div>
+</div>
 </div>
 <div class="modal-footer">
-<button type="button" class="btn btn-danger" data-bs-dismiss="modal">Cancelar</button>
+<div class="row g-0 ms-auto w-100 justify-content-end">
+<div class="col-12 col-md-auto d-grid mb-1 mb-md-0">
+<button type="button" class="btn bg-danger-subtle text-danger" data-bs-dismiss="modal">
+<i class="ti ti-x" aria-hidden="true"></i> Cancelar
+</button>
+</div>
+</div>
 </div>
 </div>
 </div>
