@@ -9,6 +9,7 @@ use App\Controllers\ChecadorController;
 use App\Core\Auth;
 use App\Core\Session;
 use Illuminate\Database\Capsule\Manager as Capsule;
+use App\Services\ChecadorV2PermissionService;
 
 $passes = 0;
 $fails = 0;
@@ -78,9 +79,15 @@ $schema->create('tb_multiestacion_puesto', static function ($table): void {
     $table->text('departamentos_puestos')->nullable(); $table->text('departamentos_localidades')->nullable();
     $table->boolean('activo')->default(true);
 });
+$schema->create('tb_multiestacion_usuario', static function ($table): void {
+    $table->increments('id'); $table->integer('id_usuario'); $table->text('estaciones')->nullable();
+    $table->text('departamentos_puestos')->nullable(); $table->text('departamentos_localidades')->nullable();
+    $table->boolean('activo')->default(true);
+});
 $schema->create('op_rh_v2_permission_grants', static function ($table): void {
     $table->increments('id'); $table->string('permission_key'); $table->string('principal_type'); $table->integer('principal_id');
     $table->integer('granted'); $table->integer('active'); $table->string('reason'); $table->string('source_task');
+    $table->string('valid_from_utc')->nullable(); $table->string('valid_until_utc')->nullable();
     $table->integer('updated_by_user_id')->nullable(); $table->string('created_at_utc'); $table->string('updated_at_utc');
     $table->unique(['principal_id','permission_key','principal_type'], 'permission_grant_unique');
 });
@@ -96,6 +103,13 @@ $createAudit = static function (bool $withChangeColumn) use ($schema): void {
 $createAudit(false);
 
 $db = Capsule::connection('default');
+$db->getPdo()->sqliteCreateFunction('DATABASE', static fn(): string => 'main');
+$db->getPdo()->exec("ATTACH DATABASE ':memory:' AS INFORMATION_SCHEMA");
+$db->statement('CREATE TABLE INFORMATION_SCHEMA.COLUMNS (TABLE_SCHEMA TEXT, TABLE_NAME TEXT, COLUMN_NAME TEXT, DATA_TYPE TEXT, DATETIME_PRECISION INTEGER)');
+$db->table('INFORMATION_SCHEMA.COLUMNS')->insert([
+    ['TABLE_SCHEMA' => 'main', 'TABLE_NAME' => 'op_rh_v2_permission_grants', 'COLUMN_NAME' => 'valid_from_utc', 'DATA_TYPE' => 'datetime', 'DATETIME_PRECISION' => 6],
+    ['TABLE_SCHEMA' => 'main', 'TABLE_NAME' => 'op_rh_v2_permission_grants', 'COLUMN_NAME' => 'valid_until_utc', 'DATA_TYPE' => 'datetime', 'DATETIME_PRECISION' => 6],
+]);
 $db->table('tb_puestos')->insert([
     ['id' => 6, 'tipo_puesto' => 'Encargado', 'estatus' => 0],
     ['id' => 7, 'tipo_puesto' => 'Asistente Administrativo', 'estatus' => 0],
@@ -111,6 +125,7 @@ $db->table('tb_usuarios')->insert([
     ['id' => 105, 'id_gas' => 101, 'id_puesto' => 13, 'nombre' => 'Sin opción de capacidades', 'estatus' => 0],
     ['id' => 106, 'id_gas' => 101, 'id_puesto' => 25, 'nombre' => 'Administrador de Sistemas', 'estatus' => 0],
     ['id' => 107, 'id_gas' => 101, 'id_puesto' => 25, 'nombre' => 'Consulta de Sistemas', 'estatus' => 0],
+    ['id' => 108, 'id_gas' => 101, 'id_puesto' => 25, 'nombre' => 'Sistemas sin permiso Checador', 'estatus' => 0],
     ['id' => 200, 'id_gas' => 101, 'id_puesto' => 6, 'nombre' => 'Objetivo', 'estatus' => 0],
     ['id' => 201, 'id_gas' => 101, 'id_puesto' => 6, 'nombre' => 'Objetivo dos', 'estatus' => 0],
     ['id' => 202, 'id_gas' => 101, 'id_puesto' => 13, 'nombre' => 'Objetivo Dirección', 'estatus' => 0],
@@ -149,8 +164,8 @@ $db->table('usuarios_modulos')->insert([
     'crear' => 0, 'eliminar' => 0, 'descargar' => 0,
 ]);
 $db->table('tb_modulos_config')->insert([
-    'modulo_key' => 'checador', 'tipo' => 'stations_only', 'estaciones_soportadas' => '[101,102]',
-    'departamentos_soportados' => '[]', 'tipo_departamento' => 'puestos', 'allow_all' => 0,
+    'modulo_key' => 'checador', 'tipo' => 'stations_and_departments', 'estaciones_soportadas' => '[101,102]',
+    'departamentos_soportados' => '[1,2]', 'tipo_departamento' => 'localidades', 'allow_all' => 0,
     'placeholder' => null, 'activo' => 1,
 ]);
 $db->table('tb_estaciones')->insert([
@@ -162,6 +177,7 @@ $db->table('op_rh_localidades')->insert([
     ['id' => 2, 'numlista' => 2, 'localidad' => 'Palo Solo'],
 ]);
 $db->table('tb_multiestacion_puesto')->insert(['id_puesto' => 13, 'estaciones' => '[101,102]', 'activo' => 1]);
+$db->table('tb_multiestacion_puesto')->insert(['id_puesto' => 25, 'estaciones' => '[101,102]', 'activo' => 1]);
 $_SESSION = [];
 Session::set('usuario', ['id' => 100]);
 Auth::forget();
@@ -169,6 +185,10 @@ $db->table('op_rh_v2_permission_grants')->insert([
     ['permission_key' => 'checador.admin_pin.emitir', 'principal_type' => 'POSITION', 'principal_id' => 6, 'granted' => 1, 'active' => 1, 'reason' => 'Autorización inicial', 'source_task' => 'fixture', 'updated_by_user_id' => 100, 'created_at_utc' => '2026-11-25 12:00:00', 'updated_at_utc' => '2026-11-25 12:00:00'],
     ['permission_key' => 'checador.admin_pin.emitir', 'principal_type' => 'USER', 'principal_id' => 200, 'granted' => 0, 'active' => 1, 'reason' => 'Denegación explícita', 'source_task' => 'fixture', 'updated_by_user_id' => 100, 'created_at_utc' => '2026-11-25 12:00:00', 'updated_at_utc' => '2026-11-25 12:00:00'],
     ['permission_key' => 'checador.admin_pin.emitir', 'principal_type' => 'USER', 'principal_id' => 201, 'granted' => 1, 'active' => 0, 'reason' => 'Decisión inactiva', 'source_task' => 'fixture', 'updated_by_user_id' => 100, 'created_at_utc' => '2026-11-25 12:00:00', 'updated_at_utc' => '2026-11-25 12:00:00'],
+]);
+$db->table('op_rh_v2_permission_grants')->insert([
+    ['permission_key' => ChecadorV2PermissionService::SYSTEMS_ADMIN_READ, 'principal_type' => 'USER', 'principal_id' => 106, 'granted' => 1, 'active' => 1, 'reason' => 'Acceso individual de Sistemas', 'source_task' => 'fixture', 'updated_by_user_id' => 100, 'valid_from_utc' => '2026-01-01 00:00:00.000000', 'valid_until_utc' => '2030-01-01 00:00:00.000000', 'created_at_utc' => '2026-11-25 12:00:00', 'updated_at_utc' => '2026-11-25 12:00:00'],
+    ['permission_key' => ChecadorV2PermissionService::SYSTEMS_ADMIN_READ, 'principal_type' => 'USER', 'principal_id' => 107, 'granted' => 1, 'active' => 1, 'reason' => 'Acceso individual de Sistemas', 'source_task' => 'fixture', 'updated_by_user_id' => 100, 'valid_from_utc' => '2026-01-01 00:00:00.000000', 'valid_until_utc' => '2030-01-01 00:00:00.000000', 'created_at_utc' => '2026-11-25 12:00:00', 'updated_at_utc' => '2026-11-25 12:00:00'],
 ]);
 
 $service = new ChecadorPermissionGrantAdminService();
@@ -179,6 +199,23 @@ $loginAs = static function (int $id): void {
 $assert($service->actorAccess(100)['can_read'] && $service->actorAccess(100)['can_write'], 'effective RH edit ACL, Checador membership, and full scope authorize without a capability self-grant');
 $assert((int) $db->table('op_rh_v2_permission_grants')->where('principal_type', 'USER')->where('principal_id', 100)->count() === 0,
     'initial administrator access is independent of grants being administered');
+$encargadoPanel = $service->userPanel(100, 200);
+$encargadoCapabilities = array_column($encargadoPanel['items'] ?? [], null, 'key');
+$assert(isset($encargadoCapabilities[ChecadorV2PermissionService::STATION_TEMPLATE_ADMIN])
+    && !empty($encargadoCapabilities[ChecadorV2PermissionService::STATION_TEMPLATE_ADMIN]['applicable'])
+    && isset($encargadoCapabilities[ChecadorV2PermissionService::JOURNEY_READ])
+    && !empty($encargadoCapabilities[ChecadorV2PermissionService::JOURNEY_READ]['applicable'])
+    && isset($encargadoCapabilities[ChecadorV2PermissionService::ATTENDANCE_POLICY_EDIT])
+    && !empty($encargadoCapabilities[ChecadorV2PermissionService::ATTENDANCE_POLICY_EDIT]['applicable'])
+    && isset($encargadoCapabilities[ChecadorV2PermissionService::READER_PROFILE_READ])
+    && !empty($encargadoCapabilities[ChecadorV2PermissionService::READER_PROFILE_READ]['applicable'])
+    && isset($encargadoCapabilities[ChecadorV2PermissionService::READER_PROFILE_EDIT])
+    && !empty($encargadoCapabilities[ChecadorV2PermissionService::READER_PROFILE_EDIT]['applicable'])
+    && isset($encargadoCapabilities[ChecadorV2PermissionService::POSITION_CATALOG_READ])
+    && empty($encargadoCapabilities[ChecadorV2PermissionService::POSITION_CATALOG_READ]['applicable'])
+    && isset($encargadoCapabilities[ChecadorV2PermissionService::POSITION_CATALOG_EDIT])
+    && empty($encargadoCapabilities[ChecadorV2PermissionService::POSITION_CATALOG_EDIT]['applicable']),
+    'the missing catalog capabilities are explicit and the Encargado does not inherit the institution-wide position catalog');
 $grantServiceSource = file_get_contents(__DIR__ . '/../app/Services/ChecadorPermissionGrantAdminService.php');
 $loginAs(106);
 $systemsModuleAccess = $service->actorAccess(106, ChecadorPermissionGrantAdminService::CONTEXT_SYSTEMS);
@@ -186,7 +223,7 @@ $systemsOperationalAccess = $service->actorAccess(106);
 $loginAs(107);
 $systemsReadOnlyAccess = $service->actorAccess(107, ChecadorPermissionGrantAdminService::CONTEXT_SYSTEMS);
 $loginAs(105);
-$systemsNoGrantAccess = $service->actorAccess(105, ChecadorPermissionGrantAdminService::CONTEXT_SYSTEMS);
+$systemsNoGrantAccess = $service->actorAccess(108, ChecadorPermissionGrantAdminService::CONTEXT_SYSTEMS);
 $db->table('modulos')->where('id', $systemsModuleId)->update(['activo' => 0]);
 $loginAs(106);
 $systemsInactiveModuleAccess = $service->actorAccess(106, ChecadorPermissionGrantAdminService::CONTEXT_SYSTEMS);
@@ -224,8 +261,31 @@ $assert(!empty($systemsDirectory['ok']) && count($systemsDirectory['positions'])
     && in_array(107, array_column($systemsDirectory['users'], 'id'), true)
     && !in_array(106, array_column($systemsDirectory['users'], 'id'), true)
     && !$service->userPanel(106, 106, ChecadorPermissionGrantAdminService::CONTEXT_SYSTEMS)['visible']
-    && (int) $db->table('op_rh_v2_permission_grants')->where('principal_type', 'USER')->where('principal_id', 106)->count() === 0,
-    'Systems can inspect a peer position-25 user but cannot administer its own position; self-user target remains excluded and absent audit schema keeps writes closed');
+    && (int) $db->table('op_rh_v2_permission_grants')->where('principal_type', 'USER')->where('principal_id', 106)->count() === 1
+    && (string) $db->table('op_rh_v2_permission_grants')->where('principal_type', 'USER')->where('principal_id', 106)->value('permission_key') === ChecadorV2PermissionService::SYSTEMS_ADMIN_READ,
+    'Systems requires the individual systems-read grant and full selector scope; self-user target stays excluded and missing audit schema keeps writes closed');
+$db->table('op_rh_v2_permission_grants')->insert([
+    'permission_key' => ChecadorV2PermissionService::POSITION_CATALOG_READ,
+    'principal_type' => 'USER', 'principal_id' => 106, 'granted' => 1, 'active' => 1,
+    'reason' => 'Consulta individual de catálogo institucional', 'source_task' => 'fixture',
+    'updated_by_user_id' => 100, 'valid_from_utc' => '2026-01-01 00:00:00.000000',
+    'valid_until_utc' => '2030-01-01 00:00:00.000000',
+    'created_at_utc' => '2026-11-25 12:00:00', 'updated_at_utc' => '2026-11-25 12:00:00',
+]);
+$loginAs(106);
+$systemsPositionCatalogRead = App\Services\ChecadorAccessService::authorizePositionCatalog(1, 'leer');
+$systemsPositionCatalogEdit = App\Services\ChecadorAccessService::authorizePositionCatalog(1, 'editar');
+$db->table('tb_multiestacion_puesto')->where('id_puesto', 25)->update(['estaciones' => '[101]']);
+$partialSystemsGrantAdmin = $service->actorAccess(106, ChecadorPermissionGrantAdminService::CONTEXT_SYSTEMS);
+$partialSystemsPositionCatalogRead = App\Services\ChecadorAccessService::authorizePositionCatalog(1, 'leer');
+$db->table('tb_multiestacion_puesto')->where('id_puesto', 25)->update(['estaciones' => '[101,102]']);
+$loginAs(100);
+$assert(!empty($systemsPositionCatalogRead['allowed'])
+    && empty($systemsPositionCatalogEdit['allowed'])
+    && empty($partialSystemsGrantAdmin['can_read'])
+    && empty($partialSystemsPositionCatalogRead['allowed'])
+    && ($partialSystemsPositionCatalogRead['reason'] ?? '') === 'global_scope_required',
+    'Systems may read the global position catalog only with a specific grant and complete scope; edit and partial-scope access remain denied');
 $loginAs(100);
 $identityUserTargetPanel = $service->userPanel(100, 107);
 $identityUserTargetItem = array_values(array_filter(
@@ -235,6 +295,9 @@ $identityUserTargetItem = array_values(array_filter(
 $identityPositionTargetPanel = $service->positionPanel(100, 25);
 $identityPositionItems = [];
 foreach ($identityPositionTargetPanel['items'] ?? [] as $item) $identityPositionItems[$item['key']] = $item;
+$systemsPositionRead = $identityUserTargetPanel['items'][array_search(ChecadorV2PermissionService::POSITION_CATALOG_READ, array_column($identityUserTargetPanel['items'] ?? [], 'key'), true)] ?? null;
+$systemsPositionEdit = $identityUserTargetPanel['items'][array_search(ChecadorV2PermissionService::POSITION_CATALOG_EDIT, array_column($identityUserTargetPanel['items'] ?? [], 'key'), true)] ?? null;
+$systemsJourneyRead = $identityUserTargetPanel['items'][array_search(ChecadorV2PermissionService::JOURNEY_READ, array_column($identityUserTargetPanel['items'] ?? [], 'key'), true)] ?? null;
 $loginAs(106);
 $systemSelfGrant = $service->update(
     106, 'USER', 106, 'checador.identidad.trabajador.vincular', 'allow', 'Habilitar vinculación individual',
@@ -257,13 +320,18 @@ $assert(!empty($identityUserTargetPanel['visible']) && !empty($identityUserTarge
     && !empty($identityPositionTargetPanel['visible'])
     && empty($identityPositionItems['checador.identidad.trabajador.vincular']['applicable'])
     && !empty($identityPositionItems[App\Services\ChecadorV2PermissionService::REMOTE_ATTENDANCE_MANAGE]['applicable'])
+    && !empty($systemsPositionRead['applicable']) && !empty($systemsPositionEdit['applicable'])
+    && !empty($systemsJourneyRead['applicable'])
+    && empty($identityPositionItems[ChecadorV2PermissionService::POSITION_CATALOG_READ]['applicable'])
+    && empty($identityPositionItems[ChecadorV2PermissionService::POSITION_CATALOG_EDIT]['applicable'])
     && ($systemSelfGrant['code'] ?? '') === 'principal_out_of_scope'
     && ($systemRoleGrant['code'] ?? '') === 'capability_not_applicable'
     && ($systemRemoteRoleGrant['code'] ?? '') === 'principal_out_of_scope'
     && !(bool) $db->table('op_rh_v2_permission_grants')->where('permission_key', 'checador.identidad.trabajador.vincular')->exists(),
-    'position 25 is eligible only for the remote role grant; identity remains user-only and self-position writes stay blocked');
+    'Systems position catalog and journey keys are individual-only; remote role eligibility and self-position denial remain intact');
 if (empty($identityUserTargetPanel['visible']) || empty($identityUserTargetItem['applicable'])
     || empty($identityPositionTargetPanel['visible']) || !empty($identityPositionItems['checador.identidad.trabajador.vincular']['applicable'])
+    || empty($systemsPositionRead['applicable']) || empty($systemsPositionEdit['applicable']) || empty($systemsJourneyRead['applicable'])
     || ($systemSelfGrant['code'] ?? '') !== 'principal_out_of_scope'
     || ($systemRoleGrant['code'] ?? '') !== 'capability_not_applicable'
     || ($systemRemoteRoleGrant['code'] ?? '') !== 'principal_out_of_scope') {

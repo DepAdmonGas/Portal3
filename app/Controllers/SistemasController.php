@@ -36,6 +36,8 @@ class SistemasController extends BaseController
         Breadcrumb::add($title, '');
 
         $permisos = ModuloService::permisosSesion($this->modulo);
+        $canAccessChecadorConfiguration = $usuario instanceof Usuario
+            && !empty(\App\Services\ChecadorAccessService::authorizeSystemsAdministrativeRead()['allowed']);
 
         $data = [
             'title' => $title,
@@ -44,6 +46,7 @@ class SistemasController extends BaseController
             'filtro_usuario' => $this->filtro_usuario,
             'pendientesAutorizacionCheques' => SolicitudChequeService::getPendientesAutorizacionDeUsuario(2),
             'aguinaldo' => $this->datosInicialesAguinaldo(),
+            'canAccessChecadorConfiguration' => $canAccessChecadorConfiguration,
             'links' => [],
             'scripts' => [
                 '/js/vendor.min.js',

@@ -19,6 +19,7 @@ final class ChecadorPermissionGrantAdminService
     public const SOURCE = 'PORTAL3_CHECADOR_CAPABILITY_ADMIN_V1';
     public const CONTEXT_OPERATIONAL = 'OPERATIONAL';
     public const CONTEXT_SYSTEMS = 'SYSTEMS';
+    public const CONTEXT_SYSTEMS_REMOTE = 'SYSTEMS_REMOTE';
     public const SYSTEMS_PERMISSION_KEY = 'configuracion-checador-capacidades';
 
     /** @var array<string,array{label:string,description:string,positions:list<int>,individual_positions?:list<int>}> */
@@ -38,6 +39,17 @@ final class ChecadorPermissionGrantAdminService
         ChecadorV2PermissionService::ATTENDANCE_POLICY_READ => [
             'label' => 'Consultar reglas de asistencia',
             'description' => 'Consultar la política laboral vigente de una localidad autorizada; no concede facultad para crear versiones.',
+            'positions' => [6, 13],
+            'individual_positions' => [25],
+        ],
+        ChecadorV2PermissionService::ATTENDANCE_POLICY_EDIT => [
+            'label' => 'Editar reglas de asistencia',
+            'description' => 'Registrar una nueva vigencia de retardo e incidencias conforme a las responsabilidades autorizadas.',
+            'positions' => [6, 13],
+        ],
+        ChecadorV2PermissionService::JOURNEY_READ => [
+            'label' => 'Consultar jornadas laborales',
+            'description' => 'Consultar jornadas persistidas dentro del alcance Checador autorizado; no habilita rutas de Journey desactivadas.',
             'positions' => [6, 13],
             'individual_positions' => [25],
         ],
@@ -75,6 +87,18 @@ final class ChecadorPermissionGrantAdminService
             'label' => 'Editar perfil técnico del lector',
             'description' => 'Actualizar el perfil de conexión del lector en una estación autorizada; los secretos permanecen de escritura única y no se exponen.',
             'positions' => [6, 13],
+            'individual_positions' => [25],
+        ],
+        ChecadorV2PermissionService::POSITION_CATALOG_READ => [
+            'label' => 'Consultar catálogo de puestos',
+            'description' => 'Consultar el catálogo institucional de puestos cuando se dispone de alcance completo y permiso específico.',
+            'positions' => [13],
+            'individual_positions' => [25],
+        ],
+        ChecadorV2PermissionService::POSITION_CATALOG_EDIT => [
+            'label' => 'Administrar catálogo de puestos',
+            'description' => 'Administrar el catálogo institucional de puestos con alcance completo y permiso específico.',
+            'positions' => [13],
             'individual_positions' => [25],
         ],
         ChecadorV2PermissionService::PORTAL_WORKER_IDENTITY_MANAGE => [
@@ -139,7 +163,7 @@ final class ChecadorPermissionGrantAdminService
                 return $denied;
             }
 
-            if ($context === self::CONTEXT_SYSTEMS) {
+            if (in_array($context, [self::CONTEXT_SYSTEMS, self::CONTEXT_SYSTEMS_REMOTE], true)) {
                 if (!Modulo::query()->where('clave', self::SYSTEMS_PERMISSION_KEY)->where('activo', 1)->exists()) {
                     $denied['reason'] = 'systems_capability_admin_unconfigured';
                     return $denied;
@@ -148,6 +172,17 @@ final class ChecadorPermissionGrantAdminService
                 if ((int) ($permissions['leer'] ?? 0) !== 1) {
                     $denied['reason'] = 'systems_capability_admin_denied';
                     return $denied;
+                }
+                if ($context === self::CONTEXT_SYSTEMS) {
+                    $systemsScope = ChecadorAccessService::authorizeSystemsAdministrativeRead();
+                    if (empty($systemsScope['allowed'])) {
+                        $denied['reason'] = (string) ($systemsScope['reason'] ?? 'systems_scope_denied');
+                        return $denied;
+                    }
+                    if (!ChecadorAccessService::hasCompleteConfiguredWorkplaceScope($systemsScope)) {
+                        $denied['reason'] = 'global_scope_required';
+                        return $denied;
+                    }
                 }
                 $scope = ChecadorAccessService::configuredWorkplaceScope();
                 if (empty($scope['allowed'])) {

@@ -54,6 +54,14 @@ Breadcrumb::add($title, '');
 
 $usuario = Auth::user();
 $permisos = $this->permisosConfiguracion;
+$systemsPath = $usuario instanceof Usuario
+    && (int) ($usuario->id_puesto ?? 0) === \App\Services\ChecadorAccessService::SYSTEMS_PUESTO_ID;
+$checadorAccess = $usuario === null
+    ? ['allowed' => false]
+    : ($systemsPath
+        ? \App\Services\ChecadorAccessService::authorizeSystemsAdministrativeRead()
+        : \App\Services\ChecadorAccessService::authorize());
+$canAccessChecadorConfiguration = !empty($checadorAccess['allowed']);
 $checadorCapabilityAdminAccess = $usuario !== null
     ? (new \App\Services\ChecadorPermissionGrantAdminService())->actorAccess(
         (int) $usuario->id,
@@ -64,6 +72,7 @@ $checadorCapabilityAdminAccess = $usuario !== null
 $data = [
 'title' => $title,
 'permisos' => $permisos,
+'canAccessChecadorConfiguration' => $canAccessChecadorConfiguration,
     'checadorCapabilityAdminAccess' => $checadorCapabilityAdminAccess,
 'modulo' => $this->modulo,
 'links' =>[],

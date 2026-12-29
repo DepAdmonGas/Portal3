@@ -32,6 +32,10 @@ $templateWriterSource = $read('app/Services/ChecadorShiftTemplateSqlWriteService
 $configReadSource = $read('app/Services/ChecadorConfigurationReadService.php');
 $configWriteSource = $read('app/Services/ChecadorConfigurationWriteService.php');
 $controllerSource = $read('app/Controllers/ChecadorController.php');
+$systemsControllerSource = $read('app/Controllers/SistemasController.php');
+$systemsHomeViewSource = $read('app/Views/sistemas/index.php');
+$generalConfigControllerSource = $read('app/Controllers/ConfiguracionController.php');
+$generalConfigViewSource = $read('app/Views/configuracion/configuracion-index.php');
 $configViewSource = $read('app/Views/departamento-operativo/2-recursos-humanos/checador/configuration.php');
 
 $permissionReflection = new ReflectionClass(ChecadorV2PermissionService::class);
@@ -44,6 +48,8 @@ $systemTechnicalKeys = [
     ChecadorV2PermissionService::ATTENDANCE_POLICY_READ,
     ChecadorV2PermissionService::READER_PROFILE_READ,
     ChecadorV2PermissionService::READER_PROFILE_EDIT,
+    ChecadorV2PermissionService::POSITION_CATALOG_READ,
+    ChecadorV2PermissionService::POSITION_CATALOG_EDIT,
     ChecadorV2PermissionService::DEVICE_READ,
     ChecadorV2PermissionService::DEVICE_LINK,
     ChecadorV2PermissionService::DEVICE_BIOMETRIC_ADMIN,
@@ -63,6 +69,8 @@ $userOnlySystemCapabilities = [
     ChecadorV2PermissionService::DEVICE_READ,
     ChecadorV2PermissionService::DEVICE_LINK,
     ChecadorV2PermissionService::DEVICE_BIOMETRIC_ADMIN,
+    ChecadorV2PermissionService::POSITION_CATALOG_READ,
+    ChecadorV2PermissionService::POSITION_CATALOG_EDIT,
 ];
 $catalogAllowsOnlyIndividualSystems = true;
 foreach ($userOnlySystemCapabilities as $key) {
@@ -74,6 +82,12 @@ foreach ($userOnlySystemCapabilities as $key) {
 }
 $assert($catalogAllowsOnlyIndividualSystems,
     'technical grants for Systems are individually assignable and cannot become role-wide grants');
+$journeyDefinition = $grantCatalog[ChecadorV2PermissionService::JOURNEY_READ] ?? null;
+$assert(is_array($journeyDefinition)
+    && in_array(25, $journeyDefinition['individual_positions'] ?? [], true)
+    && !in_array(25, $journeyDefinition['positions'] ?? [], true)
+    && !in_array(ChecadorV2PermissionService::JOURNEY_READ, $systemTechnicalKeys, true),
+    'journey consultation is cataloged for individual future grants while Systems navigation and Journey remain disabled');
 
 $technicalMethodStart = strpos($accessSource, 'public static function authorizeSystemsTechnicalCapability');
 $technicalMethodEnd = strpos($accessSource, 'public static function authorizeAdministrativeConsultation', $technicalMethodStart ?: 0);
@@ -109,6 +123,14 @@ $assert(str_contains($accessSource, 'authorizeSystemsTechnicalCapability(')
     && str_contains($accessSource, 'ChecadorV2PermissionService::TEMPLATE_ADMIN')
     && str_contains($templateWriterSource, 'authorizeTemplateAdministration($workplaceId)'),
     'station template writes use the existing template capability and keep the Encargado M04 gate intact');
+$positionCatalogStart = strpos($accessSource, 'public static function authorizePositionCatalog');
+$positionCatalogEnd = strpos($accessSource, 'private static function authorizeM11StationCapability', $positionCatalogStart ?: 0);
+$positionCatalogMethod = is_int($positionCatalogStart) && is_int($positionCatalogEnd)
+    ? substr($accessSource, $positionCatalogStart, $positionCatalogEnd - $positionCatalogStart)
+    : '';
+$assert(str_contains($positionCatalogMethod, 'authorizeSystemsTechnicalCapability($requestedLocalityId, $permission)')
+    && str_contains($positionCatalogMethod, 'hasCompleteConfiguredWorkplaceScope($fullScope)'),
+    'Systems position catalog actions require per-user read/edit grants and complete selector scope for the institution-wide catalog');
 
 $assert(str_contains($deviceSource, 'authorizeAdministrativeDevices($workplaceId)')
     && str_contains($deviceSource, 'authorizeSystemsTechnicalCapability($workplaceId, self::TOKEN_PERMISSION)')
@@ -130,6 +152,12 @@ $assert(str_contains($controllerSource, 'private function buildSystemsModuleNavi
     && str_contains($controllerSource, 'authorizeAdministrativeDevices($workplaceId)')
     && str_contains($controllerSource, 'authorizeTemplateAdministration($workplaceId)'),
     'Systems navigation contains only sections whose effective capabilities currently authorize them');
+$assert(str_contains($systemsControllerSource, 'authorizeSystemsAdministrativeRead()')
+    && str_contains($systemsHomeViewSource, "if (!empty(\$canAccessChecadorConfiguration))")
+    && str_contains($systemsHomeViewSource, '/departamento-operativo/recursos-humanos/checador/configuracion')
+    && str_contains($generalConfigControllerSource, 'authorizeSystemsAdministrativeRead()')
+    && str_contains($generalConfigViewSource, 'Configuración del Checador'),
+    'Sistemas and Configuration expose the existing Checador page only through the canonical Systems read gate');
 
 $assert(str_contains($controllerSource, "'systems_workspace_not_available'")
     && str_contains($controllerSource, "!in_array(\$workspace, ['daily-attendance', 'schedule-week'], true)"),

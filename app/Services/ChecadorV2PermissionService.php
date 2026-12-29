@@ -69,6 +69,8 @@ final class ChecadorV2PermissionService
         self::SYSTEMS_ADMIN_READ,
         self::READER_PROFILE_READ,
         self::READER_PROFILE_EDIT,
+        self::POSITION_CATALOG_READ,
+        self::POSITION_CATALOG_EDIT,
         self::DEVICE_READ,
         self::DEVICE_LINK,
         self::DEVICE_BIOMETRIC_ADMIN,

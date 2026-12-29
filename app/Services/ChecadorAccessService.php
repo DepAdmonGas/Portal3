@@ -41,6 +41,8 @@ final class ChecadorAccessService
         ChecadorV2PermissionService::ATTENDANCE_POLICY_READ,
         ChecadorV2PermissionService::READER_PROFILE_READ,
         ChecadorV2PermissionService::READER_PROFILE_EDIT,
+        ChecadorV2PermissionService::POSITION_CATALOG_READ,
+        ChecadorV2PermissionService::POSITION_CATALOG_EDIT,
         ChecadorV2PermissionService::DEVICE_READ,
         ChecadorV2PermissionService::DEVICE_LINK,
         ChecadorV2PermissionService::DEVICE_BIOMETRIC_ADMIN,
@@ -296,10 +298,13 @@ final class ChecadorAccessService
         if (in_array($permission, [
             ChecadorV2PermissionService::SCHEDULE_EDIT,
             ChecadorV2PermissionService::READER_PROFILE_EDIT,
+            ChecadorV2PermissionService::POSITION_CATALOG_EDIT,
         ], true)) {
-            $readPermission = $permission === ChecadorV2PermissionService::SCHEDULE_EDIT
-                ? ChecadorV2PermissionService::SCHEDULE_READ
-                : ChecadorV2PermissionService::READER_PROFILE_READ;
+            $readPermission = match ($permission) {
+                ChecadorV2PermissionService::SCHEDULE_EDIT => ChecadorV2PermissionService::SCHEDULE_READ,
+                ChecadorV2PermissionService::POSITION_CATALOG_EDIT => ChecadorV2PermissionService::POSITION_CATALOG_READ,
+                default => ChecadorV2PermissionService::READER_PROFILE_READ,
+            };
             if (empty(self::authorizeSystemsTechnicalCapability($requestedLocalityId, $readPermission)['allowed'])) {
                 return self::scopeDenied('systems_technical_read_permission_required');
             }
@@ -420,7 +425,7 @@ final class ChecadorAccessService
 
         $systemsAccess = (new ChecadorPermissionGrantAdminService())->actorAccess(
             (int) $user->id,
-            ChecadorPermissionGrantAdminService::CONTEXT_SYSTEMS
+            ChecadorPermissionGrantAdminService::CONTEXT_SYSTEMS_REMOTE
         );
         if (empty($systemsAccess['can_read']) || empty($systemsAccess['can_write'])) {
             return self::scopeDenied('systems_capability_admin_denied');
@@ -1177,14 +1182,12 @@ final class ChecadorAccessService
         );
     }
 
-    /** The shared institutional position catalog is Dirección-only. */
+    /** The shared institutional position catalog requires a specific global-scope grant. */
     public static function authorizePositionCatalog(?int $requestedLocalityId, string $action = 'leer'): array
     {
         if (!in_array($action, ['leer', 'editar'], true)) {
             return ['allowed' => false, 'reason' => 'position_catalog_action_invalid', 'workplaces' => []];
         }
-        $scope = self::authorize($requestedLocalityId);
-        if (!($scope['allowed'] ?? false)) return $scope;
         try {
             $authenticated = Auth::user();
             if (!$authenticated || !Auth::check()) return ['allowed' => false, 'reason' => 'unauthenticated', 'workplaces' => []];
@@ -1194,6 +1197,26 @@ final class ChecadorAccessService
             $permission = $action === 'editar'
                 ? ChecadorV2PermissionService::POSITION_CATALOG_EDIT
                 : ChecadorV2PermissionService::POSITION_CATALOG_READ;
+            if ($positionId === self::SYSTEMS_PUESTO_ID) {
+                $scope = self::authorizeSystemsAdministrativeRead($requestedLocalityId);
+                if (empty($scope['allowed'])) return $scope;
+                $fullScope = self::authorizeSystemsAdministrativeRead();
+                if (empty($fullScope['allowed']) || !self::hasCompleteConfiguredWorkplaceScope($fullScope)) {
+                    return ['allowed' => false, 'reason' => 'global_scope_required', 'workplaces' => []];
+                }
+                $capability = self::authorizeSystemsTechnicalCapability($requestedLocalityId, $permission);
+                if (empty($capability['allowed'])) return $capability;
+                return [
+                    'allowed' => true,
+                    'reason' => 'authorized_systems_global_position_catalog',
+                    'position_id' => $positionId,
+                    'workplaces' => $scope['workplaces'] ?? [],
+                    'station_workplaces' => $scope['station_workplaces'] ?? [],
+                    'descargar' => false,
+                ];
+            }
+            $scope = self::authorize($requestedLocalityId);
+            if (empty($scope['allowed'])) return $scope;
             if ($positionId !== self::DIRECCION_OPERACIONES_PUESTO_ID
                 || !ChecadorV2PermissionService::allows((int) $user->id, $positionId, $permission)) {
                 return ['allowed' => false, 'reason' => 'position_catalog_permission_denied', 'workplaces' => []];

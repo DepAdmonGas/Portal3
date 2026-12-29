@@ -15,6 +15,16 @@ $checadorCapabilityAdminAccess = is_array($checadorCapabilityAdminAccess ?? null
             \App\Services\ChecadorPermissionGrantAdminService::CONTEXT_SYSTEMS
         )
         : ['can_read' => false, 'can_write' => false]);
+if (!isset($canAccessChecadorConfiguration)) {
+    $canAccessChecadorConfiguration = false;
+    if (($user ?? null) !== null) {
+        $systemsPath = (int) ($user->id_puesto ?? 0) === \App\Services\ChecadorAccessService::SYSTEMS_PUESTO_ID;
+        $checadorAccess = $systemsPath
+            ? \App\Services\ChecadorAccessService::authorizeSystemsAdministrativeRead()
+            : \App\Services\ChecadorAccessService::authorize();
+        $canAccessChecadorConfiguration = !empty($checadorAccess['allowed']);
+    }
+}
 ?>
 <!DOCTYPE html>
 <html lang="es" dir="ltr" data-bs-theme="light" data-color-theme="Blue_Theme" data-layout="vertical">
@@ -145,14 +155,24 @@ $checadorCapabilityAdminAccess = is_array($checadorCapabilityAdminAccess ?? null
                         </li>
                     <?php endforeach; ?>
 
-                    <?php if (!empty($checadorCapabilityAdminAccess['can_read'])): ?>
+                    <?php if (!empty($canAccessChecadorConfiguration) || !empty($checadorCapabilityAdminAccess['can_read'])): ?>
                         <li class="nav-small-cap"><i class="ti ti-dots nav-small-cap-icon fs-4"></i><span class="hide-menu">Checador</span></li>
-                        <li class="sidebar-item">
-                            <a class="sidebar-link" href="/configuracion/checador/permisos-capacidades" aria-expanded="false">
-                                <span><i class="ti ti-shield-lock" aria-hidden="true"></i></span>
-                                <span class="hide-menu">Permisos y capacidades</span>
-                            </a>
-                        </li>
+                        <?php if (!empty($canAccessChecadorConfiguration)): ?>
+                            <li class="sidebar-item">
+                                <a class="sidebar-link" href="/departamento-operativo/recursos-humanos/checador/configuracion" aria-expanded="false">
+                                    <span><i class="ti ti-settings" aria-hidden="true"></i></span>
+                                    <span class="hide-menu">Configuración del Checador</span>
+                                </a>
+                            </li>
+                        <?php endif; ?>
+                        <?php if (!empty($checadorCapabilityAdminAccess['can_read'])): ?>
+                            <li class="sidebar-item">
+                                <a class="sidebar-link" href="/configuracion/checador/permisos-capacidades" aria-expanded="false">
+                                    <span><i class="ti ti-shield-lock" aria-hidden="true"></i></span>
+                                    <span class="hide-menu">Permisos y capacidades</span>
+                                </a>
+                            </li>
+                        <?php endif; ?>
                     <?php endif; ?>
                 </ul>
             </nav>

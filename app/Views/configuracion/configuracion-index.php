@@ -16,15 +16,27 @@ $grupos = [
         ['/configuracion/administracion/selectores', 'ti-adjustments', 'Selectores por módulo', 'Elige las estaciones y departamentos que ofrece cada módulo.'],
     ],
 ];
+$checadorOpciones = [];
+if (!empty($canAccessChecadorConfiguration)) {
+    $checadorOpciones[] = [
+        '/departamento-operativo/recursos-humanos/checador/configuracion',
+        'ti-settings',
+        'Configuración del Checador',
+        'Consulta y administra opciones técnicas únicamente con capacidades y alcance vigentes.',
+    ];
+}
 if (!empty($checadorCapabilityAdminAccess['can_read'])) {
-    $grupos['Checador'] = [[
+    $checadorOpciones[] = [
         '/configuracion/checador/permisos-capacidades',
         'ti-shield-lock',
         'Permisos y capacidades',
         !empty($checadorCapabilityAdminAccess['can_write'])
             ? 'Administra capacidades del Checador por puesto y usuario, con vigencias e historial.'
             : 'Consulta capacidades del Checador por puesto y usuario y su historial.',
-    ]];
+    ];
+}
+if ($checadorOpciones !== []) {
+    $grupos['Checador'] = $checadorOpciones;
 }
 ?>
 <div id="container" class="mt-4 mb-4">

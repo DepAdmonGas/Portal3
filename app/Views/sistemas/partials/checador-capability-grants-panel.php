@@ -221,6 +221,30 @@ foreach ($capItems as $capCheck) {
                                         <i class="ti ti-file-check me-1 text-primary" aria-hidden="true"></i>Incidencias administrativas
                                     </th>
                                 </tr>
+                            <?php elseif ($capKey === 'checador.configuracion.leer'): ?>
+                                <tr class="bg-body-tertiary">
+                                    <th colspan="5" scope="colgroup" class="py-2 px-3 small text-uppercase fw-bold text-body-secondary">
+                                        <i class="ti ti-settings me-1 text-primary" aria-hidden="true"></i>Configuración del Checador
+                                    </th>
+                                </tr>
+                            <?php elseif ($capKey === 'checador.jornadas.leer'): ?>
+                                <tr class="bg-body-tertiary">
+                                    <th colspan="5" scope="colgroup" class="py-2 px-3 small text-uppercase fw-bold text-body-secondary">
+                                        <i class="ti ti-calendar-time me-1 text-primary" aria-hidden="true"></i>Jornadas, horarios y turnos
+                                    </th>
+                                </tr>
+                            <?php elseif ($capKey === 'checador.configuracion.lectores.leer'): ?>
+                                <tr class="bg-body-tertiary">
+                                    <th colspan="5" scope="colgroup" class="py-2 px-3 small text-uppercase fw-bold text-body-secondary">
+                                        <i class="ti ti-fingerprint me-1 text-primary" aria-hidden="true"></i>Lectores biométricos
+                                    </th>
+                                </tr>
+                            <?php elseif ($capKey === 'checador.configuracion.puestos.leer'): ?>
+                                <tr class="bg-body-tertiary">
+                                    <th colspan="5" scope="colgroup" class="py-2 px-3 small text-uppercase fw-bold text-body-secondary">
+                                        <i class="ti ti-id-badge-2 me-1 text-primary" aria-hidden="true"></i>Catálogo de puestos
+                                    </th>
+                                </tr>
                             <?php elseif ($capKey === 'checador.identidad.trabajador.vincular'): ?>
                                 <tr class="bg-body-tertiary">
                                     <th colspan="5" scope="colgroup" class="py-2 px-3 small text-uppercase fw-bold text-body-secondary">
