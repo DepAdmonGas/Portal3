@@ -126,7 +126,7 @@ $positionTwentyFivePolicy = ChecadorAccessService::systemsDepartmentPolicy(9090)
 $nonSystemsPolicy = ChecadorAccessService::systemsDepartmentPolicy(9091);
 $inactiveSystemsPolicy = ChecadorAccessService::systemsDepartmentPolicy(9092);
 $systemsScopeWithoutGrant = ChecadorAccessService::authorizeRemoteAttendance();
-$systemsScheduleWithoutGrant = ChecadorAccessService::authorizeScheduling(6, 'editar');
+$systemsScheduleWithoutGrant = ChecadorAccessService::authorizeRemoteScheduling(6, 'editar');
 $defaultAdminService = new ChecadorRemoteAttendanceService();
 $defaultContextWithoutGrant = $defaultAdminService->remoteSourcePolicyContext(9090, 6);
 $defaultGlobalDirectoryWithoutGrant = $defaultAdminService->directory(9090, 0, 1, 0, 10, '');
@@ -165,10 +165,12 @@ Capsule::table('op_rh_v2_permission_grants')->insert([
     ],
 ]);
 $systemsScope = ChecadorAccessService::authorizeRemoteAttendance();
-$systemsSchedule = ChecadorAccessService::authorizeScheduling(6, 'editar');
+$systemsSchedule = ChecadorAccessService::authorizeRemoteScheduling(6, 'editar');
+$technicalSchedule = ChecadorAccessService::authorizeScheduling(6, 'editar');
 $defaultContextWithGrant = $defaultAdminService->remoteSourcePolicyContext(9090, 6);
 $assert(!empty($systemsScope['allowed']) && count($systemsScope['workplaces'] ?? []) === 2
     && !empty($systemsSchedule['allowed']) && array_column($systemsSchedule['workplaces'] ?? [], 'id') === [6]
+    && empty($technicalSchedule['allowed'])
     && is_array($defaultContextWithGrant) && ($defaultContextWithGrant['today_local'] ?? '') !== '',
     'an explicit position grant plus editable Systems ACL authorizes the complete remote scope; individual schedule grant stays locality-bound and the production resolver returns effective permission');
 $positionRemoteGrant = Capsule::table('op_rh_v2_permission_grants')
@@ -194,7 +196,7 @@ $assert(empty($futureSystemsScope['allowed']) && empty($individuallyDeniedSystem
 $_SESSION['usuario']['id'] = 9093;
 Auth::forget();
 $positionTwoScope = ChecadorAccessService::authorizeRemoteAttendance();
-$positionTwoSchedule = ChecadorAccessService::authorizeScheduling(1, 'leer');
+$positionTwoSchedule = ChecadorAccessService::authorizeRemoteScheduling(1, 'leer');
 $_SESSION['usuario']['id'] = 9090;
 Auth::forget();
 $assert(empty($positionTwoScope['allowed']) && empty($positionTwoSchedule['allowed']),

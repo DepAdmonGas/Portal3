@@ -5,6 +5,8 @@ declare(strict_types=1);
 require_once __DIR__ . '/../vendor/autoload.php';
 
 use App\Models\Usuario;
+use App\Core\Auth;
+use App\Controllers\ChecadorController;
 use App\Services\ChecadorDailyReadService;
 use GuzzleHttp\Client;
 use GuzzleHttp\Handler\MockHandler;
@@ -156,8 +158,53 @@ $navigationMethod = $navigationMethodStart === false ? '' : substr($controller, 
 $historyMethodStart = strpos($controller, 'private function renderScheduleHistory(');
 $historyMethod = $historyMethodStart === false ? '' : substr($controller, $historyMethodStart, (strpos($controller, 'private static function scheduleHistoryErrorMessage', $historyMethodStart) ?: strlen($controller)) - $historyMethodStart);
 $assert(str_contains($routes, "'/recursos-humanos/checador/horarios-turnos', Route::auth(['ChecadorController', 'scheduleHistory'])")
-    && str_contains($historyRouteMethod, '$this->renderDashboardWorkspace(null, true, Request::method() === \'POST\' ? $query : null)')
+    && str_contains($historyRouteMethod, '$this->renderDashboardWorkspace(null, true, $navigationStateRestored ? $query : null)')
     && str_contains($historyMethod, "ChecadorAccessService::authorizeScheduling(\$workplaceId, 'leer')"), 'V8C15 clean history route is authenticated and server-authorizes schedule reads');
+$assert(str_contains($historyRouteMethod, '$navigationStateRestored ? $query : null')
+    && !str_contains($historyRouteMethod, "Request::method() === 'POST' ? \$query : null")
+    && str_contains($controller, 'if ($filters === null || count($query) !== 1)')
+    && str_contains($controller, "(\$state['route'] ?? '') !== \$route"),
+    'V8C15A history filters reach the reader only after session-state restoration bound to one route');
+
+$previousSession = $_SESSION ?? [];
+$_SESSION = [];
+$authUserProperty = new ReflectionProperty(Auth::class, 'user');
+$previousAuthUser = $authUserProperty->getValue();
+$navigationActor = new Usuario();
+$navigationActor->id = 91;
+$authUserProperty->setValue(null, $navigationActor);
+$navigationController = new ChecadorController();
+$storeNavigationMethod = new ReflectionMethod(ChecadorController::class, 'storeChecadorNavigationState');
+$loadNavigationMethod = new ReflectionMethod(ChecadorController::class, 'loadChecadorNavigationState');
+$historyFilterMethod = new ReflectionMethod(ChecadorController::class, 'scheduleHistoryQueryParameters');
+$historyRoute = '/departamento-operativo/recursos-humanos/checador/horarios-turnos';
+$navToken = $storeNavigationMethod->invoke($navigationController, $historyRoute, [
+    'worker_id' => '77', 'date' => '2026-10-19',
+]);
+$restoredNavigation = $loadNavigationMethod->invoke($navigationController, $historyRoute, $navToken);
+$wrongRouteNavigation = $loadNavigationMethod->invoke($navigationController, '/another-route', $navToken);
+$otherActor = new Usuario();
+$otherActor->id = 92;
+$authUserProperty->setValue(null, $otherActor);
+$wrongActorNavigation = $loadNavigationMethod->invoke($navigationController, $historyRoute, $navToken);
+$authUserProperty->setValue(null, $navigationActor);
+$savedStates = $_SESSION['checador_navigation_states'] ?? [];
+if (isset($savedStates[$navToken])) {
+    $savedStates[$navToken]['created_at'] = time() - 86401;
+    $_SESSION['checador_navigation_states'] = $savedStates;
+}
+$expiredNavigation = $loadNavigationMethod->invoke($navigationController, $historyRoute, $navToken);
+$safeHistoryFilters = $historyFilterMethod->invoke(null, [
+    'worker_id' => '77', 'date' => '2026-10-19', 'page' => '2',
+    'workplace_id' => '8', 'search' => 'private-value', 'nav_state' => $navToken,
+]);
+$assert($restoredNavigation === ['worker_id' => '77', 'date' => '2026-10-19']
+    && $wrongRouteNavigation === null && $wrongActorNavigation === null && $expiredNavigation === null,
+    'V8C15B PRG state restores only for its authenticated actor and route before expiry');
+$assert($safeHistoryFilters === ['worker_id' => '77', 'page' => '2', 'date' => '2026-10-19'],
+    'V8C15C history navigation drops locality and arbitrary query values before server-side authorization');
+$authUserProperty->setValue(null, $previousAuthUser);
+$_SESSION = $previousSession;
 $assert(!str_contains($routes, 'horarios-turnos/trabajadores')
     && !str_contains($controller, 'scheduleHistoryWorkers')
     && str_contains($controller, "authorizeScheduling(\$workplaceId, 'leer')"), 'V8C15A the original worker-row navigation is restored without a parallel Select2 search route');

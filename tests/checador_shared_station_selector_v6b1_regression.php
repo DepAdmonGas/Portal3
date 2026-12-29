@@ -55,11 +55,11 @@ $assert($moduleNavigation !== ''
     && str_contains($moduleNavigation, "'href' => \$base . '/asistencia'")
     && !str_contains($moduleNavigation, "\$queryString(\$base . '/asistencia', \$context)"),
     'M01 directory card uses the clean attendance route while other Checador cards retain their existing context links');
-$assert(str_contains($moduleStations, 'ChecadorAccessService::authorize()')
+$assert(str_contains($moduleStations, "ChecadorAccessService::authorizeAdministrativeConsultation(null, 'module-context')")
     && str_contains($moduleStations, 'getAvailableStations(string $moduleKey)')
     && str_contains($access, 'MultiestacionService::getConfig($user)')
     && !str_contains($access, 'getAvailableStations(self::MODULE_KEY'),
-    'V6B1 selector options use Checador authorization without recursive scope expansion or public bypass');
+    'V6B1 selector options use the closed Checador consultation resolver without recursive scope expansion or public bypass');
 $assert(str_contains($moduleStations, 'count($stations) + count($depts) > 1')
     && str_contains($moduleStations, 'array_key_first($stationById)')
     && str_contains($moduleStations, 'array_key_first($departmentById)'),
@@ -67,12 +67,12 @@ $assert(str_contains($moduleStations, 'count($stations) + count($depts) > 1')
 $assert(str_contains($access, 'where(\'numlista\', $numlista)')
     && str_contains($access, 'RhLocalidad::query()->where(\'numlista\', $numlista)->count() !== 1'),
     'V6B1 station/locality mapping remains one-to-one through numlista');
-$assert(str_contains($moduleContext, 'ChecadorAccessService::authorize($selectedId)')
+$assert(str_contains($moduleContext, "ChecadorAccessService::authorizeAdministrativeConsultation(\$selectedId, 'module-context')")
     && str_contains($moduleContext, '$departmentIds')
     && str_contains($moduleContext, 'ModuleStationService::setContext($moduleKey, $hasStation ? $idEstacion : null, $hasDepartment ? $idDepto : null)'),
     'V6B1/V6B4 context POST revalidates the selected canonical locality and its group server-side');
-$assert(str_contains($index, 'ChecadorAccessService::authorize(null)')
-    && str_contains($index, 'ChecadorAccessService::authorize($requestedWorkplace)')
+$assert(str_contains($index, "'reason' => 'invalid_station_selection'")
+    && str_contains($index, "ChecadorAccessService::authorizeAdministrativeConsultation(\$workplaceId, 'daily-attendance')")
     && str_contains($report, 'ChecadorAccessService::authorize($selectedWorkplaceForView)')
     && str_contains($report, '$requestedWorkplace = $selectedWorkplaceForView;'),
     'V6B1 both screens revalidate selection against the current authorized scope');
@@ -138,7 +138,7 @@ $assert(str_contains($index, "'/assets/js/core/module-station-selector.js'")
     && str_contains($report, 'checador.module-station.init.js'),
     'V6B1 both screens load the existing selector asset plus Checador-only URL synchronization');
 $assert(str_contains($index, 'ChecadorDailyReadService::demoModeEnabled()')
-    && strpos($index, 'ChecadorAccessService::authorize(null)') < strpos($index, 'ChecadorDailyReadService::demoModeEnabled()')
+    && strpos($index, "ChecadorAccessService::authorizeAdministrativeConsultation(\$workplaceId, 'daily-attendance')") < strpos($index, 'ChecadorDailyReadService::demoModeEnabled()')
     && str_contains($navigation, 'stationChanged'),
     'V6B1 synthetic fixtures remain behind real authorization and station changes trigger a fresh request');
 

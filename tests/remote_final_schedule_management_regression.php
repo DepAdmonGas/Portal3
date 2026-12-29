@@ -57,7 +57,8 @@ $assert(str_contains($serviceSource, 'saveHabitualRoleBatch(')
     && str_contains($serviceSource, 'authorizationContext($actorId, $workplaceId)')
     && str_contains($serviceSource, 'return (int) $actor->id === $actorId && $requestedWorkplace === $workplaceId'),
     'schedule changes pass through the existing atomic M03 writer after actor permission and per-date canonical locality checks, before remote authorization is required');
-$assert(str_contains($serviceSource, 'ChecadorWeeklyScheduleSqlWriteService($writeGuard)')
+$assert(preg_match('/new ChecadorWeeklyScheduleSqlWriteService\(\s*\$writeGuard,\s*auditAuthorization:/', $serviceSource) === 1
+    && str_contains($serviceSource, "authorizeRemoteScheduling(\$locality, 'editar')")
     && str_contains($writerSource, 'journey_already_materialized')
     && str_contains($writerSource, 'stale_assignment')
     && str_contains($writerSource, '$connection->transaction(')
@@ -102,7 +103,8 @@ $assert(str_contains($scriptSource, "effective_start_date: effectiveStart")
     && str_contains($viewSource, 'id="remote-schedule-meal-enabled"'),
     'browser auto-loads station-local effective dates, renders the schedule and posts the direct profile without a separate refresh step');
 $assert(str_contains($serviceSource, "'write_allowed' => !empty(\$scheduleEditDecision['allowed'])")
-    && str_contains($serviceSource, "authorizeScheduling(\$workplaceId, 'leer')")
+    && str_contains($serviceSource, "authorizeRemoteScheduling(\$workplaceId, 'leer')")
+    && str_contains($serviceSource, "authorizeRemoteScheduling(\$workplaceId, 'editar')")
     && str_contains($serviceSource, 'schedule_sql_read_failed')
     && str_contains($serviceSource, 'schedule_query_exception')
     && str_contains($serviceSource, "'can_read_schedule' => !empty(\$scheduleReadDecision['allowed'])")

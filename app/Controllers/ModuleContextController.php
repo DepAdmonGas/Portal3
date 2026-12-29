@@ -57,7 +57,7 @@ if ($moduleKey === ChecadorAccessService::MODULE_KEY) {
         return;
     }
 
-    $access = ChecadorAccessService::authorize($selectedId);
+    $access = ChecadorAccessService::authorizeAdministrativeConsultation($selectedId, 'module-context');
     if (!($access['allowed'] ?? false)) {
         http_response_code(403);
         echo json_encode(['ok' => false, 'message' => 'La estación o departamento seleccionado no está autorizado para Checador.']);

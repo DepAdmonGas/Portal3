@@ -719,8 +719,8 @@ $db->table('op_rh_v2_permission_grants')->where('permission_key', ChecadorV2Perm
     ->where('principal_type', 'POSITION')->where('principal_id', 25)->update(['valid_from_utc' => '2020-01-01 00:00:00']);
 $assert(!($futureRemoteDenied['allowed'] ?? false),
     'position-25 remote-attendance capability denies a grant before its UTC start');
-$remoteScheduleWithoutUserGrant = ChecadorAccessService::authorizeScheduling(1, 'leer');
-$remoteGlobalScheduleDenied = ChecadorAccessService::authorizeScheduling(null, 'leer');
+$remoteScheduleWithoutUserGrant = ChecadorAccessService::authorizeRemoteScheduling(1, 'leer');
+$remoteGlobalScheduleDenied = ChecadorAccessService::authorizeRemoteScheduling(null, 'leer');
 $assert(!($remoteScheduleWithoutUserGrant['allowed'] ?? false)
     && ($remoteScheduleWithoutUserGrant['reason'] ?? '') === 'scheduling_permission_denied'
     && !($remoteGlobalScheduleDenied['allowed'] ?? false),
@@ -731,14 +731,18 @@ $db->table('op_rh_v2_permission_grants')->insert([
     ['permission_key' => ChecadorV2PermissionService::SCHEDULE_EDIT, 'principal_type' => 'USER', 'principal_id' => 2500,
         'granted' => 1, 'active' => 1, 'valid_from_utc' => null, 'valid_until_utc' => null],
 ]);
-$remoteScheduleReadGranted = ChecadorAccessService::authorizeScheduling(1, 'leer');
-$remoteScheduleEditGranted = ChecadorAccessService::authorizeScheduling(1, 'editar');
-$remoteScheduleOutsideScope = ChecadorAccessService::authorizeScheduling(14, 'leer');
+$remoteScheduleReadGranted = ChecadorAccessService::authorizeRemoteScheduling(1, 'leer');
+$remoteScheduleEditGranted = ChecadorAccessService::authorizeRemoteScheduling(1, 'editar');
+$remoteScheduleOutsideScope = ChecadorAccessService::authorizeRemoteScheduling(14, 'leer');
 $assert(($remoteScheduleReadGranted['allowed'] ?? false)
     && ($remoteScheduleEditGranted['allowed'] ?? false)
     && array_column($remoteScheduleReadGranted['workplaces'] ?? [], 'id') === [1]
     && !($remoteScheduleOutsideScope['allowed'] ?? false),
     'explicit user schedule grants allow read and edit only inside the remote administrator locality scope');
+$assert(($remoteScheduleReadGranted['policy_source'] ?? '') === 'SYSTEMS_EXPLICIT_GRANT_AND_ACL'
+    && ChecadorAccessService::authorizeScheduling(1, 'leer')['reason'] === 'systems_read_capability_denied'
+    && !ChecadorAccessService::authorizeScheduling(1, 'editar')['allowed'],
+    'remote authorization and individual schedule grants do not grant access to the administrative schedule workspace');
 $assert($db->table('modulos_puestos_do')->where('id_puesto', 25)->doesntExist()
     && $db->table('modulos_usuarios_do')->where('id_usuario', 2500)->doesntExist()
     && $remoteInterlomas['station_workplaces'] !== []
@@ -746,17 +750,17 @@ $assert($db->table('modulos_puestos_do')->where('id_puesto', 25)->doesntExist()
     'REMOTE-04-FIX02 access is independent of general RH ACL and returns the correct station/department grouping');
 $db->table('op_rh_v2_permission_grants')->where('permission_key', ChecadorV2PermissionService::SCHEDULE_READ)
     ->where('principal_type', 'USER')->where('principal_id', 2500)->update(['valid_from_utc' => '2099-01-01 00:00:00']);
-$futureScheduleDenied = ChecadorAccessService::authorizeScheduling(1, 'leer');
+$futureScheduleDenied = ChecadorAccessService::authorizeRemoteScheduling(1, 'leer');
 $db->table('op_rh_v2_permission_grants')->where('permission_key', ChecadorV2PermissionService::SCHEDULE_READ)
     ->where('principal_type', 'USER')->where('principal_id', 2500)->update(['valid_from_utc' => null, 'valid_until_utc' => '2000-01-01 00:00:00']);
-$expiredScheduleDenied = ChecadorAccessService::authorizeScheduling(1, 'leer');
+$expiredScheduleDenied = ChecadorAccessService::authorizeRemoteScheduling(1, 'leer');
 $assert(!($futureScheduleDenied['allowed'] ?? false) && !($expiredScheduleDenied['allowed'] ?? false),
     'position-25 schedule grants respect future and expired UTC validity windows');
 $db->table('op_rh_v2_permission_grants')->where('permission_key', ChecadorV2PermissionService::SCHEDULE_READ)
     ->where('principal_type', 'USER')->where('principal_id', 2500)->update([
         'valid_from_utc' => null, 'valid_until_utc' => null, 'granted' => 0,
     ]);
-$individualScheduleDenied = ChecadorAccessService::authorizeScheduling(1, 'leer');
+$individualScheduleDenied = ChecadorAccessService::authorizeRemoteScheduling(1, 'leer');
 $db->table('op_rh_v2_permission_grants')->where('permission_key', ChecadorV2PermissionService::SCHEDULE_READ)
     ->where('principal_type', 'USER')->where('principal_id', 2500)->update(['granted' => 1]);
 $assert(!($individualScheduleDenied['allowed'] ?? false)

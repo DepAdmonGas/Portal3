@@ -309,10 +309,16 @@ final class ChecadorDeviceLinkSqlService
         $access = ChecadorAccessService::authorizeAdministrativeDevices($workplaceId);
         if (!($access['allowed'] ?? false)) return false;
         $position = (int) ($access['position_id'] ?? 0);
-        if (!$manage) return in_array($position, [6, 13], true);
-        return $position === 6
-            && ChecadorV2PermissionService::allows((int)$actor->id, $position, self::TOKEN_PERMISSION)
-            && ChecadorV2PermissionService::allows((int)$actor->id, $position, self::GRANT_PERMISSION);
+        if (!$manage) return in_array($position, [6, 13, ChecadorAccessService::SYSTEMS_PUESTO_ID], true);
+        if (!in_array($position, [6, ChecadorAccessService::SYSTEMS_PUESTO_ID], true)) return false;
+        if ($position === ChecadorAccessService::SYSTEMS_PUESTO_ID) {
+            // Systems needs both narrowly scoped technical grants in addition
+            // to DEVICE_READ; neither grant creates an employee fingerprint.
+            return (ChecadorAccessService::authorizeSystemsTechnicalCapability($workplaceId, self::TOKEN_PERMISSION)['allowed'] ?? false)
+                && (ChecadorAccessService::authorizeSystemsTechnicalCapability($workplaceId, self::GRANT_PERMISSION)['allowed'] ?? false);
+        }
+        return ChecadorV2PermissionService::allows((int) $actor->id, $position, self::TOKEN_PERMISSION)
+            && ChecadorV2PermissionService::allows((int) $actor->id, $position, self::GRANT_PERMISSION);
     }
 
     private static function plusMinutes(string $utc, int $minutes): string

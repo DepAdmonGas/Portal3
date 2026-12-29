@@ -302,6 +302,7 @@ $saveMethodEnd = strpos($controllerSource, 'private function ', ($saveMethodStar
 $saveM04 = $saveMethodStart === false ? '' : substr($controllerSource, $saveMethodStart, $saveMethodEnd === false ? null : $saveMethodEnd - $saveMethodStart);
 $readServiceSource = file_get_contents(__DIR__ . '/../app/Services/ChecadorShiftTemplateSqlReadService.php') ?: '';
 $writeServiceSource = file_get_contents(__DIR__ . '/../app/Services/ChecadorShiftTemplateSqlWriteService.php') ?: '';
+$accessServiceSource = file_get_contents(__DIR__ . '/../app/Services/ChecadorAccessService.php') ?: '';
 $jsSource = file_get_contents(__DIR__ . '/../public/assets/js/departamento-operativo/2-recursos-humanos/checador.schedule-history.templates.init.js') ?: '';
 $viewSource = file_get_contents(__DIR__ . '/../app/Views/departamento-operativo/2-recursos-humanos/checador/schedule-history.php') ?: '';
 $renderMethodStart = strpos($controllerSource, 'private function renderScheduleHistory(');
@@ -326,10 +327,16 @@ $assert(str_contains($controllerM04, 'ChecadorShiftTemplateSqlWriteService')
     && str_contains($jsSource, 'window.location.reload();')
     && !str_contains($jsSource, 'confirmado en Autolavado'),
     'M04 validates the selected locality end-to-end and reloads its persisted catalog after a confirmed write');
+$templateAuthorizationStart = strpos($accessServiceSource, 'public static function authorizeTemplateAdministration(');
+$templateAuthorizationEnd = strpos($accessServiceSource, 'public static function authorizeAttendancePolicy(', $templateAuthorizationStart ?: 0);
+$templateAuthorizationMethod = is_int($templateAuthorizationStart) && is_int($templateAuthorizationEnd)
+    ? substr($accessServiceSource, $templateAuthorizationStart, $templateAuthorizationEnd - $templateAuthorizationStart)
+    : '';
 $assert(str_contains($writeServiceSource, 'Auth::user()')
-    && str_contains($writeServiceSource, 'authorizeStationTemplateAdministration($workplaceId)')
+    && str_contains($writeServiceSource, 'authorizeTemplateAdministration($workplaceId)')
+    && str_contains($templateAuthorizationMethod, 'authorizeStationTemplateAdministration($requestedLocalityId)')
     && str_contains($writeServiceSource, 'if (!($this->authorizeWrite)($actor, $workplaceId))'),
-    'M04 writer rechecks authenticated identity and effective station permission server-side');
+    'M04 writer rechecks identity and specific System grant while preserving the existing Encargado station gate');
 $assert(str_contains($renderM04, '$canManageStationTemplates = $workplaceId !== null && (bool) ($templateAdminAccess[\'allowed\'] ?? false)')
     && str_contains($renderM04, '$templateWritesEnabled = $canManageStationTemplates && !$demoMode')
     && substr_count($renderM04, "'templateWritesEnabled'") === 1

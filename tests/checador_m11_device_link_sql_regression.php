@@ -215,9 +215,11 @@ try {
         && !str_contains($configurationReadSource, 'readAdministrativeDevices($user, $workplaceId)')
         && str_contains($serviceSource, "Capsule::connection('default')")
         && str_contains($serviceSource, 'ChecadorAccessService::authorizeAdministrativeDevices($workplaceId)')
-        && str_contains($serviceSource, 'ChecadorV2PermissionService::allows((int)$actor->id, $position, self::TOKEN_PERMISSION)')
-        && str_contains($serviceSource, 'ChecadorV2PermissionService::allows((int)$actor->id, $position, self::GRANT_PERMISSION)'),
-        'Portal3 uses default SQL, server ACL, Encargado-only writes, and no API link endpoint');
+        && str_contains($serviceSource, 'ChecadorV2PermissionService::allows((int) $actor->id, $position, self::TOKEN_PERMISSION)')
+        && str_contains($serviceSource, 'ChecadorV2PermissionService::allows((int) $actor->id, $position, self::GRANT_PERMISSION)')
+        && str_contains($serviceSource, 'authorizeSystemsTechnicalCapability($workplaceId, self::TOKEN_PERMISSION)')
+        && str_contains($serviceSource, 'authorizeSystemsTechnicalCapability($workplaceId, self::GRANT_PERMISSION)'),
+        'Portal3 uses default SQL and station-scoped server ACL with specific Encargado or Systems capabilities, without an API link endpoint');
 } catch (Throwable $exception) {
     $fail++;
     fwrite(STDERR, 'Test exception: ' . $exception::class . ' ' . $exception->getMessage() . "\n");

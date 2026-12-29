@@ -78,7 +78,7 @@ $idDepto = $ctx['id_depto'] ?? null;
 // Its authoritative scope is narrower than the shared multi-station config,
 // so never infer a Checador context from id_gas or a global station context.
 if ($moduleKey === ChecadorAccessService::MODULE_KEY) {
-    $access = ChecadorAccessService::authorize();
+    $access = ChecadorAccessService::authorizeAdministrativeConsultation(null, 'module-context');
     if (!($access['allowed'] ?? false)) {
         return ['id_estacion' => null, 'id_depto' => null, 'nombre' => ''];
     }
@@ -184,7 +184,7 @@ $idEstacion = !empty($converted) ? $converted[0] : null;
 public static function getAvailableStations(string $moduleKey): array
 {
 if ($moduleKey === ChecadorAccessService::MODULE_KEY) {
-    $access = ChecadorAccessService::authorize();
+    $access = ChecadorAccessService::authorizeAdministrativeConsultation(null, 'module-context');
     return !empty($access['allowed']) ? ($access['station_workplaces'] ?? []) : [];
 }
 
@@ -261,7 +261,7 @@ $config = MultiestacionService::getConfig($user);
     public static function getAvailableDepartments(string $moduleKey): array
     {
         if ($moduleKey === ChecadorAccessService::MODULE_KEY) {
-            $access = ChecadorAccessService::authorize();
+    $access = ChecadorAccessService::authorizeAdministrativeConsultation(null, 'module-context');
             return !empty($access['allowed']) ? ($access['department_workplaces'] ?? []) : [];
         }
 
@@ -455,7 +455,7 @@ return $html;
 /** Persist the canonical Checador workplace using the selector's correct group. */
 public static function setChecadorWorkplaceContext(int $localityId): bool
 {
-    $access = ChecadorAccessService::authorize($localityId);
+    $access = ChecadorAccessService::authorizeAdministrativeConsultation($localityId, 'module-context');
     if (empty($access['allowed'])) return false;
 
     $stationIds = array_map('intval', array_column($access['station_workplaces'] ?? [], 'id'));

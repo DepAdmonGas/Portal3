@@ -110,9 +110,13 @@ try {
         && str_contains($javascript, "position_id: this.mode === 'edit' ? this.id : null")
         && str_contains($javascript, 'this.table.row.add(confirmed)')
         && str_contains($javascript, '.row(rowIndex).data(confirmed)')
-        && str_contains($javascript, 'body.diagnostic_id')
         && str_contains($readService, "where('status', 1)->orderBy('puesto')->get(['id', 'puesto'])"),
         'modal selection, Axios payload, DataTables update, and reload projection preserve create/edit behavior');
+    $assert(str_contains($method, "['diagnostic_id' => \$saved['diagnostic_id'] ?? null]")
+        && str_contains($javascript, 'this.error = message;')
+        && !str_contains($javascript, 'body.diagnostic_id')
+        && !str_contains($javascript, 'Referencia:'),
+        'the server preserves the diagnostic identifier and the form presents only the approved user-facing error');
     $assert(!str_contains($method, '$exception->getMessage()')
         && str_contains($serviceSource, 'exception_class') && str_contains($serviceSource, 'sql_state')
         && str_contains($serviceSource, 'driver_code') && str_contains($serviceSource, 'diagnostic_id'),

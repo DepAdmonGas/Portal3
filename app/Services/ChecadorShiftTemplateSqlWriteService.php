@@ -27,7 +27,7 @@ final class ChecadorShiftTemplateSqlWriteService
             $authenticated = Auth::user();
             return $authenticated !== null
                 && (int) ($authenticated->id ?? 0) === (int) ($actor->id ?? 0)
-                && (ChecadorAccessService::authorizeStationTemplateAdministration($workplaceId)['allowed'] ?? false);
+                && (ChecadorAccessService::authorizeTemplateAdministration($workplaceId)['allowed'] ?? false);
         };
         $this->readback = $readback ?? static fn(Usuario $actor, string $key, int $version, int $workplaceId, int $id): array =>
             (new ChecadorShiftTemplateSqlReadService(null, self::CONNECTION_NAME))

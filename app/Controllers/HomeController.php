@@ -93,6 +93,10 @@ class HomeController extends BaseController
             $modulos,
             ChecadorAccessService::authorizeRemoteAttendance()
         );
+        $modulos = self::withSystemsChecadorCard(
+            $modulos,
+            ChecadorAccessService::authorizeSystemsAdministrativeRead()
+        );
         $attendanceCard = (new ChecadorEmployeeRemoteAttendanceService())->homeCard((int) (Auth::id() ?? 0));
         if (!empty($attendanceCard['eligible'])) {
             $modulos['checador.mi_asistencia'] = [
@@ -176,6 +180,35 @@ class HomeController extends BaseController
             'descargar' => 0,
         ];
 
+        return $modules;
+    }
+
+    /** Add the dedicated Home entry only while the Systems read grant and scope are effective. */
+    private static function withSystemsChecadorCard(array $modules, array $authorization): array
+    {
+        $key = \App\Services\ChecadorV2PermissionService::SYSTEMS_ADMIN_READ;
+        $route = '/departamento-operativo/recursos-humanos/checador';
+        unset($modules[$key]);
+        foreach ($modules as $moduleKey => $module) {
+            if (is_array($module) && rtrim((string) ($module['ruta'] ?? ''), '/') === $route) {
+                unset($modules[$moduleKey]);
+            }
+        }
+        if (empty($authorization['allowed']) || empty($authorization['read_only'])
+            || empty($authorization['workplaces'])) {
+            return $modules;
+        }
+
+        $modules[$key] = [
+            'nombre' => 'Checador',
+            'ruta' => $route,
+            'icono' => 'ti-clock-check',
+            'leer' => 1,
+            'crear' => 0,
+            'editar' => 0,
+            'eliminar' => 0,
+            'descargar' => 0,
+        ];
         return $modules;
     }
 }

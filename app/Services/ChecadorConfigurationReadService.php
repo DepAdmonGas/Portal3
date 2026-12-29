@@ -18,14 +18,16 @@ final class ChecadorConfigurationReadService
     /** @return array<string,mixed> */
     public function read(Usuario $user, int $workplaceId, bool $demoMode, ?int $workerId = null, string $date = '', int $auditPage = 1): array
     {
-        $scope = ChecadorAccessService::authorize($workplaceId);
+        $scope = (int) ($user->id_puesto ?? 0) === ChecadorAccessService::SYSTEMS_PUESTO_ID
+            ? ChecadorAccessService::authorizeSystemsAdministrativeRead($workplaceId)
+            : ChecadorAccessService::authorize($workplaceId);
         if (!($scope['allowed'] ?? false)) return self::emptyResult('workplace_out_of_scope');
 
         $policyRead = ChecadorAccessService::authorizeAttendancePolicy($workplaceId, 'leer');
         $policyEdit = ChecadorAccessService::authorizeAttendancePolicy($workplaceId, 'editar');
         $scheduleRead = ChecadorAccessService::authorizeScheduling($workplaceId, 'leer');
         $scheduleEdit = ChecadorAccessService::authorizeScheduling($workplaceId, 'editar');
-        $templateEdit = ChecadorAccessService::authorizeStationTemplateAdministration($workplaceId);
+        $templateEdit = ChecadorAccessService::authorizeTemplateAdministration($workplaceId);
         $readerRead = ChecadorAccessService::authorizeReaderProfiles($workplaceId, 'leer');
         $readerEdit = ChecadorAccessService::authorizeReaderProfiles($workplaceId, 'editar');
         $positionRead = ChecadorAccessService::authorizePositionCatalog($workplaceId, 'leer');
@@ -85,7 +87,12 @@ final class ChecadorConfigurationReadService
             return $result;
         }
 
-        $result['api_templates'] = self::readTemplates($user, $workplaceId, false, (bool) ($scheduleRead['allowed'] ?? false));
+        $result['api_templates'] = self::readTemplates(
+            $user,
+            $workplaceId,
+            false,
+            (bool) ($scheduleRead['allowed'] ?? false) || (bool) ($templateEdit['allowed'] ?? false)
+        );
         if (!$isStation) {
             $result['policy'] = ['status' => 'not_applicable', 'data' => null];
         } elseif ($policyRead['allowed'] ?? false) {
@@ -144,16 +151,24 @@ final class ChecadorConfigurationReadService
             $auditPage,
             (bool) ($positionRead['allowed'] ?? false),
             (bool) ($readerRead['allowed'] ?? false),
-            (bool) ($policyRead['allowed'] ?? false)
+            (bool) ($policyRead['allowed'] ?? false),
+            (bool) ($deviceRead['allowed'] ?? false)
         );
 
         return $result;
     }
 
     /** Read only the event classes covered by independent, effective M11 read grants. */
-    private static function readM11AuditHistory(int $workplaceId, int $page, bool $canReadPositions, bool $canReadReaderProfiles, bool $canReadPolicy = false): array
+    private static function readM11AuditHistory(
+        int $workplaceId,
+        int $page,
+        bool $canReadPositions,
+        bool $canReadReaderProfiles,
+        bool $canReadPolicy = false,
+        bool $canReadDevices = false
+    ): array
     {
-        if (!$canReadPositions && !$canReadReaderProfiles && !$canReadPolicy) {
+        if (!$canReadPositions && !$canReadReaderProfiles && !$canReadPolicy && !$canReadDevices) {
             return ['status' => 'permission_denied', 'items' => [], 'pagination' => self::emptyAuditPagination()];
         }
 
@@ -184,6 +199,16 @@ final class ChecadorConfigurationReadService
                     ->where('workplace_id', $workplaceId)
                     ->where('permission_key', ChecadorV2PermissionService::ATTENDANCE_POLICY_EDIT)
                     ->where('action', 'CREATE_VERSION');
+            };
+        }
+        if ($canReadDevices && $workplaceId > 0) {
+            $filters[] = static function ($query) use ($workplaceId): void {
+                $query->where('workplace_id', $workplaceId)
+                    ->whereIn('entity_type', ['DEVICE_LINK_TOKEN', 'DEVICE_LINK'])
+                    ->whereIn('permission_key', [
+                        ChecadorV2PermissionService::DEVICE_LINK,
+                        ChecadorV2PermissionService::DEVICE_BIOMETRIC_ADMIN,
+                    ]);
             };
         }
         if ($filters === []) {
@@ -238,6 +263,7 @@ final class ChecadorConfigurationReadService
                     'module' => match ($entity) {
                         'POSITION' => 'Puestos',
                         'attendance_policy' => 'Configuración de asistencia',
+                        'DEVICE_LINK', 'DEVICE_LINK_TOKEN' => 'Lectores y dispositivos',
                         default => 'Perfil del lector',
                     },
                     'action' => match ($action) {
@@ -246,6 +272,10 @@ final class ChecadorConfigurationReadService
                         'UPDATE_USERNAME' => 'Cambio de usuario',
                         'ROTATE_OR_UPDATE' => 'Actualización de perfil',
                         'CREATE_VERSION' => 'Nueva vigencia',
+                        'ISSUE_OR_RENEW' => 'Vinculación o renovación',
+                        'REVOKE_TOKEN' => 'Revocación de token',
+                        'REVOKE_BIOMETRIC' => 'Revocación de autorización biométrica',
+                        'REVOKE_DEVICE' => 'Revocación de dispositivo',
                         default => 'Operación registrada',
                     },
                 ];
