@@ -1,0 +1,10 @@
+[Unit]
+Description=Portal3 Producción - recordatorios de clientes los primeros 3 días
+
+[Timer]
+OnCalendar=*-*-01..03 08:30:00 America/Mexico_City
+OnCalendar=*-*-01..03 14:30:00 America/Mexico_City
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target
