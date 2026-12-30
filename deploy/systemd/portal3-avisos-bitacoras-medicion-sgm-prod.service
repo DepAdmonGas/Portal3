@@ -1,0 +1,19 @@
+[Unit]
+Description=Portal3 Producción - avisos SGM de bitácoras de medición pendientes
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=admongas
+WorkingDirectory=/var/www/vhosts/admongas.com.mx/portal3.admongas.com.mx/Portal3
+StateDirectory=portal3-avisos-bitacoras-medicion-sgm-prod
+StateDirectoryMode=0700
+TimeoutStartSec=15min
+Environment=APP_ENV=prod
+Environment=TELEGRAM_BOT_PROFILE=DEV
+Environment=PORTAL3_SGM_BITACORAS_PROGRAMADO=1
+ExecStart=/opt/plesk/php/8.3/bin/php scripts/automatizacion_avisos_bitacoras_medicion_sgm_prod.php
+
+[Install]
+WantedBy=multi-user.target
