@@ -15,7 +15,7 @@ class CalendarioAvisosTelegramService
             || ($estado['version'] ?? null) !== 1 || !is_array($estado['ejecuciones'] ?? null)) {
             throw new \InvalidArgumentException('Plan o estado de avisos inválido.');
         }
-        $clave = $plan['fecha'] . '|' . $turno;
+        $claveBase = $plan['fecha'] . '|' . $turno;
         $fechaLocal = (new \DateTimeImmutable($plan['fecha']))->format('d/m/Y');
         $resumen = ['destinatarios' => 0, 'enviados' => 0, 'fallidos_o_inciertos' => 0,
             'sin_telegram_verificado' => 0, 'ya_reservados' => 0];
@@ -30,23 +30,24 @@ class CalendarioAvisosTelegramService
                 $resumen['sin_telegram_verificado']++;
                 continue;
             }
-            if (isset($estado['ejecuciones'][$clave][(string) $id])) {
+            $modulo = mb_strtolower((string) ($destinatario['modulo'] ?? 'sasisopa'));
+            if (!in_array($modulo, ['sasisopa', 'sgm'], true)) {
+                throw new \RuntimeException('El plan contiene un módulo inválido.');
+            }
+            $clave = $claveBase . '|' . $modulo;
+            $yaRegistrado = isset($estado['ejecuciones'][$clave][(string) $id])
+                || ($modulo === 'sasisopa' && isset($estado['ejecuciones'][$claveBase][(string) $id]));
+            if ($yaRegistrado) {
                 $resumen['ya_reservados']++;
                 continue;
             }
             $estado['ejecuciones'][$clave][(string) $id] = 'reservado';
             $guardar($estado); // No se envía si falla la persistencia previa.
-            $estacion = htmlspecialchars((string) $destinatario['estacion'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-            $actividades = (int) $destinatario['actividades'];
-            $cursos = (int) $destinatario['cursos'];
-            $mensaje = "🔔 <b>Pendientes del calendario SASISOPA</b>\n\n"
-                . "📅 <b>Fecha:</b> {$fechaLocal}\n"
-                . "🕒 <b>Turno:</b> {$turno} h\n\n"
-                . "Te informamos que hay pendientes vencidos en el calendario de tu estación.\n\n"
-                . "⛽ <b>Estación:</b> {$estacion}\n"
-                . "📋 <b>Actividades vencidas:</b> {$actividades}\n"
-                . "📚 <b>Cursos vencidos:</b> {$cursos}\n\n"
-                . '📲 Consulta el calendario en Portal3 para darles seguimiento.';
+            $aviso = CalendarioAvisoMensajeService::construir($destinatario);
+            $mensaje = "🔔 <b>Recordatorio de calendario</b>\n"
+                . "📅 <b>Fecha del aviso:</b> {$fechaLocal}\n"
+                . "🕒 <b>Horario:</b> {$turno} h\n\n"
+                . $aviso['mensaje_html'];
             try {
                 $ok = (bool) $enviar($chatId, $mensaje);
             } catch (\Throwable $error) {

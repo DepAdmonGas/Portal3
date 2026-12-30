@@ -35,6 +35,15 @@ $r->addGroup('/novedades', function (RouteCollector $r) {
     $r->addRoute('GET', '/datos', Route::auth(['NovedadesController', 'datos']));
     $r->addRoute('GET', '/{id:\d+}', Route::auth(['NovedadesController', 'detalle']));
     $r->addRoute('POST', '/{id:\d+}/lectura', Route::auth(['NovedadesController', 'lectura']));
+    $r->addRoute('POST', '/lectura-todas', Route::auth(['NovedadesController', 'lecturasTodas']));
+});
+
+$r->addGroup('/notificaciones', function (RouteCollector $r) {
+    $r->addRoute('GET', '', Route::auth(['NotificacionesController', 'historial']));
+    $r->addRoute('GET', '/campana', Route::auth(['NotificacionesController', 'campana']));
+    $r->addRoute('GET', '/datos', Route::auth(['NotificacionesController', 'datos']));
+    $r->addRoute('POST', '/{id:\\d+}/lectura', Route::auth(['NotificacionesController', 'lectura']));
+    $r->addRoute('POST', '/lectura-todas', Route::auth(['NotificacionesController', 'lecturasTodas']));
 });
 
 // ---------------- SWITCHEO DE LA SESION DE LA ESTACION ----------------

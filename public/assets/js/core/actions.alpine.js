@@ -27,6 +27,11 @@ window.performLogout = async function() {
         const { type, message } = response.data;
 
         if (type === 'success') {
+            try {
+                window.sessionStorage.removeItem('portal3:alerta-pendientes:mostrada');
+            } catch {
+                // La limpieza del indicador no debe bloquear el cierre de sesión.
+            }
             Swal.fire({
                 icon: 'success',
                 title: 'Sesión cerrada',

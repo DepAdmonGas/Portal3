@@ -1,0 +1,14 @@
+[Unit]
+Description=Portal3 Demo - recordatorios de Resumen Clientes pendientes
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=admongas
+WorkingDirectory=/var/www/vhosts/admongas.com.mx/demo.admongas.com.mx/Portal3
+StateDirectory=portal3-avisos-clientes-mes-demo
+StateDirectoryMode=0700
+Environment=TELEGRAM_BOT_PROFILE=DEMO
+Environment=PORTAL3_CLIENTES_MES_PROGRAMADO=1
+ExecStart=/opt/plesk/php/8.3/bin/php scripts/diagnosticar_recordatorio_clientes_mes_demo.php

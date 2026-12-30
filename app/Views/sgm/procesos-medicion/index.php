@@ -128,7 +128,7 @@
             <div class="card-footer bg-transparent border-top border-light px-4 py-3 d-flex align-items-center justify-content-between text-primary fw-semibold mt-auto">
                 <span class="small">Ver detalle</span>
                 <div class="icon-transition">
-                   <i class="ti ti-arrow-narrow-right fs-5"></i>
+                    <i class="ti ti-arrow-narrow-right fs-5"></i>
                 </div>
             </div>
         </a>

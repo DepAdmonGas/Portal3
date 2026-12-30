@@ -28,9 +28,7 @@ final class NovedadesController
         Breadcrumb::add('Novedades de Portal3', '');
         View::render('novedades/historial', [
             'title' => 'Novedades de Portal3',
-            'links' => ['/libs/datatables.net-bs5/css/dataTables.bootstrap5.min.css'],
-            'scripts' => $this->scriptsTabla(),
-            'mostrarNovedades' => true,
+            'scripts' => ['/js/vendor.min.js'],
         ]);
     }
 
@@ -44,7 +42,7 @@ final class NovedadesController
         View::render('novedades/sistemas', [
             'title' => 'Novedades de Portal3',
             'links' => ['/libs/datatables.net-bs5/css/dataTables.bootstrap5.min.css'],
-            'scripts' => [...$this->scriptsTabla(), 'js/novedades/novedades.js', 'js/novedades/sistemas.js'],
+            'scripts' => [...$this->scriptsTabla(), 'js/novedades/sistemas.js'],
             'administrarNovedades' => true,
             'avisoNovedades' => ($aviso['id'] ?? null) === 0 ? Session::pull('novedad_admin_aviso')['mensaje'] : '',
         ]);
@@ -52,7 +50,7 @@ final class NovedadesController
 
     public function campana(): never
     {
-        $this->responder(fn (Usuario $usuario) => $this->novedades->listado($usuario, limite: 5));
+        $this->responder(fn (Usuario $usuario) => $this->novedades->listado($usuario, limite: 5, incluirPendientesCampana: true));
     }
 
     public function publicacion(string $id): void
@@ -80,7 +78,7 @@ final class NovedadesController
             'links' => ['/libs/select2/dist/css/select2.min.css', '/css/select2-modal.css'],
             'scripts' => [
                 '/js/vendor.min.js', '/libs/select2/dist/js/select2.min.js', '/libs/select2/dist/js/i18n/es.js',
-                'js/novedades/novedades.js', 'js/novedades/sistemas.js',
+                'js/novedades/sistemas.js',
             ],
             'administrarNovedades' => true,
             'configuracionNovedad' => [
@@ -143,6 +141,13 @@ final class NovedadesController
     public function lectura(string $id): never
     {
         $this->responder(fn (Usuario $usuario) => ['pendientes' => $this->novedades->registrarLectura($usuario, (int) $id)]);
+    }
+
+    public function lecturasTodas(): never
+    {
+        $this->responder(fn (Usuario $usuario) => [
+            'pendientes' => $this->novedades->registrarTodasLecturas($usuario),
+        ]);
     }
 
     public function borradores(): never

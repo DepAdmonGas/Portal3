@@ -91,7 +91,8 @@ final class NovedadesService
         bool $sinLeer = false,
         string $busqueda = '',
         string $orden = 'desc',
-        string $columna = 'fecha'
+        string $columna = 'fecha',
+        bool $incluirPendientesCampana = false
     ): array {
         $visibles = $this->visibles($usuario);
         $modulosListado = $modulo === null ? $visibles : array_values(array_intersect($visibles, [$modulo]));
@@ -114,10 +115,20 @@ final class NovedadesService
         $filas = $base->orderBy('n.id', $orden)
             ->forPage($pagina, $limite)->get(['n.id', 'n.publicado_en']);
         $ids = $filas->pluck('id')->all();
-        $secciones = $this->secciones($ids, $modulosListado)->get([
+        $totalPendientes = $pendientes->count();
+        $pendientesPagina = $this->pendientes($usuario, $modulosListado)->whereIn('n.id', $ids)->pluck('n.id')->all();
+        $idsCampana = $pendientesPagina;
+        if ($incluirPendientesCampana && count($idsCampana) < min($limite, $totalPendientes)) {
+            $filasCampana = $this->pendientes($usuario, $modulosListado)
+                ->orderByDesc('n.publicado_en')->orderByDesc('n.id')->limit($limite)
+                ->get(['n.id', 'n.publicado_en']);
+            $idsCampana = $filasCampana->pluck('id')->all();
+            $filas = $filas->concat($filasCampana)->unique('id');
+        }
+        $secciones = $this->secciones($filas->pluck('id')->all(), $modulosListado)->get([
             'novidad.novedad_id', 'novidad.modulo_id', 'novidad.titulo', 'novidad.version', 'novidad.resumen',
         ])->groupBy('novedad_id');
-        $pendientesPagina = $this->pendientes($usuario, $modulosListado)->whereIn('n.id', $ids)->pluck('n.id')->all();
+        $idsSinLeer = array_merge($pendientesPagina, $idsCampana);
         $avisos = [];
 
         foreach ($filas as $fila) {
@@ -125,22 +136,24 @@ final class NovedadesService
             if ($partes === null) {
                 continue;
             }
-            $avisos[] = [
+            $avisos[$fila->id] = [
                 'id' => (int) $fila->id,
                 'fecha' => $fila->publicado_en,
-                'pendiente' => in_array($fila->id, $pendientesPagina, true),
+                'pendiente' => in_array($fila->id, $idsSinLeer, true),
                 'secciones' => $partes->map(fn ($parte) => $this->presentarSeccion($parte, $catalogo))->all(),
             ];
         }
 
         return [
-            'avisos' => $avisos,
-            'pendientes' => $pendientes->count(),
+            'avisos' => array_values(array_intersect_key($avisos, array_flip($ids))),
+            'pendientes' => $totalPendientes,
             'mas' => $pagina * $limite < $total,
             'total' => $total,
             'total_sin_busqueda' => $totalSinBusqueda,
             'modulos' => array_intersect_key($catalogo, array_flip($visibles)),
-        ];
+        ] + ($incluirPendientesCampana ? [
+            'avisos_pendientes' => array_values(array_intersect_key($avisos, array_flip($idsCampana))),
+        ] : []);
     }
 
     public function detalle(Usuario $usuario, int $id): array
@@ -255,6 +268,18 @@ final class NovedadesService
 
         DB::table(self::LECTURAS)->insertOrIgnore(['novedad_id' => $id, 'usuario_id' => $usuario->id]);
         return $this->pendientes($usuario, $visibles)->count();
+    }
+
+    public function registrarTodasLecturas(Usuario $usuario): int
+    {
+        $pendientes = $this->pendientes($usuario, $this->visibles($usuario))->pluck('n.id')->all();
+        foreach (array_chunk($pendientes, 250) as $lote) {
+            DB::table(self::LECTURAS)->insertOrIgnore(array_map(
+                static fn ($id): array => ['novedad_id' => (int) $id, 'usuario_id' => (int) $usuario->id],
+                $lote
+            ));
+        }
+        return $this->pendientes($usuario, $this->visibles($usuario))->count();
     }
 
     public function publicacionesAdmin(

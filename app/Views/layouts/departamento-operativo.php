@@ -43,6 +43,7 @@ $displayTitle = match (trim((string) ($title ?? ''))) {
 
     <meta name="csrf-token" content="<?= \App\Core\CsrfToken::token() ?>">
     <script src="<?= asset('js/core/csrf-request-setup.js?v=20261112-1') ?>"></script>
+    <?php require __DIR__ . '/../novedades/_estilos_layout.php'; ?>
 </head>
 
 <body class="link-sidebar">
@@ -222,13 +223,14 @@ $idExcluido = in_array((int) ($user->id ?? 0), [635, 650], true);
                             </a>
                         </div>
 
-                        <a class="navbar-toggler nav-icon-hover-bg rounded-circle p-0 mx-0 border-0 pointer" data-bs-toggle="collapse" data-bs-target="#navbarNav" aria-controls="navbarNav" aria-expanded="false" aria-label="Toggle navigation">
+                        <a class="navbar-toggler nav-icon-hover-bg rounded-circle p-0 mx-0 border-0 pointer position-relative" data-portal3-notification-toggle data-bs-toggle="collapse" data-bs-target="#navbarNav" aria-controls="navbarNav" aria-expanded="false" aria-label="Toggle navigation">
                             <i class="ti ti-dots fs-7"></i>
                         </a>
                         <div class="collapse navbar-collapse justify-content-end" id="navbarNav">
                             <div class="d-flex align-items-center justify-content-between">
 
                                 <ul class="navbar-nav flex-row ms-auto align-items-center justify-content-center">
+                                    <?php require __DIR__ . '/../novedades/_barra_layout.php'; ?>
 
                                     <li class="nav-item nav-icon-hover-bg rounded-circle">
                                         <a class="nav-link moon dark-layout pointer" style="display: flex;">
@@ -376,6 +378,8 @@ $idExcluido = in_array((int) ($user->id ?? 0), [635, 650], true);
         </div>
 
     </div>
+
+    <?php require __DIR__ . '/../novedades/_componentes_layout.php'; ?>
 
     <div class="dark-transparent sidebartoggler"></div>
 

@@ -77,6 +77,11 @@ while (true) {
                     }
                 }
                 $plan = (new App\Services\CalendarioAvisosPendientesService())->planificar($ahora, $permitidos);
+                try {
+                    (new App\Services\Portal3NotificacionesService())->registrarCalendario($plan, $turno);
+                } catch (Throwable $error) {
+                    fwrite(STDERR, '[Portal3 Notificaciones] No se registró el aviso del calendario. ' . get_class($error) . PHP_EOL);
+                }
                 $telegram = new App\Services\TelegramService();
                 $resultado = (new App\Services\CalendarioAvisosTelegramService())->despachar(
                     $plan, $turno, $estado, $guardar,

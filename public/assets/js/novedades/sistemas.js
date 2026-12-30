@@ -55,7 +55,7 @@ function novedadesSistemas() {
                 fallar: error => {
                     this.error = error.response?.data?.message || 'No fue posible consultar las publicaciones.';
                 },
-                abrir: fila => this.$dispatch('abrir-novedad', { id: fila.id }),
+                abrir: fila => this.$dispatch('abrir-novedad-admin', { id: fila.id }),
                 eliminar: fila => this.eliminarPublicacion(fila),
             });
         },

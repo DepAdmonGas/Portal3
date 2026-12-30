@@ -1,0 +1,15 @@
+[Unit]
+Description=Portal3 Demo - avisos de mantenimiento preventivo SASISOPA
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=admongas
+WorkingDirectory=/var/www/vhosts/admongas.com.mx/demo.admongas.com.mx/Portal3
+StateDirectory=portal3-avisos-mantenimiento-preventivo-demo
+StateDirectoryMode=0700
+Environment=TELEGRAM_BOT_PROFILE=DEMO
+Environment=PORTAL3_MANT_PREV_PROGRAMADO=1
+Environment=PORTAL3_MANT_PREV_CHAT_PRUEBA=2050267862
+ExecStart=/opt/plesk/php/8.3/bin/php scripts/diagnosticar_mantenimiento_preventivo_sasisopa_demo.php

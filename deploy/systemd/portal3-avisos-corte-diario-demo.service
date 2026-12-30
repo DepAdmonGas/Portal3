@@ -1,0 +1,15 @@
+[Unit]
+Description=Portal3 Demo - recordatorio de Corte Diario del día anterior
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=admongas
+WorkingDirectory=/var/www/vhosts/admongas.com.mx/demo.admongas.com.mx/Portal3
+StateDirectory=portal3-avisos-corte-diario-demo
+StateDirectoryMode=0700
+Environment=TELEGRAM_BOT_PROFILE=DEMO
+Environment=PORTAL3_CORTE_DIARIO_PROGRAMADO=1
+Environment=PORTAL3_CORTE_DIARIO_CHAT_PRUEBA=2050267862
+ExecStart=/opt/plesk/php/8.3/bin/php scripts/diagnosticar_recordatorio_corte_diario_demo.php

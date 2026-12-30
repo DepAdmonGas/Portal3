@@ -129,29 +129,3 @@ function novedadesTabla(elemento, { url, administrativa = false, recibir, fallar
 
     return reiniciar => tabla.ajax.reload(null, reiniciar);
 }
-
-function novedadesHistorial() {
-    let recargar;
-    return {
-        error: '',
-        init() {
-            recargar = novedadesTabla(this.$refs.tabla, {
-                url: '/novedades/datos',
-                recibir: () => {
-                    this.error = '';
-                },
-                fallar: error => {
-                    this.error = error.response?.data?.message || 'No fue posible consultar el historial.';
-                },
-                abrir: fila => this.$dispatch('abrir-novedad', { id: fila.id }),
-            });
-            const aviso = new URLSearchParams(window.location.search).get('aviso');
-            if (aviso && /^[1-9]\d{0,19}$/.test(aviso)) {
-                this.$nextTick(() => this.$dispatch('abrir-novedad', { id: aviso }));
-            }
-        },
-        cargar(reiniciar = false) {
-            recargar?.(reiniciar);
-        },
-    };
-}

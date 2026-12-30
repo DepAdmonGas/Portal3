@@ -1,0 +1,10 @@
+[Unit]
+Description=Portal3 Demo - recordatorios SGM de lunes, miércoles y viernes
+
+[Timer]
+OnCalendar=Mon,Wed,Fri *-*-* 08:30:00 America/Mexico_City
+OnCalendar=Mon,Wed,Fri *-*-* 12:30:00 America/Mexico_City
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

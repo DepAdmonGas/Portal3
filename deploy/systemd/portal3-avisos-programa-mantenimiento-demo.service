@@ -1,0 +1,14 @@
+[Unit]
+Description=Portal3 Demo - recordatorio mensual del Programa Anual de Mantenimiento
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=admongas
+WorkingDirectory=/var/www/vhosts/admongas.com.mx/demo.admongas.com.mx/Portal3
+StateDirectory=portal3-avisos-programa-mantenimiento-demo
+StateDirectoryMode=0700
+Environment=TELEGRAM_BOT_PROFILE=DEMO
+Environment=PORTAL3_PROGRAMA_MANTENIMIENTO_PROGRAMADO=1
+ExecStart=/opt/plesk/php/8.3/bin/php scripts/diagnosticar_programa_anual_mantenimiento_demo.php
