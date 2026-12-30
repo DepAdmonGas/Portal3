@@ -1,0 +1,10 @@
+[Unit]
+Description=Portal3 Demo - bitácoras SGM lunes, miércoles y viernes
+
+[Timer]
+OnCalendar=Mon,Wed,Fri *-*-* 08:45:00 America/Mexico_City
+OnCalendar=Mon,Wed,Fri *-*-* 12:45:00 America/Mexico_City
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

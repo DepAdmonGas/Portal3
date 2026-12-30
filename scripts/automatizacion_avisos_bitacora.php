@@ -127,6 +127,21 @@ while (true) {
                 } elseif ($habilitarTelegram) {
                     fwrite(STDERR, "[Avisos Bitácora] Canal de Telegram no disponible; revisar configuración.\n");
                 }
+                $portal3 = ['destinatarios' => count($plan), 'insertadas' => null];
+                try {
+                    $portal3['insertadas'] = (new App\Services\Portal3NotificacionesService())
+                        ->registrarBitacora($plan, $dia, $turno);
+                } catch (Throwable $error) {
+                    $codigo = (string) $error->getCode();
+                    $portal3['error'] = $error::class;
+                    if ($error instanceof \PDOException && preg_match('/\A[0-9A-Z]{5}\z/', $codigo)) {
+                        $portal3['sqlstate'] = $codigo;
+                    }
+                }
+                echo '[Portal3 Notificaciones] ', json_encode(
+                    ['fuente' => 'bitacora', 'fecha' => $dia, 'turno' => $turno] + $portal3,
+                    JSON_THROW_ON_ERROR
+                ), PHP_EOL;
                 $resultado = (new App\Services\BitacoraAvisosEnvioService())->despachar(
                     $plan, $dia, $turno, $estado, $guardar, $enviarTelegram, $chatDemo, $separarEstacionesDemo
                 );

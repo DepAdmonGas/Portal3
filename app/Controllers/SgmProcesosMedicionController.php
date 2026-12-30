@@ -70,8 +70,7 @@ class SgmProcesosMedicionController extends BaseController
             ->where('fecha', '<=', date('Y-m-d'))
             ->where('estado', 0)
             ->whereHas('equipo', function ($query) {
-                $query->where('categoria', 'Equipo sometido a verificación')
-                    ->where('nombre', 'Sensor de nivel y temperatura');
+                $query->where('categoria', 'Equipo sometido a verificación');
             })
             ->count();
     }

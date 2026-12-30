@@ -6,6 +6,7 @@ use App\Core\View;
 use App\Core\Breadcrumb;
 use App\Services\ModuloService;
 use App\Services\ModuleStationService;
+use App\Services\CalendarioService;
 use App\Models\Sasisopa\CalendarioActividad;
 use App\Models\Sasisopa\CursoCalendario;
 
@@ -277,9 +278,17 @@ class CalendarioController extends BaseController
             ];
         }
 
+        $conteoPeriodo = CalendarioService::desgloseVencidos(
+            mb_strtolower($modulo),
+            (int) ($idEstacion ?? 0),
+            date('Y-m-d'),
+            $inicio,
+            $fin
+        );
+
         $totales = [
 
-            'pendientes' => ($cursos->where('estado', 0)->count() + $actividades->where('estado', 0)->count()),
+            'pendientes' => $conteoPeriodo['total'],
 
             'finalizados' => ($cursos->where('estado', 1)->count() + $actividades->where('estado', 1)->count()),
 

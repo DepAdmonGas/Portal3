@@ -1,0 +1,15 @@
+[Unit]
+Description=Portal3 Demo - recordatorios de cursos SASISOPA
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=admongas
+WorkingDirectory=/var/www/vhosts/admongas.com.mx/demo.admongas.com.mx/Portal3
+StateDirectory=portal3-avisos-cursos-sasisopa-demo
+StateDirectoryMode=0700
+Environment=TELEGRAM_BOT_PROFILE=DEMO
+Environment=PORTAL3_SASISOPA_PROGRAMADO=1
+UnsetEnvironment=PORTAL3_SASISOPA_CHAT_PRUEBA
+ExecStart=/opt/plesk/php/8.3/bin/php scripts/diagnosticar_recordatorios_cursos_sasisopa_demo.php

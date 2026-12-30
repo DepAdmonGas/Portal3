@@ -1,0 +1,9 @@
+[Unit]
+Description=Portal3 Demo - permisos SASISOPA vencidos y próximos a vencer
+
+[Timer]
+OnCalendar=Mon,Wed,Fri *-*-* 09,15:00:00 America/Mexico_City
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

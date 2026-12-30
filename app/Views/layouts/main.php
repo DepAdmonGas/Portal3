@@ -24,9 +24,7 @@ $profileAvatarUrl = trim((string) ($portalIdentity['avatar_url'] ?? $foto_perfil
     <link rel="stylesheet" href="<?= asset('css/portal-tables.css') ?>?v=<?= @filemtime(PUBLIC_PATH . '/assets/css/portal-tables.css') ?: 1 ?>" />
     <link rel="stylesheet" href="<?= asset('libs/sweetalert2/dist/sweetalert2.min.css') ?>">
 
-    <?php if (!empty($mostrarNovedades) || !empty($administrarNovedades)): ?>
-        <link rel="stylesheet" href="<?= asset('css/novedades.css') ?>">
-    <?php endif; ?>
+    <?php require __DIR__ . '/../novedades/_estilos_layout.php'; ?>
 
     <!-- Scripts por vista -->
     <?php if (!empty($links)): ?>
@@ -176,7 +174,7 @@ $profileAvatarUrl = trim((string) ($portalIdentity['avatar_url'] ?? $foto_perfil
                             </a>
                         </div>
 
-                        <a class="navbar-toggler nav-icon-hover-bg rounded-circle p-0 mx-0 border-0 pointer" data-bs-toggle="collapse" data-bs-target="#navbarNav" aria-controls="navbarNav" aria-expanded="false" aria-label="Toggle navigation">
+                        <a class="navbar-toggler nav-icon-hover-bg rounded-circle p-0 mx-0 border-0 pointer position-relative" data-portal3-notification-toggle data-bs-toggle="collapse" data-bs-target="#navbarNav" aria-controls="navbarNav" aria-expanded="false" aria-label="Toggle navigation">
                             <i class="ti ti-dots fs-7"></i>
                         </a>
 
@@ -184,6 +182,7 @@ $profileAvatarUrl = trim((string) ($portalIdentity['avatar_url'] ?? $foto_perfil
                             <div class="d-flex align-items-center justify-content-between">
 
                                 <ul class="navbar-nav flex-row ms-auto align-items-center justify-content-center">
+                                    <?php require __DIR__ . '/../novedades/_barra_layout.php'; ?>
 
                                     <?php if (!empty($tutorialDisponible)): ?>
                                         <li class="nav-item nav-icon-hover-bg rounded-circle">
@@ -199,10 +198,6 @@ $profileAvatarUrl = trim((string) ($portalIdentity['avatar_url'] ?? $foto_perfil
                                                 <i class="ti ti-help-circle" aria-hidden="true"></i>
                                             </button>
                                         </li>
-                                    <?php endif; ?>
-
-                                    <?php if (!empty($mostrarNovedades)): ?>
-                                        <?php require __DIR__ . '/../novedades/_campana.php'; ?>
                                     <?php endif; ?>
 
                                     <li class="nav-item nav-icon-hover-bg rounded-circle">
@@ -304,10 +299,7 @@ $profileAvatarUrl = trim((string) ($portalIdentity['avatar_url'] ?? $foto_perfil
 
     </div>
 
-    <?php if (!empty($mostrarNovedades)): ?>
-        <?php require __DIR__ . '/../novedades/_detalle.php'; ?>
-        <script src="<?= asset('js/novedades/novedades.js') ?>"></script>
-    <?php endif; ?>
+    <?php require __DIR__ . '/../novedades/_componentes_layout.php'; ?>
 
     <div class="dark-transparent sidebartoggler"></div>
     <!-- Import Js Files -->

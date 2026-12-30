@@ -1,0 +1,15 @@
+[Unit]
+Description=Portal3 Demo - avisos de requisitos legales SGM
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=admongas
+WorkingDirectory=/var/www/vhosts/admongas.com.mx/demo.admongas.com.mx/Portal3
+StateDirectory=portal3-avisos-requisitos-legales-sgm-demo
+StateDirectoryMode=0700
+Environment=TELEGRAM_BOT_PROFILE=DEMO
+Environment=PORTAL3_SGM_REQUISITOS_LEGALES_PROGRAMADO=1
+Environment=PORTAL3_SGM_CHAT_PRUEBA=2050267862
+ExecStart=/opt/plesk/php/8.3/bin/php scripts/diagnosticar_requisitos_legales_sgm_demo.php

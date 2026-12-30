@@ -1,18 +1,32 @@
-<div class="modal fade" data-portal3-novedades id="portal3NovedadDetalle"
-    x-data="novedadesDetalle(<?= !empty($detalleAdministrativo) ? 'true' : 'false' ?>)"
-    @abrir-novedad.window="abrir($event.detail.id)"
-    tabindex="-1" aria-labelledby="portal3NovedadTitulo" aria-hidden="true">
+<?php
+$esDetalleAdministrativo = !empty($detalleAdministrativo);
+$idDetalle = $esDetalleAdministrativo ? 'portal3NovedadDetalleAdmin' : 'portal3NovedadDetalle';
+?>
+<div class="modal fade" data-portal3-novedades id="<?= $idDetalle ?>"
+    x-data="novedadesDetalle(<?= $esDetalleAdministrativo ? 'true' : 'false' ?>)"
+    <?php if ($esDetalleAdministrativo): ?>
+        @abrir-novedad-admin.window="abrir($event.detail.id)"
+    <?php else: ?>
+        @abrir-novedad.window="abrir($event.detail.id)"
+        @abrir-notificacion.window="abrirNotificacion($event.detail.notificacion)"
+    <?php endif; ?>
+    tabindex="-1" aria-labelledby="<?= $idDetalle ?>Titulo" aria-hidden="true">
     <div class="modal-dialog modal-lg modal-dialog-scrollable modal-dialog-centered">
         <div class="modal-content">
             <div class="modal-header modal-colored-header bg-primary text-white">
-                <h2 class="modal-title fs-5 text-white" id="portal3NovedadTitulo">
-                    <i class="ti ti-speakerphone me-1" aria-hidden="true"></i>Detalle de la novedad
+                <h2 class="modal-title fs-5 text-white" id="<?= $idDetalle ?>Titulo">
+                    <i class="ti ti-speakerphone me-1" aria-hidden="true"></i><span x-text="notificacion ? 'Detalle de la notificación' : 'Detalle de la novedad'"></span>
                 </h2>
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Cerrar"></button>
             </div>
             <div class="modal-body">
                 <p x-show="cargando" role="status">Cargando novedad…</p>
                 <p x-show="error" class="alert alert-danger" role="alert" x-text="error"></p>
+                <article x-show="notificacion" x-cloak>
+                    <p class="small text-body-secondary" x-text="fechaNovedad(notificacion?.fecha)"></p>
+                    <h3 class="h5" x-text="notificacion?.titulo"></h3>
+                    <div class="novedades-nota mt-3" style="white-space:pre-line" x-text="notificacion?.mensaje"></div>
+                </article>
                 <div x-show="novedad" x-cloak>
                     <p class="small text-body-secondary" x-text="fechaNovedad(novedad?.fecha)"></p>
                     <div x-show="novedad && !novedad.secciones.length">
