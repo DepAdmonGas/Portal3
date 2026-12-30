@@ -1,0 +1,19 @@
+[Unit]
+Description=Portal3 Producción - avisos de mantenimiento preventivo SASISOPA
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=admongas
+WorkingDirectory=/var/www/vhosts/admongas.com.mx/portal3.admongas.com.mx/Portal3
+StateDirectory=portal3-avisos-mantenimiento-preventivo-prod
+StateDirectoryMode=0700
+TimeoutStartSec=15min
+Environment=APP_ENV=prod
+Environment=TELEGRAM_BOT_PROFILE=DEV
+Environment=PORTAL3_MANT_PREV_PROGRAMADO=1
+ExecStart=/opt/plesk/php/8.3/bin/php scripts/automatizacion_avisos_mantenimiento_preventivo_sasisopa_prod.php
+
+[Install]
+WantedBy=multi-user.target

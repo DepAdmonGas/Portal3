@@ -1,0 +1,10 @@
+[Unit]
+Description=Portal3 Producción - mantenimiento preventivo de lunes a viernes
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 09:45:00 America/Mexico_City
+OnCalendar=Mon..Fri *-*-* 15:45:00 America/Mexico_City
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target
