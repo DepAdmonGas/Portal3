@@ -2,7 +2,7 @@
 
 La cuarta y quinta entradas antiguas son dos horarios del mismo proceso: 10:00 y 14:00 de `America/Mexico_City`. El proceso anterior seleccionaba estaciones con `numlista <= 8`, actividades pendientes cuya fecha de inicio es anterior al día actual y cursos pendientes con fecha programada anterior al día actual. Incluía cursos de todas las categorías; conservar ese alcance no implica que las tareas de programación de cursos se mezclen.
 
-El usuario seleccionó Telegram como único canal. Se conserva como destinatarios a las personas activas de puesto 6 de cada estación. Solo se envía a cuentas con un vínculo de Telegram verificado y no compartido, usando `TokenTelegram::verifiedBindingForUser`. Los responsables sin vínculo válido se contabilizan como omitidos. No se envían correos ni notificaciones del navegador. Un aviso resume los pendientes de la estación; no lista nombres de otras personas.
+El proceso registra avisos en la campana de Portal3 y los envía por Telegram. Los destinatarios son responsables activos de puestos 6 y 7 de cada estación. Telegram solo se envía a cuentas con un vínculo verificado y no compartido, usando `TokenTelegram::verifiedBindingForUser`; responsables sin vínculo válido reciben la campana y se omiten para Telegram. No se envían correos ni notificaciones del navegador. Un aviso resume los pendientes de la estación; no lista nombres de otras personas.
 
 ## Horario y estado
 
@@ -10,7 +10,7 @@ El proceso revisa cada 30 segundos y solo inicia cada turno entre las 10:00 y la
 
 El archivo privado `calendario-telegram.json` registra el estado por fecha, turno y usuario. Antes de enviar se guarda una reserva, y al concluir se registra `enviado` o `fallido_o_incierto`. En caso de interrupción o respuesta ambigua no se reintenta automáticamente: podría haberse entregado el mensaje. Se requiere revisión manual. El bloqueo de archivo y el estado coordinan una sola instancia que comparte el mismo directorio; dos servidores o directorios de estado diferentes podrían duplicar avisos. Conservar y respaldar ese estado; no borrarlo durante el funcionamiento normal.
 
-El resultado `enviado` significa que Telegram aceptó la solicitud, no que la persona haya leído el mensaje. El servicio no modifica tablas de Portal3 ni requiere migraciones; únicamente consulta datos y guarda su estado en el directorio privado del servicio.
+El resultado `enviado` significa que Telegram aceptó la solicitud, no que la persona haya leído el mensaje. Los avisos de campana se registran mediante `Portal3NotificacionesService`; el servicio no cambia los pendientes ni requiere migraciones. El estado anti duplicados de Telegram se guarda en el directorio privado del servicio.
 
 ## Modo seguro y diagnóstico
 
@@ -24,7 +24,7 @@ El diagnóstico consulta únicamente cantidades por estación; no imprime tokens
 
 ## Instalación y transición
 
-La plantilla de systemd es `deploy/systemd/portal3-avisos-calendario-telegram.service`. Ajustar usuario y rutas por ambiente, verificar la configuración existente del bot sin revelar su token, y comprobar el diagnóstico. Instalar sin envíos o activación automática hasta revisar los destinatarios de prueba y su consentimiento. No desactivar las dos tareas antiguas de Plesk ni activar envíos sin autorización específica para la transición. La tarea anterior enviaba notificaciones de navegador; Telegram cambia el canal a petición del usuario.
+La plantilla de systemd es `deploy/systemd/portal3-avisos-calendario-telegram.service`; producción usa `deploy/systemd/portal3-avisos-calendario-telegram-prod.service`. La automatización de Portal3 debe fijar base `admongas_portal`, `APP_ENV=prod`, perfil de bot `DEV`, estado privado y puestos 6 y 7. La transición no desactiva tareas antiguas de Plesk. Telegram se limita a vínculos verificados vigentes.
 
 El código antiguo contiene una credencial de mensajería embebida y desactiva la verificación TLS. Debe tratarse como una credencial expuesta y revisarse su rotación mediante el administrador del proveedor, sin copiarla a Portal3 ni compartirla en registros o chat.
 

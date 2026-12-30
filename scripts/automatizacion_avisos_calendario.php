@@ -8,12 +8,38 @@ if (PHP_SAPI !== 'cli') {
 }
 require dirname(__DIR__) . '/vendor/autoload.php';
 Dotenv\Dotenv::createImmutable(dirname(__DIR__))->safeLoad();
-App\Core\Database::initialize();
 $opciones = getopt('', ['dry-run']);
+$dryRun = array_key_exists('dry-run', $opciones);
+$appEnv = strtolower(trim((string) ($_ENV['APP_ENV'] ?? getenv('APP_ENV') ?: '')));
+if (!in_array($appEnv, ['prod', 'production'], true)
+    || (string) ($_ENV['DB_DATABASE'] ?? '') !== 'admongas_portal'
+    || getenv('TELEGRAM_BOT_PROFILE') !== 'DEV') {
+    fwrite(STDERR, "La automatización requiere Portal3 producción y el perfil Telegram DEV.\n");
+    exit(2);
+}
+if (!$dryRun && (getenv('PORTAL_AVISOS_TELEGRAM_HABILITADO') !== '1'
+    || trim((string) getenv('PORTAL_AVISOS_TELEGRAM_USUARIOS')) !== 'todos')) {
+    fwrite(STDERR, "La ejecución programada requiere habilitación expresa y todos los responsables elegibles.\n");
+    exit(2);
+}
+App\Core\Database::initialize();
+if ((string) (Illuminate\Database\Capsule\Manager::connection()->selectOne('SELECT DATABASE() AS nombre')->nombre ?? '') !== 'admongas_portal') {
+    fwrite(STDERR, "La conexión activa no corresponde a la base Portal3 de producción.\n");
+    exit(2);
+}
 $zona = new DateTimeZone('America/Mexico_City');
-if (array_key_exists('dry-run', $opciones)) {
+if ($dryRun) {
     try {
-        $resultado = (new App\Services\CalendarioAvisosPendientesService())->diagnosticar(new DateTimeImmutable('now', $zona));
+        $plan = (new App\Services\CalendarioAvisosPendientesService())->planificar(new DateTimeImmutable('now', $zona), null, [6, 7]);
+        $responsablesTelegram = 0;
+        foreach ($plan['destinatarios'] as $destinatario) {
+            if ((int) ($destinatario['chat_id'] ?? 0) > 0) $responsablesTelegram++;
+        }
+        $resultado = ['modo' => 'solo_lectura_sin_envios', 'fecha' => $plan['fecha'],
+            'criterio' => 'Pendientes SASISOPA y SGM en estaciones numlista <= 8; responsables activos de puestos 6 y 7; Telegram solo con vínculo verificado.',
+            'responsables_con_pendientes' => count($plan['destinatarios']),
+            'responsables_con_telegram_verificado' => $responsablesTelegram,
+            'estaciones' => $plan['estaciones'], 'avisos_escritos' => 0, 'telegram_enviados' => 0];
         echo json_encode($resultado, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), PHP_EOL;
         exit(0);
     } catch (Throwable $error) {
@@ -23,7 +49,7 @@ if (array_key_exists('dry-run', $opciones)) {
 }
 
 $directorio = getenv('PORTAL_AUTOMATIZACION_ESTADO') ?: '';
-if ($directorio === '' || !is_dir($directorio) || !is_writable($directorio)) {
+if ($directorio !== '/var/lib/portal3-avisos-calendario-telegram-prod' || !is_dir($directorio) || !is_writable($directorio)) {
     fwrite(STDERR, "Configura un directorio privado y escribible para el estado.\n");
     exit(2);
 }
@@ -43,7 +69,7 @@ $guardar = static function (array $estado) use ($archivo): void {
 };
 $procesados = [];
 $ultimoDia = '';
-echo "[Calendario Telegram] Servicio iniciado; envíos deshabilitados salvo configuración expresa.\n";
+echo "[Calendario Telegram] Servicio iniciado con configuración de producción verificada.\n";
 while (true) {
     $ahora = new DateTimeImmutable('now', $zona);
     $dia = $ahora->format('Y-m-d');
@@ -76,7 +102,7 @@ while (true) {
                         throw new RuntimeException('El estado de avisos es inválido; requiere revisión.');
                     }
                 }
-                $plan = (new App\Services\CalendarioAvisosPendientesService())->planificar($ahora, $permitidos);
+                $plan = (new App\Services\CalendarioAvisosPendientesService())->planificar($ahora, $permitidos, [6, 7]);
                 try {
                     (new App\Services\Portal3NotificacionesService())->registrarCalendario($plan, $turno);
                 } catch (Throwable $error) {
