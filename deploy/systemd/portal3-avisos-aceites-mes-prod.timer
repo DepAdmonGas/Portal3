@@ -1,0 +1,10 @@
+[Unit]
+Description=Portal3 Producción - horarios de recordatorios de Resumen de Aceites
+
+[Timer]
+OnCalendar=*-*-01..03 08:00:00 America/Mexico_City
+OnCalendar=*-*-01..03 14:00:00 America/Mexico_City
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
