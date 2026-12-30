@@ -54,7 +54,7 @@ function cursoProdPlan(DateTimeImmutable $ahora, string $modulo): array
         $estacion = (int) $usuario->id_gas;
         $multi = MultiestacionService::getConfig($usuario);
         if ($multi === null && (!isset($porPersona[$id]) || !isset($estaciones[$estacion]))) continue;
-        if (!ModuloService::puedeLeerModulo($id, $modulo)) continue;
+        if (!ModuloService::puedeLeerModulo($id, $modulo . '-cursos')) continue;
 
         $lineas = [];
         if ($multi === null) {
