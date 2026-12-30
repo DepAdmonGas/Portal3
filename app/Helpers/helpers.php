@@ -298,7 +298,7 @@ if (!function_exists('mkdir_safe')) {
 
 // ============================================================
 // TELEGRAM: El perfil explícito permite aislar el bot por instancia.
-// TELEGRAM_BOT_PROFILE=LOCAL|DEV|DEMO tiene prioridad sobre APP_ENV.
+// TELEGRAM_BOT_PROFILE=LOCAL|DEV|DEMO|PROD tiene prioridad sobre APP_ENV.
 // Sin perfil explícito, se conserva la selección legacy por APP_ENV.
 // ============================================================
 if (!function_exists('telegramBotToken')) {
@@ -313,6 +313,9 @@ if (!function_exists('telegramBotToken')) {
             'LOCAL' => 'TELEGRAM_BOT_TOKEN_LOCAL',
             'DEV' => 'TELEGRAM_BOT_TOKEN_DEV',
             'DEMO' => 'TELEGRAM_BOT_TOKEN_DEMO',
+            // Producción usa el token institucional legacy. Un perfil PROD
+            // nunca debe resolver el token de Demo.
+            'PROD' => 'TELEGRAM_BOT_TOKEN',
         ];
 
         if ($profile !== '') {
@@ -336,11 +339,13 @@ if (!function_exists('telegramBotToken')) {
         } elseif (in_array($env, ['dev', 'development'], true)) {
             // No recurrir al token legacy: en servidores puede ser el bot DEMO.
             $tokens = [$readEnvironmentValue('TELEGRAM_BOT_TOKEN_DEV')];
-        } elseif (in_array($env, ['demo', 'prod', 'production'], true)) {
+        } elseif (in_array($env, ['demo'], true)) {
             $tokens = [
                 $readEnvironmentValue('TELEGRAM_BOT_TOKEN_DEMO'),
                 $readEnvironmentValue('TELEGRAM_BOT_TOKEN'),
             ];
+        } elseif (in_array($env, ['prod', 'production'], true)) {
+            $tokens = [$readEnvironmentValue('TELEGRAM_BOT_TOKEN')];
         } else {
             // Ambientes desconocidos no deben enviar mensajes con otro bot.
             $tokens = [];

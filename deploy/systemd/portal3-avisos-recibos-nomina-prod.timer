@@ -1,0 +1,12 @@
+[Unit]
+Description=Portal3 Producción - horarios de recordatorios de Recibos de Nómina
+
+[Timer]
+OnCalendar=*-*-* 09:00:00 America/Mexico_City
+OnCalendar=*-*-* 10:30:00 America/Mexico_City
+OnCalendar=*-*-* 14:00:00 America/Mexico_City
+OnCalendar=*-*-* 14:30:00 America/Mexico_City
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

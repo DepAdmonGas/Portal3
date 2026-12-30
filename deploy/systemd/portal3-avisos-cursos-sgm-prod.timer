@@ -1,0 +1,10 @@
+[Unit]
+Description=Portal3 Producción - horarios de recordatorios SGM
+
+[Timer]
+OnCalendar=Mon,Wed,Fri *-*-* 08:30:00 America/Mexico_City
+OnCalendar=Mon,Wed,Fri *-*-* 12:30:00 America/Mexico_City
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

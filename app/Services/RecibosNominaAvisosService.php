@@ -344,13 +344,21 @@ final class RecibosNominaAvisosService
             }
         }
         $esAcuse = (bool) $destinatario['es_encargado_acuses'];
+        $baseUrl = trim((string) (getenv('PORTAL3_BASE_URL') ?: ''));
+        if ($baseUrl === '') {
+            $ambiente = strtolower(trim((string) ($_ENV['APP_ENV'] ?? getenv('APP_ENV') ?: '')));
+            $baseUrl = in_array($ambiente, ['prod', 'production'], true)
+                ? 'https://portal3.admongas.com.mx'
+                : 'https://demo.admongas.com.mx';
+        }
         $titulo = $esAcuse ? 'Recordatorio · Acuses de nómina' : 'Recordatorio · Registro de nómina';
         $mensaje = ($esAcuse ? '📄 Recordatorio · Acuses de nómina' : '🧾 Recordatorio · Registro de nómina') . "\n\n"
             . implode("\n", $lineas) . "\n\n"
             . ($esAcuse
                 ? 'No olvides cargar los acuses de nómina de los periodos indicados.'
                 : 'Completa el registro de nómina de los periodos indicados en Portal3.') . "\n\n"
-            . '📲 Abrir Recibos de Nómina: https://demo.admongas.com.mx/departamento-operativo/recursos-humanos/recibos-nomina/'
+            . '📲 Abrir Recibos de Nómina: ' . rtrim($baseUrl, '/')
+            . '/departamento-operativo/recursos-humanos/recibos-nomina/'
             . $ahora->format('Y');
         return ['titulo' => $titulo, 'mensaje' => $mensaje];
     }
