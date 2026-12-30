@@ -1,0 +1,10 @@
+[Unit]
+Description=Portal3 Producción - recordatorio CRE diario a las 09:15 y 15:15
+
+[Timer]
+OnCalendar=*-*-* 09:15:00 America/Mexico_City
+OnCalendar=*-*-* 15:15:00 America/Mexico_City
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target
