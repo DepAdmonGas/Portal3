@@ -179,7 +179,12 @@ this.editandoId = null;
 this.resetForm();
 this.limpiarArchivos();
 this.$nextTick(() => this.initSelect2());
-new bootstrap.Modal(document.getElementById('modalEmbarque')).show();
+const modalElement = document.getElementById('modalEmbarque');
+if (!modalElement) {
+if (window.Notify) Notify.error('El formulario de embarque no está disponible para este usuario.');
+return;
+}
+bootstrap.Modal.getOrCreateInstance(modalElement).show();
 },
 
 async abrirModalEditar(id) {
@@ -210,7 +215,12 @@ unidad: row.unidad || '',
 };
 
 this.$nextTick(() => this.initSelect2());
-new bootstrap.Modal(document.getElementById('modalEmbarque')).show();
+const modalElement = document.getElementById('modalEmbarque');
+if (!modalElement) {
+if (window.Notify) Notify.error('El formulario de embarque no está disponible para este usuario.');
+return;
+}
+bootstrap.Modal.getOrCreateInstance(modalElement).show();
 },
 
 resetForm() {

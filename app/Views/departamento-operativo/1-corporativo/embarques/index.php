@@ -64,7 +64,7 @@ x-data="{ ...actions(), ...embarquesComponent() }">
 </table>
 </div>
 
-<?php if ($puedeAgregar): ?>
+<?php if ($puedeAgregar || $puedeEditar): ?>
 <div class="modal fade" id="modalEmbarque" tabindex="-1" data-bs-backdrop="static" data-bs-keyboard="false" x-ref="modalEmbarque">
 <div class="modal-dialog modal-xl">
 <div class="modal-content">

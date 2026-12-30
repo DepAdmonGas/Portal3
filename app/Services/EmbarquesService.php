@@ -48,6 +48,26 @@ $esEncargado = $tipo === 'Encargado';
 $esAsistente = $tipo === 'Asistente Administrativo';
 }
 
+$puedeEditar = $esEncargado || $esAsistente || $esDireccionOperaciones;
+$puedeEliminar = ($esEncargado || $esAsistente || $esDireccionOperaciones) && !$esServicioSocial;
+
+// Embarques se puede abrir con permiso de corporativo o personal-general.
+// Cuando cualquiera de esos módulos tiene permisos configurados, respeta los
+// flags de usuario/puesto del panel de permisos; el puesto histórico queda
+// como respaldo únicamente cuando no existe una configuración disponible.
+$permisosCorporativo = ModuloDptoOperativoService::permisosSesion('corporativo');
+$permisosPersonalGeneral = ModuloDptoOperativoService::permisosSesion('personal-general');
+$hayPermisosConfigurados = !empty($permisosCorporativo) || !empty($permisosPersonalGeneral);
+
+if ($hayPermisosConfigurados) {
+    $puedeEditar = !empty($permisosCorporativo['editar'])
+        || !empty($permisosPersonalGeneral['editar']);
+    $puedeEliminar = !$esServicioSocial && (
+        !empty($permisosCorporativo['eliminar'])
+        || !empty($permisosPersonalGeneral['eliminar'])
+    );
+}
+
 return [
 'multiestacion' => $multiEstacion,
 'es_direccion_operaciones' => $esDireccionOperaciones,
@@ -61,8 +81,8 @@ return [
 'tipo_puesto' => $usuario->puesto->tipo_puesto ?? '',
 'puede_leer' => true,
 'puede_agregar' => $esEncargado || $esAsistente || $esDireccionOperaciones,
-'puede_editar' => $esEncargado || $esAsistente || $esDireccionOperaciones,
-'puede_eliminar' => ($esEncargado || $esAsistente || $esDireccionOperaciones) && !$esServicioSocial,
+'puede_editar' => $puedeEditar,
+'puede_eliminar' => $puedeEliminar,
 'puede_upload' => $esEncargado || $esAsistente || $esDireccionOperaciones,
 'puede_ver_comentarios' => true,
 'puede_agregar_comentarios' => $esEncargado || $esAsistente || $esDireccionOperaciones,
