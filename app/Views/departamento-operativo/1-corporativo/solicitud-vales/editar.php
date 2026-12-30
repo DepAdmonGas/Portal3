@@ -40,7 +40,7 @@ data-detalle='<?= $detalleJson ?>'>
 </div>
 
 <div class="col-xl-4 col-lg-4 col-md-12 col-sm-12 mb-2">
-<label class="form-label">* Departamento:</label>
+<label class="form-label">Departamento (opcional):</label>
 <select class="form-select rounded-0" x-model="form.departamento">
 <option value="">Selecciona una opción...</option>
 <option value="2">Sistemas</option>
@@ -113,7 +113,7 @@ data-detalle='<?= $detalleJson ?>'>
 </div>
 
 <div class="col-12 mb-2">
-<label class="form-label">* Observaciones:</label>
+<label class="form-label">Observaciones (opcional):</label>
 <textarea class="form-control rounded-0" rows="2" x-model="form.observaciones"></textarea>
 </div>
 

@@ -328,7 +328,7 @@ exit;
 }
 */
 
-$camposObligatorios = ['fecha', 'monto', 'moneda', 'concepto', 'solicitante', 'departamento', 'autorizado_por', 'metodo_autorizacion', 'observaciones'];
+$camposObligatorios = ['fecha', 'monto', 'moneda', 'concepto', 'solicitante', 'autorizado_por', 'metodo_autorizacion'];
 foreach ($camposObligatorios as $campo) {
 if (!isset($_POST[$campo]) || trim((string)$_POST[$campo]) === '') {
 http_response_code(422);
@@ -337,7 +337,10 @@ exit;
 }
 }
 
-if (!in_array($_POST['moneda'], ['MXN', 'USD'], true) || !in_array((int)$_POST['departamento'], [2, 4, 5, 8, 13, 15], true)) {
+$departamento = $_POST['departamento'] ?? null;
+if (!in_array($_POST['moneda'], ['MXN', 'USD'], true)
+    || !is_scalar($departamento ?? '')
+    || !in_array(trim((string)($departamento ?? '')), ['', '2', '4', '5', '8', '13', '15'], true)) {
 http_response_code(422);
 echo json_encode(['success' => false, 'message' => 'Completa los campos obligatorios.']);
 exit;

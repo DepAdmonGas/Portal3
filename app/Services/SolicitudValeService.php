@@ -220,7 +220,7 @@ $estacionDestino = $idEstacionSession;
 $cuentaTexto = '';
 }
 
-$depto = !empty($input['departamento']) ? (int)$input['departamento'] : $idPuesto;
+$depto = array_key_exists('departamento', $input) ? (int)$input['departamento'] : $idPuesto;
 file_put_contents($logFile, "  RESULT: estacionDestino=$estacionDestino cuentaTexto='$cuentaTexto' depto=$depto folio=$newFolio\n", FILE_APPEND);
 
 $record = SolicitudVale::create([
@@ -282,7 +282,9 @@ $estacionDestino = $idEstacionSession;
 $cuentaTexto = '';
 }
 
-$depto = !empty($input['departamento']) ? (int)$input['departamento'] : ($record->depto ?: 0);
+$depto = array_key_exists('departamento', $input)
+    ? (int)$input['departamento']
+    : ($record->depto ?: 0);
 
 $record->update([
 'fecha' => $input['fecha'] ?? $record->fecha,

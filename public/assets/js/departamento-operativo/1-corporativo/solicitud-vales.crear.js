@@ -42,8 +42,8 @@ cuentaEl.disabled = false;
 validar() {
 this.errors = {};
 const campos = [
-'fecha', 'monto', 'moneda', 'concepto', 'solicitante', 'departamento',
-'autorizado_por', 'metodo_autorizacion', 'observaciones',
+'fecha', 'monto', 'moneda', 'concepto', 'solicitante',
+'autorizado_por', 'metodo_autorizacion',
 ];
 for (const campo of campos) {
 const valor = campo === 'monto' ? this.normalizarMonto(this.form.monto) : this.form[campo];

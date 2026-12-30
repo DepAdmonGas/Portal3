@@ -20,8 +20,12 @@ x-data="solicitudValesComponent()">
     </div>
 </div>
 
-<div class="table-responsive pb-5" style="overflow-y: hidden; overflow-x: auto;">
+<div class="table-responsive pb-2" style="overflow-y: hidden; overflow-x: auto;">
 <table id="tabla-solicitud-vales" class="table table-striped table-bordered w-100 solicitud-vales-seleccionable portal-table portal-table--selectable"></table>
+</div>
+<div class="alert alert-dark text-white d-flex align-items-center justify-content-between flex-wrap gap-2 mt-3 mb-3 py-3 fs-5" role="status" aria-live="polite">
+    <span><i class="ti ti-calculator me-1" aria-hidden="true"></i>Total general del monto:</span>
+    <strong id="solicitud-vales-total-general" class="fs-4">Cargando...</strong>
 </div>
 
 <!-- Modal Detalle -->

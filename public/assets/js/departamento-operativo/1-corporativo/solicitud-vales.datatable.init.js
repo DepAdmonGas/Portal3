@@ -13,6 +13,29 @@ const mostrarCuenta = container.dataset.mostrarCuenta === 'true';
 const getDataUrl = container.dataset.getDataUrl || '/departamento-operativo/corporativo/solicitud-vales/get-data';
 let selectedValeId = null;
 
+function actualizarTotalGeneral(rows) {
+const elemento = document.getElementById('solicitud-vales-total-general');
+if (!elemento) return;
+if (!Array.isArray(rows)) {
+elemento.textContent = 'No disponible';
+return;
+}
+
+const totales = new Map();
+for (const row of rows) {
+const monto = Number(row.monto);
+if (!Number.isFinite(monto)) continue;
+const moneda = String(row.moneda || 'MXN').trim().toUpperCase() || 'MXN';
+totales.set(moneda, (totales.get(moneda) || 0) + monto);
+}
+
+elemento.textContent = totales.size
+? [...totales.entries()].map(([moneda, total]) =>
+    `$${total.toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${moneda}`
+).join(' · ')
+: '$0.00 MXN';
+}
+
 const dt = $('#tabla-solicitud-vales').DataTable({
 processing: true,
 serverSide: false,
@@ -27,8 +50,10 @@ d.mes = idMes;
 },
 dataSrc: function (json) {
 if (json.success && json.data) {
+actualizarTotalGeneral(json.data);
 return json.data;
 }
+actualizarTotalGeneral(null);
 return [];
 }
 },
