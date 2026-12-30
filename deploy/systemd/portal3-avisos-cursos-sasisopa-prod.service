@@ -11,7 +11,7 @@ StateDirectory=portal3-avisos-cursos-sasisopa-prod
 StateDirectoryMode=0700
 TimeoutStartSec=15min
 Environment=APP_ENV=prod
-Environment=TELEGRAM_BOT_PROFILE=PROD
+Environment=TELEGRAM_BOT_PROFILE=DEV
 Environment=PORTAL3_CURSOS_MODULO=sasisopa
 Environment=PORTAL3_CURSOS_PROGRAMADO=1
 ExecStart=/opt/plesk/php/8.3/bin/php scripts/automatizacion_avisos_cursos_prod.php

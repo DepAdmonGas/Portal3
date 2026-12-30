@@ -22,9 +22,9 @@ try {
     $appEnv = strtolower(trim((string) ($_ENV['APP_ENV'] ?? getenv('APP_ENV') ?: '')));
     if (!in_array($appEnv, ['prod', 'production'], true)
         || (string) ($_ENV['DB_DATABASE'] ?? '') !== 'admongas_portal'
-        || getenv('TELEGRAM_BOT_PROFILE') !== 'PROD'
+        || getenv('TELEGRAM_BOT_PROFILE') !== 'DEV'
         || (!$dryRun && getenv('PORTAL3_RECIBOS_NOMINA_PROGRAMADO') !== '1')) {
-        throw new RuntimeException('El servicio de Nómina requiere entorno, base y perfil Telegram de producción.');
+        throw new RuntimeException('El servicio de Nómina requiere entorno, base de producción y perfil Telegram DEV configurado.');
     }
     Database::initialize();
     if ((string) (DB::connection()->selectOne('SELECT DATABASE() AS nombre')->nombre ?? '') !== 'admongas_portal') {
