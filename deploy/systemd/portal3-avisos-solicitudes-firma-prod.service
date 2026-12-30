@@ -1,0 +1,19 @@
+[Unit]
+Description=Portal3 Producción - recordatorios de solicitudes pendientes de firma
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=admongas
+WorkingDirectory=/var/www/vhosts/admongas.com.mx/portal3.admongas.com.mx/Portal3
+StateDirectory=portal3-avisos-solicitudes-firma-prod
+StateDirectoryMode=0700
+TimeoutStartSec=15min
+Environment=APP_ENV=prod
+Environment=TELEGRAM_BOT_PROFILE=DEV
+Environment=PORTAL3_SOLICITUDES_FIRMA_PROGRAMADO=1
+ExecStart=/opt/plesk/php/8.3/bin/php scripts/automatizacion_avisos_solicitudes_firma_prod.php
+
+[Install]
+WantedBy=multi-user.target
