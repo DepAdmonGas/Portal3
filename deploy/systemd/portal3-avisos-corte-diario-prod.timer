@@ -1,0 +1,10 @@
+[Unit]
+Description=Portal3 Producción - recordatorio diario de Corte Diario a las 10:15 y 14:15
+
+[Timer]
+OnCalendar=*-*-* 10:15:00 America/Mexico_City
+OnCalendar=*-*-* 14:15:00 America/Mexico_City
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target
