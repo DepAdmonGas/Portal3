@@ -61,7 +61,8 @@ final class ChecadorPayrollPeriodConfigurationController extends BaseController
         usort($items, static fn(array $left, array $right): int => strnatcasecmp($left['name'], $right['name']));
 
         Breadcrumb::add('Home', '/home');
-        Breadcrumb::add('Dirección de Operaciones', '/departamento-operativo');
+        $roleLabel = (int) (Auth::user()?->id_puesto ?? 0) === 25 ? 'Departamento Sistemas' : 'Dirección de Operaciones';
+        Breadcrumb::add($roleLabel, '/departamento-operativo');
         Breadcrumb::add('Recursos Humanos', '/departamento-operativo/recursos-humanos');
         Breadcrumb::add('Checador', '/departamento-operativo/recursos-humanos/checador');
         Breadcrumb::add('Configuración', '/departamento-operativo/recursos-humanos/checador/configuracion');
@@ -70,6 +71,7 @@ final class ChecadorPayrollPeriodConfigurationController extends BaseController
             'departamento-operativo/2-recursos-humanos/checador/payroll-period-configuration',
             [
                 'title' => 'Configuración de periodos',
+                'roleLabel' => $roleLabel,
                 'items' => $items,
                 'todayLocal' => $today,
                 'schemaAvailability' => $availability,

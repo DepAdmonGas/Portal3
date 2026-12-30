@@ -7,6 +7,7 @@ use App\Services\MenuBadgeService;
 use App\Services\ChecadorAccessService;
 use App\Services\ChecadorV2PermissionService;
 use App\Services\ChecadorEmployeeRemoteAttendanceService;
+use App\Services\ChecadorRemoteAttendanceService;
 use App\Services\ModuloService;
 use App\Core\Auth;
 
@@ -43,7 +44,10 @@ class MenuDoController
             $menus = ModuloService::puedeLeerModulo((int)$user->id, 'departamento-operativo')
                 ? MenuDptoOperativoService::paraUsuario((int)$user->id)
                 : [];
-            $remoteScope = ChecadorAccessService::authorizeRemoteAttendance();
+            if (!empty(ChecadorAccessService::authorizeSystemsAdministrativeRead()['allowed'])) {
+                $menus = self::appendChecadorShortcut($menus);
+            }
+            $remoteScope = (new ChecadorRemoteAttendanceService())->pageContext((int) $user->id);
             $menus = self::appendRemoteAttendanceShortcut($menus, $remoteScope);
             if (!empty((new ChecadorEmployeeRemoteAttendanceService())->homeCard((int) $user->id)['eligible'])) {
                 $menus = self::appendEmployeeAttendanceShortcut($menus);
@@ -68,6 +72,21 @@ class MenuDoController
         }
     }
 
+    /** Systems can open the Checador without exposing other RH entries. */
+    private static function appendChecadorShortcut(array $groups): array
+    {
+        $route = '/departamento-operativo/recursos-humanos/checador';
+        foreach ($groups as $group) {
+            foreach ($group['items'] ?? [] as $item) {
+                if (rtrim((string) ($item['ruta'] ?? ''), '/') === $route) return $groups;
+            }
+        }
+        return self::appendToChecadorGroup($groups, [
+            'id' => 'checador-portada', 'nombre' => 'Checador', 'ruta' => $route,
+            'icono' => 'ti ti-clock-check', 'clave' => 'checador', 'tipo' => 'submodulo',
+        ]);
+    }
+
     /** Add the feature-specific Checador entry without exposing the RH menu. */
     private static function appendRemoteAttendanceShortcut(array $groups, array $authorization): array
     {
@@ -81,12 +100,11 @@ class MenuDoController
             return $group;
         }, $groups), static fn(array $group): bool => ($group['items'] ?? []) !== []));
 
-        if (empty($authorization['allowed']) || empty($authorization['workplaces'])) return $groups;
-        $groups[] = ['nombre' => 'CHECADOR', 'items' => [[
+        if (empty($authorization['ok']) || empty($authorization['workplaces'])) return $groups;
+        return self::appendToChecadorGroup($groups, [
             'id' => 'checador-asistencia-remota', 'nombre' => 'Asistencia remota', 'ruta' => $route,
             'icono' => 'ti ti-device-mobile-message', 'clave' => $permission, 'tipo' => 'submodulo', 'padre' => 'Checador',
-        ]]];
-        return $groups;
+        ]);
     }
 
     private static function appendEmployeeAttendanceShortcut(array $groups): array
@@ -96,10 +114,21 @@ class MenuDoController
                 if (($item['ruta'] ?? '') === '/mi-asistencia') return $groups;
             }
         }
-        $groups[] = ['nombre' => 'CHECADOR', 'items' => [[
+        return self::appendToChecadorGroup($groups, [
             'id' => 'checador-mi-asistencia', 'nombre' => 'Mi asistencia', 'ruta' => '/mi-asistencia',
             'icono' => 'ti ti-clock-check', 'clave' => 'checador.mi_asistencia', 'tipo' => 'submodulo', 'padre' => 'Checador',
-        ]]];
+        ]);
+    }
+
+    private static function appendToChecadorGroup(array $groups, array $item): array
+    {
+        foreach ($groups as $index => $group) {
+            if (($group['nombre'] ?? null) === 'CHECADOR') {
+                $groups[$index]['items'][] = $item;
+                return $groups;
+            }
+        }
+        $groups[] = ['nombre' => 'CHECADOR', 'items' => [$item]];
         return $groups;
     }
 }

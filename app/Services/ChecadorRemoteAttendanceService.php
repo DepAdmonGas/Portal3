@@ -100,8 +100,8 @@ final class ChecadorRemoteAttendanceService
                 'timezone_by_workplace' => $timezones, 'today_by_workplace' => $todayByWorkplace,
                 'schema_ready' => $this->schemaReady(),
                 'systems_department_policy' => ChecadorAccessService::isActiveSystemsDepartmentMember($actorId),
-                'global_directory' => ChecadorAccessService::isActiveSystemsDepartmentMember($actorId)
-                    && ChecadorAccessService::hasCompleteConfiguredWorkplaceScope($scope)];
+                'global_directory' => count($authorized) === count($workplaces)
+                    && ChecadorAccessService::hasGlobalRemoteDirectoryScope($actorId, $scope)];
     }
 
     /** Recheck the same effective remote-management permission and canonical locality scope for source-policy actions. */
@@ -1723,7 +1723,7 @@ final class ChecadorRemoteAttendanceService
         if (!is_array($decision) || empty($decision['allowed'])) return null;
         $scope = ($this->scopeResolver)(0);
         if (!is_array($scope) || empty($scope['allowed'])
-            || !ChecadorAccessService::hasCompleteConfiguredWorkplaceScope($scope)) return null;
+            || !ChecadorAccessService::hasGlobalRemoteDirectoryScope($actorId, $scope)) return null;
         $workplaces = array_values(array_filter($scope['workplaces'] ?? [], static fn($item): bool =>
             is_array($item) && (int) ($item['id'] ?? 0) > 0));
         if ($workplaces === []) return null;

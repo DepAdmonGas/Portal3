@@ -22,7 +22,7 @@ $sourceLabel = static fn(string $value): string => match ($value) {
         <div class="card-body py-3 px-3 px-lg-4 d-flex flex-wrap align-items-center justify-content-between gap-3">
             <div>
                 <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
-                    <span class="badge rounded-pill bg-primary-subtle text-primary border border-primary-subtle fw-semibold">Dirección de Operaciones</span>
+                    <span class="badge rounded-pill bg-primary-subtle text-primary border border-primary-subtle fw-semibold"><?= $escape($roleLabel ?? '') ?></span>
                     <span class="small fw-semibold text-body-secondary">Configuración de periodos</span>
                 </div>
                 <p class="small text-body-secondary mb-0">Periodicidad de nómina vigente por localidad. El horario habitual se mantiene independiente.</p>

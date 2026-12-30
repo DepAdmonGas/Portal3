@@ -256,16 +256,13 @@ $assert(!empty($systemsModuleAccess['can_read']) && !empty($systemsModuleAccess[
     && !empty($systemsReadOnlyAccess['show_entry']) && empty($systemsNoGrantAccess['can_read'])
     && !$systemsNoGrantAccess['show_entry'] && empty($systemsInactiveModuleAccess['can_read']),
     'Systems access uses effective module ACL, honors read-only overrides, and denies missing/inactive configuration');
-$systemsContextStart = strpos($grantServiceSource, "if (\$context === self::CONTEXT_SYSTEMS) {");
-$systemsRemoteStart = strpos($grantServiceSource, "if (\$context === self::CONTEXT_SYSTEMS_REMOTE)", $systemsContextStart ?: 0);
-$systemsContextSource = is_int($systemsContextStart) && is_int($systemsRemoteStart)
-    ? substr($grantServiceSource, $systemsContextStart, $systemsRemoteStart - $systemsContextStart)
-    : '';
-$assert(str_contains($grantServiceSource, "'recursos-humanos'")
-    && str_contains($systemsContextSource, "ModuloService::getPermiso(\$actorId, 'configuracion')")
-    && str_contains($systemsContextSource, 'authorizeSystemsAdministrativeRead()')
-    && !str_contains($systemsContextSource, 'SYSTEMS_PERMISSION_KEY'),
-    'operational and Systems capability panels reuse effective Configuración/RH ACL without a special module grant');
+$loginAs(106);
+$systemsRemoteAccess = $service->actorAccess(106, ChecadorPermissionGrantAdminService::CONTEXT_SYSTEMS_REMOTE);
+$loginAs(107);
+$systemsRemoteReadOnly = $service->actorAccess(107, ChecadorPermissionGrantAdminService::CONTEXT_SYSTEMS_REMOTE);
+$assert(!empty($systemsRemoteAccess['can_write'])
+    && !empty($systemsRemoteReadOnly['can_read']) && empty($systemsRemoteReadOnly['can_write']),
+    'remote Systems ACL reuses Configuración/RH without the retired module and honors read-only overrides');
 $loginAs(106);
 $systemsDirectory = $service->targetDirectory(106, ChecadorPermissionGrantAdminService::CONTEXT_SYSTEMS);
 $systemsTargetPanel = $service->userPanel(106, 200, ChecadorPermissionGrantAdminService::CONTEXT_SYSTEMS);
@@ -599,7 +596,7 @@ $assert($positionRoute[0] === FastRoute\Dispatcher::FOUND && $userRoute[0] === F
 $systemsControllerSource = file_get_contents(__DIR__ . '/../app/Controllers/ChecadorController.php');
 $readGroupPosition = strpos($source, 'if ($capKey === \'checador.incidencias.leer\')');
 $createGroupPosition = strpos($source, 'if ($capKey === \'checador.incidencias.crear\')');
-$assert(str_contains($systemsControllerSource, '$authKeys = ChecadorV2PermissionService::TEMPORAL_CAPABILITIES;')
+$assert(str_contains($grantServiceSource, 'temporalCapabilitiesForPosition($target[\'position_id\'])')
     && $readGroupPosition !== false
     && $createGroupPosition === false,
     'incidence read grant uses the canonical validity-capability list and appears under the shared incidence group');

@@ -15,6 +15,7 @@ use App\Services\TutorialBienvenidaService;
 use App\Services\ChecadorAccessService;
 use App\Services\ChecadorV2PermissionService;
 use App\Services\ChecadorEmployeeRemoteAttendanceService;
+use App\Services\ChecadorRemoteAttendanceService;
 use App\Services\LimitedPortalAccountAccessService;
 
 class HomeController extends BaseController
@@ -91,7 +92,7 @@ class HomeController extends BaseController
         $modulos = is_array($modulos) ? $modulos : [];
         $modulos = self::withRemoteAttendanceCard(
             $modulos,
-            ChecadorAccessService::authorizeRemoteAttendance()
+            (new ChecadorRemoteAttendanceService())->pageContext($userId)
         );
         $modulos = self::withSystemsChecadorCard(
             $modulos,
@@ -163,7 +164,7 @@ class HomeController extends BaseController
             }
         }
 
-        if (empty($authorization['allowed']) || empty($authorization['workplaces'])) {
+        if (empty($authorization['ok']) || empty($authorization['workplaces'])) {
             return $modules;
         }
 

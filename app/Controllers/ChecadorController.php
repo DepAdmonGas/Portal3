@@ -28,6 +28,7 @@ use App\Services\ChecadorOperationalPeriod;
 use App\Services\ChecadorPresentationFormatter;
 use App\Services\ChecadorPayrollComparisonReadService;
 use App\Services\ChecadorPeriodRoleReviewSqlService;
+use App\Services\ChecadorPayrollPeriodConfigurationService;
 use App\Services\ChecadorJourneySqlReadService;
 use App\Services\ChecadorAdjustmentSqlReadService;
 use App\Services\ChecadorWeeklyScheduleSqlReadService;
@@ -4167,20 +4168,6 @@ final class ChecadorController extends BaseController
             }
         }
 
-        if ($systemsPath) {
-            $systemConfigurationPermissions = is_array($configuration['permissions'] ?? null)
-                ? $configuration['permissions'] : [];
-            $hasSystemConfigurationCapability = !empty($systemConfigurationPermissions['policy_read'])
-                || !empty($systemConfigurationPermissions['schedule_read'])
-                || !empty($systemConfigurationPermissions['station_template_edit'])
-                || !empty($systemConfigurationPermissions['reader_profile_read'])
-                || !empty($systemConfigurationPermissions['device_read']);
-            if (!$hasSystemConfigurationCapability) {
-                self::renderAccessDenied('systems_technical_capability_required', $workplaceId);
-                return;
-            }
-        }
-
         // Show both the policy effective today and its next scheduled version.
         // Historical NULL rule JSON is valid persisted data, not a SQL error.
         $persistedIncidencePolicy = ['status' => 'permission_denied', 'policy' => null];
@@ -4506,34 +4493,17 @@ final class ChecadorController extends BaseController
         }
 
         $permissionKey = (string) ($_POST['permission_key'] ?? '');
-        // Keep grant form validation aligned with the canonical capabilities
-        // whose effective decisions are governed by an explicit validity window.
-        $authKeys = ChecadorV2PermissionService::TEMPORAL_CAPABILITIES;
-        $validFromUtc = null;
-        $validUntilUtc = null;
-        $validityMode = null;
-        $decision = strtolower(trim((string) ($_POST['decision'] ?? '')));
-        if (in_array($permissionKey, $authKeys, true) && in_array($decision, ['allow', 'deny'], true)) {
-            $validityMode = strtolower(trim((string) ($_POST['validity_mode'] ?? '')));
-            $validFromUtc = self::grantLocalDateTimeToUtc((string) ($_POST['valid_from_local'] ?? ''));
-            $rawUntil = trim((string) ($_POST['valid_until_local'] ?? ''));
-            $validUntilUtc = $validityMode === 'temporary' && $rawUntil !== ''
-                ? self::grantLocalDateTimeToUtc($rawUntil)
-                : null;
-            $invalidMode = !in_array($validityMode, ['permanent', 'temporary'], true);
-            $invalidStart = $validFromUtc === null;
-            $invalidEnd = $validityMode === 'temporary'
-                ? ($validUntilUtc === null || new \DateTimeImmutable($validUntilUtc) <= new \DateTimeImmutable($validFromUtc ?? 'now'))
-                : ($validityMode === 'permanent' && $rawUntil !== '');
-            if ($invalidMode || $invalidStart || $invalidEnd) {
-                Session::set('checador_capability_admin_feedback', [
-                    'actor_id' => (int) $actor->id, 'principal_type' => $principalType,
-                    'principal_id' => $principalId, 'code' => 'invalid_validity', 'ok' => false,
-                ]);
-                $segment = $principalType === 'POSITION' ? 'puestos' : 'usuarios';
-                self::redirect($returnBase . '/' . $segment . '/' . $principalId);
-                return;
-            }
+        // Normalize the posted dates. The service validates the window against
+        // the target position's capability contract, also used by the modal.
+        $rawMode = $_POST['validity_mode'] ?? '';
+        $rawFrom = $_POST['valid_from_local'] ?? '';
+        $rawUntil = $_POST['valid_until_local'] ?? '';
+        $validityMode = is_string($rawMode) ? $rawMode : '';
+        $validFromUtc = is_string($rawFrom) ? self::grantLocalDateTimeToUtc($rawFrom) : null;
+        $validUntilUtc = is_string($rawUntil) ? self::grantLocalDateTimeToUtc(trim($rawUntil)) : null;
+        if ((!is_string($rawUntil) || trim($rawUntil) !== '') && $validUntilUtc === null) {
+            // Keep a malformed end from becoming a valid open-ended window.
+            $validFromUtc = null;
         }
 
         $result = (new ChecadorPermissionGrantAdminService())->update(
@@ -4849,7 +4819,7 @@ final class ChecadorController extends BaseController
             self::scheduleTemplateFeedback('error', 'El modo demostración es de consulta y no permite escribir plantillas operativas.', $workplaceId);
             self::redirect($redirect);
         }
-        if (!(ChecadorAccessService::authorizeStationTemplateAdministration($workplaceId)['allowed'] ?? false)) {
+        if (!(ChecadorAccessService::authorizeTemplateAdministration($workplaceId)['allowed'] ?? false)) {
             self::scheduleTemplateFeedback('error', 'No tienes permiso explícito para administrar plantillas de esta estación.', $workplaceId);
             self::redirect($redirect);
         }
@@ -4916,7 +4886,7 @@ final class ChecadorController extends BaseController
             $fail('forbidden', 'La estación solicitada no coincide con tu alcance autorizado.', 403);
         }
         if (ChecadorDailyReadService::demoModeEnabled()) $fail('demo_mode', 'La demostración es de consulta.', 403);
-        if (!(ChecadorAccessService::authorizeStationTemplateAdministration($workplaceId)['allowed'] ?? false)) {
+        if (!(ChecadorAccessService::authorizeTemplateAdministration($workplaceId)['allowed'] ?? false)) {
             $fail('forbidden', 'No tienes permiso para administrar turnos en esta estación.', 403);
         }
         $operation = is_string($input['operation'] ?? null) ? trim($input['operation']) : '';
@@ -5419,7 +5389,7 @@ final class ChecadorController extends BaseController
         );
         $templateAdminAccess = $workplaceId === null
             ? ['allowed' => false]
-            : ChecadorAccessService::authorizeStationTemplateAdministration($workplaceId);
+            : ChecadorAccessService::authorizeTemplateAdministration($workplaceId);
         // Keep administration controls tied to the effective server-side permission.
         $canManageStationTemplates = $workplaceId !== null && (bool) ($templateAdminAccess['allowed'] ?? false);
         $templateWritesEnabled = $canManageStationTemplates && !$demoMode;

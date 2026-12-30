@@ -3,14 +3,46 @@ set -euo pipefail
 cd -- "$(dirname -- "$0")/.."
 fixture=$(mktemp -d /tmp/portal3-systems-http.XXXXXXXX)
 server=
+db_server=
 cleanup() {
     if [[ -n "$server" ]]; then kill "$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true; fi
-    rm -rf -- "$fixture"
+    if [[ -n "$db_server" ]]; then kill "$db_server" 2>/dev/null || true; wait "$db_server" 2>/dev/null || true; fi
+    if [[ "${PORTAL3_SYSTEMS_HTTP_KEEP_FIXTURE:-0}" == '1' ]]; then
+        printf 'SYSTEMS_HTTP_FIXTURE %s\n' "$fixture"
+    else
+        rm -rf -- "$fixture"
+    fi
 }
 trap cleanup EXIT
 export PORTAL3_SYSTEMS_HTTP_FIXTURE="$fixture"
-touch "$fixture/portal.sqlite"
+if [[ "${PORTAL3_SYSTEMS_HTTP_POSITION_GRANTS:-}" =~ ^(baseline|fixed)$ || "${PORTAL3_SYSTEMS_HTTP_REMOTE:-}" =~ ^(baseline|fixed)$ ]]; then
+    mariadb-install-db --no-defaults --datadir="$fixture/db" --auth-root-authentication-method=normal \
+        --skip-test-db --innodb-log-file-size=16M >"$fixture/db-install.log" 2>&1 || { tail -20 "$fixture/db-install.log" >&2; exit 1; }
+    mariadbd --no-defaults --skip-networking --datadir="$fixture/db" --socket="$fixture/mariadb.sock" \
+        --innodb-log-file-size=16M --innodb-buffer-pool-size=32M \
+        --pid-file="$fixture/db.pid" --log-error="$fixture/db.log" &
+    db_server=$!
+    maria=(mariadb --no-defaults --protocol=socket --socket="$fixture/mariadb.sock" -uroot)
+    for attempt in {1..50}; do
+        kill -0 "$db_server" 2>/dev/null || { tail -20 "$fixture/db.log" >&2; exit 1; }
+        if "${maria[@]}" -e 'SELECT 1' >/dev/null 2>&1; then break; fi
+        sleep .1
+    done
+    "${maria[@]}" -N -e 'SELECT VERSION(), @@skip_networking'
+    "${maria[@]}" -e 'CREATE DATABASE portal3_grants_test CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
+else
+    touch "$fixture/portal.sqlite"
+fi
 php tests/checador_systems_http_integration.php
+if [[ "${PORTAL3_SYSTEMS_HTTP_REMOTE:-}" =~ ^(baseline|fixed)$ ]]; then
+    "${maria[@]}" portal3_grants_test < database/migrations/2026_12_17_000001_create_op_rh_v2_portal_worker_identity.sql
+    "${maria[@]}" portal3_grants_test < database/migrations/2026_12_17_000002_create_op_rh_v2_portal_remote_attendance_authorizations.sql
+    "${maria[@]}" portal3_grants_test < tests/fixtures/checador_systems_remote_data.sql
+    "${maria[@]}" portal3_grants_test -e 'DROP TABLE IF EXISTS op_rh_checador_periodicidad_version'
+    "${maria[@]}" portal3_grants_test < database/migrations/2026_12_09_000001_create_op_rh_checador_periodicidad_version.sql
+    "${maria[@]}" portal3_grants_test < tests/fixtures/checador_systems_period_data.sql
+    "${maria[@]}" portal3_grants_test < tests/fixtures/checador_systems_template_schema.sql
+fi
 port=${PORTAL3_SYSTEMS_HTTP_PORT:-18653}
 origin="http://127.0.0.1:$port"
 php -S "127.0.0.1:$port" tests/checador_systems_http_integration.php >"$fixture/server.log" 2>&1 &
@@ -40,6 +72,14 @@ check() {
         failures=$((failures + 1))
     fi
 }
+if [[ "${PORTAL3_SYSTEMS_HTTP_POSITION_GRANTS:-}" =~ ^(baseline|fixed)$ ]]; then
+    source tests/fixtures/checador_position_grants_http_cases.sh
+    exit
+fi
+if [[ "${PORTAL3_SYSTEMS_HTTP_REMOTE:-}" =~ ^(baseline|fixed)$ ]]; then
+    source tests/fixtures/checador_systems_remote_http_cases.sh
+    exit
+fi
 login 496
 check 200 /home "$base"
 check 200 "$base" 'Checador'

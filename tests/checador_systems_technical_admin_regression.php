@@ -127,6 +127,12 @@ $assert(str_contains($accessSource, 'authorizeSystemsTechnicalCapability(')
     && str_contains($accessSource, 'ChecadorV2PermissionService::TEMPLATE_ADMIN')
     && str_contains($templateWriterSource, 'authorizeTemplateAdministration($workplaceId)'),
     'station template writes use the existing template capability and keep the Encargado M04 gate intact');
+$assert(str_contains($controllerSource, 'ChecadorAccessService::authorizeTemplateAdministration($workplaceId)')
+    && str_contains($controllerSource, "authorizeConfiguration(\$workplaceId, 'leer')")
+    && str_contains($grantSource, "ChecadorV2PermissionService::PERIOD_CONFIGURATION_EDIT => [")
+    && str_contains($grantSource, "ChecadorV2PermissionService::STATION_TEMPLATE_ADMIN => [\n            'label' => 'Administrar plantillas locales de estación'")
+    && str_contains($grantSource, "'individual_positions' => [6]"),
+    'M04 uses the shared actor-specific template gate, periodicity navigation follows its explicit capability, and position 6 template grants remain individual-only');
 $positionCatalogStart = strpos($accessSource, 'public static function authorizePositionCatalog');
 $positionCatalogEnd = strpos($accessSource, 'private static function authorizeM11StationCapability', $positionCatalogStart ?: 0);
 $positionCatalogMethod = is_int($positionCatalogStart) && is_int($positionCatalogEnd)
@@ -173,9 +179,11 @@ $assert(str_contains($configViewSource, 'if (!$systemsTechnicalMode || $canReadA
     'configuration hides unsupported schedule, reader, PIN and credential entry points for Systems');
 
 $assert(str_contains($controllerSource, 'authorizeSystemsAdministrativeRead($workplaceId)')
-    && str_contains($controllerSource, 'systems_technical_capability_required')
+    && !str_contains($controllerSource, 'systems_technical_capability_required')
+    && str_contains($configReadSource, "authorizeReaderProfiles(\$workplaceId, 'leer')")
+    && str_contains($configWriteSource, "authorizeReaderProfiles(\$workplaceId, 'editar')")
     && str_contains($controllerSource, 'ChecadorConfigurationWriteService())->updateReaderProfile'),
-    'direct configuration reads and POST paths revalidate the authenticated Systems locality and exact capability');
+    'configuration shell reads use institutional Systems access while each technical read/write rechecks its exact capability and locality');
 
 $assert(str_contains($controllerSource, 'authorizeIncidenceAuthorizationRules($workplaceId)')
     && str_contains($accessSource, 'direction_rules_permission_required')

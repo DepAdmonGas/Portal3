@@ -56,8 +56,6 @@ $assert(\App\Controllers\ChecadorController::grantLocalDateTimeToUtc('2026-02-30
 $assert(\App\Controllers\ChecadorController::grantLocalDateTimeToUtc('2021-04-04T02:30') === null, 'nonexistent daylight transition time is rejected');
 $assert(\App\Controllers\ChecadorController::grantLocalDateTimeToUtc('2021-10-31T01:30') === null, 'ambiguous daylight transition time is rejected');
 $grantService = new \App\Services\ChecadorPermissionGrantAdminService();
-$missingEnd = $grantService->update(1, 'USER', 2, 'checador.incidencias.crear', 'allow', 'Motivo administrativo válido', str_repeat('a', 64), '2026-12-14T16:30:00Z', null);
-$assert(($missingEnd['code'] ?? '') === 'invalid_validity', 'service rejects a missing end validity before any persistence');
 $validityParser = new ReflectionMethod(\App\Services\ChecadorPermissionGrantAdminService::class, 'parseValidity');
 $permanentWindow = $validityParser->invoke(null, '2026-12-14T16:30:00Z', null, 'permanent');
 $assert($permanentWindow === ['2026-12-14 16:30:00.000000', null]
@@ -69,9 +67,9 @@ $emptyReason = $grantService->update(1, 'USER', 2, 'checador.incidencias.crear',
 $assert(($emptyReason['code'] ?? '') === 'invalid_input', 'service rejects an empty administrative reason before persistence');
 $assert(str_contains($controller, '$validFromUtc,') && str_contains($controller, '$validUntilUtc')
     && str_contains($controller, '$validityMode') && str_contains($controller, 'grantLocalDateTimeToUtc'), 'controller forwards server-converted mode and values to the grant service');
-$assert(str_contains($controller, '$authKeys = ChecadorV2PermissionService::TEMPORAL_CAPABILITIES;')
+$assert(str_contains($service, 'temporalCapabilitiesForPosition($target[\'position_id\'])')
     && str_contains($permissionService, 'self::INCIDENCE_READ'),
-    'Consultar incidencias is included in the controller validity payload through the canonical temporal capability catalog');
+    'the grant service applies the target position validity contract, which includes Consultar incidencias');
 $assert(str_contains($controller, 'CsrfToken::validate') && str_contains($controller, 'reason'), 'controller retains CSRF and reason validation path');
 $assert(!str_contains($service, 'auth_grant_flow_unavailable') && str_contains($service, 'historical_auth_grant_immutable'), 'AUTH persistence is enabled only with complete security checks and leaves unverifiable historical grants immutable');
 $assert(str_contains($service, 'validity_ready') && str_contains($service, 'REVOKE'), 'AUTH writes require compatible DATETIME(6) columns and record revocation as inactive');

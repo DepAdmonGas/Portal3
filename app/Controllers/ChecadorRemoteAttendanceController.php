@@ -44,8 +44,15 @@ final class ChecadorRemoteAttendanceController extends BaseController
         }
 
         $workplaces = $context['workplaces'] ?? [];
-        $globalDirectory = !empty($context['global_directory']);
-        $requestedId = self::positiveInteger(Request::get('workplace_id'));
+        $rawRequestedId = Request::get('workplace_id');
+        $requestedId = self::positiveInteger($rawRequestedId);
+        if ($rawRequestedId !== null && ($requestedId === null
+            || !in_array($requestedId, array_column($workplaces, 'id'), true))) {
+            http_response_code(403);
+            View::renderPartial('errors/403');
+            return;
+        }
+        $globalDirectory = $requestedId === null && !empty($context['global_directory']);
         $selectedId = $globalDirectory ? 0 : $requestedId;
         if (!$globalDirectory && $selectedId === null && count($workplaces) === 1) $selectedId = (int) $workplaces[0]['id'];
         $selected = null;
@@ -55,17 +62,14 @@ final class ChecadorRemoteAttendanceController extends BaseController
                 break;
             }
         }
-        if (!$globalDirectory && $selectedId !== null && $selected === null) {
-            http_response_code(403);
-            View::renderPartial('errors/403');
-            return;
-        }
-
+        $systemsEntry = ChecadorAccessService::authorizeSystemsAdministrativeRead();
         $hasGeneralChecadorAccess = !$globalDirectory && !empty(ChecadorAccessService::authorize()['allowed']);
         Breadcrumb::add('Home', '/home');
         if ($hasGeneralChecadorAccess) {
             Breadcrumb::add('Dirección de Operaciones', '/departamento-operativo');
             Breadcrumb::add('Recursos Humanos', '/departamento-operativo/recursos-humanos');
+            Breadcrumb::add('Checador', '/departamento-operativo/recursos-humanos/checador');
+        } elseif (!empty($systemsEntry['allowed'])) {
             Breadcrumb::add('Checador', '/departamento-operativo/recursos-humanos/checador');
         }
         Breadcrumb::add('Asistencia remota', '');

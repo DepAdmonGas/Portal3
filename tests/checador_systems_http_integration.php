@@ -11,28 +11,62 @@ require_once __DIR__ . '/../vendor/autoload.php';
 require_once __DIR__ . '/../app/Helpers/helpers.php';
 
 $fixture = getenv('PORTAL3_SYSTEMS_HTTP_FIXTURE');
-if (!is_string($fixture) || !preg_match('~^/tmp/portal3-systems-http\.[A-Za-z0-9]+$~D', $fixture)
-    || realpath($fixture) !== $fixture || !is_file($fixture . '/portal.sqlite')) {
-    throw new RuntimeException('Isolated SQLite fixture required');
+if (!in_array(PHP_SAPI, ['cli', 'cli-server'], true)
+    || (PHP_SAPI === 'cli-server' && ($_SERVER['REMOTE_ADDR'] ?? '') !== '127.0.0.1')) {
+    http_response_code(404);
+    exit;
 }
-$_ENV = [
-    'DB_CONNECTION' => 'sqlite', 'DB_DATABASE' => $fixture . '/portal.sqlite',
-    'APP_ENV' => 'test', 'JWT_SECRET' => 'synthetic-systems-http-fixture-signing-key',
-];
-Database::initialize();
+if (!is_string($fixture) || !preg_match('~^/tmp/portal3-systems-http\.[A-Za-z0-9]+$~D', $fixture)
+    || realpath($fixture) !== $fixture) {
+    throw new RuntimeException('Isolated test directory required');
+}
+$positionGrantMode = getenv('PORTAL3_SYSTEMS_HTTP_POSITION_GRANTS');
+$remoteMode = in_array(getenv('PORTAL3_SYSTEMS_HTTP_REMOTE'), ['baseline', 'fixed'], true);
+$mariaDb = $remoteMode || in_array($positionGrantMode, ['baseline', 'fixed'], true);
+$_ENV = ['APP_ENV' => 'test', 'JWT_SECRET' => 'synthetic-systems-http-fixture-signing-key'];
+if ($mariaDb) {
+    $socket = $fixture . '/mariadb.sock';
+    if (!file_exists($socket) || filetype($socket) !== 'socket' || realpath($socket) !== $socket) {
+        throw new RuntimeException('Isolated MariaDB socket required');
+    }
+    $capsule = new DB();
+    $capsule->addConnection([
+        'driver' => 'mysql', 'host' => 'localhost', 'unix_socket' => $socket,
+        'database' => 'portal3_grants_test', 'username' => 'root', 'password' => '',
+        'charset' => 'utf8mb4', 'collation' => 'utf8mb4_unicode_ci',
+    ], 'default');
+    $capsule->setAsGlobal();
+    $capsule->bootEloquent();
+    $identity = DB::connection()->selectOne('SELECT @@skip_networking AS isolated, @@datadir AS datadir');
+    if ((int) $identity->isolated !== 1 || realpath($identity->datadir) !== $fixture . '/db') {
+        throw new RuntimeException('Isolated MariaDB identity required');
+    }
+} else {
+    if (!is_file($fixture . '/portal.sqlite')) {
+        throw new RuntimeException('Isolated SQLite fixture required');
+    }
+    $_ENV += ['DB_CONNECTION' => 'sqlite', 'DB_DATABASE' => $fixture . '/portal.sqlite'];
+    Database::initialize();
+}
 $db = DB::connection('default');
 $pdo = $db->getPdo();
-$pdo->sqliteCreateFunction('DATABASE', static fn(): string => 'main');
-$db->statement("ATTACH DATABASE ':memory:' AS INFORMATION_SCHEMA");
-$db->statement('CREATE TABLE INFORMATION_SCHEMA.COLUMNS (TABLE_SCHEMA TEXT, TABLE_NAME TEXT, COLUMN_NAME TEXT, DATA_TYPE TEXT, DATETIME_PRECISION INTEGER)');
-$pdo->sqliteCreateFunction('UTC_TIMESTAMP', static fn(int $precision): string => gmdate('Y-m-d H:i:s') . '.000000');
-foreach (['valid_from_utc', 'valid_until_utc'] as $field) {
-    $db->insert('INSERT INTO INFORMATION_SCHEMA.COLUMNS VALUES (?, ?, ?, ?, ?)',
-        ['main', 'op_rh_v2_permission_grants', $field, 'datetime', 6]);
+if (!$mariaDb) {
+    $pdo->sqliteCreateFunction('DATABASE', static fn(): string => 'main');
+    $db->statement("ATTACH DATABASE ':memory:' AS INFORMATION_SCHEMA");
+    $db->statement('CREATE TABLE INFORMATION_SCHEMA.COLUMNS (TABLE_SCHEMA TEXT, TABLE_NAME TEXT, COLUMN_NAME TEXT, DATA_TYPE TEXT, DATETIME_PRECISION INTEGER)');
+    $pdo->sqliteCreateFunction('UTC_TIMESTAMP', static fn(int $precision): string => gmdate('Y-m-d H:i:s') . '.000000');
+    foreach (['valid_from_utc', 'valid_until_utc'] as $field) {
+        $db->insert('INSERT INTO INFORMATION_SCHEMA.COLUMNS VALUES (?, ?, ?, ?, ?)',
+            ['main', 'op_rh_v2_permission_grants', $field, 'datetime', 6]);
+    }
 }
 
 if (PHP_SAPI === 'cli') {
-    $pdo->exec(<<<'SQL'
+    if ($mariaDb && ($argv[1] ?? '') === 'validate-grants') {
+        require __DIR__ . '/fixtures/checador_position_grants_readback.php';
+        exit;
+    }
+    $schema = <<<'SQL'
 CREATE TABLE sgm_control_documental (id INTEGER PRIMARY KEY, id_documento INT, id_estacion INT, fecha TEXT);
 CREATE TABLE sgm_documentos (id INTEGER PRIMARY KEY, nombre TEXT);
 CREATE TABLE op_rh_localidades_perfil (id INTEGER PRIMARY KEY, id_estacion INT, usuario TEXT, password TEXT, status INT);
@@ -73,9 +107,31 @@ INSERT INTO modulos_sub_puestos_do VALUES (63,25),(63,6),(63,13);
 INSERT INTO modulos_sub_usuarios_do VALUES (63,497);
 INSERT INTO modulos_usuarios_do (id_modulo,id_usuario,leer,editar) VALUES (2,498,0,0),(2,497,1,0);
 INSERT INTO tb_modulos_config (modulo_key,tipo,tipo_departamento,estaciones_soportadas,departamentos_soportados) VALUES ('checador','stations_and_departments','localidades','[101,102]','[9]');
-INSERT INTO tb_multiestacion_puesto (id_puesto,estaciones,departamentos_localidades) VALUES (25,'[101,102]','[9]'),(13,'[101,102]','[9]');
+INSERT INTO tb_multiestacion_puesto (id_puesto,estaciones,departamentos_localidades) VALUES (25,'[101,102]','[9]'),(6,'[101]','[]'),(13,'[101,102]','[9]');
 INSERT INTO tb_multiestacion_usuario (id_usuario,estaciones,departamentos_localidades) VALUES (499,'[101]','[]');
-SQL);
+SQL;
+    if ($mariaDb) {
+        $schema = str_replace(
+            ['clave TEXT', 'permission_key TEXT', 'idempotency_key_sha256 TEXT', 'INTEGER PRIMARY KEY',
+                'valid_from_utc TEXT', 'valid_until_utc TEXT'],
+            ['clave VARCHAR(100)', 'permission_key VARCHAR(160)', 'idempotency_key_sha256 VARCHAR(64)',
+                'INTEGER AUTO_INCREMENT PRIMARY KEY', 'valid_from_utc DATETIME(6)', 'valid_until_utc DATETIME(6)'],
+            $schema
+        );
+    }
+    $pdo->exec($schema);
+    if ($mariaDb) {
+        $db->table('tb_usuarios')->insert([
+            'id' => 641, 'id_puesto' => 6, 'id_gas' => 101, 'nombre' => 'Encargado de prueba', 'usuario' => 'synthetic-h',
+        ]);
+        $db->statement('CREATE TABLE op_rh_v2_m11_configuration_audit (id INT AUTO_INCREMENT PRIMARY KEY,
+            actor_portal_user_id INT, permission_key VARCHAR(160), workplace_id INT NULL, entity_type VARCHAR(40),
+            entity_id INT, action VARCHAR(40), permission_change_json JSON, created_at_utc DATETIME(6))');
+        if ($remoteMode) {
+            $pdo->exec(file_get_contents(__DIR__ . '/fixtures/checador_systems_remote_schema.sql'));
+        }
+        exit;
+    }
     if (getenv('PORTAL3_SYSTEMS_HTTP_BASELINE') === '1') {
         $db->update("UPDATE tb_modulos_config SET departamentos_soportados = '[6,7]'");
     }

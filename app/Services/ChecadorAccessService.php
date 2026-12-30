@@ -398,10 +398,8 @@ final class ChecadorAccessService
     }
 
     /**
-     * Resolve the minimal Checador locality scope for the remote-attendance
-     * capability. This deliberately does not require the broad RH/parent ACL;
-     * The active Systems department policy or an effective feature grant is
-     * resolved here; all actors remain bounded by the configured locality scope.
+     * Resolve locality scope after checking the effective remote capability.
+     * Systems uses its institutional Checador ACL and explicit Multiestación.
      */
     public static function authorizeRemoteAttendance(?int $requestedLocalityId = null): array
     {
@@ -425,9 +423,6 @@ final class ChecadorAccessService
             }
 
             if ((int) ($user->id_puesto ?? 0) === self::SYSTEMS_PUESTO_ID) {
-                // Position membership identifies the Systems path only. The
-                // effective remote grant and editable Systems ACL are still
-                // required before the configured global locality scope is used.
                 return self::authorizeSystemsRemoteAttendance($user, $requestedLocalityId);
             }
 
@@ -438,10 +433,8 @@ final class ChecadorAccessService
     }
 
     /**
-     * A Systems administrator needs both the independently granted remote
-     * capability and the existing editable Systems administration ACL. This
-     * keeps remote access independent from the general RH ACL while preventing
-     * department membership alone from authorizing the route.
+     * Systems remote administration uses the institutional Checador ACL and
+     * the explicit station/department scope after checking the effective grant.
      *
      * @return array<string, mixed>
      */
@@ -459,14 +452,9 @@ final class ChecadorAccessService
             return self::scopeDenied('systems_capability_admin_denied');
         }
 
-        $scope = self::configuredWorkplaceScope();
-        if (empty($scope['allowed']) || !self::hasCompleteConfiguredWorkplaceScope($scope)) {
-            return self::scopeDenied('station_configuration_invalid');
-        }
-
-        $workplaces = is_array($scope['workplaces'] ?? null) ? $scope['workplaces'] : [];
-        $stationWorkplaces = is_array($scope['station_workplaces'] ?? null) ? $scope['station_workplaces'] : [];
-        $departmentWorkplaces = is_array($scope['department_workplaces'] ?? null) ? $scope['department_workplaces'] : [];
+        $workplaces = $systemsAccess['workplaces'];
+        $stationWorkplaces = $systemsAccess['station_workplaces'];
+        $departmentWorkplaces = $systemsAccess['department_workplaces'];
         if ($requestedLocalityId !== null) {
             if (!in_array($requestedLocalityId, array_column($workplaces, 'id'), true)) {
                 return self::scopeDenied('requested_station_out_of_scope');
@@ -489,6 +477,28 @@ final class ChecadorAccessService
             'position_id' => (int) ($user->id_puesto ?? 0),
             'descargar' => false,
         ];
+    }
+
+    /** The global RH directory can include workers without a canonical assignment. */
+    public static function hasGlobalRemoteDirectoryScope(int $actorId, array $scope): bool
+    {
+        if (!self::isActiveSystemsDepartmentMember($actorId)
+            || !self::hasCompleteConfiguredWorkplaceScope($scope)) {
+            return false;
+        }
+
+        try {
+            // A selector for a subset of active stations can be complete for
+            // Checador without authorizing a directory of all RH personnel.
+            $activeIds = Estacion::query()->where('estatus', 0)->pluck('id')
+                ->map(static fn($id): int => (int) $id)->all();
+            $allStations = self::mapStationIdsToUniqueLocalities($activeIds);
+            $authorizedIds = array_column($scope['station_workplaces'] ?? [], 'id');
+            return $activeIds !== [] && count($allStations) === count($activeIds)
+                && array_diff(array_column($allStations, 'id'), $authorizedIds) === [];
+        } catch (Throwable) {
+            return false;
+        }
     }
 
     /**

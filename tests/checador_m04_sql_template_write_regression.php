@@ -312,7 +312,7 @@ $assert(str_contains($controllerM04, 'ChecadorShiftTemplateSqlWriteService')
     && str_contains($controllerM04, 'ChecadorShiftTemplateSqlReadService')
     && str_contains($controllerM04, 'CsrfToken::validate($formCsrf)')
     && str_contains($controllerM04, 'CsrfToken::validate($csrf)')
-    && str_contains($controllerM04, 'authorizeStationTemplateAdministration($workplaceId)')
+    && str_contains($controllerM04, 'authorizeTemplateAdministration($workplaceId)')
     && str_contains($controllerM04, 'requestM04TemplateWorkplaceId($input)')
     && str_contains($controllerM04, '$rawWorkplace !== $workplaceId')
     && str_contains($controllerM04, "\$writtenTemplate['id_estacion'] ?? 0) !== \$workplaceId")
@@ -337,7 +337,9 @@ $assert(str_contains($writeServiceSource, 'Auth::user()')
     && str_contains($templateAuthorizationMethod, 'authorizeStationTemplateAdministration($requestedLocalityId)')
     && str_contains($writeServiceSource, 'if (!($this->authorizeWrite)($actor, $workplaceId))'),
     'M04 writer rechecks identity and specific System grant while preserving the existing Encargado station gate');
-$assert(str_contains($renderM04, '$canManageStationTemplates = $workplaceId !== null && (bool) ($templateAdminAccess[\'allowed\'] ?? false)')
+$assert(str_contains($renderM04, '$templateAdminAccess = $workplaceId === null')
+    && str_contains($renderM04, 'ChecadorAccessService::authorizeTemplateAdministration($workplaceId)')
+    && str_contains($renderM04, '$canManageStationTemplates = $workplaceId !== null && (bool) ($templateAdminAccess[\'allowed\'] ?? false)')
     && str_contains($renderM04, '$templateWritesEnabled = $canManageStationTemplates && !$demoMode')
     && substr_count($renderM04, "'templateWritesEnabled'") === 1
     && str_contains($viewSource, 'data-edit-enabled="<?= !empty($canManageStationTemplates) ? \'1\' : \'0\' ?>"')
@@ -347,15 +349,15 @@ $assert(str_contains($renderM04, '$canManageStationTemplates = $workplaceId !== 
     && str_contains($controllerSource, "\$templateWriteBlockMessage = \$demoMode ? 'El modo demostración es de consulta.' : ''")
     && !str_contains($viewSource, 'las verificaciones de corte exclusivo y preflight SQL de M04')
     && str_contains($jsSource, 'this.writeBlockMessage'),
-    'authorized Encargados can write without technical gates; only the existing demo view remains read-only');
-$authPosition = strpos($saveM04, 'authorizeStationTemplateAdministration($workplaceId)');
+    'M04 controls use the canonical actor-specific template authorization; the demo view remains read-only');
+$authPosition = strpos($saveM04, 'authorizeTemplateAdministration($workplaceId)');
 $assert($authPosition !== false
     && !str_contains($saveM04, 'writeGateOpen()')
     && !str_contains($saveM04, 'isOperationallyReady()')
     && !str_contains($saveM04, 'CHECADOR_M04_')
     && !str_contains($saveM04, 'm04_cutover_not_ready')
     && !str_contains($saveM04, 'sql_preflight_not_ready'),
-    'M04 POST keeps server-side locality authorization and no longer requires environment, API-cut, or SQL-attestation gates');
+    'M04 POST keeps canonical server-side locality authorization and no longer requires environment, API-cut, or SQL-attestation gates');
 $assert(str_contains($writeServiceSource, 'Capsule::connection(self::CONNECTION_NAME)')
     && str_contains($writeServiceSource, '$connection->transaction(')
     && str_contains($writeServiceSource, 'findIdempotentResult(')

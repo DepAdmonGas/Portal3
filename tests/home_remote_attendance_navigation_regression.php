@@ -28,7 +28,7 @@ $baseModules = [
 ];
 
 $allowedModules = $method->invoke(null, $baseModules, [
-    'allowed' => true,
+    'ok' => true,
     'workplaces' => [['id' => 1, 'nombre' => 'Interlomas'], ['id' => 9, 'nombre' => 'Autolavado']],
 ]);
 $remoteCard = $allowedModules[$permission] ?? null;
@@ -41,10 +41,10 @@ $assert(is_array($remoteCard)
 $assert(isset($allowedModules['documentos']) && count(array_filter($allowedModules, static fn($module): bool => is_array($module) && ($module['ruta'] ?? null) === $route)) === 1,
     'existing Home cards remain and a legacy remote route is replaced without duplication');
 
-$deniedModules = $method->invoke(null, $baseModules, ['allowed' => false, 'workplaces' => [['id' => 1]]]);
+$deniedModules = $method->invoke(null, $baseModules, ['ok' => false, 'workplaces' => [['id' => 1]]]);
 $assert(!isset($deniedModules[$permission]) && !array_filter($deniedModules, static fn($module): bool => is_array($module) && ($module['ruta'] ?? null) === $route),
     'denied effective capability removes stale remote Home navigation');
-$emptyScopeModules = $method->invoke(null, $baseModules, ['allowed' => true, 'workplaces' => []]);
+$emptyScopeModules = $method->invoke(null, $baseModules, ['ok' => true, 'workplaces' => []]);
 $assert(!isset($emptyScopeModules[$permission]), 'empty authorized scope does not render the Home card');
 
 $modulousuario = $allowedModules;
@@ -60,7 +60,7 @@ $assert(str_contains($renderedHome, 'class="card body-container-do overflow-hidd
     'Home renders the card through the existing institutional card template');
 
 $homeController = file_get_contents(__DIR__ . '/../app/Controllers/HomeController.php') ?: '';
-$assert(str_contains($homeController, 'ChecadorAccessService::authorizeRemoteAttendance()')
+$assert(str_contains($homeController, '(new ChecadorRemoteAttendanceService())->pageContext($userId)')
     && str_contains($homeController, 'View::render(\'home/index\', $data, \'main\')'),
     'HomeController uses the server-side Checador resolver and existing main layout');
 

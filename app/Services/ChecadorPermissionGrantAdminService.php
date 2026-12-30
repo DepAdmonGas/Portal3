@@ -20,6 +20,7 @@ final class ChecadorPermissionGrantAdminService
     public const CONTEXT_OPERATIONAL = 'OPERATIONAL';
     public const CONTEXT_SYSTEMS = 'SYSTEMS';
     public const CONTEXT_SYSTEMS_REMOTE = 'SYSTEMS_REMOTE';
+    /** Historical catalog key used by the local ACL bootstrap and compatibility checks. */
     public const SYSTEMS_PERMISSION_KEY = 'configuracion-checador-capacidades';
 
     /** @var array<string,array{label:string,description:string,positions:list<int>,individual_positions?:list<int>}> */
@@ -169,7 +170,7 @@ final class ChecadorPermissionGrantAdminService
                 return $denied;
             }
 
-            if ($context === self::CONTEXT_SYSTEMS) {
+            if (in_array($context, [self::CONTEXT_SYSTEMS, self::CONTEXT_SYSTEMS_REMOTE], true)) {
                 // Existing Configuración plus effective RH/Checador ACL is the
                 // bootstrap path for this panel; no special module record or
                 // SYSTEMS_ADMIN_READ grant is required to manage capabilities.
@@ -187,7 +188,10 @@ final class ChecadorPermissionGrantAdminService
                     $denied['reason'] = (string) ($systemsScope['reason'] ?? 'systems_scope_denied');
                     return $denied;
                 }
-                if (!ChecadorAccessService::hasCompleteConfiguredWorkplaceScope($systemsScope)) {
+                // Changing a grant affects all its principal's localities. Remote
+                // actions instead recheck the specific locality on every request.
+                if ($context === self::CONTEXT_SYSTEMS
+                    && !ChecadorAccessService::hasCompleteConfiguredWorkplaceScope($systemsScope)) {
                     $denied['reason'] = 'global_scope_required';
                     return $denied;
                 }
@@ -202,44 +206,11 @@ final class ChecadorPermissionGrantAdminService
                     'can_write' => $canWrite,
                     'reason' => $canWrite ? 'authorized' : 'read_only',
                     'workplaces' => $systemsScope['workplaces'] ?? [],
+                    'station_workplaces' => $systemsScope['station_workplaces'] ?? [],
+                    'department_workplaces' => $systemsScope['department_workplaces'] ?? [],
                 ];
             }
 
-            if ($context === self::CONTEXT_SYSTEMS_REMOTE) {
-                if (!Modulo::query()->where('clave', self::SYSTEMS_PERMISSION_KEY)->where('activo', 1)->exists()) {
-                    $denied['reason'] = 'systems_capability_admin_unconfigured';
-                    return $denied;
-                }
-                $permissions = ModuloService::getPermiso($actorId, self::SYSTEMS_PERMISSION_KEY);
-                if ((int) ($permissions['leer'] ?? 0) !== 1) {
-                    $denied['reason'] = 'systems_capability_admin_denied';
-                    return $denied;
-                }
-                if ($context === self::CONTEXT_SYSTEMS) {
-                    $systemsScope = ChecadorAccessService::authorizeSystemsAdministrativeRead();
-                    if (empty($systemsScope['allowed'])) {
-                        $denied['reason'] = (string) ($systemsScope['reason'] ?? 'systems_scope_denied');
-                        return $denied;
-                    }
-                    if (!ChecadorAccessService::hasCompleteConfiguredWorkplaceScope($systemsScope)) {
-                        $denied['reason'] = 'global_scope_required';
-                        return $denied;
-                    }
-                }
-                $scope = ChecadorAccessService::configuredWorkplaceScope();
-                if (empty($scope['allowed'])) {
-                    $denied['reason'] = 'global_scope_required';
-                    return $denied;
-                }
-
-                return [
-                    'show_entry' => true,
-                    'can_read' => true,
-                    'can_write' => (int) ($permissions['editar'] ?? 0) === 1,
-                    'reason' => (int) ($permissions['editar'] ?? 0) === 1 ? 'authorized' : 'read_only',
-                    'workplaces' => $scope['workplaces'],
-                ];
-            }
             if ($context !== self::CONTEXT_OPERATIONAL) {
                 $denied['reason'] = 'authorization_context_invalid';
                 return $denied;
@@ -821,7 +792,8 @@ final class ChecadorPermissionGrantAdminService
 
     private function isManager(int $actorId, string $context = self::CONTEXT_OPERATIONAL): bool
     {
-        return !empty($this->actorAccess($actorId, $context)['can_write']);
+        return in_array($context, [self::CONTEXT_OPERATIONAL, self::CONTEXT_SYSTEMS], true)
+            && !empty($this->actorAccess($actorId, $context)['can_write']);
     }
 
     /** @return array{position_id:int,position_name:string,principal_name:string}|null */

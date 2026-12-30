@@ -697,8 +697,7 @@ final class ChecadorPortalWorkerIdentityService
             if (empty($scope['allowed'])) return null;
             $actor = Usuario::query()->where('id', $actorId)->where('estatus', 0)->first(['id', 'id_puesto']);
             if ($actor === null || (int) $actor->id_puesto < 1) return null;
-            if ($workplaceId === 0 && (!ChecadorAccessService::isActiveSystemsDepartmentMember($actorId)
-                || !ChecadorAccessService::hasCompleteConfiguredWorkplaceScope($scope))) return null;
+            if ($workplaceId === 0 && !ChecadorAccessService::hasGlobalRemoteDirectoryScope($actorId, $scope)) return null;
             $decision = ChecadorV2PermissionService::resolveEffectiveGrantAt(
                 $actorId,
                 (int) $actor->id_puesto,

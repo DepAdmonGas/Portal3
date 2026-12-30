@@ -46,13 +46,12 @@ $assert(str_contains($globalBody, '$workerIds, [$instant], $instant')
     'all global and authorization assignment lookups pass RFC3339 effective and recorded instants to the canonical resolver');
 $assert(!str_contains($globalBody, 'currentRoster(')
     && str_contains($serviceSource, "\$decision = (\$this->permissionResolver)(\$actorId, 0)")
-    && str_contains($serviceSource, 'hasCompleteConfiguredWorkplaceScope($scope)')
+    && str_contains($serviceSource, 'hasGlobalRemoteDirectoryScope($actorId, $scope)')
     && !str_contains($serviceSource, "'principal_type' => 'SYSTEMS_DEPARTMENT'"),
     'global directory is not capped by a station roster and requires an effective permission plus complete configured scope');
 
 $assert(str_contains($identitySource, 'ChecadorV2PermissionService::resolveEffectiveGrantAt(')
-    && str_contains($identitySource, "if (\$workplaceId === 0 && (!ChecadorAccessService::isActiveSystemsDepartmentMember(\$actorId)")
-    && str_contains($identitySource, 'hasCompleteConfiguredWorkplaceScope($scope)')
+    && str_contains($identitySource, 'hasGlobalRemoteDirectoryScope($actorId, $scope)')
     && str_contains($identitySource, "'principal_type' => \$decision['principal_type'] ?? null")
     && str_contains($identitySource, "'scope_kind' => \$workplaceId === 0 ? 'ALL_CONFIGURED_CHECADOR_LOCALITIES' : 'LOCALITY'")
     && str_contains($identitySource, "if (\$remoteWorkplaceId !== 0 && (int) \$account->id_gas !== (int) \$worker->id_estacion)"),
