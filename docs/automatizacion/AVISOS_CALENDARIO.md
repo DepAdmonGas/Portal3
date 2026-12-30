@@ -24,7 +24,7 @@ El diagnóstico consulta únicamente cantidades por estación; no imprime tokens
 
 ## Instalación y transición
 
-La plantilla de systemd es `deploy/systemd/portal3-avisos-calendario-telegram.service`; producción usa `deploy/systemd/portal3-avisos-calendario-telegram-prod.service`. La automatización de Portal3 debe fijar base `admongas_portal`, `APP_ENV=prod`, perfil de bot `DEV`, estado privado y puestos 6 y 7. La transición no desactiva tareas antiguas de Plesk. Telegram se limita a vínculos verificados vigentes.
+La plantilla de systemd es `deploy/systemd/portal3-avisos-calendario-telegram.service`; producción usa `deploy/systemd/portal3-avisos-calendario-telegram-prod.service`. La automatización de Portal3 debe fijar base `admongas_portal`, `APP_ENV=prod`, perfil de bot `DEV`, estado privado `/var/lib/portal3/automatizacion-prod` y puestos 6 y 7. La transición no desactiva tareas antiguas de Plesk. Telegram se limita a vínculos verificados vigentes.
 
 El código antiguo contiene una credencial de mensajería embebida y desactiva la verificación TLS. Debe tratarse como una credencial expuesta y revisarse su rotación mediante el administrador del proveedor, sin copiarla a Portal3 ni compartirla en registros o chat.
 

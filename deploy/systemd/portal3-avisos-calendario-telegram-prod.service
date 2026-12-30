@@ -7,11 +7,11 @@ After=network-online.target
 Type=simple
 User=admongas
 WorkingDirectory=/var/www/vhosts/admongas.com.mx/portal3.admongas.com.mx/Portal3
-StateDirectory=portal3-automatizacion
-StateDirectoryMode=0700
+ReadWritePaths=/var/lib/portal3/automatizacion-prod
+UMask=0077
 Environment=APP_ENV=prod
 Environment=TELEGRAM_BOT_PROFILE=DEV
-Environment=PORTAL_AUTOMATIZACION_ESTADO=/var/lib/portal3-automatizacion
+Environment=PORTAL_AUTOMATIZACION_ESTADO=/var/lib/portal3/automatizacion-prod
 Environment=PORTAL_AVISOS_TELEGRAM_HABILITADO=1
 Environment=PORTAL_AVISOS_TELEGRAM_USUARIOS=todos
 ExecStart=/opt/plesk/php/8.3/bin/php scripts/automatizacion_avisos_calendario.php

@@ -49,7 +49,7 @@ if ($dryRun) {
 }
 
 $directorio = getenv('PORTAL_AUTOMATIZACION_ESTADO') ?: '';
-if ($directorio !== '/var/lib/portal3-automatizacion' || !is_dir($directorio) || !is_writable($directorio)) {
+if ($directorio !== '/var/lib/portal3/automatizacion-prod' || !is_dir($directorio) || !is_writable($directorio)) {
     fwrite(STDERR, "Configura un directorio privado y escribible para el estado.\n");
     exit(2);
 }
