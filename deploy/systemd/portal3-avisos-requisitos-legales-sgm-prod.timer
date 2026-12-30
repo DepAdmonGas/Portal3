@@ -1,0 +1,10 @@
+[Unit]
+Description=Portal3 Producción - requisitos legales SGM lunes, miércoles y viernes
+
+[Timer]
+OnCalendar=Mon,Wed,Fri *-*-* 09:30:00 America/Mexico_City
+OnCalendar=Mon,Wed,Fri *-*-* 15:30:00 America/Mexico_City
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

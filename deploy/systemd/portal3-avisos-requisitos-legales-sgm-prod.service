@@ -1,0 +1,19 @@
+[Unit]
+Description=Portal3 Producción - avisos de requisitos legales SGM
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=admongas
+WorkingDirectory=/var/www/vhosts/admongas.com.mx/portal3.admongas.com.mx/Portal3
+StateDirectory=portal3-avisos-requisitos-legales-sgm-prod
+StateDirectoryMode=0700
+TimeoutStartSec=15min
+Environment=APP_ENV=prod
+Environment=TELEGRAM_BOT_PROFILE=DEV
+Environment=PORTAL3_REQUISITOS_LEGALES_SGM_PROGRAMADO=1
+ExecStart=/opt/plesk/php/8.3/bin/php scripts/automatizacion_avisos_requisitos_legales_sgm_prod.php
+
+[Install]
+WantedBy=multi-user.target
