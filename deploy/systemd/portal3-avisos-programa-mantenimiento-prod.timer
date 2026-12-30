@@ -1,0 +1,9 @@
+[Unit]
+Description=Portal3 Producción - recordatorio del Programa Anual de Mantenimiento el primer día del mes
+
+[Timer]
+OnCalendar=*-*-01 10:30:00 America/Mexico_City
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target
