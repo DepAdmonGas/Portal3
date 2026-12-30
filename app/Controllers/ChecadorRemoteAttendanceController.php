@@ -52,6 +52,12 @@ final class ChecadorRemoteAttendanceController extends BaseController
             View::renderPartial('errors/403');
             return;
         }
+        $stationContext = \App\Services\ModuleStationService::getContext(ChecadorAccessService::MODULE_KEY);
+        $contextId = self::positiveInteger($stationContext['id_depto'] ?? $stationContext['id_estacion'] ?? null);
+        if (!empty($context['technical_only']) && $requestedId === null
+            && in_array($contextId, array_column($workplaces, 'id'), true)) {
+            $requestedId = $contextId;
+        }
         $globalDirectory = $requestedId === null && !empty($context['global_directory']);
         $selectedId = $globalDirectory ? 0 : $requestedId;
         if (!$globalDirectory && $selectedId === null && count($workplaces) === 1) $selectedId = (int) $workplaces[0]['id'];
@@ -88,6 +94,7 @@ final class ChecadorRemoteAttendanceController extends BaseController
                 'selectedTimezone' => $selectedId === null ? '' : (string) ($context['timezone_by_workplace'][$selectedId] ?? ''),
                 'selectedToday' => $selectedId === null ? '' : (string) ($context['today_by_workplace'][$selectedId] ?? ''),
                 'globalDirectory' => $globalDirectory,
+                'technicalOnly' => !empty($context['technical_only']),
                 'systemsDepartmentPolicy' => !empty($context['systems_department_policy']),
                 'actorId' => (int) $actor->id,
                 'schemaReady' => !empty($context['schema_ready']),

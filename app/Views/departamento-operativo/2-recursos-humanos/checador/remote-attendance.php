@@ -45,6 +45,7 @@ $renderTime12Control = static function (string $id, ?string $customAttribute = n
      data-workplace-today="<?= $esc($selectedToday ?? '') ?>"
      data-timezone="<?= $esc($selectedTimezone) ?>"
      data-global-directory="<?= $globalDirectory ? '1' : '0' ?>"
+     data-technical-only="<?= !empty($technicalOnly) ? '1' : '0' ?>"
      data-systems-department-policy="<?= $systemsDepartmentPolicy ? '1' : '0' ?>"
      data-csrf-token="<?= $esc($csrfToken) ?>"
      data-base-url="<?= $esc($baseUrl) ?>"
@@ -63,8 +64,13 @@ $renderTime12Control = static function (string $id, ?string $customAttribute = n
     <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
         <div class="small text-body">
             <i class="ti ti-info-circle me-1 text-primary" aria-hidden="true"></i>
-            <strong>La autorización y el horario se administran aquí.</strong>
-            <span>Para registrar asistencia, la persona necesita una cuenta activa y Telegram verificado.</span>
+            <?php if (!empty($technicalOnly)): ?>
+                <strong>Configuración técnica de cuentas Portal3.</strong>
+                <span>Cada persona verifica su Telegram desde su propio perfil. Puedes consultar aquí el estado de vinculación.</span>
+            <?php else: ?>
+                <strong>La autorización y el horario se administran aquí.</strong>
+                <span>Para registrar asistencia, la persona necesita una cuenta activa y Telegram verificado.</span>
+            <?php endif; ?>
         </div>
 
         <div class="d-flex flex-wrap align-items-center gap-2 ms-auto">

@@ -259,6 +259,11 @@ document.addEventListener('alpine:init', () => {
                 if (response.status !== 200 || body.ok !== true || !body.policy || !body.policy.id) {
                     throw { response: { status: response.status, data: body } };
                 }
+                if (form.elements.initialize_policy && body.configuration_url) {
+                    window.location.hash = new URL(body.configuration_url, window.location.href).hash;
+                    window.location.reload();
+                    return;
+                }
                 const key = form.elements.idempotency_key;
                 if (key && body.next_idempotency_key) key.value = body.next_idempotency_key;
                 form.elements.confirm_policy.checked = false;

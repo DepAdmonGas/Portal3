@@ -43,6 +43,12 @@ final class ChecadorPermissionGrantAdminService
             'positions' => [6, 13, 25],
             'individual_positions' => [25],
         ],
+        ChecadorV2PermissionService::ATTENDANCE_POLICY_INITIALIZE => [
+            'label' => 'Inicializar reglas de asistencia',
+            'description' => 'Registrar la primera política M11 en una estación autorizada individualmente.',
+            'positions' => [],
+            'individual_positions' => [25],
+        ],
         ChecadorV2PermissionService::ATTENDANCE_POLICY_EDIT => [
             'label' => 'Editar reglas de asistencia',
             'description' => 'Registrar una nueva vigencia de retardo e incidencias conforme a las responsabilidades autorizadas.',
@@ -112,6 +118,12 @@ final class ChecadorPermissionGrantAdminService
             'label' => 'Administrar vínculo de cuenta Portal con empleado',
             'description' => 'Vincular y revocar de forma auditable una cuenta Portal3 con un expediente laboral autorizado.',
             'positions' => [13],
+            'individual_positions' => [25],
+        ],
+        ChecadorV2PermissionService::REMOTE_ATTENDANCE_TECHNICAL => [
+            'label' => 'Configurar vínculos de asistencia remota',
+            'description' => 'Consultar expedientes y administrar vínculos de cuenta en estaciones autorizadas individualmente.',
+            'positions' => [],
             'individual_positions' => [25],
         ],
         ChecadorV2PermissionService::REMOTE_ATTENDANCE_MANAGE => [
@@ -388,7 +400,8 @@ final class ChecadorPermissionGrantAdminService
         ?string $validFromUtc = null,
         ?string $validUntilUtc = null,
         ?string $validityMode = null,
-        string $authorizationContext = self::CONTEXT_OPERATIONAL
+        string $authorizationContext = self::CONTEXT_OPERATIONAL,
+        ?int $technicalWorkplaceId = null
     ): array {
         $principalType = strtoupper(trim($principalType));
         $permissionKey = trim($permissionKey);
@@ -429,9 +442,19 @@ final class ChecadorPermissionGrantAdminService
             $requiresNewWindow = $isAuth && in_array($decision, ['allow', 'deny'], true);
             $validity = $requiresNewWindow ? self::parseValidity($validFromUtc, $validUntilUtc, $validityMode) : null;
             if ($requiresNewWindow && $validity === null) return ['ok' => false, 'code' => 'invalid_validity'];
+            $scopedTechnical = ChecadorV2PermissionService::isWorkplaceScopedTechnicalGrant($permissionKey);
+            if ($scopedTechnical && $decision === 'allow'
+                && (($technicalWorkplaceId ?? 0) < 1 || $validityMode !== 'temporary')) {
+                return ['ok' => false, 'code' => 'technical_workplace_required'];
+            }
+
 
             $schema = $this->schemaStatus();
             if (!$schema['grant_ready']) return ['ok' => false, 'code' => 'grant_schema_unavailable'];
+            if ($scopedTechnical && !$schema['technical_scope_ready']) {
+                return ['ok' => false, 'code' => 'technical_scope_schema_unavailable'];
+            }
+
             if (!$schema['audit_ready']) return ['ok' => false, 'code' => 'audit_schema_pending'];
             if ($isAuth && !$schema['validity_ready']) return ['ok' => false, 'code' => 'grant_validity_unavailable'];
             if ($requiresNewWindow && $validityMode === 'permanent' && !$schema['permanent_ready']) {
@@ -451,7 +474,9 @@ final class ChecadorPermissionGrantAdminService
                 $validity,
                 $validityMode,
                 $requiresNewWindow,
-                $authorizationContext
+                $authorizationContext,
+                $scopedTechnical,
+                $technicalWorkplaceId
             ): void {
                 // AUTH grant mutations share the same ACL serialization point
                 // as responsibility publication. Keep the five pre-existing
@@ -506,6 +531,16 @@ final class ChecadorPermissionGrantAdminService
 
                 $actorTimeline = $isAuth ? $this->captureActorEffectiveTimeline($actorId) : null;
 
+                $scopedWorkplace = $scopedTechnical && isset($direct->technical_workplace_id)
+                    ? (int) $direct->technical_workplace_id : null;
+                if ($scopedTechnical && $decision === 'allow') {
+                    $actorScope = $this->actorAccess($actorId, $authorizationContext);
+                    $targetUser = Usuario::query()->where('id', $principalId)->where('estatus', 0)->first();
+                    if ($targetUser === null || !in_array($technicalWorkplaceId, array_column($this->technicalWorkplaces($actorScope, $targetUser), 'id'), true)) {
+                        throw new \DomainException('technical_workplace_out_of_scope');
+                    }
+                    $scopedWorkplace = $technicalWorkplaceId;
+                }
                 $before = self::auditSnapshot($direct);
                 $grantId = $direct === null ? null : (int) $direct->id;
                 if ($decision === 'inherit') {
@@ -527,6 +562,7 @@ final class ChecadorPermissionGrantAdminService
                         'updated_at_utc' => $this->utcTimestampExpression($db),
                     ];
                     if ($requiresNewWindow) $values += ['valid_from_utc' => $validity[0], 'valid_until_utc' => $validity[1]];
+                    if ($scopedTechnical) $values['technical_workplace_id'] = $scopedWorkplace;
                     $db->table(self::GRANT_TABLE)->where('id', (int) $direct->id)->update($values);
                     $grantId = (int) $direct->id;
                     $action = $decision === 'revoke' ? 'REVOKE' : ($decision === 'allow' ? 'SET_ALLOW' : 'SET_DENY');
@@ -544,6 +580,7 @@ final class ChecadorPermissionGrantAdminService
                         'updated_at_utc' => $this->utcTimestampExpression($db),
                     ];
                     if ($requiresNewWindow) $values += ['valid_from_utc' => $validity[0], 'valid_until_utc' => $validity[1]];
+                    if ($scopedTechnical) $values['technical_workplace_id'] = $scopedWorkplace;
                     $grantId = (int) $db->table(self::GRANT_TABLE)->insertGetId($values);
                     $action = $decision === 'revoke' ? 'REVOKE' : ($decision === 'allow' ? 'SET_ALLOW' : 'SET_DENY');
                 }
@@ -559,6 +596,8 @@ final class ChecadorPermissionGrantAdminService
                         || (string) $afterRow->reason !== $reason
                         || (string) $afterRow->source_task !== self::SOURCE
                         || (int) $afterRow->updated_by_user_id !== $actorId
+                        || ($scopedTechnical && (isset($afterRow->technical_workplace_id)
+                            ? (int) $afterRow->technical_workplace_id : null) !== $scopedWorkplace)
                         || ($requiresNewWindow && ((string) $afterRow->valid_from_utc !== $validity[0]
                             || ($afterRow->valid_until_utc === null ? null : (string) $afterRow->valid_until_utc) !== $validity[1])))) {
                     throw new \RuntimeException('permission_readback_failed');
@@ -581,7 +620,7 @@ final class ChecadorPermissionGrantAdminService
                 $auditId = $db->table(self::AUDIT_TABLE)->insertGetId([
                     'actor_portal_user_id' => $actorId,
                     'permission_key' => $permissionKey,
-                    'workplace_id' => null,
+                    'workplace_id' => $scopedWorkplace,
                     'entity_type' => 'CHECADOR_PERMISSION',
                     'entity_id' => $grantId ?? $principalId,
                     'action' => $action,
@@ -726,17 +765,22 @@ final class ChecadorPermissionGrantAdminService
                     }
                 }
                 $capabilityApplicable = self::capabilityApplies($key, $principalType, $target['position_id']);
+                $scopedTechnical = ChecadorV2PermissionService::isWorkplaceScopedTechnicalGrant($key);
+                $workplaceId = isset($direct->technical_workplace_id) ? (int) $direct->technical_workplace_id : null;
                 $items[] = [
                     'key' => $key,
                     'label' => $definition['label'],
                     'description' => $definition['description'],
                     'auth_capability' => $isAuth,
+                    'scoped_technical' => $scopedTechnical,
+                    'technical_workplace_id' => $workplaceId,
                     'auth_can_write' => !$isAuth || ($capabilityApplicable &&
                         $canManageTarget
                         && $schema['grant_ready']
                         && $schema['audit_ready']
-                        && $schema['validity_ready']),
-                    'auth_permanent_write_ready' => !$isAuth || $schema['permanent_ready'],
+                        && $schema['validity_ready']
+                        && (!$scopedTechnical || $schema['technical_scope_ready'])),
+                    'auth_permanent_write_ready' => !$scopedTechnical && (!$isAuth || $schema['permanent_ready']),
                     'applicable' => $capabilityApplicable,
                     'position_state' => $positionState,
                     'individual_state' => $individualState,
@@ -746,9 +790,11 @@ final class ChecadorPermissionGrantAdminService
                     'effective_valid_from_utc' => $effectiveValidFrom,
                     'effective_valid_until_utc' => $effectiveValidUntil,
                     'effective_grant_present' => $effective !== null,
-                    'effective_scope' => $principalType === 'POSITION'
-                        ? 'Base del puesto; una asignación individual puede prevalecer. Uso sujeto al alcance autorizado por localidad.'
-                        : 'Global de Checador; su uso requiere alcance autorizado para la localidad consultada.',
+                    'effective_scope' => $scopedTechnical
+                        ? ($workplaceId === null ? 'Sin estación designada' : 'Localidad canónica ' . $workplaceId)
+                        : ($principalType === 'POSITION'
+                            ? 'Base del puesto; una asignación individual puede prevalecer. Uso sujeto al alcance autorizado por localidad.'
+                            : 'Global de Checador; su uso requiere alcance autorizado para la localidad consultada.'),
                     'position_valid_from_utc' => $positionGrant->valid_from_utc ?? null,
                     'position_valid_until_utc' => $positionGrant->valid_until_utc ?? null,
                     'individual_valid_from_utc' => $individualGrant->valid_from_utc ?? null,
@@ -762,6 +808,9 @@ final class ChecadorPermissionGrantAdminService
             $base['principal_name'] = $target['principal_name'];
             $base['position_name'] = $target['position_name'];
             $base['items'] = $items;
+            $targetUser = $principalType === 'USER' && $target['position_id'] === ChecadorAccessService::SYSTEMS_PUESTO_ID
+                ? Usuario::query()->where('id', $principalId)->where('estatus', 0)->first() : null;
+            $base['technical_workplaces'] = $targetUser === null ? [] : $this->technicalWorkplaces($actorAccess, $targetUser);
             $base['grant_ready'] = $schema['grant_ready'];
             $base['audit_ready'] = $schema['audit_ready'];
             $base['validity_ready'] = $schema['validity_ready'];
@@ -788,6 +837,18 @@ final class ChecadorPermissionGrantAdminService
             $base['blocker'] = 'No fue posible leer el estado de capacidades.';
             return $base;
         }
+    }
+
+    /** Intersect the approver's Checador localities with the target's station ACL. */
+    private function technicalWorkplaces(array $actorAccess, Usuario $target): array
+    {
+        if (!ChecadorAccessService::isActiveSystemsDepartmentMember((int) $target->id)) return [];
+
+        $stationIds = array_map('intval', MultiestacionService::getAllowedStations($target) ?? []);
+        return array_values(array_filter($actorAccess['workplaces'] ?? [], static function (array $workplace) use ($stationIds): bool {
+            $stationId = ChecadorAccessService::resolveActiveStationIdForLocality((int) $workplace['id']);
+            return $stationId !== null && in_array($stationId, $stationIds, true);
+        }));
     }
 
     private function isManager(int $actorId, string $context = self::CONTEXT_OPERATIONAL): bool
@@ -993,9 +1054,10 @@ final class ChecadorPermissionGrantAdminService
                 'audit_ready' => $auditColumnsReady,
                 'validity_ready' => $validityReady,
                 'permanent_ready' => $permanentReady,
+                'technical_scope_ready' => $schema->hasColumn(self::GRANT_TABLE, 'technical_workplace_id'),
             ];
         } catch (Throwable) {
-            return ['grant_ready' => false, 'audit_ready' => false, 'validity_ready' => false, 'permanent_ready' => false];
+            return ['grant_ready' => false, 'audit_ready' => false, 'validity_ready' => false, 'permanent_ready' => false, 'technical_scope_ready' => false];
         }
     }
 
@@ -1030,6 +1092,7 @@ final class ChecadorPermissionGrantAdminService
             'updated_at_utc' => (string) $row->updated_at_utc,
             'valid_from_utc' => isset($row->valid_from_utc) ? (string) $row->valid_from_utc : null,
             'valid_until_utc' => isset($row->valid_until_utc) ? (string) $row->valid_until_utc : null,
+            ...(isset($row->technical_workplace_id) ? ['technical_workplace_id' => (int) $row->technical_workplace_id] : []),
         ];
     }
 

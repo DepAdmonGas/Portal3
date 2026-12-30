@@ -2689,6 +2689,22 @@ final class ChecadorController extends BaseController
                 'available' => true,
             ];
         }
+        $actor = Auth::user();
+        if ($actor instanceof \App\Models\Usuario) {
+            $remote = (new \App\Services\ChecadorRemoteAttendanceService())->pageContext((int) $actor->id);
+            if (in_array($workplaceId, array_column($remote['workplaces'] ?? [], 'id'), true)) {
+                $entries[] = [
+                    'label' => 'Asistencia remota',
+                    'description' => 'Consulta personal y administra vínculos de cuenta en la estación seleccionada.',
+                    'utility' => 'Vínculos · Telegram · Historial',
+                    'action' => 'Abrir asistencia remota',
+                    'icon' => 'ti-device-mobile-message',
+                    'href' => $base . '/asistencia-remota' . $query,
+                    'available' => true,
+                ];
+            }
+        }
+
         $entries[] = [
             'label' => 'Configuración técnica',
             'description' => 'Consulta los catálogos y perfiles técnicos autorizados para la estación seleccionada.',
@@ -2699,7 +2715,33 @@ final class ChecadorController extends BaseController
             'available' => true,
         ];
 
-        $actor = Auth::user();
+        $configurationLinks = [
+            'Reglas de asistencia' => [
+                !empty(ChecadorAccessService::authorizeAttendancePolicy($workplaceId, 'leer')['allowed']),
+                '/configuracion#reglas-asistencia', 'ti-adjustments-check', 'Consulta las reglas y sus vigencias.',
+            ],
+            'Periodos laborales' => [
+                !empty(\App\Services\ChecadorPayrollPeriodConfigurationService::authorizeConfiguration($workplaceId, 'leer')['allowed']),
+                '/configuracion-periodos', 'ti-calendar-cog', 'Consulta la periodicidad institucional.',
+            ],
+            'Lectores biométricos' => [
+                !empty(ChecadorAccessService::authorizeAdministrativeDevices($workplaceId)['allowed'])
+                    || !empty(ChecadorAccessService::authorizeReaderProfiles($workplaceId)['allowed']),
+                '/configuracion#lectores-biometricos', 'ti-fingerprint', 'Consulta los lectores y perfiles autorizados.',
+            ],
+        ];
+        foreach ($configurationLinks as $label => [$allowed, $href, $icon, $description]) {
+            if (!$allowed) continue;
+            $entries[] = [
+                'label' => $label,
+                'description' => $description,
+                'action' => 'Abrir configuración',
+                'icon' => $icon,
+                'href' => $base . $href,
+                'available' => true,
+            ];
+        }
+
         if ($actor instanceof \App\Models\Usuario) {
             $grantAdmin = (new ChecadorPermissionGrantAdminService())->actorAccess(
                 (int) $actor->id,
@@ -4173,7 +4215,9 @@ final class ChecadorController extends BaseController
         $persistedIncidencePolicy = ['status' => 'permission_denied', 'policy' => null];
         if (!$demoMode && $workplaceId !== null
             && !empty($configuration['permissions']['policy_read'])) {
-            $policyRead = (new \App\Services\ChecadorAttendancePolicyStoreService())->readCurrent($workplaceId);
+            $policyRead = $systemsPath
+                ? ['ok' => ($configuration['policy']['status'] ?? '') === 'ready', 'data' => $configuration['policy']['data'] ?? null]
+                : (new \App\Services\ChecadorAttendancePolicyStoreService())->readCurrent($workplaceId);
             $persistedPolicy = $policyRead['data']['policy'] ?? null;
             $nextPersistedPolicy = $policyRead['data']['next_scheduled_policy'] ?? null;
             $latestPersistedPolicy = $policyRead['data']['latest_scheduled_policy'] ?? null;
@@ -4229,6 +4273,11 @@ final class ChecadorController extends BaseController
             ? ['status' => 'not_read_in_demo', 'missing_columns' => [], 'pending_migrations' => []]
             : \App\Services\ChecadorAttendancePolicyStoreService::schemaStatus();
         $attendancePolicyWriterGateEnabled = \App\Services\ChecadorAttendancePolicyStoreService::writesEnabled();
+        $canInitializeAttendancePolicy = !$demoMode && !empty($configuration['permissions']['policy_initialize'])
+            && ($persistedIncidencePolicy['status'] ?? '') === 'not_configured'
+            && ($attendancePolicySchemaStatus['status'] ?? '') === 'ready'
+            && $attendancePolicyWriterGateEnabled
+            && ChecadorAttendancePolicyStoreService::initializationAuditReady();
         $canEditPolicyBase = !empty($configuration['permissions']['policy_edit']);
         $policyReadStatus = (string) ($configuration['policy']['status'] ?? '');
         $policyIsStation = ($configuration['workplace_kind'] ?? '') !== 'department';
@@ -4259,6 +4308,7 @@ final class ChecadorController extends BaseController
                 'configuration' => $configuration,
                 'persistedIncidencePolicy' => $persistedIncidencePolicy,
                 'canEditIncidenceAuthorizationRules' => $canEditIncidenceAuthorizationRules,
+                'canInitializeAttendancePolicy' => $canInitializeAttendancePolicy,
                 'deviceLink' => $deviceLink,
                 'administrativePinPanel' => $administrativePinPanel,
                 'administrativePinFeedback' => $administrativePinFeedback,
@@ -4293,7 +4343,7 @@ final class ChecadorController extends BaseController
                     '/assets/js/vendor.min.js',
                     '/assets/libs/datatables.net/js/jquery.dataTables.min.js',
                     '/assets/js/core/module-station-selector.js',
-                    '/assets/js/departamento-operativo/2-recursos-humanos/checador.attendance-policy.init.js?v=20261203-2',
+                    '/assets/js/departamento-operativo/2-recursos-humanos/checador.attendance-policy.init.js?v=20261230-1',
                     '/assets/js/departamento-operativo/2-recursos-humanos/checador.m11-positions.init.js?v=20261201-9',
                     '/assets/js/departamento-operativo/2-recursos-humanos/checador.m11-reader-profile.init.js?v=20261103-2',
                     '/assets/js/departamento-operativo/2-recursos-humanos/checador.m11-device-link.init.js?v=20261124-2',
@@ -4517,7 +4567,8 @@ final class ChecadorController extends BaseController
             $validFromUtc,
             $validUntilUtc,
             $validityMode,
-            $authorizationContext
+            $authorizationContext,
+            self::positiveInteger($_POST['technical_workplace_id'] ?? null)
         );
         Session::set('checador_capability_admin_feedback', [
             'actor_id' => (int) $actor->id,
@@ -5187,7 +5238,11 @@ final class ChecadorController extends BaseController
             : ['status' => 'omitted', 'rules' => null, 'missing' => []];
         $incidenceRules = $normalizedRules['status'] === 'complete' ? $normalizedRules['rules'] : null;
         $idempotencyKey = is_string($input['idempotency_key'] ?? null) ? trim($input['idempotency_key']) : '';
+        $initialize = ($input['initialize_policy'] ?? null) === '1';
+        $initializationReason = $initialize && is_string($input['initialization_reason'] ?? null)
+            ? trim($input['initialization_reason']) : '';
         $redirect = self::configurationHref($workplaceId);
+        if ($initialize) $redirect .= '#reglas-asistencia';
         $jsonFail = static function (int $status, string $code, string $message, array $metadata = []): never {
             JsonResponse::send(array_merge(['ok' => false, 'code' => $code, 'message' => $message], $metadata), $status, ['Cache-Control' => 'private, no-store', 'Vary' => 'Accept']);
         };
@@ -5217,19 +5272,24 @@ final class ChecadorController extends BaseController
             self::redirect($redirect);
         }
 
-        $authorization = ChecadorAccessService::authorizeAttendancePolicy($workplaceId, 'editar');
-        $readAuthorization = ChecadorAccessService::authorizeAttendancePolicy($workplaceId, 'leer');
-        if (!($authorization['allowed'] ?? false) || !($readAuthorization['allowed'] ?? false)) {
-            if ($wantsJson) $jsonFail(403, 'permission_denied', 'No tienes permiso específico para editar políticas en el centro seleccionado.');
-            self::configurationFeedback('error', 'No tienes permiso específico para editar políticas en el centro seleccionado.', $workplaceId);
+        $user = Auth::user();
+        $canSave = $initialize
+            ? $user !== null && ChecadorAccessService::canInitializeAttendancePolicy((int) $user->id, $workplaceId)
+            : !empty(ChecadorAccessService::authorizeAttendancePolicy($workplaceId, 'editar')['allowed'])
+                && !empty(ChecadorAccessService::authorizeAttendancePolicy($workplaceId, 'leer')['allowed']);
+        if (!$canSave) {
+            $message = $initialize ? 'No tienes permiso para inicializar la configuración en la localidad seleccionada.'
+                : 'No tienes permiso específico para editar políticas en el centro seleccionado.';
+            if ($wantsJson) $jsonFail(403, 'permission_denied', $message);
+            self::configurationFeedback('error', $message, $workplaceId);
             self::redirect($redirect);
         }
-        if ($rulesProvided && !ChecadorAccessService::authorizeIncidenceAuthorizationRules($workplaceId)['allowed']) {
+        if (!$initialize && $rulesProvided && !ChecadorAccessService::authorizeIncidenceAuthorizationRules($workplaceId)['allowed']) {
             if ($wantsJson) $jsonFail(403, 'direction_rules_permission_required', 'Sólo Dirección autorizada puede editar las reglas de autorización de incidencias.');
             self::configurationFeedback('error', 'Sólo Dirección autorizada puede editar las reglas de autorización de incidencias.', $workplaceId);
             self::redirect($redirect);
         }
-        if ($rulesProvided && $normalizedRules['status'] !== 'complete') {
+        if (!$initialize && $rulesProvided && $normalizedRules['status'] !== 'complete') {
             $existingPolicyRead = (new \App\Services\ChecadorAttendancePolicyStoreService())->readCurrent($workplaceId);
             if (($existingPolicyRead['ok'] ?? false) !== true) {
                 if ($wantsJson) $jsonFail(503, 'attendance_policy_read_failed', 'No fue posible verificar si se trata de la primera política o de una versión existente. No se guardó ningún cambio.');
@@ -5280,10 +5340,16 @@ final class ChecadorController extends BaseController
             self::configurationFeedback('error', 'La edición M11 sigue cerrada hasta confirmar el corte coordinado del escritor API.', $workplaceId);
             self::redirect($redirect);
         }
-        $user = Auth::user();
         if (!$user) {
             if ($wantsJson) $jsonFail(401, 'unauthenticated', 'La sesión ya no es válida. Inicia sesión nuevamente.');
             self::configurationFeedback('error', 'La sesión ya no es válida. Inicia sesión nuevamente.', $workplaceId);
+            self::redirect($redirect);
+        }
+        if ($initialize && ((ChecadorAttendancePolicyStoreService::schemaStatus()['status'] ?? '') !== 'ready'
+            || !ChecadorAttendancePolicyStoreService::initializationAuditReady())) {
+            $message = 'El esquema de políticas o auditoría M11 no está listo para la configuración inicial.';
+            if ($wantsJson) $jsonFail(503, 'initialization_schema_unavailable', $message);
+            self::configurationFeedback('error', $message, $workplaceId);
             self::redirect($redirect);
         }
         $saved = (new \App\Services\ChecadorAttendancePolicyStoreService())->createVersion(
@@ -5291,18 +5357,19 @@ final class ChecadorController extends BaseController
             $thresholdProvided ? (int) $thresholdInteger : null,
             $classificationInput === [] ? null : $classificationInput,
             $incidenceRules,
-            $idempotencyKey
+            $idempotencyKey,
+            $initialize ? $initializationReason : null
         );
         if (!($saved['ok'] ?? false)) {
             $error = (string) ($saved['error'] ?? 'attendance_policy_write_failed');
             $status = match ($error) {
                 'workplace_not_found' => 404,
-                'idempotency_conflict', 'policy_version_date_conflict' => 409,
-                'invalid_policy_input', 'policy_must_be_prospective', 'policy_threshold_incompatible',
+                'idempotency_conflict', 'policy_version_date_conflict', 'policy_already_initialized' => 409,
+                'invalid_initialization_reason', 'invalid_policy_input', 'policy_must_be_prospective', 'policy_threshold_incompatible',
                 'first_policy_rules_required', 'incidence_rules_not_configured', 'incidence_rules_incomplete',
                 'first_policy_threshold_required', 'policy_threshold_incomplete',
                 'first_policy_classification_required', 'classification_policy_not_configured', 'classification_policy_incomplete' => 422,
-                'm11_writer_cut_not_enabled', 'workplace_timezone_unresolved' => 403,
+                'm11_writer_cut_not_enabled', 'workplace_timezone_unresolved', 'initialization_permission_denied' => 403,
                 default => 503,
             };
             $message = match ($error) {
@@ -5311,7 +5378,10 @@ final class ChecadorController extends BaseController
                 'idempotency_conflict' => 'La clave ya fue usada con otros valores; conserva la clave sólo para reintentar los mismos datos.',
                 'policy_version_date_conflict' => 'La vigencia debe ser posterior a la última versión guardada.',
                 'policy_must_be_prospective' => 'La vigencia debe iniciar en una fecha futura de la localidad.',
-                'first_policy_rules_required', 'incidence_rules_not_configured' => 'Dirección debe definir las reglas de autorización de incidencias antes de crear la primera política.',
+                'first_policy_rules_required', 'incidence_rules_not_configured' => 'Define las cinco reglas de autorización de incidencias antes de crear la primera política.',
+                'policy_already_initialized' => 'Ya existe una versión de asistencia para esta localidad. Consulta la configuración guardada.',
+                'initialization_permission_denied' => 'No tienes permiso para inicializar la configuración en la localidad seleccionada.',
+                'invalid_initialization_reason' => 'Captura un motivo de entre 5 y 200 caracteres para la configuración inicial.',
                 'incidence_rules_incomplete' => 'La configuración vigente tiene reglas de autorización incompletas. Dirección autorizada debe completar las reglas antes de crear una nueva versión.',
                 'first_policy_threshold_required' => 'Define el umbral de posible falta antes de crear la primera política.',
                 'policy_threshold_incomplete' => 'La política vigente no tiene umbral de posible falta. Define ese valor antes de crear una nueva versión.',
@@ -5323,6 +5393,7 @@ final class ChecadorController extends BaseController
                 default => 'No fue posible guardar y confirmar la nueva versión M11.',
             };
             $metadata = ['retry_idempotency_key' => $idempotencyKey];
+            if ($error === 'policy_already_initialized') $metadata['consult_url'] = $redirect;
             if (in_array($error, ['policy_readback_failed', 'attendance_policy_write_failed'], true)) {
                 $metadata['consult_url'] = $redirect;
             }
@@ -5334,6 +5405,10 @@ final class ChecadorController extends BaseController
         $message = !empty($saved['created'])
             ? 'La nueva vigencia se guardó y se confirmó mediante lectura posterior.'
             : 'La vigencia ya existía con esos valores y se confirmó mediante lectura posterior; no se creó otra versión.';
+        if ($initialize) {
+            $message = 'La política inicial y las reglas de autorización se guardaron y quedaron confirmadas.';
+            self::configurationFeedback('success', $message, $workplaceId);
+        }
         if ($wantsJson) JsonResponse::send([
             'ok' => true,
             'message' => $message,
@@ -5341,7 +5416,7 @@ final class ChecadorController extends BaseController
             'next_scheduled_policy' => $saved['next_scheduled_policy'] ?? null,
             'current_local_date' => $saved['current_local_date'] ?? null,
             'next_idempotency_key' => bin2hex(random_bytes(16)),
-        ], 200, ['Cache-Control' => 'private, no-store', 'Vary' => 'Accept']);
+        ] + ($initialize ? ['configuration_url' => $redirect] : []), 200, ['Cache-Control' => 'private, no-store', 'Vary' => 'Accept']);
         self::configurationFeedback('success', $message, $workplaceId);
         self::redirect($redirect);
     }

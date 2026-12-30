@@ -9,6 +9,7 @@
   const workplaceId = Number(root.dataset.workplaceId || 0);
   const globalDirectory = root.dataset.globalDirectory === '1';
   const systemsDepartmentPolicy = root.dataset.systemsDepartmentPolicy === '1';
+  const technicalOnly = root.dataset.technicalOnly === '1';
   const timezone = root.dataset.timezone || 'America/Mexico_City';
   let currentOperationTimezone = timezone;
   const csrfToken = root.dataset.csrfToken || '';
@@ -707,7 +708,7 @@
     syncAccountMode(accountMode);
     const location = chooseCurrentLocation(row);
     const hasTargetLocation = Boolean(location);
-    const systemActor = systemsDepartmentPolicy;
+    const systemActor = systemsDepartmentPolicy && !technicalOnly;
     const canLink = !currentIdentityId && (systemActor || row.can_link === true);
     const linkConfirmed = accountMode === 'create'
       ? Boolean(document.getElementById('remote-account-username')?.value.trim()
@@ -721,7 +722,7 @@
     }
     if (linkMessage) {
       linkMessage.textContent = currentIdentityId > 0
-        ? `Vínculo #${currentIdentityId} activo. Puedes continuar con el horario y la autorización.`
+        ? `Vínculo #${currentIdentityId} activo.`
         : !selectedWorker ? 'Selecciona un empleado RH.'
           : !canLink ? 'Tu perfil no puede administrar esta vinculación.'
             : accountMode === 'create' && !linkConfirmed ? 'Completa los datos de la cuenta Portal3.'
@@ -737,7 +738,7 @@
     scheduleFields?.classList.toggle('d-none', !canReadSchedule);
     noLocality?.classList.toggle('d-none', hasTargetLocation);
     scheduleAccessMessage?.classList.toggle('d-none', !hasTargetLocation || canReadSchedule);
-    authorizationSection?.classList.remove('d-none');
+    authorizationSection?.classList.toggle('d-none', technicalOnly);
 
     if (location) {
       currentOperationWorkplaceId = Number(location.id);
@@ -2197,7 +2198,7 @@
       showMessage(message, 'Vincula primero la cuenta Portal3 de esta persona. La vinculación es independiente y no requiere horario ni Telegram.', 'warning');
       return;
     }
-    if (!systemsDepartmentPolicy && location.can_authorize !== true && location.can_authorize_after_bridge !== true) {
+    if (technicalOnly || (!systemsDepartmentPolicy && location.can_authorize !== true && location.can_authorize_after_bridge !== true)) {
       showMessage(message, location.authorization_message || 'Tu perfil no tiene permiso para autorizar asistencia en esta localidad.', 'warning');
       return;
     }

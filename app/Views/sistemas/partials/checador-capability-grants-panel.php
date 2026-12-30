@@ -22,6 +22,9 @@ $capFeedbackMessages = [
     'state_stale' => 'El permiso cambió desde que abriste esta pantalla. Actualiza y vuelve a intentarlo.',
     'grant_schema_unavailable' => 'La configuración de permisos no está disponible en este momento; no se guardaron cambios.',
     'audit_schema_pending' => 'El guardado está temporalmente bloqueado en este entorno; no se guardaron cambios.',
+    'technical_workplace_required' => 'Selecciona una estación y una vigencia temporal para la concesión técnica.',
+    'technical_workplace_out_of_scope' => 'La estación no está en el alcance del destinatario y de quien administra la capacidad.',
+    'technical_scope_schema_unavailable' => 'El esquema de concesiones por estación todavía no está disponible.',
     'permission_write_unavailable' => 'No se pudo guardar el permiso. No se confirmó ningún cambio.',
     'auth_grant_flow_unavailable' => 'La administración de permisos de incidencias aún no está disponible.',
     'grant_not_found' => 'No existe un permiso individual que pueda revocarse.',
@@ -198,6 +201,8 @@ foreach ($capItems as $capCheck) {
                                     'description' => $capDesc,
                                     'expected_state' => (string) ($capItem['expected_state'] ?? ''),
                                     'auth_capability' => $capIsAuth,
+                                    'scoped_technical' => !empty($capItem['scoped_technical']),
+                                    'technical_workplace_id' => $capItem['technical_workplace_id'] ?? null,
                                     'direct_exists' => $capDirectExists,
                                     'can_write' => $capRowCanWrite,
                                     'permanent_write_ready' => !empty($capItem['auth_permanent_write_ready']),
@@ -434,6 +439,16 @@ foreach ($capItems as $capCheck) {
                         </select>
                     </div>
 
+                    <div class="mb-3 d-none" data-cap-technical-scope>
+                        <label class="form-label fw-semibold" for="cap-technical-workplace">Estación autorizada para esta capacidad</label>
+                        <select class="form-select" id="cap-technical-workplace" name="technical_workplace_id" disabled>
+                            <option value="">Selecciona una estación</option>
+                            <?php foreach (($capabilitiesPanel['technical_workplaces'] ?? []) as $place): ?>
+                                <option value="<?= (int) $place['id'] ?>"><?= $capEsc($place['nombre'] ?? '') ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+
                     <div class="border rounded-3 p-3 mb-3 bg-body-tertiary d-none" data-cap-validity-section>
                         <div class="d-flex align-items-center gap-2 mb-2">
                             <i class="ti ti-calendar-clock text-primary" aria-hidden="true"></i>
@@ -593,10 +608,19 @@ foreach ($capItems as $capCheck) {
         const submitBtn = form.querySelector('[data-cap-submit]');
         let activeWritable = false;
         let activeIsAuth = false;
+        let activeScopedTechnical = false;
+        const scopeSection = form.querySelector('[data-cap-technical-scope]');
+        const scopeSelect = form.querySelector('#cap-technical-workplace');
 
         const syncValidityControls = (writable, isAuth) => {
             if (!validitySection || !validFromInput || !validUntilInput || !validityModeSelect || !decisionSelect) return;
             const needsNewWindow = isAuth && ['allow', 'deny'].includes(decisionSelect.value);
+            const needsStation = activeScopedTechnical && decisionSelect.value === 'allow';
+            scopeSection?.classList.toggle('d-none', !needsStation);
+            if (scopeSelect) {
+                scopeSelect.disabled = !needsStation || !writable;
+                scopeSelect.required = needsStation && writable;
+            }
             const mode = validityModeSelect.value;
             validitySection.classList.toggle('d-none', !needsNewWindow);
             validityModeSelect.disabled = !needsNewWindow || !writable;
@@ -621,6 +645,8 @@ foreach ($capItems as $capCheck) {
             const directExists = Boolean(payload.direct_exists);
             activeWritable = writable;
             activeIsAuth = isAuth;
+            activeScopedTechnical = Boolean(payload.scoped_technical);
+            if (scopeSelect) scopeSelect.value = String(payload.technical_workplace_id ?? '');
 
             if (labelEl) labelEl.textContent = payload.label || 'Administrar capacidad';
             if (descEl) descEl.textContent = payload.description || '';
@@ -653,7 +679,7 @@ foreach ($capItems as $capCheck) {
             if (inheritOption) {
                 inheritOption.disabled = !directExists;
             }
-            if (validityModeSelect) validityModeSelect.value = '';
+            if (validityModeSelect) validityModeSelect.value = activeScopedTechnical ? 'temporary' : '';
             if (validFromInput) validFromInput.value = '';
             if (validUntilInput) validUntilInput.value = '';
             if (decisionSelect) {
@@ -692,6 +718,7 @@ foreach ($capItems as $capCheck) {
             form.reset();
             activeWritable = false;
             activeIsAuth = false;
+            activeScopedTechnical = false;
             syncValidityControls(false, false);
         });
     };

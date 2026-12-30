@@ -161,6 +161,16 @@ final class ChecadorAttendancePolicyStoreService
         }
     }
 
+    public static function initializationAuditReady(): bool
+    {
+        try {
+            return Capsule::connection('default')->getSchemaBuilder()
+                ->hasColumn('op_rh_v2_m11_configuration_audit', 'permission_change_json');
+        } catch (Throwable) {
+            return false;
+        }
+    }
+
     /** @return array{ok:bool,created?:bool,policy?:array<string,mixed>,current_local_date?:string,error?:string} */
     public function createVersion(
         int $actorId,
@@ -171,9 +181,16 @@ final class ChecadorAttendancePolicyStoreService
         ?int $possibleAbsenceMinutes,
         ?array $classification,
         ?array $incidenceRules,
-        string $idempotencyKey
+        string $idempotencyKey,
+        ?string $initializationReason = null
     ): array {
         if (!self::writesEnabled()) return ['ok' => false, 'error' => 'm11_writer_cut_not_enabled'];
+        if ($initializationReason !== null) {
+            $initializationReason = trim($initializationReason);
+            if (mb_strlen($initializationReason) < 5 || mb_strlen($initializationReason) > 200) {
+                return ['ok' => false, 'error' => 'invalid_initialization_reason'];
+            }
+        }
         if ($actorId < 1 || $workplaceId < 1 || !self::isCivilDate($effectiveDate)
             || $toleranceMinutes < 0 || $toleranceMinutes > 120
             || $deadlineDays < 0 || $deadlineDays > 30
@@ -188,10 +205,20 @@ final class ChecadorAttendancePolicyStoreService
             $connection = Capsule::connection('default');
             return $connection->transaction(function () use (
                 $connection, $actorId, $workplaceId, $effectiveDate, $toleranceMinutes,
-                $deadlineDays, $possibleAbsenceMinutes, $classification, $incidenceRules, $idempotencyKey
+                $deadlineDays, $possibleAbsenceMinutes, $classification, $incidenceRules, $idempotencyKey, $initializationReason
             ): array {
+                if ($initializationReason !== null && !ChecadorAccessService::canInitializeAttendancePolicy($actorId, $workplaceId)) {
+                    throw new DomainException('initialization_permission_denied');
+                }
                 $workplace = $connection->table('op_rh_localidades')->where('id', $workplaceId)->lockForUpdate()->first(['id']);
                 if ($workplace === null) throw new DomainException('workplace_not_found');
+
+                // Use a locking read after acquiring the canonical locality lock.
+                // A concurrent writer may have committed since the ACL queries.
+                if ($initializationReason !== null && AttendancePolicyVersion::query()->where('workplace_id', $workplaceId)
+                    ->lockForUpdate()->first(['id']) !== null) {
+                    throw new DomainException('policy_already_initialized');
+                }
 
                 $existing = AttendancePolicyVersion::query()->where('workplace_id', $workplaceId)
                     ->where('idempotency_key', $idempotencyKey)->first();
@@ -264,7 +291,7 @@ final class ChecadorAttendancePolicyStoreService
                     ? ChecadorV2PermissionService::INCIDENCE_AUTHORIZATION_EDIT
                     : ChecadorV2PermissionService::ATTENDANCE_POLICY_EDIT;
                 $auditAction = $rulesWereSubmitted ? 'INCIDENCE_RULES_VERSIONED' : 'POLICY_VERSION_CREATED';
-                $connection->table('op_rh_v2_m11_configuration_audit')->insert([
+                $audit = [
                     'actor_portal_user_id' => $actorId,
                     'permission_key' => $permissionKey,
                     'workplace_id' => $workplaceId,
@@ -272,7 +299,23 @@ final class ChecadorAttendancePolicyStoreService
                     'entity_id' => (int) $policy->id,
                     'action' => $auditAction,
                     'created_at_utc' => ($this->clock)()->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s'),
-                ]);
+                ];
+                $auditTable = $connection->table('op_rh_v2_m11_configuration_audit');
+                if ($initializationReason !== null) {
+                    $audit['permission_key'] = ChecadorV2PermissionService::ATTENDANCE_POLICY_INITIALIZE;
+                    $audit['action'] = 'POLICY_INITIALIZED';
+                    $audit['permission_change_json'] = json_encode([
+                        'schema_version' => 1,
+                        'reason' => $initializationReason,
+                        'effective_from_local_date' => $effectiveDate,
+                    ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+                    $auditId = $auditTable->insertGetId($audit);
+                    $auditReadback = $connection->table('op_rh_v2_m11_configuration_audit')
+                        ->where('id', $auditId)->where($audit)->first(['id']);
+                    if ($auditReadback === null) throw new RuntimeException('policy_readback_mismatch');
+                } else {
+                    $auditTable->insert($audit);
+                }
 
                 $readback = AttendancePolicyVersion::query()->where('id', (int) $policy->id)
                     ->where('workplace_id', $workplaceId)->lockForUpdate()->first();

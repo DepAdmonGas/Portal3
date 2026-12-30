@@ -35,6 +35,7 @@ final class ChecadorAccessService
     public const AUTOLAVADO_LOCALITY_ID = 9;
     public const SYSTEMS_REMOTE_POLICY_VERSION = 'SYSTEMS_REMOTE_ATTENDANCE_V1';
     private const SYSTEMS_TECHNICAL_CAPABILITIES = [
+        ChecadorV2PermissionService::ATTENDANCE_POLICY_INITIALIZE,
         ChecadorV2PermissionService::SCHEDULE_READ,
         ChecadorV2PermissionService::SCHEDULE_EDIT,
         ChecadorV2PermissionService::TEMPLATE_ADMIN,
@@ -350,6 +351,7 @@ final class ChecadorAccessService
             }
 
             $canWrite = in_array($permission, [
+                ChecadorV2PermissionService::ATTENDANCE_POLICY_INITIALIZE,
                 ChecadorV2PermissionService::SCHEDULE_EDIT,
                 ChecadorV2PermissionService::PERIOD_CONFIGURATION_EDIT,
                 ChecadorV2PermissionService::TEMPLATE_ADMIN,
@@ -373,6 +375,8 @@ final class ChecadorAccessService
                 'policy_source' => 'PORTAL3_ACL_AND_EFFECTIVE_TECHNICAL_CAPABILITY',
                 'capability' => $permission,
                 'capability_grant_id' => $grant['grant_id'] ?? null,
+                'capability_principal_type' => $grant['principal_type'] ?? null,
+                'capability_workplace_id' => $grant['workplace_id'] ?? null,
                 'capability_valid_from_utc' => $grant['valid_from_utc'] ?? null,
                 'capability_valid_until_utc' => $grant['valid_until_utc'] ?? null,
                 'read_only' => !$canWrite,
@@ -418,15 +422,26 @@ final class ChecadorAccessService
                 ChecadorV2PermissionService::REMOTE_ATTENDANCE_MANAGE,
                 $now
             );
+            $systems = (int) ($user->id_puesto ?? 0) === self::SYSTEMS_PUESTO_ID;
+            if (empty($grant['allowed']) && $systems) {
+                $grant = ChecadorV2PermissionService::resolveEffectiveGrantAt(
+                    (int) $user->id,
+                    self::SYSTEMS_PUESTO_ID,
+                    ChecadorV2PermissionService::REMOTE_ATTENDANCE_TECHNICAL,
+                    $now
+                );
+                if (($grant['principal_type'] ?? null) !== 'USER' || empty($grant['valid_from_utc'])) {
+                    return self::scopeDenied('remote_attendance_capability_denied');
+                }
+            }
             if (empty($grant['allowed']) || empty($grant['validity_supported'])) {
                 return self::scopeDenied('remote_attendance_capability_denied');
             }
 
-            if ((int) ($user->id_puesto ?? 0) === self::SYSTEMS_PUESTO_ID) {
-                return self::authorizeSystemsRemoteAttendance($user, $requestedLocalityId);
-            }
-
-            return self::authorizeActiveUser($user, $requestedLocalityId, false);
+            $scope = $systems
+                ? self::authorizeSystemsRemoteAttendance($user, $requestedLocalityId, $grant)
+                : self::authorizeActiveUser($user, $requestedLocalityId, false);
+            return $scope + ['remote_grant' => $grant];
         } catch (Throwable) {
             return self::scopeDenied('remote_attendance_authorization_lookup_failed');
         }
@@ -438,7 +453,7 @@ final class ChecadorAccessService
      *
      * @return array<string, mixed>
      */
-    private static function authorizeSystemsRemoteAttendance(Usuario $user, ?int $requestedLocalityId): array
+    private static function authorizeSystemsRemoteAttendance(Usuario $user, ?int $requestedLocalityId, array $grant): array
     {
         if (empty(self::systemsDepartmentPolicy((int) $user->id)['allowed'])) {
             return self::scopeDenied('systems_position_unavailable');
@@ -455,6 +470,17 @@ final class ChecadorAccessService
         $workplaces = $systemsAccess['workplaces'];
         $stationWorkplaces = $systemsAccess['station_workplaces'];
         $departmentWorkplaces = $systemsAccess['department_workplaces'];
+        $technicalOnly = $grant['permission'] === ChecadorV2PermissionService::REMOTE_ATTENDANCE_TECHNICAL;
+        if ($technicalOnly) {
+            $approvedLocality = (int) ($grant['workplace_id'] ?? 0);
+            if (self::resolveActiveStationIdForLocality($approvedLocality) === null) {
+                return self::scopeDenied('remote_attendance_capability_denied');
+            }
+            $stationWorkplaces = array_values(array_filter($stationWorkplaces,
+                static fn(array $place): bool => (int) $place['id'] === $approvedLocality));
+            $workplaces = $stationWorkplaces;
+            $departmentWorkplaces = [];
+        }
         if ($requestedLocalityId !== null) {
             if (!in_array($requestedLocalityId, array_column($workplaces, 'id'), true)) {
                 return self::scopeDenied('requested_station_out_of_scope');
@@ -468,6 +494,7 @@ final class ChecadorAccessService
         return [
             'allowed' => $workplaces !== [],
             'reason' => $workplaces !== [] ? 'authorized_systems_remote_attendance' : 'empty_station_scope',
+            'technical_only' => $technicalOnly,
             'policy_source' => 'SYSTEMS_EXPLICIT_GRANT_AND_ACL',
             'policy_version' => 'SYSTEMS_REMOTE_ATTENDANCE_V1',
             'actor_is_target_account' => false,
@@ -482,7 +509,7 @@ final class ChecadorAccessService
     /** The global RH directory can include workers without a canonical assignment. */
     public static function hasGlobalRemoteDirectoryScope(int $actorId, array $scope): bool
     {
-        if (!self::isActiveSystemsDepartmentMember($actorId)
+        if (!empty($scope['technical_only']) || !self::isActiveSystemsDepartmentMember($actorId)
             || !self::hasCompleteConfiguredWorkplaceScope($scope)) {
             return false;
         }
@@ -1181,6 +1208,18 @@ final class ChecadorAccessService
             ChecadorV2PermissionService::ATTENDANCE_POLICY_EDIT,
             'attendance_policy'
         );
+    }
+
+    public static function canInitializeAttendancePolicy(int $actorId, int $localityId): bool
+    {
+        if (Auth::id() !== $actorId || $localityId < 1) return false;
+        $access = self::authorizeSystemsTechnicalCapability($localityId, ChecadorV2PermissionService::ATTENDANCE_POLICY_INITIALIZE);
+        return !empty($access['allowed'])
+            && ($access['capability_principal_type'] ?? null) === 'USER'
+            && self::isActiveSystemsDepartmentMember($actorId)
+            && ($access['capability_workplace_id'] ?? null) === $localityId
+            && self::resolveActiveStationIdForLocality($localityId) !== null
+            && !empty(self::authorizeAttendancePolicy($localityId, 'leer')['allowed']);
     }
 
     /** Rule changes require Direction identity, the specific M11 grant, base policy edit, and locality scope. */

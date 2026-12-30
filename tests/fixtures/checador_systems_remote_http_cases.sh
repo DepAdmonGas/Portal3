@@ -109,7 +109,8 @@ save_decision() {
     local path=$1 decision=$2 from=$3 until= require_auth=1
     if (( $# >= 4 )); then until=$4; fi
     if (( $# >= 5 )); then require_auth=$5; fi
-    local state mode=permanent
+    local state mode=permanent scope_data=''
+    if [[ -n "${6:-}" ]]; then scope_data="&technical_workplace_id=$6"; fi
     state=$(grant_data "$path" "$key" "$require_auth")
     if [[ "$require_auth" == 0 ]]; then
         check 200 "$path" "$saved" --data-urlencode "reason=$reason" \
@@ -118,7 +119,7 @@ save_decision() {
     fi
     if [[ -n "$until" ]]; then mode=temporary; fi
     check 200 "$path" "$saved" --data-urlencode "reason=$reason" \
-        --data "_csrf_token=$(cat "$fixture/csrf")&permission_key=$key&expected_state=$state&decision=$decision&validity_mode=$mode&valid_from_local=$from&valid_until_local=$until"
+        --data "_csrf_token=$(cat "$fixture/csrf")&permission_key=$key&expected_state=$state&decision=$decision&validity_mode=$mode&valid_from_local=$from&valid_until_local=$until$scope_data"
 }
 sql() { "${maria[@]}" --batch --skip-column-names portal3_grants_test -e "$1"; }
 no_remote_access() {
@@ -132,6 +133,11 @@ personal() {
     check 200 /mi-asistencia 'Telegram verificado'
     assert_test 'La vista personal no expone el identificador de Telegram' absent '87000001'
 }
+
+if [[ "${PORTAL3_SYSTEMS_HTTP_INITIALIZATION:-}" == 1 ]]; then
+    source tests/fixtures/checador_systems_setup_http_cases.sh
+    return
+fi
 
 login 496
 no_remote_access
