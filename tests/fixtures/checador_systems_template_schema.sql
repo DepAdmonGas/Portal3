@@ -26,6 +26,27 @@ CREATE TABLE op_rh_v2_turnos_segmentos (
     UNIQUE KEY uq_checador_template_segment (id_plantilla, ordinal)
 );
 
+-- Empty canonical assignment table renders the authorized roster as
+-- unassigned in isolated HTTP tests without inventing schedule rows.
+CREATE TABLE op_rh_v2_turnos_asignaciones (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    id_personal BIGINT UNSIGNED NOT NULL,
+    id_estacion INT NOT NULL,
+    id_plantilla INT NULL,
+    tipo_asignacion VARCHAR(16) NOT NULL DEFAULT 'HABITUAL',
+    dia_semana VARCHAR(16) NOT NULL,
+    valido_desde DATE NOT NULL,
+    valido_hasta DATE NULL,
+    es_activo TINYINT NOT NULL DEFAULT 1,
+    creado_at DATETIME(6) NULL,
+    registrado_at_utc DATETIME(6) NULL,
+    creado_por_usuario_id BIGINT NULL,
+    actualizado_por_usuario_id BIGINT NULL,
+    motivo VARCHAR(255) NULL,
+    id_cobertura_version BIGINT NULL,
+    KEY ix_checador_assignment_worker (id_personal, id_estacion, valido_desde, valido_hasta)
+) ENGINE=InnoDB;
+
 CREATE TABLE op_rh_v2_shift_template_station_lineage (
     id INT AUTO_INCREMENT PRIMARY KEY,
     id_estacion INT NOT NULL,

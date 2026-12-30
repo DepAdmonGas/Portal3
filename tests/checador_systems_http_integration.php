@@ -16,14 +16,15 @@ if (!in_array(PHP_SAPI, ['cli', 'cli-server'], true)
     http_response_code(404);
     exit;
 }
-if (!is_string($fixture) || !preg_match('~^/tmp/portal3-systems-http\.[A-Za-z0-9]+$~D', $fixture)
+if (!is_string($fixture) || !preg_match('~^/(?:tmp|dev/shm)/portal3-systems-http\.[A-Za-z0-9]+$~D', $fixture)
     || realpath($fixture) !== $fixture) {
     throw new RuntimeException('Isolated test directory required');
 }
 $positionGrantMode = getenv('PORTAL3_SYSTEMS_HTTP_POSITION_GRANTS');
 $remoteMode = in_array(getenv('PORTAL3_SYSTEMS_HTTP_REMOTE'), ['baseline', 'fixed'], true);
 $mariaDb = $remoteMode || in_array($positionGrantMode, ['baseline', 'fixed'], true);
-$_ENV = ['APP_ENV' => 'test', 'JWT_SECRET' => 'synthetic-systems-http-fixture-signing-key'];
+$_ENV = ['APP_ENV' => 'test', 'APP_TIMEZONE' => (string) (getenv('APP_TIMEZONE') ?: 'UTC'),
+    'JWT_SECRET' => 'synthetic-systems-http-fixture-signing-key'];
 if ($mariaDb) {
     $socket = $fixture . '/mariadb.sock';
     if (!file_exists($socket) || filetype($socket) !== 'socket' || realpath($socket) !== $socket) {

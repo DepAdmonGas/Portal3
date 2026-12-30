@@ -9,6 +9,9 @@ use App\Models\Operativo\RhLocalidadesPerfil;
 use App\Models\Usuario;
 use App\Services\ChecadorShiftTemplateSqlReadService;
 use App\Services\ChecadorWeeklyScheduleSqlReadService;
+use App\Services\WorkerWorkplaceAssignmentResolver;
+use DateTimeImmutable;
+use DateTimeZone;
 use Illuminate\Database\Capsule\Manager as Capsule;
 use Throwable;
 
@@ -57,6 +60,12 @@ final class ChecadorConfigurationReadService
             'positions_delete' => false,
             'device_read' => (bool) ($deviceRead['allowed'] ?? false),
         ];
+        $result['station_readiness'] = self::readStationReadiness(
+            $workplaceId,
+            (string) $result['workplace_kind'],
+            $demoMode,
+            (bool) ($scheduleRead['allowed'] ?? false)
+        );
         $result['api_templates'] = ['status' => 'permission_denied', 'items' => [], 'message' => ''];
         $result['api_history'] = ['status' => 'not_requested', 'effective_schedule' => null, 'assignments' => [], 'message' => ''];
         $result['legacy_schedules'] = ['status' => 'not_used_as_v2_source', 'items' => []];
@@ -71,7 +80,7 @@ final class ChecadorConfigurationReadService
             ? ['status' => 'not_read_in_demo', 'items' => []]
             : self::readPositions((bool) ($positionRead['allowed'] ?? false));
         $result['device_auth'] = ['status' => $demoMode ? 'not_read_in_demo' : 'permission_denied', 'completeness' => 'UNKNOWN', 'items' => [], 'partial_reasons' => []];
-        $result['device_link'] = ['ok' => false, 'status' => $demoMode ? 'not_read_in_demo' : 'permission_denied', 'items' => [], 'can_manage' => false];
+        $result['device_link'] = ['ok' => false, 'status' => $demoMode ? 'not_read_in_demo' : 'permission_denied', 'items' => [], 'can_link' => false, 'can_manage' => false];
 
         if ($demoMode) {
             $result['status'] = 'demo_isolated';
@@ -142,7 +151,7 @@ final class ChecadorConfigurationReadService
                 }
             } catch (Throwable) {
                 $result['device_auth'] = ['status' => 'unavailable', 'completeness' => 'UNKNOWN', 'items' => [], 'partial_reasons' => []];
-                $result['device_link'] = ['ok' => false, 'status' => 'unavailable', 'items' => [], 'can_manage' => false];
+                $result['device_link'] = ['ok' => false, 'status' => 'unavailable', 'items' => [], 'can_link' => false, 'can_manage' => false];
             }
         }
 
@@ -454,6 +463,182 @@ final class ChecadorConfigurationReadService
         }
     }
 
+    /** Readiness is a permission-scoped projection of existing SQL sources, never a substitute for route authorization. */
+    private static function readStationReadiness(int $workplaceId, string $workplaceKind, bool $demoMode, bool $scheduleReadAllowed): array
+    {
+        $nowUtc = new DateTimeImmutable('now', new DateTimeZone('UTC'));
+        $date = $nowUtc->format('Y-m-d');
+        $emptyComponent = static fn(string $status, string $detail, ?string $effectiveFrom = null): array => [
+            'status' => $status, 'detail' => $detail, 'effective_from' => $effectiveFrom,
+        ];
+        $empty = [
+            'reference_date' => $date,
+            'timezone' => $emptyComponent('not_verifiable', 'No se consultó la fuente autorizada.'),
+            'roster' => $emptyComponent('not_verifiable', 'No se consultó el padrón autorizado.'),
+            'assignments' => $emptyComponent('not_verifiable', 'No se consultaron adscripciones canónicas.'),
+            'cadence' => $emptyComponent('not_verifiable', 'No se consultó la periodicidad institucional.'),
+            'worker_count' => null,
+            'canonical_assignment_count' => null,
+        ];
+        if ($workplaceKind === 'department') {
+            foreach (['timezone', 'roster', 'assignments', 'cadence'] as $key) {
+                $empty[$key] = $emptyComponent('not_applicable', 'La consulta seleccionada corresponde a un departamento, no a una localidad física.');
+            }
+            return $empty;
+        }
+        if ($demoMode) {
+            foreach (['timezone', 'roster', 'assignments', 'cadence'] as $key) {
+                $empty[$key] = $emptyComponent('not_verifiable', 'El modo de demostración no consulta fuentes operativas.');
+            }
+            return $empty;
+        }
+        if (!$scheduleReadAllowed) {
+            foreach (['timezone', 'roster', 'assignments', 'cadence'] as $key) {
+                $empty[$key] = $emptyComponent('permission_denied', 'Se requiere permiso vigente de lectura de programación para consultar esta fuente.');
+            }
+            return $empty;
+        }
+
+        $timezoneReader = new ChecadorWeeklyScheduleSqlReadService();
+        $timezoneResolution = null;
+        $timezoneDateResolved = false;
+        for ($attempt = 0; $attempt < 4; $attempt++) {
+            $timezoneResolution = $timezoneReader->timezoneResolutionForDate($workplaceId, $date);
+            if (($timezoneResolution['status'] ?? '') !== 'configured') break;
+            $localDate = ChecadorOperationalPeriod::currentLocalDate(
+                (string) ($timezoneResolution['timezone'] ?? ''),
+                $nowUtc
+            );
+            if ($localDate === null) {
+                $timezoneResolution = ['status' => 'inconsistent', 'timezone' => null,
+                    'reference_date' => $date, 'effective_from' => null, 'effective_until' => null];
+                break;
+            }
+            if ($localDate === $date) {
+                $timezoneDateResolved = true;
+                break;
+            }
+            $date = $localDate;
+        }
+        if (!$timezoneDateResolved && ($timezoneResolution['status'] ?? '') === 'configured') {
+            $timezoneResolution = ['status' => 'inconsistent', 'timezone' => null,
+                'reference_date' => $date, 'effective_from' => null, 'effective_until' => null];
+        }
+        $empty['reference_date'] = $date;
+        $timezoneResolution ??= ['status' => 'unavailable'];
+        $timezoneStatus = (string) ($timezoneResolution['status'] ?? 'unavailable');
+        $timezoneState = match ($timezoneStatus) {
+            'configured' => 'configured',
+            'future' => 'future',
+            'missing', 'expired' => 'missing',
+            'inconsistent' => 'inconsistent',
+            'invalid_request' => 'inconsistent',
+            default => 'unavailable',
+        };
+        $timezoneDetail = match ($timezoneStatus) {
+            'configured' => 'La zona horaria IANA tiene una única versión válida para la fecha de referencia.'
+                . (!empty($timezoneResolution['effective_from']) ? ' Vigente desde ' . $timezoneResolution['effective_from'] . '.' : ''),
+            'future' => 'La siguiente versión de zona horaria comienza el ' . (string) ($timezoneResolution['effective_from'] ?? 'una fecha futura') . '; no cubre la fecha de referencia.',
+            'missing' => 'No existe una versión de zona horaria para la fecha de referencia.',
+            'expired' => 'Las versiones de zona horaria registradas ya no cubren la fecha de referencia.',
+            'inconsistent' => 'La fuente devolvió versiones ambiguas o un identificador IANA inválido.',
+            default => 'Falló la lectura SQL de la zona horaria; el error se registra sin exponer detalles internos.',
+        };
+        $empty['timezone'] = $emptyComponent($timezoneState, $timezoneDetail, $timezoneResolution['effective_from'] ?? null);
+
+        if ($timezoneStatus === 'configured') {
+            try {
+                $timezone = (string) $timezoneResolution['timezone'];
+                $roster = (new ChecadorAttendanceRosterService())->workersForScheduleDate($workplaceId, $date, $timezone, false);
+                $workers = is_array($roster['workers'] ?? null) ? $roster['workers'] : [];
+                $workerIds = array_values(array_unique(array_filter(array_map(
+                    static fn(mixed $worker): int => is_array($worker) ? (int) ($worker['worker_id'] ?? 0) : 0,
+                    $workers
+                ), static fn(int $id): bool => $id > 0)));
+                $empty['worker_count'] = count($workerIds);
+                $rosterStatus = (string) ($roster['status'] ?? 'unavailable');
+                $rosterState = match (true) {
+                    $rosterStatus === 'ready' && $workerIds !== [] => 'configured',
+                    $rosterStatus === 'ready' => 'missing',
+                    $rosterStatus === 'partial' => 'inconsistent',
+                    in_array($rosterStatus, ['historical_roster_unavailable', 'demo_unavailable'], true) => 'missing',
+                    default => 'unavailable',
+                };
+                $empty['roster'] = $emptyComponent($rosterState,
+                    $rosterState === 'configured'
+                        ? count($workerIds) . ' trabajadores activos se resolvieron para la localidad y fecha mediante el padrón del Checador.'
+                        : ((string) ($roster['message'] ?? '') ?: ($rosterState === 'missing'
+                            ? 'No hay personal activo verificable para la fecha.'
+                            : 'Falló la consulta autorizada del padrón.')));
+
+                if ($workerIds === []) {
+                    $empty['assignments'] = $emptyComponent($rosterState === 'unavailable' ? 'unavailable' : 'missing',
+                        'No hay trabajadores en el padrón de referencia para validar adscripciones canónicas.');
+                } else {
+                    $instant = (new DateTimeImmutable($date . ' 12:00:00', new DateTimeZone($timezone)))
+                        ->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d\TH:i:s.u\Z');
+                    $resolved = (new WorkerWorkplaceAssignmentResolver())
+                        ->resolveAssignmentsForWorkersAndInstants($workerIds, [$instant]);
+                    $canonicalCount = 0;
+                    $invalidCount = 0;
+                    foreach ($workerIds as $workerId) {
+                        $assignment = $resolved[$workerId][0] ?? [];
+                        if (($assignment['status'] ?? '') === 'DATA_INVALID') {
+                            $invalidCount++;
+                            continue;
+                        }
+                        $items = is_array($assignment['assignments'] ?? null) ? $assignment['assignments'] : [];
+                        if (($assignment['status'] ?? '') === 'RESOLVED_SINGLE' && count($items) === 1
+                            && (int) ($items[0]['workplace_id'] ?? 0) === $workplaceId) $canonicalCount++;
+                    }
+                    $empty['canonical_assignment_count'] = $canonicalCount;
+                    $assignmentState = $invalidCount > 0 || $canonicalCount !== count($workerIds)
+                        ? 'inconsistent' : 'configured';
+                    $empty['assignments'] = $emptyComponent($assignmentState,
+                        $invalidCount > 0
+                            ? $invalidCount . ' adscripciones no se pudieron validar por datos inválidos; no se sustituyeron con la localidad heredada.'
+                            : $canonicalCount . ' adscripciones canónicas vigentes de ' . count($workerIds) . ' trabajadores para la fecha de referencia.');
+                }
+            } catch (Throwable) {
+                $empty['roster'] = $emptyComponent('unavailable', 'Falló la consulta SQL autorizada del padrón; no se presenta como vacío.');
+                $empty['assignments'] = $emptyComponent('unavailable', 'Falló la consulta del resolvedor canónico de adscripciones.');
+            }
+        } else {
+            $empty['roster'] = $emptyComponent($timezoneState, 'El padrón no se consultó porque falta una zona horaria efectiva para la fecha.');
+            $empty['assignments'] = $emptyComponent($timezoneState, 'Las adscripciones no se evaluaron sin una fecha y zona horaria autorizadas.');
+        }
+
+        try {
+            $cadence = ChecadorPayrollPeriodConfigurationService::resolveForDate($workplaceId, $date);
+            $cadenceStatus = (string) ($cadence['status'] ?? 'unavailable');
+            $isFuture = $cadenceStatus === 'legacy_compatibility'
+                && is_string($cadence['effective_to_exclusive'] ?? null)
+                && $cadence['effective_to_exclusive'] > $date;
+            $cadenceState = match (true) {
+                $cadenceStatus === 'configured' => 'configured',
+                $isFuture => 'future',
+                $cadenceStatus === 'legacy_compatibility' => 'pending',
+                $cadenceStatus === 'unconfigured' => 'missing',
+                $cadenceStatus === 'history_invalid' => 'inconsistent',
+                default => 'unavailable',
+            };
+            $cadenceDetail = match ($cadenceState) {
+                'configured' => (string) ($cadence['cadence'] ?? 'Periodicidad') . ' está vigente desde '
+                    . (string) ($cadence['effective_from'] ?? 'una fecha institucional') . '.',
+                'future' => (string) ($cadence['cadence'] ?? 'La periodicidad institucional') . ' inicia el '
+                    . (string) ($cadence['effective_to_exclusive'] ?? 'una fecha futura') . '; aún no rige para la fecha de referencia.',
+                'pending' => 'Sólo se resolvió compatibilidad heredada; falta una versión institucional verificable para esta fecha.',
+                'missing' => 'No existe periodicidad configurada para esta localidad.',
+                'inconsistent' => 'El historial de periodicidad no forma una cadena institucional válida.',
+                default => 'Falló la consulta SQL de periodicidad; no se sustituyó por un valor arbitrario.',
+            };
+            $empty['cadence'] = $emptyComponent($cadenceState, $cadenceDetail, $cadence['effective_from'] ?? null);
+        } catch (Throwable) {
+            $empty['cadence'] = $emptyComponent('unavailable', 'Falló la consulta SQL de periodicidad; el error no se presenta como ausencia de datos.');
+        }
+        return $empty;
+    }
+
     private static function isCivilDate(string $date): bool
     {
         $parsed = \DateTimeImmutable::createFromFormat('!Y-m-d', $date, new \DateTimeZone('UTC'));
@@ -475,6 +660,6 @@ final class ChecadorConfigurationReadService
             'reader_profiles' => ['status' => 'not_integrated', 'items' => []],
             'positions' => ['status' => 'not_requested', 'items' => []],
             'device_auth' => ['status' => 'not_integrated', 'message' => 'La lectura de autenticación de dispositivos no está integrada en esta vista.'],
-            'device_link' => ['ok' => false, 'status' => 'not_integrated', 'items' => [], 'can_manage' => false]];
+            'device_link' => ['ok' => false, 'status' => 'not_integrated', 'items' => [], 'can_link' => false, 'can_manage' => false]];
     }
 }

@@ -317,44 +317,102 @@ final class ChecadorWeeklyScheduleSqlReadService
     /** Resolve the versioned workplace timezone using only SQL-backed resolver data. */
     public function timezoneForDate(int $workplaceId, string $date): ?string
     {
-        if ($workplaceId < 1 || !preg_match('/\A\d{4}-\d{2}-\d{2}\z/', $date)) return null;
+        $resolution = $this->timezoneResolutionForDate($workplaceId, $date);
+        return ($resolution['status'] ?? '') === 'configured'
+            ? (string) ($resolution['timezone'] ?? '') ?: null
+            : null;
+    }
+
+    /** @return array{status:string,timezone:?string,reference_date:string,effective_from:?string,effective_until:?string} */
+    public function timezoneResolutionForDate(int $workplaceId, string $date): array
+    {
+        $empty = ['status' => 'invalid_request', 'timezone' => null, 'reference_date' => $date,
+            'effective_from' => null, 'effective_until' => null];
+        $parsedDate = DateTimeImmutable::createFromFormat('!Y-m-d', $date, new DateTimeZone('UTC'));
+        if ($workplaceId < 1 || $parsedDate === false || $parsedDate->format('Y-m-d') !== $date) return $empty;
         $sessionUser = $this->cacheVerifiedAuthorization ? Auth::user() : null;
         $actorId = $this->cacheVerifiedAuthorization ? (int) (Auth::id() ?? 0) : 0;
         $positionId = (int) ($sessionUser->id_puesto ?? 0);
         $canReuseTimezone = $this->cacheVerifiedAuthorization && $actorId > 0 && $positionId > 0;
         $cacheKey = implode(':', [$actorId, $positionId, $workplaceId, 'schedule_read', $date]);
-        if ($canReuseTimezone && isset($this->verifiedTimezones[$cacheKey])) return $this->verifiedTimezones[$cacheKey];
+        if ($canReuseTimezone && isset($this->verifiedTimezones[$cacheKey])) {
+            return ['status' => 'configured', 'timezone' => $this->verifiedTimezones[$cacheKey],
+                'reference_date' => $date, 'effective_from' => null, 'effective_until' => null];
+        }
         $probe = new DateTimeImmutable($date . 'T12:00:00Z');
         $previous = null;
+        $effectiveFrom = null;
+        $effectiveUntil = null;
         for ($i = 0; $i < 4; $i++) {
             $localDate = $probe->format('Y-m-d');
             try {
+                if (!Capsule::connection()->getSchemaBuilder()->hasTable('op_rh_v2_localidades_zonas_horarias')) {
+                    return ['status' => 'missing', 'timezone' => null, 'reference_date' => $date,
+                        'effective_from' => null, 'effective_until' => null];
+                }
                 $rows = Capsule::table('op_rh_v2_localidades_zonas_horarias')
                     ->where('id_localidad', $workplaceId)
                     ->where('valido_desde', '<=', $localDate)
                     ->where(static function ($query) use ($localDate): void {
                         $query->whereNull('valido_hasta')->orWhere('valido_hasta', '>', $localDate);
                     })
-                    ->orderBy('valido_desde')->get(['timezone_iana']);
+                    ->orderBy('valido_desde')->get(['timezone_iana', 'valido_desde', 'valido_hasta']);
             } catch (Throwable $exception) {
                 Logger::warning('Checador M03 SQL timezone read failed', [
                     'operation' => 'm03_timezone_read', 'workplace_id' => $workplaceId,
                     'exception' => get_class($exception),
                 ]);
-                return null;
+                return ['status' => 'unavailable', 'timezone' => null, 'reference_date' => $date,
+                    'effective_from' => null, 'effective_until' => null];
             }
-            if ($rows->count() !== 1) return null;
+            if ($rows->count() !== 1) {
+                if ($rows->count() > 1) {
+                    return ['status' => 'inconsistent', 'timezone' => null, 'reference_date' => $date,
+                        'effective_from' => null, 'effective_until' => null];
+                }
+                try {
+                    $history = Capsule::table('op_rh_v2_localidades_zonas_horarias')
+                        ->where('id_localidad', $workplaceId)->orderBy('valido_desde')
+                        ->get(['valido_desde', 'valido_hasta']);
+                } catch (Throwable $exception) {
+                    Logger::warning('Checador M03 SQL timezone history read failed', [
+                        'operation' => 'm03_timezone_history_read', 'workplace_id' => $workplaceId,
+                        'exception' => get_class($exception),
+                    ]);
+                    return ['status' => 'unavailable', 'timezone' => null, 'reference_date' => $date,
+                        'effective_from' => null, 'effective_until' => null];
+                }
+                if ($history->isEmpty()) {
+                    return ['status' => 'missing', 'timezone' => null, 'reference_date' => $date,
+                        'effective_from' => null, 'effective_until' => null];
+                }
+                $future = $history->first(static fn(object $row): bool => (string) $row->valido_desde > $localDate);
+                $lastEnd = $history->last();
+                return ['status' => $future !== null ? 'future' : 'expired', 'timezone' => null,
+                    'reference_date' => $date,
+                    'effective_from' => $future !== null ? (string) $future->valido_desde : null,
+                    'effective_until' => $future === null && $lastEnd->valido_hasta !== null
+                        ? (string) $lastEnd->valido_hasta : null];
+            }
             $timezone = (string) $rows[0]->timezone_iana;
-            if (!WorkplaceTimezoneVersionService::isValidIanaTimezone($timezone)) return null;
+            if (!WorkplaceTimezoneVersionService::isValidIanaTimezone($timezone)) {
+                return ['status' => 'inconsistent', 'timezone' => null, 'reference_date' => $date,
+                    'effective_from' => (string) $rows[0]->valido_desde,
+                    'effective_until' => $rows[0]->valido_hasta === null ? null : (string) $rows[0]->valido_hasta];
+            }
+            $effectiveFrom = (string) $rows[0]->valido_desde;
+            $effectiveUntil = $rows[0]->valido_hasta === null ? null : (string) $rows[0]->valido_hasta;
             if ($timezone === $previous) {
                 if ($canReuseTimezone) $this->verifiedTimezones[$cacheKey] = $timezone;
-                return $timezone;
+                return ['status' => 'configured', 'timezone' => $timezone, 'reference_date' => $date,
+                    'effective_from' => $effectiveFrom, 'effective_until' => $effectiveUntil];
             }
             $previous = $timezone;
             $probe = new DateTimeImmutable($date . ' 12:00:00', new DateTimeZone($timezone));
             $probe = $probe->setTimezone(new DateTimeZone('UTC'));
         }
-        return null;
+        return ['status' => 'inconsistent', 'timezone' => null, 'reference_date' => $date,
+            'effective_from' => $effectiveFrom, 'effective_until' => $effectiveUntil];
     }
 
     private static function failure(string $kind, int $status): array

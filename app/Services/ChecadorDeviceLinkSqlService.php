@@ -10,7 +10,7 @@ use App\Models\Usuario;
 use Illuminate\Database\Capsule\Manager as Capsule;
 use Throwable;
 
-/** Portal-owned SQL lifecycle for one-time device-link tokens and biometric grants. */
+/** Portal-owned SQL lifecycle for one-time device-link tokens and device grants; neither operation enrolls employee fingerprints. */
 final class ChecadorDeviceLinkSqlService
 {
     private const TOKEN_PERMISSION = 'checador.dispositivos.vincular';
@@ -22,11 +22,20 @@ final class ChecadorDeviceLinkSqlService
     private $stationResolver;
     /** @var callable():string */
     private $utcClock;
+    /** @var callable(Usuario,int,string):bool|null */
+    private $authorizeOperation;
 
     /** Optional seams are limited to isolated tests; production defaults use Portal3 ACL and `default`. */
-    public function __construct(?callable $authorize = null, ?callable $stationResolver = null, ?callable $utcClock = null)
+    public function __construct(
+        ?callable $authorize = null,
+        ?callable $stationResolver = null,
+        ?callable $utcClock = null,
+        ?callable $authorizeOperation = null
+    )
     {
         $this->authorize = $authorize ?? self::defaultAuthorization(...);
+        $this->authorizeOperation = $authorizeOperation
+            ?? ($authorize === null ? self::defaultOperationAuthorization(...) : null);
         $this->stationResolver = $stationResolver ?? static fn(int $workplaceId): ?int =>
             ChecadorAccessService::resolveActiveStationIdForLocality($workplaceId);
         $this->utcClock = $utcClock ?? static function (): string {
@@ -96,13 +105,15 @@ final class ChecadorDeviceLinkSqlService
                         : ($activeGrantCount > 1 ? 'CONFLICT' : 'REVOKED_OR_MISSING'),
                     'active_grant_count' => $activeGrantCount,
                     'pending_token_expires_at_utc' => $pending === null ? null : (string) $pending->expira_at_utc,
-                    'can_manage' => (bool) (($this->authorize)($actor, $workplaceId, true)),
+                    'can_link' => $this->authorizedForOperation($actor, $workplaceId, 'link'),
+                    'can_manage' => $this->authorizedForOperation($actor, $workplaceId, 'full'),
                 ];
             }
 
             return ['ok' => true, 'status' => 'ready', 'items' => $items,
                 'read_at_utc' => $now,
-                'can_manage' => (bool) (($this->authorize)($actor, $workplaceId, true))];
+                'can_link' => $this->authorizedForOperation($actor, $workplaceId, 'link'),
+                'can_manage' => $this->authorizedForOperation($actor, $workplaceId, 'full')];
         } catch (Throwable $exception) {
             self::logFailure($exception, 'read', $workplaceId, null);
             return ['ok' => false, 'status' => 'unavailable', 'error' => 'device_link_read_failed'];
@@ -113,7 +124,7 @@ final class ChecadorDeviceLinkSqlService
     public function issueToken(Usuario $actor, int $workplaceId, int $deviceId): array
     {
         if ($workplaceId < 1 || $deviceId < 1) return ['ok' => false, 'error' => 'invalid_input'];
-        if (!(($this->authorize)($actor, $workplaceId, true))) return ['ok' => false, 'error' => 'permission_denied'];
+        if (!$this->authorizedForOperation($actor, $workplaceId, 'link')) return ['ok' => false, 'error' => 'permission_denied'];
         $stationId = ($this->stationResolver)($workplaceId);
         if (!is_int($stationId) || $stationId < 1) return ['ok' => false, 'error' => 'station_mapping_unresolved'];
 
@@ -125,7 +136,7 @@ final class ChecadorDeviceLinkSqlService
                 $actor, $workplaceId, $deviceId, $stationId, $token, $tokenHash, &$phase
             ): array {
                 $phase = 'authorization_recheck';
-                if (!(($this->authorize)($actor, $workplaceId, true))
+                if (!$this->authorizedForOperation($actor, $workplaceId, 'link')
                     || ($this->stationResolver)($workplaceId) !== $stationId) {
                     throw new \DomainException('permission_denied');
                 }
@@ -215,13 +226,19 @@ final class ChecadorDeviceLinkSqlService
 
     private function revoke(Usuario $actor, int $workplaceId, int $deviceId, string $mode): array
     {
+        $requiredOperation = match ($mode) {
+            'token' => 'link',
+            'biometric' => 'biometric',
+            default => 'full',
+        };
         if ($workplaceId < 1 || $deviceId < 1) return ['ok' => false, 'error' => 'invalid_input'];
-        if (!(($this->authorize)($actor, $workplaceId, true))) return ['ok' => false, 'error' => 'permission_denied'];
+        if (!$this->authorizedForOperation($actor, $workplaceId, $requiredOperation)) return ['ok' => false, 'error' => 'permission_denied'];
         $stationId = ($this->stationResolver)($workplaceId);
         if (!is_int($stationId) || $stationId < 1) return ['ok' => false, 'error' => 'station_mapping_unresolved'];
         try {
-            $result = Capsule::connection('default')->transaction(function () use ($actor, $workplaceId, $deviceId, $stationId, $mode): array {
-                if (!(($this->authorize)($actor, $workplaceId, true)) || ($this->stationResolver)($workplaceId) !== $stationId) throw new \DomainException('permission_denied');
+            $result = Capsule::connection('default')->transaction(function () use ($actor, $workplaceId, $deviceId, $stationId, $mode, $requiredOperation): array {
+                if (!$this->authorizedForOperation($actor, $workplaceId, $requiredOperation)
+                    || ($this->stationResolver)($workplaceId) !== $stationId) throw new \DomainException('permission_denied');
                 $tokens = Capsule::connection('default')->table('op_rh_v2_device_link_tokens')->where('id_dispositivo', $deviceId)
                     ->whereNull('consumido_at_utc')->whereNull('revocado_at_utc')->lockForUpdate()->get(['id']);
                 $device = Capsule::connection('default')->table('op_rh_v2_dispositivos')->where('id', $deviceId)
@@ -238,7 +255,8 @@ final class ChecadorDeviceLinkSqlService
                     Capsule::connection('default')->table('op_rh_v2_dispositivo_credenciales')->where('id_dispositivo', $deviceId)
                         ->where('estado', 'ACTIVE')->update(['estado' => 'REVOKED', 'revocado_at' => $now]);
                 }
-                $this->audit((int)$actor->id, self::TOKEN_PERMISSION, $workplaceId, 'DEVICE_LINK', $deviceId, strtoupper('REVOKE_' . $mode));
+                $auditPermission = $mode === 'biometric' ? self::GRANT_PERMISSION : self::TOKEN_PERMISSION;
+                $this->audit((int)$actor->id, $auditPermission, $workplaceId, 'DEVICE_LINK', $deviceId, strtoupper('REVOKE_' . $mode));
                 return ['device_id' => $deviceId, 'device_name' => (string)$device->nombre, 'revoked_at_utc' => $now];
             });
             return ['ok' => true, 'item' => $result];
@@ -304,21 +322,41 @@ final class ChecadorDeviceLinkSqlService
 
     private static function defaultAuthorization(Usuario $actor, int $workplaceId, bool $manage): bool
     {
+        return self::defaultOperationAuthorization($actor, $workplaceId, $manage ? 'full' : 'read');
+    }
+
+    /** Link-token operations and biometric administration have separate capability contracts. */
+    private static function defaultOperationAuthorization(Usuario $actor, int $workplaceId, string $operation): bool
+    {
         $authenticated = Auth::user();
         if ($authenticated === null || !Auth::check() || (int) $authenticated->id !== (int) $actor->id) return false;
         $access = ChecadorAccessService::authorizeAdministrativeDevices($workplaceId);
         if (!($access['allowed'] ?? false)) return false;
         $position = (int) ($access['position_id'] ?? 0);
-        if (!$manage) return in_array($position, [6, 13, ChecadorAccessService::SYSTEMS_PUESTO_ID], true);
+        if ($operation === 'read') return in_array($position, [6, 13, ChecadorAccessService::SYSTEMS_PUESTO_ID], true);
         if (!in_array($position, [6, ChecadorAccessService::SYSTEMS_PUESTO_ID], true)) return false;
-        if ($position === ChecadorAccessService::SYSTEMS_PUESTO_ID) {
-            // Systems needs both narrowly scoped technical grants in addition
-            // to DEVICE_READ; neither grant creates an employee fingerprint.
-            return (ChecadorAccessService::authorizeSystemsTechnicalCapability($workplaceId, self::TOKEN_PERMISSION)['allowed'] ?? false)
-                && (ChecadorAccessService::authorizeSystemsTechnicalCapability($workplaceId, self::GRANT_PERMISSION)['allowed'] ?? false);
+        $hasCapability = static function (string $key) use ($actor, $position, $workplaceId): bool {
+            if ($position === ChecadorAccessService::SYSTEMS_PUESTO_ID) {
+                return (ChecadorAccessService::authorizeSystemsTechnicalCapability($workplaceId, $key)['allowed'] ?? false) === true;
+            }
+            return ChecadorV2PermissionService::allows((int) $actor->id, $position, $key);
+        };
+        $linkAllowed = $hasCapability(self::TOKEN_PERMISSION);
+        $biometricAllowed = $hasCapability(self::GRANT_PERMISSION);
+        return match ($operation) {
+            'link' => $linkAllowed,
+            'biometric' => $linkAllowed && $biometricAllowed,
+            'full' => $linkAllowed && $biometricAllowed,
+            default => false,
+        };
+    }
+
+    private function authorizedForOperation(Usuario $actor, int $workplaceId, string $operation): bool
+    {
+        if (is_callable($this->authorizeOperation)) {
+            return (bool) ($this->authorizeOperation)($actor, $workplaceId, $operation);
         }
-        return ChecadorV2PermissionService::allows((int) $actor->id, $position, self::TOKEN_PERMISSION)
-            && ChecadorV2PermissionService::allows((int) $actor->id, $position, self::GRANT_PERMISSION);
+        return (bool) ($this->authorize)($actor, $workplaceId, $operation !== 'read');
     }
 
     private static function plusMinutes(string $utc, int $minutes): string

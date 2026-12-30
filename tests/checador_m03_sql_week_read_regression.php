@@ -71,6 +71,10 @@ foreach ([1, 2, 9] as $localityId) {
         'timezone_iana' => 'America/Mexico_City',
     ]);
 }
+Capsule::table('op_rh_v2_localidades_zonas_horarias')->insert([
+    'id_localidad' => 6, 'valido_desde' => '2026-12-29', 'valido_hasta' => null,
+    'timezone_iana' => 'America/Mexico_City',
+]);
 
 $user = new Usuario(); $user->id = 9;
 $reader = new ChecadorWeeklyScheduleSqlReadService(static fn(Usuario $actor, int $workplace): bool => $actor->id === 9 && $workplace === 9);
@@ -87,6 +91,23 @@ $assert(($data['data']['templates_by_id'][3]['segmentos'][0]['dia_offset_fin'] ?
     'historical referenced template keeps its persisted overnight version and segments');
 $assert($reader->timezoneForDate(9, '2026-11-16') === 'America/Mexico_City',
     'M03 timezone is resolved from the existing versioned V2 locality timezone table');
+$assert($reader->timezoneForDate(6, '2027-01-01') === 'America/Mexico_City',
+    'Esmegas resolves its canonically effective timezone for January 2027');
+$assert($reader->timezoneForDate(6, '2026-12-28') === null,
+    'Esmegas dates before the 2026-12-29 initialization fail closed without retroactive timezone substitution');
+$timezoneBeforeInitialization = $reader->timezoneResolutionForDate(6, '2026-12-28');
+$timezoneJanuary = $reader->timezoneResolutionForDate(6, '2027-01-01');
+$timezoneJanuaryEnd = $reader->timezoneResolutionForDate(6, '2027-01-15');
+$assert(($timezoneBeforeInitialization['status'] ?? '') === 'future'
+    && ($timezoneBeforeInitialization['effective_from'] ?? '') === '2026-12-29'
+    && ($timezoneJanuary['status'] ?? '') === 'configured'
+    && ($timezoneJanuary['timezone'] ?? '') === 'America/Mexico_City'
+    && ($timezoneJanuary['effective_from'] ?? '') === '2026-12-29'
+    && ($timezoneJanuaryEnd['status'] ?? '') === 'configured'
+    && ($timezoneJanuaryEnd['timezone'] ?? '') === 'America/Mexico_City',
+    'typed M03 timezone diagnostics distinguish pre-initialization dates and resolve both ends of the January 1–15 period');
+$assert(($reader->timezoneResolutionForDate(8, '2027-01-01')['status'] ?? '') === 'missing',
+    'typed M03 timezone diagnostics classify absent locality data as missing');
 $denied = (new ChecadorWeeklyScheduleSqlReadService(static fn(Usuario $actor, int $workplace): bool => false))
     ->readWeek($user, 2, '2026-11-16', [['worker_id' => 50]]);
 $assert(($denied['error']['kind'] ?? '') === 'permission_denied', 'out-of-scope locality is denied before querying the schedule');

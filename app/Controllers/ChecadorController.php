@@ -4189,7 +4189,7 @@ final class ChecadorController extends BaseController
 
         $deviceLink = is_array($configuration['device_link'] ?? null)
             ? $configuration['device_link']
-            : ['ok' => false, 'status' => $demoMode ? 'not_read_in_demo' : 'unavailable', 'items' => [], 'can_manage' => false];
+            : ['ok' => false, 'status' => $demoMode ? 'not_read_in_demo' : 'unavailable', 'items' => [], 'can_link' => false, 'can_manage' => false];
 
         $workplaceName = '';
         foreach ($workplaces as $option) {

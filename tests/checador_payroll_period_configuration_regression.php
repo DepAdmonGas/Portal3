@@ -52,6 +52,23 @@ $schema->create(Config::TABLE, static function ($table): void {
 });
 Capsule::table('op_rh_localidades')->insert(['id' => 1000]);
 Capsule::table('tb_usuarios')->insert(['id' => 77, 'nombre' => 'Responsable de prueba']);
+Capsule::table(Config::TABLE)->insert([
+    'localidad_id' => 6, 'revision_no' => 1, 'periodicidad' => Config::FORTNIGHTLY,
+    'vigencia_desde' => '2027-01-01', 'supersedes_id' => null,
+    'responsable_usuario_id' => 77, 'registrada_en_utc' => '2026-12-29 00:00:00.000000',
+    'motivo' => 'Inicialización representativa aislada',
+    'idempotency_key_sha256' => str_repeat('e', 64), 'payload_fingerprint' => str_repeat('f', 64),
+]);
+$cadenceBeforeStart = Config::resolveForDate(6, '2026-12-29');
+$cadenceAtStart = Config::resolveForDate(6, '2027-01-01');
+$cadenceAtEnd = Config::resolveForDate(6, '2027-01-15');
+$assert(($cadenceBeforeStart['status'] ?? '') === 'legacy_compatibility'
+    && ($cadenceBeforeStart['effective_to_exclusive'] ?? '') === '2027-01-01'
+    && ($cadenceAtStart['status'] ?? '') === 'configured'
+    && ($cadenceAtStart['cadence'] ?? '') === Config::FORTNIGHTLY
+    && ($cadenceAtEnd['status'] ?? '') === 'configured'
+    && ($cadenceAtEnd['cadence'] ?? '') === Config::FORTNIGHTLY,
+    'Esmegas cadence readiness distinguishes pre-start validity and resolves QUINCENAL at both ends of January 1–15');
 
 $todayForWrite = new DateTimeImmutable('today', new DateTimeZone('America/Mexico_City'));
 $weeklyStart = $todayForWrite->modify('next thursday')->format('Y-m-d');

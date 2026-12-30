@@ -75,7 +75,7 @@ final class ChecadorPermissionGrantAdminService
         ChecadorV2PermissionService::STATION_TEMPLATE_ADMIN => [
             'label' => 'Administrar plantillas locales de estación',
             'description' => 'Crear y versionar plantillas locales solo para estaciones autorizadas; no concede programación, reglas laborales ni administración de plantillas globales.',
-            'positions' => [],
+            'positions' => [6],
             'individual_positions' => [6],
         ],
         ChecadorV2PermissionService::TEMPLATE_ADMIN => [

@@ -125,10 +125,11 @@ $m11HistoryPagination = is_array($m11AuditRead['pagination'] ?? null) ? $m11Audi
 $readerProfiles = is_array($config['reader_profiles'] ?? null) ? $config['reader_profiles'] : [];
 $positions = is_array($config['positions'] ?? null) ? $config['positions'] : [];
 $deviceAuth = is_array($config['device_auth'] ?? null) ? $config['device_auth'] : [];
-$deviceLinkRead = is_array($deviceLink ?? null) ? $deviceLink : ['status' => 'unavailable', 'items' => [], 'can_manage' => false];
+$deviceLinkRead = is_array($deviceLink ?? null) ? $deviceLink : ['status' => 'unavailable', 'items' => [], 'can_link' => false, 'can_manage' => false];
 $deviceLinkItems = is_array($deviceLinkRead['items'] ?? null) ? $deviceLinkRead['items'] : [];
 $canReadDeviceLink = ($deviceLinkRead['ok'] ?? false) === true;
 $canManageDeviceLink = $canReadDeviceLink && ($deviceLinkRead['can_manage'] ?? false) === true && ($demoMode ?? false) !== true;
+$canLinkDevice = $canReadDeviceLink && ($deviceLinkRead['can_link'] ?? false) === true && ($demoMode ?? false) !== true;
 $attendancePolicyFormDefaults = is_array($attendancePolicyDefaults ?? null) ? $attendancePolicyDefaults : $attendancePolicyFormDefaults;
 $attendancePolicyFeedback = is_array($attendancePolicyFeedback ?? null) ? $attendancePolicyFeedback : null;
 $attendancePolicyFeedbackFormValues = is_array($attendancePolicyFeedback['form_values'] ?? null)
@@ -350,6 +351,10 @@ $readinessLabels = [
     'inconsistent' => 'Inconsistente',
     'not_verifiable' => 'No verificable',
     'not_applicable' => 'No aplica',
+    'permission_denied' => 'Sin permiso',
+    'future' => 'Vigencia futura',
+    'missing' => 'Faltan datos',
+    'unavailable' => 'Error de lectura',
 ];
 $readinessClasses = [
     'configured' => 'bg-success-subtle text-success border border-success-subtle',
@@ -357,10 +362,14 @@ $readinessClasses = [
     'inconsistent' => 'bg-danger-subtle text-danger border border-danger-subtle',
     'not_verifiable' => 'bg-secondary-subtle text-secondary border border-secondary-subtle',
     'not_applicable' => 'bg-body-secondary text-body-secondary border',
+    'permission_denied' => 'bg-secondary-subtle text-secondary',
+    'future' => 'bg-info-subtle text-info border border-info-subtle',
+    'missing' => 'bg-warning-subtle text-warning border border-warning-subtle',
+    'unavailable' => 'bg-danger-subtle text-danger border border-danger-subtle',
 ];
 $readinessRows = [];
 $addReadinessRow = static function (string $label, string $state, string $detail) use (&$readinessRows): void {
-    if (!in_array($state, ['configured', 'pending', 'inconsistent', 'not_verifiable', 'not_applicable'], true)) {
+    if (!in_array($state, ['configured', 'pending', 'inconsistent', 'not_verifiable', 'not_applicable', 'permission_denied', 'future', 'missing', 'unavailable'], true)) {
         $state = 'not_verifiable';
     }
     $readinessRows[] = ['label' => $label, 'state' => $state, 'detail' => $detail];
@@ -385,14 +394,31 @@ $addReadinessRow(
         : ($workplaceKind === 'department' ? 'El contexto seleccionado es un departamento, no una estación.'
             : 'No se pudo verificar el mapeo para la selección actual.')
 );
-$addReadinessRow('Zona horaria vigente', 'not_verifiable',
-    'Esta vista no confirma de forma independiente el intervalo vigente de la zona horaria por localidad.');
-$addReadinessRow('Padrón actual de personal', 'not_verifiable',
-    'Esta vista no carga el padrón completo de la estación ni confirma su estado actual.');
-$addReadinessRow('Adscripciones canónicas', 'not_verifiable',
-    'No se validan aquí las vigencias de cada persona mediante el resolvedor canónico.');
-$addReadinessRow('Periodicidad laboral', 'not_verifiable',
-    'No se consulta una versión institucional vigente para una fecha laboral seleccionada.');
+$stationReadiness = is_array($config['station_readiness'] ?? null) ? $config['station_readiness'] : [];
+$readinessComponent = static function (string $key) use ($stationReadiness): array {
+    $component = is_array($stationReadiness[$key] ?? null) ? $stationReadiness[$key] : [];
+    $state = match ((string) ($component['status'] ?? 'not_verifiable')) {
+        'configured' => 'configured',
+        'missing' => 'missing',
+        'future' => 'future',
+        'permission_denied' => 'permission_denied',
+        'unavailable' => 'unavailable',
+        'inconsistent' => 'inconsistent',
+        'not_applicable' => 'not_applicable',
+        default => 'not_verifiable',
+    };
+    return [$state, trim((string) ($component['detail'] ?? 'No se pudo verificar esta fuente.'))];
+};
+[$timezoneReadinessState, $timezoneReadinessDetail] = $readinessComponent('timezone');
+$addReadinessRow('Zona horaria vigente', $timezoneReadinessState,
+    $timezoneReadinessDetail . ' Fecha evaluada: ' . (string) ($stationReadiness['reference_date'] ?? 'no disponible') . '.');
+[$rosterReadinessState, $rosterReadinessDetail] = $readinessComponent('roster');
+$addReadinessRow('Padrón activo de personal', $rosterReadinessState, $rosterReadinessDetail);
+[$assignmentReadinessState, $assignmentReadinessDetail] = $readinessComponent('assignments');
+$addReadinessRow('Adscripciones canónicas', $assignmentReadinessState, $assignmentReadinessDetail);
+[$cadenceReadinessState, $cadenceReadinessDetail] = $readinessComponent('cadence');
+$addReadinessRow('Periodicidad laboral', $cadenceReadinessState,
+    $cadenceReadinessDetail . ' Fecha evaluada: ' . (string) ($stationReadiness['reference_date'] ?? 'no disponible') . '.');
 $policyVersionState = (string) ($attendancePolicy['status'] ?? '');
 $policyReadState = (string) ($policy['status'] ?? '');
 $policyReadinessState = match (true) {
@@ -1437,7 +1463,7 @@ $addReadinessRow('Procesamiento y última comunicación', 'not_verifiable',
                                     <th scope="col">Biometría</th>
                                     <th scope="col">Estado del lector</th>
                                     <th scope="col">Última comunicación</th>
-                                    <?php if ($canManageDeviceLink): ?><th scope="col" class="text-end">Acciones</th><?php endif; ?>
+                                    <?php if ($canLinkDevice || $canManageDeviceLink): ?><th scope="col" class="text-end">Acciones</th><?php endif; ?>
                                 </tr>
                             </thead>
                             <tbody>
@@ -1483,19 +1509,19 @@ $addReadinessRow('Procesamiento y última comunicación', 'not_verifiable',
                                             <?php if ($assignmentText !== ''): ?><div class="small text-body-secondary mt-1"><?= $esc($assignmentText) ?></div><?php endif; ?>
                                         </td>
                                         <td class="small text-nowrap"><?= $lastCommLocal !== '' ? $esc($lastCommLocal) : '<span class="text-body-secondary">Sin registro reciente</span>' ?></td>
-                                        <?php if ($canManageDeviceLink): ?>
+                                        <?php if ($canLinkDevice || $canManageDeviceLink): ?>
                                             <td class="text-end">
                                                 <div class="dropdown d-inline-block">
                                                     <button type="button" class="btn btn-sm btn-outline-primary fw-semibold dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false" :disabled="loadingDevice === <?= $linkDeviceId ?>">
                                                         <span x-text="loadingDevice === <?= $linkDeviceId ?> ? 'Procesando…' : 'Acciones'"></span>
                                                     </button>
                                                     <ul class="dropdown-menu dropdown-menu-end shadow-sm">
-                                                        <li>
+                                                        <?php if ($canLinkDevice): ?><li>
                                                             <button type="button" class="dropdown-item" @click="issue(<?= $linkDeviceId ?>)">
                                                                 <i class="ti ti-link me-2 text-primary" aria-hidden="true"></i><?= $linkStatus === 'LINKED' ? 'Renovar vinculación' : ($pendingExpiryLocal !== '' ? 'Renovar código' : 'Generar código') ?>
                                                             </button>
-                                                        </li>
-                                                        <?php if ($linkStatus === 'LINKED' || $bioAuthorized || $pendingExpiryLocal !== ''): ?>
+                                                        </li><?php endif; ?>
+                                                        <?php if ($canManageDeviceLink && ($linkStatus === 'LINKED' || $bioAuthorized || $pendingExpiryLocal !== '')): ?>
                                                             <li><hr class="dropdown-divider"></li>
                                                             <li>
                                                                 <button type="button" class="dropdown-item text-danger" @click="revoke(<?= $linkDeviceId ?>)">
@@ -1540,7 +1566,7 @@ $addReadinessRow('Procesamiento y última comunicación', 'not_verifiable',
                     <summary class="fw-semibold text-body cursor-pointer">
                         <i class="ti ti-info-circle text-primary me-1" aria-hidden="true"></i>Información sobre códigos de vinculación
                     </summary>
-                    <p class="mt-2 mb-0 text-body-secondary">El código de vinculación se muestra una sola vez. <?php if ($canManageDeviceLink): ?>Revocar un lector desactiva sus credenciales y códigos pendientes; las marcaciones guardadas en el equipo se conservan hasta volver a vincularlo.<?php elseif ($canReadDeviceLink): ?>Tu perfil tiene acceso de consulta; la administración corresponde al Encargado autorizado de la estación.<?php endif; ?></p>
+                    <p class="mt-2 mb-0 text-body-secondary">El código de vinculación se muestra una sola vez. <?php if ($canManageDeviceLink): ?>Revocar un lector desactiva sus credenciales, códigos pendientes y autorización biométrica; las marcaciones guardadas en el equipo se conservan hasta volver a vincularlo.<?php elseif ($canLinkDevice): ?>Tu permiso permite generar y renovar códigos en esta estación; la revocación integral requiere además administrar la autorización biométrica.<?php elseif ($canReadDeviceLink): ?>Tu perfil tiene acceso de consulta; la administración corresponde al Encargado autorizado de la estación.<?php endif; ?></p>
                 </details>
             </div>
         </div>

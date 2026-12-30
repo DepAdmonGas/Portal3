@@ -71,7 +71,11 @@ $assert(!str_contains($service, 'DEVICE_BIOMETRIC_ADMIN'), 'administrative PIN p
 $assert(str_contains($service, 'session_last_activity_at_utc') && str_contains($service, "\$sessionState==='ACTIVE'"), 'history derives session expiry from absolute and idle limits');
 $assert(ChecadorV2PermissionService::effectiveGrantDecision(['active'=>1,'granted'=>0],['active'=>1,'granted'=>1]) === false, 'individual denial continues to override position capability');
 $assert(ChecadorV2PermissionService::effectiveGrantDecision(null,['active'=>1,'granted'=>1]) === true, 'position capability applies when no individual decision exists');
-$assert(str_contains($service, 'ChecadorAccessService::authorize($workplaceId)') && str_contains($service, 'station_workplaces') && str_contains($service, "authorizeTemporaryAccess(\$workplaceId, 'editar')"), 'administrative PIN authorization inherits Checador edit and locality ACL');
+$assert(str_contains($service, 'ChecadorAccessService::authorize($workplaceId)') && str_contains($service, 'station_workplaces')
+    && str_contains($service, "authorizeTemporaryAccess(\$workplaceId, 'editar')")
+    && str_contains($service, 'ChecadorV2PermissionService::allows((int) $fresh->id, $position, $specific)')
+    && !str_contains($service, "where('principal_type', 'USER')"),
+    'administrative PIN authorization uses the canonical effective grant, Checador edit ACL and station scope');
 $configView = file_get_contents(__DIR__ . '/../app/Views/departamento-operativo/2-recursos-humanos/checador/configuration.php') ?: '';
 $assert(str_contains($configView, "require __DIR__ . '/workspace-administrative-pin.php'") && strpos($configView, "id=\"m11-reader-link\"") < strpos($configView, "require __DIR__ . '/workspace-administrative-pin.php'"), 'configuration renders the administrative PIN panel immediately alongside device linking');
 $controller = file_get_contents(__DIR__ . '/../app/Controllers/ChecadorController.php') ?: '';

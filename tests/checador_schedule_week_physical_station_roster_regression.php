@@ -45,18 +45,27 @@ Capsule::schema()->create('op_rh_personal', static function (Blueprint $table): 
 Capsule::schema()->create('op_rh_personal_localidad_version', static function (Blueprint $table): void {
     $table->increments('id');
     $table->integer('worker_id');
+    $table->integer('workplace_id')->nullable();
+    $table->dateTime('valid_from_utc')->nullable();
+    $table->dateTime('valid_to_utc')->nullable();
+    $table->dateTime('recorded_at_utc')->nullable();
+    $table->integer('recorded_by')->nullable();
+    $table->string('reason')->nullable();
+    $table->integer('supersedes_id')->nullable();
 });
 
 Capsule::table('op_rh_localidades')->insert([
     ['id' => 1, 'numlista' => 100, 'localidad' => 'Interlomas'],
     ['id' => 2, 'numlista' => 200, 'localidad' => 'Palo Solo'],
     ['id' => 9, 'numlista' => null, 'localidad' => 'Autolavado'],
+    ['id' => 6, 'numlista' => 600, 'localidad' => 'Esmegas'],
 ]);
 Capsule::table('tb_estaciones')->insert([
     ['id' => 1, 'numlista' => 999, 'nombre' => 'Estación de ID homónimo', 'estatus' => 0],
     ['id' => 111, 'numlista' => 100, 'nombre' => 'Interlomas física', 'estatus' => 0],
     ['id' => 2, 'numlista' => 998, 'nombre' => 'Estación de ID homónimo', 'estatus' => 0],
     ['id' => 222, 'numlista' => 200, 'nombre' => 'Palo Solo física', 'estatus' => 0],
+    ['id' => 666, 'numlista' => 600, 'nombre' => 'Esmegas física', 'estatus' => 0],
 ]);
 Capsule::table('tb_modulos_config')->insert([
     'modulo_key' => 'checador',
@@ -74,6 +83,22 @@ Capsule::table('op_rh_personal')->insert([
     ['id' => 901, 'id_estacion' => 9, 'nombre_completo' => 'A explícito', 'no_colaborador' => 901, 'estado' => 1],
     ['id' => 902, 'id_estacion' => 222, 'nombre_completo' => 'Palo Solo no heredado', 'no_colaborador' => 902, 'estado' => 1],
 ]);
+$esmegasWorkers = [];
+$esmegasMemberships = [];
+for ($workerId = 1000; $workerId < 1038; $workerId++) {
+    $esmegasWorkers[] = [
+        'id' => $workerId, 'id_estacion' => 666, 'nombre_completo' => 'Esmegas fixture ' . $workerId,
+        'no_colaborador' => $workerId, 'estado' => 1,
+    ];
+    $esmegasMemberships[] = [
+        'worker_id' => $workerId, 'workplace_id' => 6,
+        'valid_from_utc' => '2026-12-29 06:00:00', 'valid_to_utc' => null,
+        'recorded_at_utc' => gmdate('Y-m-d H:i:s'), 'recorded_by' => 496,
+        'reason' => 'Isolated regression fixture', 'supersedes_id' => null,
+    ];
+}
+Capsule::table('op_rh_personal')->insert($esmegasWorkers);
+Capsule::table('op_rh_personal_localidad_version')->insert($esmegasMemberships);
 
 $timezone = 'America/Mexico_City';
 $today = (new DateTimeImmutable('now', new DateTimeZone($timezone)))->format('Y-m-d');
@@ -108,6 +133,17 @@ $assert(($interlomas['coverage'] ?? '') === 'incomplete'
     && ($paloSolo['coverage'] ?? '') === 'incomplete'
     && ($autolavado['coverage'] ?? '') === 'incomplete',
     'unversioned current roster remains reference-only for the rest of the week');
+
+$esmegasSegmentWeek = $service->workersForScheduleWeek(6, '2026-12-28', $timezone, false);
+$esmegasJanuaryWeek = $service->workersForScheduleWeek(6, '2027-01-04', $timezone, false);
+$esmegasJanuarySecondWeek = $service->workersForScheduleWeek(6, '2027-01-11', $timezone, false);
+$assert(count($esmegasSegmentWeek['workers'] ?? []) === 38
+    && ($esmegasSegmentWeek['status'] ?? '') === 'partial'
+    && count($esmegasJanuaryWeek['workers'] ?? []) === 38
+    && ($esmegasJanuaryWeek['status'] ?? '') === 'ready'
+    && count($esmegasJanuarySecondWeek['workers'] ?? []) === 38
+    && ($esmegasJanuarySecondWeek['status'] ?? '') === 'ready',
+    'Esmegas resolves 38 canonical active memberships in both schedule weeks intersecting January 1–15 and leaves pre-initialization December unverified');
 
 printf("SCHEDULE_WEEK_PHYSICAL_ROSTER: %d PASS / %d FAIL (isolated SQLite fixture)\n", $passes, $fails);
 exit($fails === 0 ? 0 : 1);

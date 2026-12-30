@@ -215,11 +215,16 @@ try {
         && !str_contains($configurationReadSource, 'readAdministrativeDevices($user, $workplaceId)')
         && str_contains($serviceSource, "Capsule::connection('default')")
         && str_contains($serviceSource, 'ChecadorAccessService::authorizeAdministrativeDevices($workplaceId)')
-        && str_contains($serviceSource, 'ChecadorV2PermissionService::allows((int) $actor->id, $position, self::TOKEN_PERMISSION)')
-        && str_contains($serviceSource, 'ChecadorV2PermissionService::allows((int) $actor->id, $position, self::GRANT_PERMISSION)')
-        && str_contains($serviceSource, 'authorizeSystemsTechnicalCapability($workplaceId, self::TOKEN_PERMISSION)')
-        && str_contains($serviceSource, 'authorizeSystemsTechnicalCapability($workplaceId, self::GRANT_PERMISSION)'),
+        && str_contains($serviceSource, '$hasCapability(self::TOKEN_PERMISSION)')
+        && str_contains($serviceSource, '$hasCapability(self::GRANT_PERMISSION)')
+        && str_contains($serviceSource, 'authorizeSystemsTechnicalCapability($workplaceId, $key)'),
         'Portal3 uses default SQL and station-scoped server ACL with specific Encargado or Systems capabilities, without an API link endpoint');
+    $assert(str_contains($serviceSource, "'link' => \$linkAllowed")
+        && str_contains($serviceSource, "'biometric' => \$linkAllowed && \$biometricAllowed")
+        && str_contains($serviceSource, "'full' => \$linkAllowed && \$biometricAllowed")
+        && str_contains($serviceSource, "'can_link' => \$this->authorizedForOperation")
+        && str_contains($serviceSource, "\$mode === 'biometric' ? self::GRANT_PERMISSION : self::TOKEN_PERMISSION"),
+        'link-token operations require only DEVICE_LINK; biometric or complete revocation also require biometric administration and audit the matching capability');
 } catch (Throwable $exception) {
     $fail++;
     fwrite(STDERR, 'Test exception: ' . $exception::class . ' ' . $exception->getMessage() . "\n");

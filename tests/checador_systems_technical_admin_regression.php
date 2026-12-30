@@ -131,8 +131,8 @@ $assert(str_contains($controllerSource, 'ChecadorAccessService::authorizeTemplat
     && str_contains($controllerSource, "authorizeConfiguration(\$workplaceId, 'leer')")
     && str_contains($grantSource, "ChecadorV2PermissionService::PERIOD_CONFIGURATION_EDIT => [")
     && str_contains($grantSource, "ChecadorV2PermissionService::STATION_TEMPLATE_ADMIN => [\n            'label' => 'Administrar plantillas locales de estación'")
-    && str_contains($grantSource, "'individual_positions' => [6]"),
-    'M04 uses the shared actor-specific template gate, periodicity navigation follows its explicit capability, and position 6 template grants remain individual-only');
+    && str_contains($grantSource, "'positions' => [6],\n            'individual_positions' => [6]"),
+    'M04 uses the shared actor-specific template gate, periodicity navigation follows its explicit capability, and position 6 may receive the station-local template capability');
 $positionCatalogStart = strpos($accessSource, 'public static function authorizePositionCatalog');
 $positionCatalogEnd = strpos($accessSource, 'private static function authorizeM11StationCapability', $positionCatalogStart ?: 0);
 $positionCatalogMethod = is_int($positionCatalogStart) && is_int($positionCatalogEnd)
@@ -143,11 +143,12 @@ $assert(str_contains($positionCatalogMethod, 'authorizeSystemsTechnicalCapabilit
     'Systems position catalog actions require per-user read/edit grants and complete selector scope for the institution-wide catalog');
 
 $assert(str_contains($deviceSource, 'authorizeAdministrativeDevices($workplaceId)')
-    && str_contains($deviceSource, 'authorizeSystemsTechnicalCapability($workplaceId, self::TOKEN_PERMISSION)')
-    && str_contains($deviceSource, 'authorizeSystemsTechnicalCapability($workplaceId, self::GRANT_PERMISSION)'),
+    && str_contains($deviceSource, 'ChecadorV2PermissionService::allows((int) $actor->id, $position, $key)')
+    && str_contains($deviceSource, "'link' => \$linkAllowed")
+    && str_contains($deviceSource, "'biometric' => \$linkAllowed && \$biometricAllowed"),
     'device reads and mutations require DEVICE_READ plus their specific link and device-grant capabilities');
 
-$assert(str_contains($deviceSource, 'neither grant creates an employee fingerprint')
+$assert(str_contains($deviceSource, 'neither operation enrolls employee fingerprints')
     && str_contains($grantSource, 'no autoriza escrituras de huellas de personal')
     && !str_contains($deviceSource, 'fingerprint_enroll'),
     'device biometric authorization is not treated as worker fingerprint enrollment');

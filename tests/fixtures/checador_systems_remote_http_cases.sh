@@ -364,42 +364,22 @@ assert_test 'Systems period write persists actor, revision and administrative re
 check 200 "$base/configuracion-periodos" 'Departamento Sistemas'
 assert_test 'Periodicity breadcrumb identifies Systems, not Operations Direction' absent 'Dirección de Operaciones'
 
-# M04's canonical station capability is account-specific for Encargado (6).
+# M04's canonical station capability is role-assignable for Encargado (6).
 login 639
 key=checador.turnos.estacion.administrar
 position_meta=$(capability_meta "$operational_panel/puestos/6" "$key")
 IFS='|' read -r position_action_present position_state position_can_write <<< "$position_meta"
-assert_test 'Position 6 cannot receive a role-wide M04 grant' test "$position_action_present" = '0'
-position_state=$(printf '%064d' 0)
-position_status=$(curl -sS -b "$fixture/cookies" -c "$fixture/cookies" -o "$fixture/position-template-post-body" \
-    -w '%{http_code}' --data-urlencode "reason=$reason" \
-    --data "_csrf_token=$(cat "$fixture/csrf")&permission_key=$key&expected_state=$position_state&decision=allow" \
-    "$origin$operational_panel/puestos/6")
-if [[ "$position_status" == 303 ]] && [[ "$(sql "
-    SELECT COUNT(*) FROM op_rh_v2_permission_grants
-    WHERE permission_key='$key' AND principal_type='POSITION' AND principal_id=6
-")" == 0 ]]; then
-    printf 'PASS Position 6 M04 attempt is rejected without persisting a role grant\n'
-    passes=$((passes + 1))
+if [[ "$position_action_present" == 1 && "$position_can_write" == 1 ]]; then
+    save_decision "$operational_panel/puestos/6" allow "$start" '' 0
 else
-    printf 'FAIL Position 6 M04 attempt returned %s or persisted a grant\n' "$position_status"
+    printf 'FAIL Position 6 is not eligible for the station-scoped M04 grant\n'
     failures=$((failures + 1))
 fi
-login 496
-check_status 200 "$panel/usuarios/638"
-user_meta=$(capability_meta "$panel/usuarios/638" "$key")
-IFS='|' read -r user_action_present user_state user_can_write <<< "$user_meta"
-if [[ "$user_action_present" == 1 && "$user_can_write" == 1 ]]; then
-    save_decision "$panel/usuarios/638" allow "$start" '' 0
-else
-    printf 'FAIL Individual Encargado M04 grant is not eligible in the Systems panel\n'
-    failures=$((failures + 1))
-fi
-assert_test 'Systems M04 grant is audited and position grant remains absent' test "$(sql "
+assert_test 'Position 6 M04 grant is audited with no per-user grant required' test "$(sql "
     SELECT COUNT(*) FROM op_rh_v2_permission_grants g
     JOIN op_rh_v2_m11_configuration_audit a ON a.entity_id=g.id AND a.permission_key=g.permission_key
-    WHERE g.permission_key='$key' AND g.principal_type='USER' AND g.principal_id=638
-      AND a.actor_portal_user_id=496 AND a.action='SET_ALLOW'
+    WHERE g.permission_key='$key' AND g.principal_type='POSITION' AND g.principal_id=6
+      AND a.actor_portal_user_id=639 AND a.action='SET_ALLOW'
 ")" = 1
 login 638
 check 200 "$base" 'Horarios y turnos'
