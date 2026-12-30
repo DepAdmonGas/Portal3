@@ -16,6 +16,10 @@ if (PHP_SAPI !== 'cli') {
     exit('Disponible únicamente por consola.');
 }
 
+$root = dirname(__DIR__);
+require $root . '/vendor/autoload.php';
+Dotenv\Dotenv::createImmutable($root)->safeLoad();
+
 function aceitesMesProdPlan(DateTimeImmutable $ahora): array
 {
     $configModulo = ModuleStationService::getConfig('corte-diario');
