@@ -16,6 +16,7 @@ Alpine.data('monederoComponent', () => ({
 idDia: null,
 multiestacion: true,
 loading: true,
+error: '',
 
 d: {
 bancarias: { bancomer: 0, amex: 0, inburgas: 0, inbursa: 0, total: 0 },
@@ -37,14 +38,18 @@ this.cargarDatos();
 
 async cargarDatos() {
 this.loading = true;
+this.error = '';
 try {
 const resp = await fetch('/departamento-operativo/monedero/data/' + this.idDia);
 const json = await resp.json();
-if (json.success) {
-this.d = json.data;
+if (!resp.ok || !json.success) {
+    this.error = json.message || 'No se pudo cargar el Monedero del día.';
+    return;
 }
+this.d = json.data;
 } catch (e) {
 console.error('Error cargando monedero:', e);
+this.error = 'No se pudo cargar el Monedero del día.';
 } finally {
 this.loading = false;
 }

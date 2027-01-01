@@ -104,13 +104,9 @@ $row = Prosegur::where('idreporte_dia', $idReporte)
 return $row ? (float) $row->importe : 0;
 }
 
-private static function calcularRow(array $d, bool $incluirShell): array
+private static function calcularRow(array $d, bool $incluirShell, array $cierresBancarios): array
 {
-$bancomer = self::getBaucher($d['id'], 'BBVA BANCOMER SA');
-$amex = self::getBaucher($d['id'], 'AMERICAN EXPRESS');
-$inburgas = self::getBaucher($d['id'], 'INBURGAS');
-$inbursa = self::getBaucher($d['id'], 'INBURSA');
-$totalTB = $bancomer + $amex + $inburgas + $inbursa;
+$bancarias = MonederoService::getImportesBancarios($d['id'], $cierresBancarios);
 
 $ticketcard = self::getBaucher($d['id'], 'TICKETCARD');
 $g500fleet = self::getBaucher($d['id'], 'G500 FLETT');
@@ -148,11 +144,11 @@ $totalProsegur = $billeteM + $billeteV + $billeteN + $morralla + $deposito + $ch
 return [
 'fecha' => $d['fecha'],
 'g500fleet' => $g500fleet,
-'bancomer' => $bancomer,
-'amex' => $amex,
-'inbursa' => $inbursa,
-'total_tb' => $totalTB,
-'inburgas' => $inburgas,
+'bancomer' => $bancarias['bancomer'],
+'amex' => $bancarias['amex'],
+'inbursa' => $bancarias['inbursa'],
+'total_tb' => $bancarias['total'],
+'inburgas' => $bancarias['inburgas'],
 'ticketcard' => $ticketcard,
 'efecticard' => $efecticard,
 'sodexo' => $sodexo,
@@ -192,11 +188,17 @@ $dias = CorteDia::where('id_mes', $idMesDb)
 ->orderBy('fecha')
 ->get(['id', 'fecha']);
 
+$cierresBancarios = MonederoService::getCierresBancariosPorDia($dias->modelKeys());
+
 $rows = [];
 $totales = [];
 
 foreach ($dias as $dia) {
-$r = self::calcularRow(['id' => $dia->id, 'fecha' => formatearFecha($dia->fecha->format('Y-m-d'))], $incluirShell);
+$r = self::calcularRow(
+    ['id' => $dia->id, 'fecha' => formatearFecha($dia->fecha->format('Y-m-d'))],
+    $incluirShell,
+    $cierresBancarios->get($dia->id, [])
+);
 $rows[] = $r;
 
 foreach ($r as $k => $v) {
@@ -621,7 +623,7 @@ if (!empty($record->archivo) && file_exists($ruta)) {
 return (bool) $record->delete();
 }
 
-private static function getEstacionIdFromMes(int $idMes): int
+public static function getEstacionIdFromMes(int $idMes): int
 {
 return (int) CorteMes::from('op_corte_mes as m')
 ->join('op_corte_year as y', 'm.id_year', '=', 'y.id')

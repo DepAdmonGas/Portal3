@@ -119,9 +119,17 @@ echo json_encode(['success' => false, 'message' => 'ID de mes no válido']);
 exit;
 }
 
+$permisos = ResumenMonederoService::getPermisos();
+$idEstacion = ResumenMonederoService::getEstacionIdFromMes($idMesDb);
+$estaciones = array_map('intval', array_column(ModuleStationService::getAvailableStations('corte-diario'), 'id'));
+if (!$permisos['puede_leer'] || !in_array($idEstacion, $estaciones, true)) {
+http_response_code(403);
+echo json_encode(['success' => false, 'message' => 'No tienes acceso a este resumen.']);
+exit;
+}
+
 $data = ResumenMonederoService::getData($idMesDb);
 $documentos = ResumenMonederoService::getDocumentos($idMesDb);
-$permisos = ResumenMonederoService::getPermisos();
 
 echo json_encode([
 'success' => true,
@@ -491,7 +499,9 @@ exit;
 public function descargarExcel($idYear, $idMes, $idEstacion)
 {
 $puedeLeer = ModuloDptoOperativoService::validaPermiso('corporativo', 'leer') || ModuloDptoOperativoService::validaPermiso('personal-general', 'leer');
-if (!$puedeLeer) {
+$estaciones = array_map('intval', array_column(ModuleStationService::getAvailableStations('corte-diario'), 'id'));
+if (!$puedeLeer || !in_array((int) $idEstacion, $estaciones, true)) {
+http_response_code(403);
 header('Content-Type: text/html; charset=utf-8');
 echo '<script>alert("No tienes permisos para descargar."); window.close();</script>';
 exit;

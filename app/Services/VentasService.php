@@ -161,7 +161,7 @@ Prosegur::firstOrCreate(
 }
 }
 
-private static function asegurarTarjetasCB(int $idReporte, int $idEstacion): void
+public static function asegurarTarjetasCB(int $idReporte, int $idEstacion, ?string $soloConcepto = null): void
 {
 $tarjetasPorEstacion = [
 1 => ['TICKETCARD', 'G500 FLETT', 'VALE ACCORD', 'EFECTICARD', 'VALE EFECTIVALE', 'SODEXO', 'VALE SODEXO', 'INBURGAS', 'AMERICAN EXPRESS', 'BBVA BANCOMER SA', 'INBURSA', 'SI VALE', 'OTROS'],
@@ -189,14 +189,17 @@ $tarjetas = $tarjetasPorEstacion[$idEstacion] ?? $tarjetasPorEstacion[1];
 $numeros = $numerosPorEstacion[$idEstacion] ?? $numerosPorEstacion[1];
 
 foreach (array_combine($numeros, $tarjetas) as $num => $concepto) {
+if ($soloConcepto !== null && $concepto !== $soloConcepto) continue;
 TarjetasCB::firstOrCreate(
 ['idreporte_dia' => $idReporte, 'concepto' => $concepto],
 ['idreporte_dia' => $idReporte, 'num' => $num, 'concepto' => $concepto, 'baucher' => 0]
 );
+if ($soloConcepto !== null) return;
 }
 
 $monederosGlobales = ['TICKETCARD', 'G500 FLETT', 'EFECTICARD', 'SODEXO', 'INBURGAS', 'AMERICAN EXPRESS', 'BBVA BANCOMER SA', 'INBURSA', 'ULTRAGAS', 'ENERGEX'];
 foreach ($monederosGlobales as $monedero) {
+if ($soloConcepto !== null && $monedero !== $soloConcepto) continue;
 TarjetasCB::firstOrCreate(
 ['idreporte_dia' => $idReporte, 'concepto' => $monedero],
 ['idreporte_dia' => $idReporte, 'num' => '', 'concepto' => $monedero, 'baucher' => 0]

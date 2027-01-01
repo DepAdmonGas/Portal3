@@ -187,8 +187,8 @@ Selecciona una estación o departamento del menú superior.
 </template>
 
 <!-- Falta que MEXDESA suba y finalice sus recibos (solo multiestacion) -->
-<template x-if="!resumenInfo.finalizado_estacion && !resumenInfo.puede_finalizar_estacion && resumenInfo.finalizado_mexdesa === false">
-<span class="badge rounded-pill bg-danger text-white py-2 px-3 recibos-nomina-status">Aún no se han sido subidos los recibos de nómina.</span>
+<template x-if="!resumenInfo.finalizado_estacion && !resumenInfo.puede_finalizar_estacion && resumenInfo.requiere_cierre_mexdesa && resumenInfo.finalizado_mexdesa === false">
+<span class="badge rounded-pill bg-danger text-white py-2 px-3 recibos-nomina-status">Aún no se han subido los recibos de nómina.</span>
 </template>
 
 <!-- Todo completo y el usuario pertenece a esta estación/departamento: el botón queda habilitado -->
@@ -199,13 +199,14 @@ Selecciona una estación o departamento del menú superior.
 </template>
 
 <!-- Falta información en los registros del periodo -->
-<template x-if="!resumenInfo.finalizado_estacion && !resumenInfo.puede_finalizar_estacion && resumenInfo.finalizado_mexdesa !== false">
+<template x-if="!resumenInfo.finalizado_estacion && !resumenInfo.puede_finalizar_estacion && (resumenInfo.requiere_cierre_mexdesa ? resumenInfo.finalizado_mexdesa : resumenInfo.total_registros > 0)">
 <span class="badge rounded-pill bg-warning text-dark py-2 px-3 recibos-nomina-status">No es posible finalizar la actividad, se debe de agregar toda la información.</span>
 </template>
 </div>
 </template>
 
 <!-- RECIBOS DE NÓMINA (Lado Derecho) -->
+<template x-if="resumenInfo && resumenInfo.requiere_cierre_mexdesa">
 <div class="d-flex align-items-center gap-2 flex-wrap mt-2 mt-md-0">
 
 <!-- Período de aguinaldo: menú con ambos tipos de recibos -->
@@ -240,6 +241,7 @@ Selecciona una estación o departamento del menú superior.
 <span class="badge rounded-pill bg-danger py-2 px-3">Recibos de Nómina No Disponibles</span>
 </template>
 </div>
+</template>
 
 </div>
 
