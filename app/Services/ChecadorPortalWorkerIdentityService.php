@@ -698,16 +698,11 @@ final class ChecadorPortalWorkerIdentityService
             $actor = Usuario::query()->where('id', $actorId)->where('estatus', 0)->first(['id', 'id_puesto']);
             if ($actor === null || (int) $actor->id_puesto < 1) return null;
             if ($workplaceId === 0 && !ChecadorAccessService::hasGlobalRemoteDirectoryScope($actorId, $scope)) return null;
-            $decision = ChecadorV2PermissionService::resolveEffectiveGrantAt(
-                $actorId,
-                (int) $actor->id_puesto,
-                ChecadorV2PermissionService::REMOTE_ATTENDANCE_MANAGE,
-                $this->utcNow()
-            );
+            $decision = $scope['remote_grant'] ?? [];
             if (empty($decision['allowed']) || empty($decision['validity_supported'])) return null;
             $systemsPolicy = ChecadorAccessService::systemsDepartmentPolicy($actorId, $targetAccountId);
             return json_encode([
-                'permission' => ChecadorV2PermissionService::REMOTE_ATTENDANCE_MANAGE,
+                'permission' => $decision['permission'],
                 'actor_user_id' => $actorId,
                 'position_id' => (int) $actor->id_puesto,
                 'workplace_id' => $workplaceId > 0 ? $workplaceId : null,

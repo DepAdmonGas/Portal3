@@ -28,6 +28,7 @@ final class ChecadorConfigurationReadService
 
         $policyRead = ChecadorAccessService::authorizeAttendancePolicy($workplaceId, 'leer');
         $policyEdit = ChecadorAccessService::authorizeAttendancePolicy($workplaceId, 'editar');
+        $policyInitialize = !$demoMode && ChecadorAccessService::canInitializeAttendancePolicy((int) $user->id, $workplaceId);
         $scheduleRead = ChecadorAccessService::authorizeScheduling($workplaceId, 'leer');
         $scheduleEdit = ChecadorAccessService::authorizeScheduling($workplaceId, 'editar');
         $templateEdit = ChecadorAccessService::authorizeTemplateAdministration($workplaceId);
@@ -46,6 +47,7 @@ final class ChecadorConfigurationReadService
             'read' => (bool) ($policyRead['allowed'] ?? false),
             'policy_read' => (bool) ($policyRead['allowed'] ?? false),
             'policy_edit' => (bool) ($policyEdit['allowed'] ?? false),
+            'policy_initialize' => $policyInitialize,
             'legacy_create' => false,
             'legacy_edit' => false,
             'legacy_delete' => false,
@@ -104,6 +106,11 @@ final class ChecadorConfigurationReadService
         );
         if (!$isStation) {
             $result['policy'] = ['status' => 'not_applicable', 'data' => null];
+        } elseif (!empty($policyRead['allowed']) && (int) ($user->id_puesto ?? 0) === ChecadorAccessService::SYSTEMS_PUESTO_ID) {
+            $policy = (new ChecadorAttendancePolicyStoreService())->readCurrent($workplaceId);
+            $result['policy'] = ($policy['ok'] ?? false)
+                ? ['status' => 'ready', 'data' => $policy['data']]
+                : ['status' => 'unavailable', 'data' => null];
         } elseif ($policyRead['allowed'] ?? false) {
             try {
                 $policy = (new ChecadorDailyReadService())->readCurrentAttendancePolicy($user, $workplaceId);
@@ -204,20 +211,18 @@ final class ChecadorConfigurationReadService
         }
         if ($canReadPolicy && $workplaceId > 0) {
             $filters[] = static function ($query) use ($workplaceId): void {
-                $query->where('entity_type', 'attendance_policy')
-                    ->where('workplace_id', $workplaceId)
-                    ->where('permission_key', ChecadorV2PermissionService::ATTENDANCE_POLICY_EDIT)
-                    ->where('action', 'CREATE_VERSION');
-            };
-        }
-        if ($canReadDevices && $workplaceId > 0) {
-            $filters[] = static function ($query) use ($workplaceId): void {
                 $query->where('workplace_id', $workplaceId)
-                    ->whereIn('entity_type', ['DEVICE_LINK_TOKEN', 'DEVICE_LINK'])
-                    ->whereIn('permission_key', [
-                        ChecadorV2PermissionService::DEVICE_LINK,
-                        ChecadorV2PermissionService::DEVICE_BIOMETRIC_ADMIN,
-                    ]);
+                    ->where(static function ($events): void {
+                        $events->where(static function ($legacy): void {
+                            $legacy->where('entity_type', 'attendance_policy')
+                                ->where('permission_key', ChecadorV2PermissionService::ATTENDANCE_POLICY_EDIT)
+                                ->where('action', 'CREATE_VERSION');
+                        })->orWhere([
+                            'entity_type' => 'ATTENDANCE_POLICY',
+                            'permission_key' => ChecadorV2PermissionService::ATTENDANCE_POLICY_INITIALIZE,
+                            'action' => 'POLICY_INITIALIZED',
+                        ]);
+                    });
             };
         }
         if ($filters === []) {
@@ -271,7 +276,7 @@ final class ChecadorConfigurationReadService
                     'actor_label' => $responsibleName ?? ($actorId > 0 ? 'Usuario #' . $actorId : 'No disponible'),
                     'module' => match ($entity) {
                         'POSITION' => 'Puestos',
-                        'attendance_policy' => 'Configuración de asistencia',
+                        'attendance_policy', 'ATTENDANCE_POLICY' => 'Configuración de asistencia',
                         'DEVICE_LINK', 'DEVICE_LINK_TOKEN' => 'Lectores y dispositivos',
                         default => 'Perfil del lector',
                     },
@@ -281,6 +286,7 @@ final class ChecadorConfigurationReadService
                         'UPDATE_USERNAME' => 'Cambio de usuario',
                         'ROTATE_OR_UPDATE' => 'Actualización de perfil',
                         'CREATE_VERSION' => 'Nueva vigencia',
+                        'POLICY_INITIALIZED' => 'Configuración inicial',
                         'ISSUE_OR_RENEW' => 'Vinculación o renovación',
                         'REVOKE_TOKEN' => 'Revocación de token',
                         'REVOKE_BIOMETRIC' => 'Revocación de autorización biométrica',

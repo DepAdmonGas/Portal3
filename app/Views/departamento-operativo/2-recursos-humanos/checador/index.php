@@ -3,7 +3,8 @@
 declare(strict_types=1);
 
 $moduleNavigation = is_array($moduleNavigation ?? null) ? $moduleNavigation : [];
-$moduleNavigation = array_values(array_filter($moduleNavigation, static function (mixed $module): bool {
+$systemsAdministrativeReadOnly = !empty($systemsAdministrativeReadOnly);
+$moduleNavigation = array_values(array_filter($moduleNavigation, static function (mixed $module) use ($systemsAdministrativeReadOnly): bool {
     if (!is_array($module) || ($module['available'] ?? false) !== true) {
         return false;
     }
@@ -12,7 +13,7 @@ $moduleNavigation = array_values(array_filter($moduleNavigation, static function
         return false;
     }
     // Configuración de periodos se centraliza dentro de Configuración (Periodos laborales).
-    if (str_ends_with($href, '/configuracion-periodos')) {
+    if (str_ends_with($href, '/configuracion-periodos') && !$systemsAdministrativeReadOnly) {
         return false;
     }
     return true;
@@ -49,7 +50,7 @@ $groupDefinitions = [
         'items' => [],
     ],
     'administracion' => [
-        'title' => 'Administración',
+        'title' => 'Configuración',
         'subtitle' => 'Catálogos permanentes, reglas de asistencia, responsabilidades, permisos y lectores.',
         'icon' => 'ti-settings',
         'accent' => 'bg-secondary-subtle text-secondary',
@@ -59,14 +60,17 @@ $groupDefinitions = [
 
 foreach ($secondaryModules as $module) {
     $href = (string) ($module['href'] ?? '');
+    $path = parse_url($href, PHP_URL_PATH) ?: '';
     $groupKey = match (true) {
         str_ends_with($href, '/reporte'),
         str_ends_with($href, '/comparacion-nomina'),
         str_ends_with($href, '/ajustes'),
         str_ends_with($href, '/planeacion-cobertura'),
         str_ends_with($href, '/auditoria') => 'supervision',
-        str_ends_with($href, '/configuracion'),
-        str_ends_with($href, '/horarios-turnos') => 'administracion',
+        str_ends_with($path, '/configuracion'),
+        str_ends_with($path, '/configuracion-periodos'),
+        str_ends_with($path, '/permisos-capacidades'),
+        str_ends_with($path, '/horarios-turnos') => 'administracion',
         default => 'operacion',
     };
 

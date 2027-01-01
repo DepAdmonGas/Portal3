@@ -99,6 +99,7 @@ final class ChecadorRemoteAttendanceService
             : ['ok' => true, 'code' => 'ok', 'workplaces' => $authorized,
                 'timezone_by_workplace' => $timezones, 'today_by_workplace' => $todayByWorkplace,
                 'schema_ready' => $this->schemaReady(),
+                'technical_only' => !empty($scope['technical_only']),
                 'systems_department_policy' => ChecadorAccessService::isActiveSystemsDepartmentMember($actorId),
                 'global_directory' => count($authorized) === count($workplaces)
                     && ChecadorAccessService::hasGlobalRemoteDirectoryScope($actorId, $scope)];
@@ -108,7 +109,7 @@ final class ChecadorRemoteAttendanceService
     public function remoteSourcePolicyContext(int $actorId, int $workplaceId): ?array
     {
         $context = $this->authorizationContext($actorId, $workplaceId);
-        return $context === null ? null : ['today_local' => (string) $context['today']];
+        return $this->canManageRemoteAuthorization($context) ? ['today_local' => (string) $context['today']] : null;
     }
 
     /** @return array{ok:bool,code:string,draw?:int,recordsTotal?:int,recordsFiltered?:int,data?:array,roster_message?:string} */
@@ -293,8 +294,7 @@ final class ChecadorRemoteAttendanceService
                 // flow may create/link the account before recording its first
                 // authorization, so the directory must expose the actor's
                 // effective capability independently of the target account.
-                $actorCanAuthorizeAtWorkplace = !empty($context['decision']['allowed'])
-                    && !empty($context['decision']['validity_supported']);
+                $actorCanAuthorizeAtWorkplace = $this->canManageRemoteAuthorization($context);
                 $targetCanReceiveAuthorization = $identity === null
                     || ($identityActive && $accountActive);
                 $canAuthorizeNewWindow = $actorCanAuthorizeAtWorkplace && $targetCanReceiveAuthorization
@@ -319,7 +319,7 @@ final class ChecadorRemoteAttendanceService
                     'schedule_min_date' => $scheduleMinimum,
                     'can_configure' => $sourceMatches && in_array($configurationState, ['VERIFIED', 'BRIDGE_REQUIRED'], true)
                         && !$selfBridgeDenied,
-                    'can_confirm_assignment' => $configurationState === 'BRIDGE_REQUIRED' && (!$selfLinkedWorker || $systemsActor),
+                    'can_confirm_assignment' => $actorCanAuthorizeAtWorkplace && $configurationState === 'BRIDGE_REQUIRED' && (!$selfLinkedWorker || $systemsActor),
                     'current_schedule' => $currentSchedules[$workerId] ?? self::scheduleDisplay('unavailable'),
                     'future_schedule' => $futureSchedules[$workerId] ?? null,
                     'account_id' => $accountId ?: null,
@@ -345,10 +345,9 @@ final class ChecadorRemoteAttendanceService
                     'authorization_message' => !$systemsActor && in_array($configurationState, ['VERIFIED', 'BRIDGE_REQUIRED'], true)
                         && $canAuthorizeNewWindow && $selfLinkedWorker
                         ? 'Otra persona autorizada debe habilitar la cuenta que usas para administrar.' : '',
-                    'can_revoke' => $authorization !== null && (string) $authorization->estado === 'ACTIVE'
+                    'can_revoke' => $actorCanAuthorizeAtWorkplace && $authorization !== null && (string) $authorization->estado === 'ACTIVE'
                         && (string) $authorizationState !== 'EXPIRED',
-                    'can_manage_source_policy' => !empty($context['decision']['allowed'])
-                        && !empty($context['decision']['validity_supported']),
+                    'can_manage_source_policy' => $actorCanAuthorizeAtWorkplace,
                     'can_read_schedule' => !empty($scheduleReadDecision['allowed']),
                     // Schedule administration is an actor + locality capability.
                     // A missing Portal3 identity must not hide the editor or make
@@ -569,6 +568,7 @@ final class ChecadorRemoteAttendanceService
     public function confirmWorkplaceAssignment(int $actorId, int $workerId): array
     {
         if ($workerId < 1) return self::failure('worker_unavailable');
+        if (!empty(($this->scopeResolver)(0)['technical_only'])) return self::failure('permission_denied');
         $connection = Capsule::connection('default');
         try {
             if (!Capsule::schema()->hasColumns('op_rh_personal_localidad_version', [
@@ -587,7 +587,7 @@ final class ChecadorRemoteAttendanceService
                 }
                 $workplaceId = (int) $source['workplace_id'];
                 $context = $this->authorizationContext($actorId, $workplaceId, true);
-                if ($context === null) return self::failure('permission_denied');
+                if (!$this->canManageRemoteAuthorization($context)) return self::failure('permission_denied');
 
                 // Never let an operator write the canonical locality for their own linked employee record.
                 try {
@@ -671,7 +671,7 @@ final class ChecadorRemoteAttendanceService
             return self::failure('invalid_input');
         }
         $context = $this->authorizationContext($actorId, $workplaceId);
-        if ($context === null) return self::failure('permission_denied');
+        if (!$this->canManageRemoteAuthorization($context)) return self::failure('permission_denied');
         if (!$this->schemaReady()) return self::failure('authorization_schema_unavailable');
         $window = $this->normalizeWindow($workplaceId, $mode, $localStart, $localEnd);
         if ($window === null) return self::failure('invalid_validity');
@@ -680,7 +680,7 @@ final class ChecadorRemoteAttendanceService
         try {
             return $connection->transaction(function () use ($actorId, $workplaceId, $identityId, $mode, $reason, $window, $connection): array {
                 $context = $this->authorizationContext($actorId, $workplaceId, true);
-                if ($context === null) return self::failure('permission_denied');
+                if (!$this->canManageRemoteAuthorization($context)) return self::failure('permission_denied');
                 $identity = $connection->table(self::IDENTITY_TABLE)->where('id', $identityId)
                     ->where('estado', 'ACTIVE')->lockForUpdate()->first();
                 if ($identity === null) return self::failure('identity_unavailable');
@@ -743,13 +743,13 @@ final class ChecadorRemoteAttendanceService
     {
         $reason = self::normalizeReason($reason);
         if ($authorizationId < 1 || $reason === null) return self::failure('invalid_input');
-        if ($this->authorizationContext($actorId, $workplaceId) === null) return self::failure('permission_denied');
+        if (!$this->canManageRemoteAuthorization($this->authorizationContext($actorId, $workplaceId))) return self::failure('permission_denied');
         if (!$this->schemaReady()) return self::failure('authorization_schema_unavailable');
         $connection = Capsule::connection('default');
         try {
             return $connection->transaction(function () use ($actorId, $workplaceId, $authorizationId, $reason, $connection): array {
                 $context = $this->authorizationContext($actorId, $workplaceId, true);
-                if ($context === null) return self::failure('permission_denied');
+                if (!$this->canManageRemoteAuthorization($context)) return self::failure('permission_denied');
                 $authorization = $connection->table(self::AUTH_TABLE)->where('id', $authorizationId)
                     ->where('workplace_id', $workplaceId)->lockForUpdate()->first();
                 if ($authorization === null) return self::failure('authorization_not_found');
@@ -1704,7 +1704,8 @@ final class ChecadorRemoteAttendanceService
         if (!is_string($timezone) || !ChecadorOperationalPeriod::isIanaTimezone($timezone)) return null;
         $today = ChecadorOperationalPeriod::currentLocalDate($timezone, $now);
         if (!is_string($today) || $today === '') return null;
-        return ['actor' => $actor, 'decision' => $decision, 'timezone' => $timezone, 'today' => $today];
+        return ['actor' => $actor, 'decision' => $decision, 'timezone' => $timezone, 'today' => $today,
+            'technical_only' => !empty($scope['technical_only'])];
     }
 
     /**
@@ -2716,17 +2717,18 @@ final class ChecadorRemoteAttendanceService
     private function defaultPermission(int $actorId, int $workplaceId): ?array
     {
         if (!Auth::check() || (int) Auth::id() !== $actorId) return null;
-        $actor = Usuario::query()->where('id', $actorId)->where('estatus', 0)->first(['id', 'id_puesto']);
-        if ($actor === null || (int) $actor->id_puesto < 1) return null;
-        $decision = ChecadorV2PermissionService::resolveEffectiveGrantAt(
-            $actorId, (int) $actor->id_puesto, self::PERMISSION, ($this->utcClock)()
-        );
-        if (empty($decision['allowed']) || empty($decision['validity_supported'])) return null;
         $scope = ChecadorAccessService::authorizeRemoteAttendance($workplaceId > 0 ? $workplaceId : null);
         if (empty($scope['allowed'])) return null;
-        $decision['policy_source'] = $scope['policy_source'] ?? 'EFFECTIVE_CAPABILITY_GRANT';
-        $decision['policy_version'] = $scope['policy_version'] ?? null;
-        return $decision;
+        return $scope['remote_grant'] + [
+            'policy_source' => $scope['policy_source'] ?? 'EFFECTIVE_CAPABILITY_GRANT',
+            'policy_version' => $scope['policy_version'] ?? null,
+        ];
+    }
+
+    private function canManageRemoteAuthorization(?array $context): bool
+    {
+        return $context !== null && empty($context['technical_only'])
+            && !empty($context['decision']['allowed']) && !empty($context['decision']['validity_supported']);
     }
 
     private static function defaultRoster(int $workplaceId, string $timezone, string $today): array

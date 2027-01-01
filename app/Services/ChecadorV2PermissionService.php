@@ -19,6 +19,7 @@ final class ChecadorV2PermissionService
     public const STATION_TEMPLATE_ADMIN = 'checador.turnos.estacion.administrar';
     public const JOURNEY_READ = 'checador.jornadas.leer';
     public const ATTENDANCE_POLICY_READ = 'checador.configuracion.leer';
+    public const ATTENDANCE_POLICY_INITIALIZE = 'checador.configuracion.asistencia.inicializar';
     public const ATTENDANCE_POLICY_EDIT = 'checador.configuracion.retardo_incidencias.editar';
     public const PERIOD_CONFIGURATION_EDIT = 'checador.periodicidad.configurar';
     public const INCIDENCE_AUTHORIZATION_EDIT = 'checador.configuracion.incidencias_autorizacion.editar';
@@ -30,6 +31,7 @@ final class ChecadorV2PermissionService
     public const INCIDENCE_REVOKE = 'checador.incidencias.revocar';
     public const INCIDENCE_CONFIGURE = 'checador.incidencias.configurar';
     public const PORTAL_WORKER_IDENTITY_MANAGE = 'checador.identidad.trabajador.vincular';
+    public const REMOTE_ATTENDANCE_TECHNICAL = 'checador.asistencia.remota.configuracion_tecnica';
     public const REMOTE_ATTENDANCE_MANAGE = 'checador.asistencia.remota.administrar';
     public const SYSTEMS_ADMIN_READ = 'checador.sistemas.consultar';
     public const READER_PROFILE_READ = 'checador.configuracion.lectores.leer';
@@ -48,6 +50,8 @@ final class ChecadorV2PermissionService
 
     /** Existing temporal checks apply to every eligible position. */
     private const COMMON_TEMPORAL_CAPABILITIES = [
+        self::ATTENDANCE_POLICY_INITIALIZE,
+        self::REMOTE_ATTENDANCE_TECHNICAL,
         self::INCIDENCE_READ,
         self::INCIDENCE_CREATE,
         self::INCIDENCE_REVISE,
@@ -79,6 +83,8 @@ final class ChecadorV2PermissionService
     ];
 
     private const PERMISSIONS = [
+        self::ATTENDANCE_POLICY_INITIALIZE,
+        self::REMOTE_ATTENDANCE_TECHNICAL,
         self::SCHEDULE_READ, self::SCHEDULE_EDIT, self::TEMPLATE_ADMIN, self::STATION_TEMPLATE_ADMIN, self::JOURNEY_READ,
         self::ATTENDANCE_POLICY_READ, self::ATTENDANCE_POLICY_EDIT, self::INCIDENCE_AUTHORIZATION_EDIT,
         self::PERIOD_CONFIGURATION_EDIT,
@@ -94,6 +100,11 @@ final class ChecadorV2PermissionService
         self::ADMIN_PIN_ISSUE, self::ADMIN_PIN_REVOKE,
         self::COMODINES_READ, self::COMODINES_REQUEST, self::COMODINES_APPROVE, self::COMODINES_CANCEL,
     ];
+
+    public static function isWorkplaceScopedTechnicalGrant(string $permission): bool
+    {
+        return in_array($permission, [self::REMOTE_ATTENDANCE_TECHNICAL, self::ATTENDANCE_POLICY_INITIALIZE], true);
+    }
 
     public static function allows(int $userId, int $positionId, string $permission): bool
     {
@@ -165,6 +176,7 @@ final class ChecadorV2PermissionService
             'principal_type' => null,
             'principal_id' => null,
             'grant_id' => null,
+            'workplace_id' => null,
             'valid_from_utc' => null,
             'valid_until_utc' => null,
             'checked_at_utc' => $at->format('Y-m-d H:i:s.u'),
@@ -236,6 +248,7 @@ final class ChecadorV2PermissionService
                 'principal_type' => $principalType,
                 'principal_id' => $principalId,
                 'grant_id' => (int) $grant->id,
+                'workplace_id' => isset($grant->technical_workplace_id) ? (int) $grant->technical_workplace_id : null,
                 'valid_from_utc' => $from,
                 'valid_until_utc' => $until,
                 'validity_supported' => $validitySupported,
@@ -253,6 +266,12 @@ final class ChecadorV2PermissionService
             if ($validitySupported && $until !== null
                 && new DateTimeImmutable($until, new DateTimeZone('UTC')) <= $at) {
                 return array_replace($base, $row, ['reason' => 'grant_expired']);
+            }
+
+            if (self::isWorkplaceScopedTechnicalGrant($permission)
+                && ($principalType !== 'USER' || $positionId !== ChecadorAccessService::SYSTEMS_PUESTO_ID
+                    || ($row['workplace_id'] ?? 0) < 1 || $from === null || $until === null)) {
+                return array_replace($base, $row, ['reason' => 'technical_workplace_required']);
             }
 
             return array_replace($base, $row, ['allowed' => true, 'reason' => 'grant_allowed']);

@@ -77,11 +77,13 @@ $resolvedPolicyEditState = is_string($attendancePolicyEditState ?? null) && $att
         !$attendancePolicyPostEnabled => 'writer_cut_closed',
         default => 'available',
     };
-$policyCanRenderEditor = $resolvedPolicyEditState === 'available'
+$canInitializeAttendancePolicy = !empty($canInitializeAttendancePolicy);
+$policyCanRenderEditor = $canInitializeAttendancePolicy || ($resolvedPolicyEditState === 'available'
     && $canEditAttendancePolicy
     && $attendancePolicyPostEnabled
-    && ($demoMode ?? false) !== true;
-$canEditIncidenceAuthorizationRules = !empty($canEditIncidenceAuthorizationRules);
+    && ($demoMode ?? false) !== true);
+$canEditIncidenceAuthorizationRules = $canInitializeAttendancePolicy || !empty($canEditIncidenceAuthorizationRules);
+$policyEditorTitle = $canInitializeAttendancePolicy ? 'Inicializar configuración' : 'Editar configuración';
 $canReadReaderProfiles = !empty($permissions['reader_profile_read']);
 $canEditReaderProfiles = !empty($permissions['reader_profile_edit']);
 $canReadPositionCatalog = !empty($permissions['positions_read']);
@@ -106,6 +108,9 @@ $effectivePermissionLabels = [
     'positions_create' => ['Puestos', 'Agregar'], 'positions_edit' => ['Puestos', 'Editar'],
     'positions_delete' => ['Puestos', 'Eliminar'], 'device_read' => ['Dispositivos', 'Consultar'],
 ];
+if (!empty($permissions['policy_initialize'])) {
+    $effectivePermissionLabels['policy_initialize'] = ['Reglas de asistencia', 'Inicializar primera vigencia'];
+}
 foreach ($effectivePermissionLabels as $permissionKey => [$moduleLabel, $actionLabel]) {
     $effectivePermissionRead['items'][] = [
         'module' => $moduleLabel, 'action' => $actionLabel,
@@ -227,6 +232,7 @@ $completenessLabel = static fn(string $status): string => match (strtoupper(trim
 };
 $auditActionLabel = static fn(string $action): string => match (strtoupper(trim($action))) {
     'POLICY_VERSION_CREATED' => 'Nueva versión de reglas',
+    'POLICY_INITIALIZED' => 'Configuración inicial de asistencia',
     'INCIDENCE_RULES_VERSIONED' => 'Reglas de autorización actualizadas',
     'POSITION_CREATED' => 'Puesto creado',
     'POSITION_UPDATED' => 'Puesto actualizado',
@@ -981,7 +987,7 @@ $addReadinessRow('Procesamiento y última comunicación', 'not_verifiable',
             </div>
             <?php if ($policyCanRenderEditor): ?>
                 <button type="button" class="btn btn-light btn-sm text-primary fw-semibold" id="attendance-policy-edit-button">
-                    <i class="ti ti-edit me-1" aria-hidden="true"></i>Editar configuración
+                    <i class="ti ti-edit me-1" aria-hidden="true"></i><?= $esc($policyEditorTitle) ?>
                 </button>
             <?php endif; ?>
         </div>
@@ -1104,7 +1110,9 @@ $addReadinessRow('Procesamiento y última comunicación', 'not_verifiable',
                     </template>
                     <template x-if="!current && !next">
                         <div class="col-12">
-                            <?php if (($attendancePolicyState['status'] ?? '') === 'LEGACY_UNVERSIONED'): ?>
+                            <?php if ($canInitializeAttendancePolicy): ?>
+                                <p class="alert alert-info py-2 mb-0" role="status">Configuración inicial pendiente.</p>
+                            <?php elseif (($attendancePolicyState['status'] ?? '') === 'LEGACY_UNVERSIONED'): ?>
                                 <p class="alert alert-info py-2 mb-0" role="status">Aún no hay una configuración de asistencia vigente para esta localidad.</p>
                             <?php elseif (!in_array(($attendancePolicyState['status'] ?? ''), ['VERSIONED', 'LEGACY_UNVERSIONED'], true)): ?>
                                 <p class="alert alert-warning py-2 mb-0" role="status">
@@ -1122,7 +1130,7 @@ $addReadinessRow('Procesamiento y última comunicación', 'not_verifiable',
                         <i class="ti ti-circle-check fs-5 flex-shrink-0" aria-hidden="true"></i>
                         <span><strong>Edición disponible.</strong> Puedes programar una nueva versión sin modificar las vigencias anteriores.</span>
                     </div>
-                <?php elseif ($resolvedPolicyEditState === 'permission_denied'): ?>
+                <?php elseif ($resolvedPolicyEditState === 'permission_denied' && !$canInitializeAttendancePolicy): ?>
                     <div class="alert alert-info py-2 mt-3 mb-0 d-flex align-items-center gap-2 small" role="status" data-attendance-policy-edit-state="permission_denied">
                         <i class="ti ti-lock fs-5 flex-shrink-0" aria-hidden="true"></i>
                         <span><strong>Solo consulta.</strong> Tu perfil puede ver estas reglas, pero no cuenta con permiso de edición.</span>
@@ -1239,17 +1247,20 @@ $addReadinessRow('Procesamiento y última comunicación', 'not_verifiable',
                 <div class="modal fade" id="attendance-policy-edit-modal" tabindex="-1" aria-labelledby="attendance-policy-edit-title" aria-hidden="true" data-bs-backdrop="static" data-bs-keyboard="false">
                     <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
                         <form class="modal-content" method="post" action="/departamento-operativo/recursos-humanos/checador/configuracion/politica-asistencia"
-                            aria-label="Editar configuración de asistencia" x-data="attendancePolicyEditor()" @submit.prevent="submit($event)" @attendance-policy-error.window="error = $event.detail.message; consultUrl = $event.detail.consultUrl || ''" @attendance-policy-modal-reset.window="resetForm()"
+                            aria-label="<?= $esc($policyEditorTitle) ?> de asistencia" x-data="attendancePolicyEditor()" @submit.prevent="submit($event)" @attendance-policy-error.window="error = $event.detail.message; consultUrl = $event.detail.consultUrl || ''" @attendance-policy-modal-reset.window="resetForm()"
                             data-incidence-rule-edit-allowed="<?= $canEditIncidenceAuthorizationRules ? '1' : '0' ?>"
                             data-policy-rule-state="<?= $esc($policyRuleSetupState) ?>"
                             data-latest-policy-version="<?= $latestPolicyVersionNumber ?>">
                             <div class="modal-header bg-primary">
-                                <h4 class="modal-title text-white" id="attendance-policy-edit-title"><i class="ti ti-edit me-1" aria-hidden="true"></i>Editar configuración</h4>
+                                <h4 class="modal-title text-white" id="attendance-policy-edit-title"><i class="ti ti-edit me-1" aria-hidden="true"></i><?= $esc($policyEditorTitle) ?></h4>
                                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Cerrar"></button>
                             </div>
                             <input type="hidden" name="_csrf_token" value="<?= $esc(\App\Core\CsrfToken::token()) ?>">
                             <input type="hidden" name="workplace_id" value="<?= (int) ($selectedWorkplaceId ?? 0) ?>">
                             <input type="hidden" name="idempotency_key" value="<?= $esc(($attendancePolicyFeedback['retry_idempotency_key'] ?? '') ?: ($attendancePolicyIdempotencyKey ?? '')) ?>">
+                            <?php if ($canInitializeAttendancePolicy): ?>
+                                <input type="hidden" name="initialize_policy" value="1">
+                            <?php endif; ?>
                             <div class="modal-body">
                                 <p class="small text-body-secondary">Zona horaria: <?= $esc($formatTimezoneLabel($attendancePolicy['timezone_id'] ?? '')) ?></p>
                                 <div class="alert alert-danger py-2" x-show="error" x-cloak role="alert" x-text="error"></div>
@@ -1268,7 +1279,7 @@ $addReadinessRow('Procesamiento y última comunicación', 'not_verifiable',
                                 <div class="row g-3">
                                     <div class="col-12 col-md-4">
                                         <label class="form-label" for="attendance-policy-effective-from">Fecha de vigencia</label>
-                                        <input class="form-control" type="date" id="attendance-policy-effective-from" name="effective_from_local_date" min="<?= $esc($attendancePolicyEffectiveFrom ?? '') ?>" value="<?= $esc($attendancePolicyFormValues['effective_from_local_date'] ?? ($attendancePolicyEffectiveFrom ?? '')) ?>" required>
+                                        <input class="form-control" type="date" id="attendance-policy-effective-from" name="effective_from_local_date" min="<?= $esc($attendancePolicyEffectiveFrom ?? '') ?>" value="<?= $canInitializeAttendancePolicy ? '' : $esc($attendancePolicyFormValues['effective_from_local_date'] ?? ($attendancePolicyEffectiveFrom ?? '')) ?>" required>
                                         <div class="invalid-feedback" x-show="fieldErrors.effective_from_local_date" x-text="fieldErrors.effective_from_local_date" role="status"></div>
                                     </div>
                                     <div class="col-12 col-md-4">
@@ -1298,7 +1309,7 @@ $addReadinessRow('Procesamiento y última comunicación', 'not_verifiable',
                                     </div>
                                     <div class="col-12">
                                         <h5 class="h6">Autorización de incidencias</h5>
-                                        <p class="small text-body-secondary">Dirección autorizada puede modificar las cinco reglas. Aplican a partir de la fecha de vigencia seleccionada. Comisión oficial conserva su tratamiento histórico.</p>
+                                        <p class="small text-body-secondary"><?= $canInitializeAttendancePolicy ? 'Define las cinco reglas iniciales.' : 'Dirección autorizada puede modificar las cinco reglas.' ?> Aplican a partir de la fecha de vigencia seleccionada. Comisión oficial conserva su tratamiento histórico.</p>
                                         <div class="table-responsive">
                                             <table class="table table-sm table-bordered align-middle mb-0" data-portal-table-selection="false">
                                                 <thead><tr><th>Tipo de incidencia</th><th>Requiere autorización de Dirección</th></tr></thead>
@@ -1315,6 +1326,12 @@ $addReadinessRow('Procesamiento y última comunicación', 'not_verifiable',
                                             </table>
                                         </div>
                                     </div>
+                                    <?php if ($canInitializeAttendancePolicy): ?>
+                                        <div class="col-12">
+                                            <label class="form-label" for="attendance-policy-initialization-reason">Motivo de la configuración inicial</label>
+                                            <textarea class="form-control" id="attendance-policy-initialization-reason" name="initialization_reason" rows="2" minlength="5" maxlength="200" required></textarea>
+                                        </div>
+                                    <?php endif; ?>
                                     <div class="col-12">
                                         <div class="form-check">
                                             <input class="form-check-input" type="checkbox" id="attendance-policy-confirm" name="confirm_policy" value="1" required>

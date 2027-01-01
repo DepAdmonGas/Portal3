@@ -6,7 +6,11 @@ mariadb_tmp=
 server=
 db_server=
 cleanup() {
-    if [[ -n "$server" ]]; then kill "$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true; fi
+    if [[ -n "$server" ]]; then
+        if [[ "${PORTAL3_SYSTEMS_HTTP_INITIALIZATION:-}" == 1 ]]; then pkill -TERM -P "$server" 2>/dev/null || true; fi
+        kill "$server" 2>/dev/null || true
+        wait "$server" 2>/dev/null || true
+    fi
     if [[ -n "$db_server" ]]; then kill "$db_server" 2>/dev/null || true; wait "$db_server" 2>/dev/null || true; fi
     if [[ -n "$mariadb_tmp" ]]; then rm -rf -- "$mariadb_tmp"; fi
     if [[ "${PORTAL3_SYSTEMS_HTTP_KEEP_FIXTURE:-0}" == '1' ]]; then
@@ -58,6 +62,10 @@ if [[ "${PORTAL3_SYSTEMS_HTTP_POSITION_GRANTS:-}" == fixed ]]; then
     HTTPS=on APP_TIMEZONE=America/Mexico_City CHECADOR_ADMIN_PIN_ENABLED=1 CHECADOR_ADMIN_PIN_HMAC_SECRET='portal3-isolated-pin-hmac-secret-32bytes' \
         php -S "127.0.0.1:$port" tests/checador_systems_http_integration.php >"$fixture/server.log" 2>&1 &
 else
+    if [[ "${PORTAL3_SYSTEMS_HTTP_INITIALIZATION:-}" == 1 ]]; then
+        export PHP_CLI_SERVER_WORKERS=4
+        export CHECADOR_M11_API_WRITER_CUT_CONFIRMED=1 CHECADOR_M11_SQL_WRITER_ENABLED=1
+    fi
     php -S "127.0.0.1:$port" tests/checador_systems_http_integration.php >"$fixture/server.log" 2>&1 &
 fi
 server=$!
