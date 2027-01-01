@@ -115,9 +115,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (rn) {
                     rn.resumenInfo = json.resumen;
                     rn.actualizarTotalFooter(json.resumen ? json.resumen.total_general : 0);
-
-                    puedeEditarFila = json.resumen ? !!json.resumen.finalizado_mexdesa : false;
                 }
+                puedeEditarFila = json.resumen?.requiere_cierre_mexdesa === false
+                    || json.resumen?.finalizado_mexdesa === true;
                 aplicarVisibilidadColumnas(esDirector, json.resumen?.mostrar_aguinaldo === true, esMexdesa);
                 return json.data || [];
             },

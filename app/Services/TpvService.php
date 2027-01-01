@@ -101,14 +101,21 @@ $cierre = CierreLote::find($idCierre);
 if (!$cierre) return false;
 
 $val = ($campo === 'no_cierre_lote') ? $valor : (float) $valor;
-$cierre->update([$campo => $val]);
-
-if ($campo === 'importe') {
 $idReporte = $cierre->idreporte_dia;
-self::sincronizarMonederos($idReporte, $cierre->empresa);
-}
+$idEstacion = self::getEstacionIdFromReporte($idReporte);
+$estaciones = array_map('intval', array_column(ModuleStationService::getAvailableStations('corte-diario'), 'id'));
+if (!in_array($idEstacion, $estaciones, true)) return false;
 
-return true;
+return $cierre->getConnection()->transaction(static function () use ($cierre, $idReporte, $idEstacion, $campo, $val): bool {
+    // Serializa el cálculo del total cuando se editan lotes del mismo día.
+    $corte = CorteDia::query()->lockForUpdate()->find($idReporte);
+    if (!$corte || (int) $corte->tpv === 1) return false;
+    if (!$cierre->update([$campo => $val])) return false;
+    if ($campo === 'importe') {
+        self::sincronizarMonederos($idReporte, $idEstacion, $cierre->empresa);
+    }
+    return true;
+}, 3);
 }
 
 public static function togglePendiente(int $idCierre, int $estado): bool
@@ -137,19 +144,18 @@ return [
 ];
 }
 
-public static function sincronizarMonederos(int $idReporte, string $empresa): void
+private static function sincronizarMonederos(int $idReporte, int $idEstacion, string $empresa): void
 {
 $importeTotal = CierreLote::where('idreporte_dia', $idReporte)
 ->where('empresa', $empresa)
 ->sum('importe');
 
-$tarjeta = TarjetasCB::where('idreporte_dia', $idReporte)
-->where('concepto', $empresa)
-->first();
-
-if ($tarjeta) {
-$tarjeta->update(['baucher' => $importeTotal]);
+if (in_array($empresa, self::getEmpresasPorEstacion($idEstacion), true)) {
+    VentasService::asegurarTarjetasCB($idReporte, $idEstacion, $empresa);
 }
+TarjetasCB::where('idreporte_dia', $idReporte)
+    ->where('concepto', $empresa)
+    ->update(['baucher' => $importeTotal]);
 }
 
 public static function isFinalizado(int $idReporte): bool

@@ -7,7 +7,7 @@ editandoId: null,
 errores: {},
 
 form: {
-fecha: new Date().toISOString().substring(0, 10),
+fecha: '',
 embarque: '',
 producto: '',
 documentocv: '',
@@ -226,7 +226,7 @@ bootstrap.Modal.getOrCreateInstance(modalElement).show();
 resetForm() {
 this.errores = {};
 this.form = {
-fecha: new Date().toISOString().substring(0, 10),
+fecha: '',
 embarque: '',
 producto: '',
 documentocv: '',

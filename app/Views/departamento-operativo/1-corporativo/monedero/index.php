@@ -13,7 +13,11 @@ x-data="monederoComponent()">
 </div>
 </template>
 
-<template x-if="!loading">
+<template x-if="!loading && error">
+<div class="alert alert-danger" role="alert" x-text="error"></div>
+</template>
+
+<template x-if="!loading && !error">
 <div class="row">
 <div class="col-12">
     <div class="table-responsive overflow-x-auto overflow-y-hidden">

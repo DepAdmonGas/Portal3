@@ -3,10 +3,12 @@ namespace App\Controllers;
 
 use App\Core\View;
 use App\Core\Breadcrumb;
+use App\Models\Operativo\CorteDia;
 use App\Services\MonederoService;
 use App\Services\DropdownYearMesService;
 use App\Services\ModuloDptoOperativoService;
 use App\Services\ModuleStationService;
+use App\Services\ResumenMonederoService;
 
 class MonederoController extends BaseController
 {
@@ -64,12 +66,22 @@ public function getData($idDia)
 header('Content-Type: application/json; charset=utf-8');
 $idReporte = (int) $idDia;
 
-$estado = MonederoService::getEstado($idReporte);
+$puedeLeer = ModuloDptoOperativoService::validaPermiso('corporativo', 'leer')
+    || ModuloDptoOperativoService::validaPermiso('personal-general', 'leer');
+$corte = $puedeLeer ? CorteDia::find($idReporte) : null;
+$idEstacion = $corte ? ResumenMonederoService::getEstacionIdFromMes((int) $corte->id_mes) : 0;
+$estaciones = array_map('intval', array_column(ModuleStationService::getAvailableStations('corte-diario'), 'id'));
+if (!$corte || !in_array($idEstacion, $estaciones, true)) {
+http_response_code(403);
+echo json_encode(['success' => false, 'message' => 'No tienes acceso a este corte de Monedero.']);
+exit;
+}
+
 $data = MonederoService::getData($idReporte);
 
 echo json_encode([
 'success' => true,
-'estado' => $estado,
+'estado' => (int) $corte->monedero,
 'data' => $data,
 ]);
 exit;

@@ -421,6 +421,8 @@ class RecibosNominaService
      */
     public const LOCALIDADES_SEMANALES = [1, 2, 3, 4, 5, 9, 14];
 
+    private const LOCALIDADES_SIN_FLUJO_MEXDESA = [6, 7]; // Esmegas y Xochimilco.
+
     /**
      * Determina si una localidad liquida por semana o por quincena.
      *
@@ -827,20 +829,14 @@ $periodos = [];
         $totalRegistros = count($data);
         $permisos = self::getPermisos();
         $esMultiestacion = $permisos['multiestacion'];
+        $requiereCierreMexdesa = !in_array($idEstacion, self::LOCALIDADES_SIN_FLUJO_MEXDESA, true);
 
-        // Legacy (lista-nomina-semanas.php::botonFinalizar): la estacion solo
-        // puede finalizar despues de que MEXDESA subio y finalizo sus recibos.
-        // Ese paso solo existe cuando el usuario opera con multiestacion.
-        //
-        // Para los usuarios que NO son multiestacion no hay una etapa Mexdesa
-        // que esperar: el boton se habilita en cuanto todos los registros del
-        // periodo estan completos (importe, recibo y recibo firmado, mas
-        // aguinaldo en el periodo que corresponda). Si falta algo se muestra el mensaje
-        // de "no es posible finalizar".
+        // Esmegas y Xochimilco cierran su quincena con sus propios documentos,
+        // como en lista-nomina-quincenas.php del sistema anterior.
         $puedeFinalizarEstacion = !$finalizadoEstacion
             && $totalRegistros > 0
             && $docCompletos === $totalRegistros
-            && ($esMultiestacion ? $finalizadoMexdesa : true);
+            && (!$esMultiestacion || !$requiereCierreMexdesa || $finalizadoMexdesa);
 
         return [
             'rows'                     => $data,
@@ -851,6 +847,7 @@ $periodos = [];
             'doc_nomina_acuse'         => $acuseMexdesa?->doc_nomina_acuse ?? '',
             'doc_nomina_acuse_disponible' => self::existeArchivoNomina('recibos-mexdesa', (string)($acuseMexdesa?->doc_nomina_acuse ?? '')),
             'id_acuse_mexdesa'         => (int)($acuseMexdesa?->id ?? 0),
+            'requiere_cierre_mexdesa'  => $requiereCierreMexdesa,
             'finalizado_mexdesa'       => $finalizadoMexdesa,
             'finalizado_estacion'      => $finalizadoEstacion,
             'finalizado_operativo'     => $finalizadoOperativo,

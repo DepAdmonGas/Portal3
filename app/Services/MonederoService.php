@@ -4,12 +4,21 @@ namespace App\Services;
 
 use App\Models\Operativo\TarjetasCB;
 use App\Models\Operativo\ClientesControlgas;
+use App\Models\Operativo\CierreLote;
 use App\Models\Operativo\CorteDia;
 use App\Core\Auth;
 use App\Core\Session;
+use Illuminate\Support\Collection;
 
 class MonederoService
 {
+private const BANCOS = [
+    'bancomer' => 'BBVA BANCOMER SA',
+    'amex' => 'AMERICAN EXPRESS',
+    'inburgas' => 'INBURGAS',
+    'inbursa' => 'INBURSA',
+];
+
 public static function getEstado(int $idReporte): int
 {
 $corte = CorteDia::find($idReporte);
@@ -48,6 +57,30 @@ $row = TarjetasCB::where('idreporte_dia', $idReporte)
 return $row ? (float) $row->baucher : 0;
 }
 
+public static function getCierresBancariosPorDia(array $idsReporte): Collection
+{
+    return CierreLote::query()
+        ->whereIn('idreporte_dia', $idsReporte)
+        ->whereIn('empresa', array_values(self::BANCOS))
+        ->selectRaw('idreporte_dia, UPPER(TRIM(empresa)) as concepto, SUM(importe) as total')
+        ->groupBy('idreporte_dia', 'concepto')
+        ->get()
+        ->groupBy('idreporte_dia')
+        ->map(static fn ($cierres) => $cierres->pluck('total', 'concepto')->all());
+}
+
+public static function getImportesBancarios(int $idReporte, array $cierresBancarios): array
+{
+    $importes = [];
+    foreach (self::BANCOS as $clave => $concepto) {
+        $importe = self::getBaucher($idReporte, $concepto);
+        // Un lote puede haberse guardado sin actualizar la tarjeta del corte.
+        $importes[$clave] = $importe === 0.0 ? (float) ($cierresBancarios[$concepto] ?? 0) : $importe;
+    }
+    $importes['total'] = array_sum($importes);
+    return $importes;
+}
+
 private static function getControlgasPago(int $idReporte, string $concepto): float
 {
 $row = ClientesControlgas::where('idreporte_dia', $idReporte)
@@ -66,11 +99,8 @@ return $row ? (float) $row->consumo : 0;
 
 public static function getData(int $idReporte): array
 {
-$bancomer = self::getBaucher($idReporte, 'BBVA BANCOMER SA');
-$amex = self::getBaucher($idReporte, 'AMERICAN EXPRESS');
-$inburgas = self::getBaucher($idReporte, 'INBURGAS');
-$inbursa = self::getBaucher($idReporte, 'INBURSA');
-$totalTB = $bancomer + $amex + $inburgas + $inbursa;
+$cierresBancarios = self::getCierresBancariosPorDia([$idReporte])->get($idReporte, []);
+$bancarias = self::getImportesBancarios($idReporte, $cierresBancarios);
 
 $ticketcard = self::getBaucher($idReporte, 'TICKETCARD');
 $g500fleet = self::getBaucher($idReporte, 'G500 FLETT');
@@ -92,13 +122,7 @@ $totalPago = $pagoC + $pagoD;
 $totalConsumo = $consumoC + $consumoD;
 
 return [
-'bancarias' => [
-'bancomer' => $bancomer,
-'amex' => $amex,
-'inburgas' => $inburgas,
-'inbursa' => $inbursa,
-'total' => $totalTB,
-],
+'bancarias' => $bancarias,
 'tarjetas_otros' => [
 'ticketcard' => $ticketcard,
 'g500fleet' => $g500fleet,
