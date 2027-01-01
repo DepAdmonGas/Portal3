@@ -70,7 +70,7 @@ function simularRecordatoriosCursos(
         if ($multi === null && (!isset($porPersona[$id]) || !isset($estaciones[$estacion]))) {
             continue;
         }
-        if (!ModuloService::puedeLeerModulo($id, $modulo)) {
+        if (!ModuloService::puedeLeerModulo($id, $modulo . '-cursos')) {
             continue;
         }
 
